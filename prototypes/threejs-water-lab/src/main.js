@@ -25,6 +25,7 @@ import {carregarUrbanSliceRelease} from './urbanSliceRelease.js';
 import {carregarRedeCalcada,prepararFonteCalcada} from './simulation/sidewalkSource.js';
 import {carregarCrossingGeometry,criarMeshesCrossing,resumoCrossingGeometry} from './crossingGeometry.js';
 import {carregarCurbAuthoring,aplicarCurbCollision,criarMeshesCurb} from './curbCollision.js';
+import {carregarAuthoredStreets,aplicarAuthoredStreets,criarObjetoAuthoredStreets,recortarCenaSobAutoral,amostradorPista,amostradorMalhas,camadasFisicas} from './authoredStreets.js';
 import {createBootScreen} from './bootScreen.js';
 import {createHelpScreen} from './helpScreen.js';
 import {createPauseMenu,defaultSettings} from './pauseMenu.js';
@@ -48,17 +49,25 @@ try {
   const urbanSlice=await boot.executar('slice',()=>carregarUrbanSliceRelease(fetch.bind(window),{manifest}));
   const config=urbanSlice.config;
   const configSha256=urbanSlice.configSha256;
+  const params=new URLSearchParams(location.search);
+  // Ruas autorais do corredor Chile-Ajuda-Vassouras opt-in (?ruas=1):
+  // malha candidata approved=false com gates do gerador; substitui a
+  // fita road/curb/walkable e recorta o terreno antigo sob a cobertura.
+  // Sem a flag ou com falha de carga/validacao, segue a rua antiga com
+  // motivo declarado no snapshot — sem aprovar terrain_review.
+  const ruasOptIn=params.get('ruas')==='1';
   // Ruas como dados: rede viaria gerada pelo pipeline, revalidada no runtime.
   // Falha e declarada no snapshot (loaded:false); spawn do veiculo cai para
   // a projecao na rota, sem posicao inventada e sem aprovar terrain_review.
-  const [roadNetwork,signalGate,marcosReais]=await boot.executar('redes',async()=>{
+  const [roadNetwork,signalGate,marcosReais,ruasAutorais]=await boot.executar('redes',async()=>{
     const rede=await carregarRoadNetwork(fetch.bind(window));
   // Semaforo como dado: signal-nodes revalidado contra o slice vigente
   // (fases, endpoints e sha de proveniencia). Invalido/velho = fallback
   // declarado; valido com ped_phase_ok=false fecha a entrada pedonal.
     const gate=await carregarSignalNodes(fetch.bind(window),{config,configSha256});
     const marcos=await carregarMarcos(fetch.bind(window));
-    return [rede,gate,marcos];
+    const ruas=ruasOptIn?await carregarAuthoredStreets(fetch.bind(window)):{doc:null,resumo:{loaded:false,erro:null}};
+    return [rede,gate,marcos,ruas];
   });
   // Rotas IA pelo grafo: tour de cada carro nasce de caminhoMaisCurto sobre a
   // rede validada; o loop do slice vira fixture (inicio/aproximacao/semaforo).
@@ -80,9 +89,17 @@ try {
   // Cidade: progresso por setor renova o prazo; setor travado sem
   // nenhum progresso estoura o timeout e aborta os fetches em voo.
   const city=await boot.executar('cidade',()=>loadOfficialCity({onProgress:p=>boot.progressoCidade(p.loaded,p.total)}));scene.add(city.object);
+  const ruasDoc=ruasAutorais?.doc??null;
+  let ruasObjeto=null,recorteRuas=[];
+  const recortarSetorRuas=(entry,setorScene)=>{if(setorScene.userData.__ruasRecortado)return;setorScene.userData.__ruasRecortado=true;recorteRuas.push(...recortarCenaSobAutoral(setorScene,ruasDoc));};
+  if(ruasDoc){
+    recorteRuas=recortarCenaSobAutoral(city.object,ruasDoc);
+    ruasObjeto=criarObjetoAuthoredStreets(ruasDoc);scene.add(ruasObjeto);
+    city.controller.setSectorHooks({onLoaded:recortarSetorRuas});
+  }
+  let ruasResumo={enabled:ruasOptIn,optIn:ruasOptIn,loaded:Boolean(ruasDoc),erro:ruasAutorais?.resumo?.erro??null,approved:false,status:ruasDoc?.status??null,id:ruasDoc?.id??null,stats:ruasDoc?.stats??null,drawGroups:ruasObjeto?.userData?.stats?.drawGroups??0,triangulosVisuais:ruasObjeto?.userData?.stats?.triangles??0,recorteCidade:recorteRuas};
   // Água experimental opt-in (?water=1): evita duplicar a superfície oficial
   // e o custo da malha no slice urbano até a validação visual no waterfront.
-  const params=new URLSearchParams(location.search);
   const waterEnabled=params.get('water')==='1';
   // Som ambiente da água opt-in (?water=1&audio=1): procedural, só
   // nasce após gesto do usuário; sem a flag, runtime segue mudo.
@@ -123,8 +140,16 @@ try {
   // candidata (approved=false, fora do .blend ainda); sem a flag ou com
   // falha de carga, fisica/jogador seguem no config do slice e o
   // snapshot declara o motivo — sem degrau invisivel nem aprovacao.
-  const curbsOptIn=params.get('curbs')==='1';
+  const curbsOptIn=params.get('curbs')==='1'&&!ruasDoc;
   let configColisao=config,curbCollision=null;
+  if(ruasDoc){
+    const aplicadoRuas=aplicarAuthoredStreets(config,ruasDoc);
+    configColisao=aplicadoRuas.config;
+    const chaoSpawn=amostradorMalhas(camadasFisicas(ruasDoc).ground)(config.spawn[0],config.spawn[2]);
+    const spawnYAjustado=chaoSpawn!==null&&Math.abs(chaoSpawn-config.spawn[1])<3?chaoSpawn:config.spawn[1];
+    configColisao={...configColisao,spawn:[config.spawn[0],spawnYAjustado,config.spawn[2]]};
+    ruasResumo={...ruasResumo,relatorio:aplicadoRuas.relatorio,spawnYAntes:config.spawn[1],spawnYDepois:spawnYAjustado,chaoAutoralNoSpawn:chaoSpawn};
+  }
   let curbsResumo={enabled:curbsOptIn,optIn:curbsOptIn,loaded:false,erro:null};
   if(curbsOptIn){
     try{
@@ -159,7 +184,7 @@ try {
   // omitida com motivo no snapshot, sem lombada inventada. Falha de
   // carga e declarada, nao derruba o boot nem aprova terrain_review.
   const crossingsOptIn=params.get('crossings')==='1';
-  const crossingsEnabled=crossingsOptIn||npcCalcadaEnabled;
+  const crossingsEnabled=(crossingsOptIn||npcCalcadaEnabled)&&!ruasDoc;
   let crossingGeometry=null,crossingsResumo={enabled:crossingsEnabled,optIn:crossingsOptIn,loaded:false,renderizadas:0,erro:null};
   if(crossingsEnabled){
     try{
@@ -172,11 +197,13 @@ try {
   if(waterEnabled){waterRuntime=await boot.executar('agua',()=>createWaterRuntime(scene,{player,world:manifest.settings.world,camera,renderer,audioEnabled}));water=waterRuntime.mesh;
     // Causticas no fundo real: hook do loader de setores (replay inclui o
     // ground-core residente ja carregado); unload desregistra o setor.
-    city.controller.setSectorHooks({onLoaded:(entry,sectorScene)=>waterRuntime.registerSector(entry,sectorScene),onUnloaded:entry=>waterRuntime.unregisterSector(entry)});}
+    const hooksAnteriores=city.controller.sectorHooks;
+    city.controller.setSectorHooks({onLoaded:(entry,sectorScene)=>{hooksAnteriores?.onLoaded?.(entry,sectorScene);waterRuntime.registerSector(entry,sectorScene);},onUnloaded:entry=>{hooksAnteriores?.onUnloaded?.(entry);waterRuntime.unregisterSector(entry);}});}
   // Veículo dirigível experimental opt-in (?vehicle=1): spawn derivado da rota
   // Chile, chão só onde há superfície suportada; sem fingir gate do terreno.
   const vehicleEnabled=params.get('vehicle')==='1';
-  const vehicle=vehicleEnabled?createDrivableVehicle(scene,{config,simulation,player,camera,controls,dimensions:carMetadata.dimensions_m,trafficEnabled,roadNetwork,sampleGround:(x,z)=>player.supported(x,z)?sampleRoadHeight(x,z):null}):null;
+  const pistaAutoral=ruasDoc?amostradorPista(ruasDoc):null;
+  const vehicle=vehicleEnabled?createDrivableVehicle(scene,{config:configColisao,simulation,player,camera,controls,dimensions:carMetadata.dimensions_m,trafficEnabled,roadNetwork,sampleGround:pistaAutoral?(x,z)=>pistaAutoral(x,z):(x,z)=>player.supported(x,z)?sampleRoadHeight(x,z):null}):null;
   const orbit=new OrbitControls(camera,renderer.domElement);orbit.enabled=false;orbit.enableDamping=true;orbit.minDistance=15;orbit.maxDistance=220;
   let overview=false,paused=false,accumulator=0,last=performance.now(),lastRender=0,frames=0,frameSeconds=0,fps=0,streamTimer=0;const perf=createPerfTracker();const renderInfo=createRenderInfoTracker();
   // Tela de ajuda/controles (H ou botao Ajuda): lista as teclas reais e
@@ -229,8 +256,8 @@ try {
   boot.pronto();
   // carAsset no snapshot: smoke distingue asset real (loaded:true) de
   // fallback declarado (ex.: ponteiro LFS); trafego desligado declara motivo.
-  const stats=()=>({...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot()});
-  window.__ALL_SAINTS__={version:'urban-slice-v1',camera,player,traffic:simulation,simulation,physics,config,roadNetwork,rotasIa,viagensIa,renderer,officialCity:city,groundSurface,view,crossingGeometry,curbCollision,water,waterRuntime,vehicle,help,pauseMenu,minimapa,bussola,objetivo,marcosReais,enterOnFoot,reset:()=>enterOnFoot(),snapshot:stats};
+  const stats=()=>({...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,ruasAutorais:ruasResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot()});
+  window.__ALL_SAINTS__={version:'urban-slice-v1',camera,player,traffic:simulation,simulation,physics,config,roadNetwork,rotasIa,viagensIa,renderer,officialCity:city,groundSurface,view,crossingGeometry,curbCollision,ruasAutorais:{doc:ruasDoc,objeto:ruasObjeto,resumo:ruasResumo},water,waterRuntime,vehicle,help,pauseMenu,minimapa,bussola,objetivo,marcosReais,enterOnFoot,reset:()=>enterOnFoot(),snapshot:stats};
   function animate(now) {
     requestAnimationFrame(animate);const elapsed=(now-last)/1000;last=now;if(paused||helpOpen||pauseOpen||contextLost)return;
     accumulator+=Math.min(elapsed,.25);let steps=0;

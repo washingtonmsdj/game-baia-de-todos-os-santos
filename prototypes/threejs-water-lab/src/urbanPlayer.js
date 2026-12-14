@@ -2,6 +2,22 @@ import * as THREE from 'three';
 import { createSupportIndex } from './supportIndex.js';
 import { partitionCollision } from './lateralCollision.js';
 
+// Limite de queda: abaixo do chao jogavel mais baixo declarado nas
+// superficies (sem o terreno proxy, que desce a escarpa), nunca relativo
+// ao spawn. Antes era spawnY-20: na Cidade Alta (spawn ~68 m) o limite
+// caia em ~48 m e resetava o jogador em chao legitimo da Cidade Baixa
+// (~7 m) — o "kill plane" que travou a integracao da rede autoral.
+// Rede de seguranca declarada, 5 m abaixo do chao autoral/slice.
+export function limiteQueda(config) {
+  let min=Infinity;
+  for(const s of config?.surfaces||[]) {
+    if(s.role==='terrain')continue;
+    const p=s.positions||[];
+    for(let i=1;i<p.length;i+=3)if(p[i]<min)min=p[i];
+  }
+  return Number.isFinite(min)?min-5:(config?.spawn?.[1]??0)-20;
+}
+
 export class UrbanPlayer {
   constructor(camera,controls,physics,config) {
     this.camera=camera;this.controls=controls;this.physics=physics;this.config=config;this.keys=new Set();this.mode='A PÉ';this.velocityY=0;this.grounded=false;this.falls=0;this.distance=0;this.move=new THREE.Vector3();
@@ -9,7 +25,7 @@ export class UrbanPlayer {
     // partição da física em urbanWorld): parede lateral que vazar para
     // config.surfaces não vira chão invisível no supported()/deslize.
     this.partitionedCollision=partitionCollision(config);
-    this.supportIndex=createSupportIndex(this.partitionedCollision.ground);
+    this.supportIndex=createSupportIndex(this.partitionedCollision.ground);this.fallLimit=limiteQueda(config);
     this.onDown=e=>{if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();this.keys.add(e.code);if(e.code==='KeyR'&&!e.repeat)this.reset();};
     this.onUp=e=>this.keys.delete(e.code);this.onBlur=()=>this.keys.clear();
     addEventListener('keydown',this.onDown);addEventListener('keyup',this.onUp);addEventListener('blur',this.onBlur);document.addEventListener('visibilitychange',this.onBlur);this.reset();
@@ -44,7 +60,7 @@ export class UrbanPlayer {
     this.physics.controller.computeColliderMovement(this.physics.capsule,{x:this.move.x,y:this.velocityY*dt,z:this.move.z});
     const movement=this.physics.controller.computedMovement();this.grounded=this.physics.controller.computedGrounded();if(this.grounded&&this.velocityY<0)this.velocityY=-.5;
     this.physics.body.setNextKinematicTranslation({x:p.x+movement.x,y:p.y+movement.y,z:p.z+movement.z});this.distance+=Math.hypot(movement.x,movement.z);
-    if(p.y<this.config.spawn[1]-20){this.falls++;this.reset();}
+    if(p.y<this.fallLimit){this.falls++;this.reset();}
   }
   syncCamera() {const p=this.physics.body.translation();this.camera.position.set(p.x,p.y+.9,p.z);}
   get feet() {const p=this.physics.body.translation();return [p.x,p.y-.82,p.z];}

@@ -1,0 +1,869 @@
+{
+ "schema": "boas/authored-network-smoke-v1",
+ "file": "/home/claude/work/prototypes/threejs-water-lab/public/world/releases/authored-streets/mvp-network.json",
+ "date": "2026-12-14T07:34:30.954Z",
+ "lanes": {
+  "total": 432,
+  "ok": 426,
+  "km": 25.04,
+  "wheel_off_pct": 1.16,
+  "max_dy_step_m": 0.113,
+  "failures": [
+   {
+    "id": "lane:chain:way-1319367902-seg-0..way-1319367902-seg-1:1",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       332.28,
+       7.2,
+       -422.67
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       332.26,
+       7.2,
+       -422.64
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       332.26,
+       7.2,
+       -422.64
+      ]
+     }
+    ],
+    "maxDy": 0.004134296522527947,
+    "off": 79,
+    "samples": 1752,
+    "length_m": 21.247624685726624
+   },
+   {
+    "id": "lane:chain:way-421206045-seg-0..way-421206045-seg-11:0",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "degrau",
+      "at": [
+       -151.04,
+       19.93,
+       152.23
+      ]
+     },
+     {
+      "motivo": "degrau",
+      "at": [
+       -151.02,
+       19.92,
+       152.21
+      ]
+     },
+     {
+      "motivo": "degrau",
+      "at": [
+       -151.02,
+       19.92,
+       152.21
+      ]
+     }
+    ],
+    "maxDy": 0.0899757223901787,
+    "off": 4965,
+    "samples": 7148,
+    "length_m": 223.94877122673978
+   },
+   {
+    "id": "lane:chain:way-46348179-seg-4..way-46348179-seg-4:0",
+    "ok": false,
+    "completed": true,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -147.28,
+       7.19,
+       -7.71
+      ]
+     }
+    ],
+    "maxDy": 0.025539570397169697,
+    "off": 0,
+    "samples": 3448,
+    "length_m": 101.72451356094585
+   },
+   {
+    "id": "lane:chain:way-145218787-seg-0..way-145218787-seg-7:0",
+    "ok": false,
+    "completed": true,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -189.43,
+       7.18,
+       -296.33
+      ]
+     }
+    ],
+    "maxDy": 0.03420273040881927,
+    "off": 0,
+    "samples": 8336,
+    "length_m": 232.23173189220043
+   },
+   {
+    "id": "lane:chain:way-145218787-seg-0..way-145218787-seg-7:1",
+    "ok": false,
+    "completed": true,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -51.07,
+       7.18,
+       -142.64
+      ]
+     }
+    ],
+    "maxDy": 0.030238072425223805,
+    "off": 1,
+    "samples": 8088,
+    "length_m": 227.1346162137966
+   },
+   {
+    "id": "lane:chain:way-48846634-seg-2..way-48846634-seg-5:0",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -190.94,
+       7.21,
+       -59.59
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -190.94,
+       7.21,
+       -59.59
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -190.94,
+       7.21,
+       -59.59
+      ]
+     }
+    ],
+    "maxDy": 0.004673777436271287,
+    "off": 122,
+    "samples": 760,
+    "length_m": 31.837645447025782
+   }
+  ]
+ },
+ "connectors": {
+  "total": 655,
+  "ok": 636,
+  "wheel_off_pct": 0.45,
+  "max_dy_step_m": 0.062,
+  "failures": [
+   {
+    "id": "conn:10698263583:chain:way-1150035141-seg-0..way-1150035141-seg-8:1>chain:way-1150035142-seg-1..way-1150035142-seg-1:1",
+    "junction": "10698263583",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -231.09,
+       7.21,
+       -270.65
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -231.09,
+       7.21,
+       -270.65
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -231.09,
+       7.21,
+       -270.65
+      ]
+     }
+    ],
+    "maxDy": 0.0016251946855883048,
+    "off": 174,
+    "samples": 1528,
+    "length_m": 33.218342403608176
+   },
+   {
+    "id": "conn:1703474649:chain:way-158089951-seg-4..way-158089951-seg-5:0>chain:way-48849048-seg-1..way-48849048-seg-1:0",
+    "junction": "1703474649",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -31.27,
+       66.14,
+       184.39
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -31.21,
+       66.14,
+       184.43
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -31.21,
+       66.14,
+       184.43
+      ]
+     }
+    ],
+    "maxDy": 0.001008738589334257,
+    "off": 36,
+    "samples": 1724,
+    "length_m": 29.493606635656334
+   },
+   {
+    "id": "conn:2892588117:chain:way-1266629201-seg-0..way-1266629201-seg-1:1>chain:way-154743330-seg-0..way-154743330-seg-0:1",
+    "junction": "2892588117",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -29.28,
+       7.19,
+       -206.08
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -29.28,
+       7.19,
+       -206.08
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -29.28,
+       7.19,
+       -206.08
+      ]
+     }
+    ],
+    "maxDy": 0.002865415116720449,
+    "off": 75,
+    "samples": 1340,
+    "length_m": 39.68783406008232
+   },
+   {
+    "id": "conn:344371778:chain:way-258560240-seg-0..way-258560240-seg-0:0>chain:way-396045003-seg-0..way-396045003-seg-0:0",
+    "junction": "344371778",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -135.12,
+       64.99,
+       239.12
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -135.13,
+       64.99,
+       239.08
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -135.13,
+       64.99,
+       239.08
+      ]
+     }
+    ],
+    "maxDy": 0.00562072981080064,
+    "off": 78,
+    "samples": 2596,
+    "length_m": 41.50908454264233
+   },
+   {
+    "id": "conn:3986605267:chain:way-804405604-seg-0..way-804405604-seg-4:0>chain:way-395865974-seg-0..way-395865974-seg-0:0",
+    "junction": "3986605267",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -249.17,
+       7.18,
+       145.69
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -249.11,
+       7.18,
+       145.74
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -249.11,
+       7.18,
+       145.74
+      ]
+     }
+    ],
+    "maxDy": 0.025514188343294997,
+    "off": 57,
+    "samples": 2616,
+    "length_m": 43.04157333283815
+   },
+   {
+    "id": "conn:3988415046:chain:way-561997876-seg-0..way-561997876-seg-0:1>chain:way-231091547-seg-0..way-231091547-seg-2:1",
+    "junction": "3988415046",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -101.42,
+       66.13,
+       194.77
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -101.4,
+       66.13,
+       194.84
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -101.4,
+       66.13,
+       194.84
+      ]
+     }
+    ],
+    "maxDy": 0.004734519399079318,
+    "off": 85,
+    "samples": 1848,
+    "length_m": 31.195315354508367
+   },
+   {
+    "id": "conn:619722483:chain:way-1075624458-seg-0..way-1075624458-seg-3:1>chain:way-421206045-seg-0..way-421206045-seg-11:0",
+    "junction": "619722483",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -227.1,
+       57.39,
+       276.02
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -227.1,
+       57.39,
+       276.02
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -227.1,
+       57.39,
+       276.02
+      ]
+     }
+    ],
+    "maxDy": 0.002079564568504111,
+    "off": 48,
+    "samples": 1952,
+    "length_m": 42.41063339552347
+   },
+   {
+    "id": "conn:619723494:chain:way-48846634-seg-0..way-48846634-seg-1:0>chain:way-46348179-seg-4..way-46348179-seg-4:0",
+    "junction": "619723494",
+    "ok": false,
+    "completed": true,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -147.77,
+       7.19,
+       -8.21
+      ]
+     }
+    ],
+    "maxDy": 0.02850184659920796,
+    "off": 0,
+    "samples": 2736,
+    "length_m": 44.54748728614204
+   },
+   {
+    "id": "conn:7520527485:chain:way-563740405-seg-2..way-563740405-seg-2:0>chain:way-804043435-seg-0..way-804043435-seg-3:0",
+    "junction": "7520527485",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       100.05,
+       6.87,
+       -601.4
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       100.07,
+       6.87,
+       -601.37
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       100.07,
+       6.87,
+       -601.37
+      ]
+     }
+    ],
+    "maxDy": 0.005509996953486862,
+    "off": 33,
+    "samples": 2404,
+    "length_m": 36.33315243586848
+   },
+   {
+    "id": "conn:7520527485:chain:way-563740405-seg-2..way-563740405-seg-2:1>chain:way-804043435-seg-0..way-804043435-seg-3:0",
+    "junction": "7520527485",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       87.68,
+       7.1,
+       -590.9
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       87.68,
+       7.1,
+       -590.9
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       87.68,
+       7.1,
+       -590.9
+      ]
+     }
+    ],
+    "maxDy": 0.003364103681679609,
+    "off": 32,
+    "samples": 1784,
+    "length_m": 39.744780833665494
+   },
+   {
+    "id": "conn:7520527485:chain:way-804043435-seg-4..way-804043435-seg-4:0>chain:way-563740405-seg-3..way-563740405-seg-4:0",
+    "junction": "7520527485",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       78.45,
+       7.14,
+       -582.28
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       78.45,
+       7.14,
+       -582.28
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       78.45,
+       7.14,
+       -582.28
+      ]
+     }
+    ],
+    "maxDy": 0.006355557824498703,
+    "off": 31,
+    "samples": 1444,
+    "length_m": 33.06153985915323
+   },
+   {
+    "id": "conn:7520527487:chain:way-563740405-seg-3..way-563740405-seg-4:0>chain:way-804043431-seg-0..way-804043431-seg-0:0",
+    "junction": "7520527487",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.19,
+       7.21,
+       -491.11
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.21,
+       7.21,
+       -491.14
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.21,
+       7.21,
+       -491.14
+      ]
+     }
+    ],
+    "maxDy": 0.009714589185920275,
+    "off": 33,
+    "samples": 1876,
+    "length_m": 45.3690984516134
+   },
+   {
+    "id": "conn:7520527487:chain:way-563740405-seg-3..way-563740405-seg-4:1>chain:way-804043431-seg-0..way-804043431-seg-0:0",
+    "junction": "7520527487",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -16.8,
+       7.16,
+       -488.12
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -16.74,
+       7.16,
+       -488.09
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -16.74,
+       7.16,
+       -488.09
+      ]
+     }
+    ],
+    "maxDy": 0.008211529939678108,
+    "off": 36,
+    "samples": 1656,
+    "length_m": 38.51834949796138
+   },
+   {
+    "id": "conn:7520527487:chain:way-563740405-seg-3..way-563740405-seg-4:1>chain:way-804043431-seg-1..way-804043431-seg-4:1",
+    "junction": "7520527487",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -23.87,
+       7.21,
+       -491.55
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -23.9,
+       7.21,
+       -491.53
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -23.9,
+       7.21,
+       -491.53
+      ]
+     }
+    ],
+    "maxDy": 0.013644607605219683,
+    "off": 105,
+    "samples": 1268,
+    "length_m": 48.23409663823537
+   },
+   {
+    "id": "conn:7520527487:chain:way-804043431-seg-0..way-804043431-seg-0:1>chain:way-804043431-seg-1..way-804043431-seg-4:1",
+    "junction": "7520527487",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.38,
+       7.21,
+       -490.92
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.38,
+       7.21,
+       -490.92
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -24.38,
+       7.21,
+       -490.92
+      ]
+     }
+    ],
+    "maxDy": 0.009500424378362737,
+    "off": 197,
+    "samples": 1632,
+    "length_m": 48.877374143966286
+   },
+   {
+    "id": "conn:7520527487:chain:way-804043431-seg-1..way-804043431-seg-4:0>chain:way-563740405-seg-5..way-563740405-seg-7:0",
+    "junction": "7520527487",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -26.42,
+       7.16,
+       -478.59
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -26.43,
+       7.16,
+       -478.56
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       -26.43,
+       7.16,
+       -478.56
+      ]
+     }
+    ],
+    "maxDy": 0.0062151343867675735,
+    "off": 137,
+    "samples": 2056,
+    "length_m": 38.844928306587306
+   },
+   {
+    "id": "conn:7520527495:chain:way-804043435-seg-0..way-804043435-seg-3:0>chain:way-563740405-seg-2..way-563740405-seg-2:0",
+    "junction": "7520527495",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       105.17,
+       6.5,
+       -615.67
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       105.17,
+       6.5,
+       -615.67
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       105.17,
+       6.5,
+       -615.67
+      ]
+     }
+    ],
+    "maxDy": 0.035591208845533906,
+    "off": 78,
+    "samples": 1512,
+    "length_m": 45.78519496324499
+   },
+   {
+    "id": "conn:7550296817:chain:way-807410401-seg-0..way-807410401-seg-0:1>chain:way-231091556-seg-0..way-231091556-seg-1:0",
+    "junction": "7550296817",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       71.78,
+       66.11,
+       121.07
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       71.78,
+       66.11,
+       121.07
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       71.78,
+       66.11,
+       121.07
+      ]
+     }
+    ],
+    "maxDy": 0.002021326959606995,
+    "off": 78,
+    "samples": 2832,
+    "length_m": 51.09804814377236
+   },
+   {
+    "id": "conn:991899860:chain:way-530127469-seg-0..way-530127469-seg-1:0>chain:way-803899195-seg-0..way-803899195-seg-1:0",
+    "junction": "991899860",
+    "ok": false,
+    "completed": false,
+    "blocks": [
+     {
+      "motivo": "sem-chao",
+      "at": [
+       497.4,
+       47.89,
+       -361.99
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       497.4,
+       47.89,
+       -361.99
+      ]
+     },
+     {
+      "motivo": "sem-chao",
+      "at": [
+       497.4,
+       47.89,
+       -361.99
+      ]
+     }
+    ],
+    "maxDy": 0.0037220414480998443,
+    "off": 50,
+    "samples": 2132,
+    "length_m": 40.35308777982167
+   }
+  ]
+ },
+ "walks": {
+  "total": 400,
+  "ok": 399,
+  "stuck": 1,
+  "fell": 0,
+  "failures": [
+   {
+    "edge": "sw:chain:way-48846625-seg-0..way-48846625-seg-9|left|441.80 -> sw:chain:way-48846625-seg-0..way-48846625-seg-9|left|451.80",
+    "kind": "sidewalk",
+    "ok": false,
+    "stuck": true,
+    "fell": false,
+    "seconds": 4.52
+   }
+  ]
+ },
+ "passed": false
+}
