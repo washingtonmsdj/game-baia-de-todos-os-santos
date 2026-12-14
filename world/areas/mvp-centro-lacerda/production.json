@@ -72,7 +72,8 @@
     "surfaces": "prototypes/threejs-water-lab/public/data/official_surfaces.json",
     "vehicle": "prototypes/threejs-water-lab/public/assets/vehicles/torino-31065/onibus_torino_31065_v03.glb",
     "foundation": "prototypes/threejs-water-lab/public/data/foundation_runtime.json",
-    "roads": "prototypes/threejs-water-lab/public/data/road_graph.json"
+    "roads": "prototypes/threejs-water-lab/public/data/road_graph.json",
+    "urban_slice": "prototypes/threejs-water-lab/public/data/urban_slice.json"
   },
   "runtime": {
     "public_root": "prototypes/threejs-water-lab/public",

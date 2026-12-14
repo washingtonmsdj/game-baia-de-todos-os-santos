@@ -1,56 +1,54 @@
-# Three.js Foundation Lab
+# Bay of All Saints · Three.js urban slice
 
-Protótipo runtime de **Bay of All Saints** para validar terreno, água, tráfego, navegação básica e integração de assets antes da engine final.
-
-## Cidade oficial
-
-O runtime carrega a camada visual completa da revisão oficial `salvador_lacerda_mvp_terreno_entrada_livre_chatgpt_v1_r30a11_pedestrian_nav.blend` em `public/assets/city/salvador_lacerda_mvp_r30a11_full.glb`. O asset inclui terreno visual, vias, waterfront, edifícios, Elevador Lacerda, Mercado Modelo e Prefeitura/Palácio Rio Branco nas coordenadas do projeto. A fundação JSON permanece como suporte de altura, colisão e navegação do jogador.
+Protótipo jogável atual: **teste urbano da Rua Chile** (`urban-slice-v1`), com cidade oficial em streaming, jogador a pé com física/cápsula, 8 carros, 6 pedestres, sinais/travessia, overview e diagnóstico. É a prova de runtime em Three.js antes de uma eventual troca de engine; simulação e contratos devem permanecer independentes do renderizador.
 
 ## Rodar
+
+Pré-requisito: pacote de runtime gerado (`/world/runtime.json` + release), produzido pelo pipeline a partir da fonte ativa declarada em `world/areas/mvp-centro-lacerda/production.json`. Sem ele, a tela mostra o erro de pacote ausente.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Validação estrutural + build:
+Controles: WASD caminhar · mouse/setas olhar · Shift correr · Espaço pular · R reiniciar · H ajuda · botão “Ver circuito” alterna overview.
 
-```bash
-npm run check
+## Água experimental
+
+A malha/shader de água e a query CPU de altura voltaram a ser ligáveis, mas **opt-in** para não duplicar a superfície oficial nem pesar o slice urbano antes da validação visual no waterfront:
+
+```text
+http://127.0.0.1:5173/?water=1
 ```
 
-## Ônibus Torino 31065 / Integra Salvador
+Isso prova render + `sampleWaterHeight`. **Não** significa nado, mergulho, barco ou empuxo ligados: o jogador urbano continua limitado às superfícies autorais do slice. O contrato em `public/data/water_runtime_contract.json` segue como requisito futuro.
 
-O laboratório possui staging do asset `vehicle-torino-salvador-31065`, exportado da revisão Blender v03 do ônibus modelado para o concept fornecido.
-
-Contrato da fonte:
-- arquivo: `onibus_torino_31065_v03.glb`;
-- SHA-256: `F3F9BE5E2B6DF944677348EAD51F4A96D4607933F594DCFFF60BA45A752A7EB7`;
-- 480 geometrias;
-- dimensões de staging: 12,0 × 2,55 × 3,25 m.
-O GLB pesado é **fonte de autoria**, não asset runtime final. Sem o binário local, o protótipo usa um proxy leve automaticamente.
-
-Para disponibilizar o GLB real localmente:
+## Validação
 
 ```bash
-npm run stage:bus
+npm run validate   # estrutural (grafo, fundação, contrato de água, ônibus)
+npm run build
+npm run check      # validate + build
 ```
 
-O stager procura `BOAS_INTEGRA_BUS_GLB` ou `artifacts/incoming/`, valida tamanho + SHA-256 e copia para `public/assets/vehicles/integra-salvador/`. Esse `.glb` é ignorado pelo Git.
-
-No runtime:
-- `B`: mostra/oculta o ônibus;
-- todos os veículos do tráfego usam o mesmo Torino 31065, instanciado com a escala real de 12,0 × 2,55 × 3,25 m;
-- HUD informa `PROXY` ou `GLB AUTORIA`;
-- staging atual usa o eixo do grafo R30A.7, ainda sem lane binding final;
-- `runtimeReady` permanece `false` até LOD, rig de rodas, collider e materiais runtime.
-
-## Smoke test
-
-Com Chrome em CDP e o Vite ativo:
+Smoke vivo, com Chrome em CDP e Vite ativo:
 
 ```bash
-TARGET_URL=http://127.0.0.1:5187/ npm run smoke
+TARGET_URL=http://127.0.0.1:5173/ npm run smoke
+TARGET_URL='http://127.0.0.1:5173/?water=1' npm run smoke
 ```
 
-O smoke valida fundação, tráfego, água/mergulho, barco e contrato do ônibus, incluindo o toggle de visibilidade.
+O smoke valida os **gates A–C** do jogável: A abre/assenta no chão sem cair e reset volta ao spawn (<1 cm); B anda com W por 2 s simulados (>0,5 m, sem cair); C circulação por 10 s determinísticos com 8 carros/6 pedestres, zero overlap/violação de vermelho. Também confere versão, posições finitas, streaming/fonte, draw calls, zero erro de console e estado da água conforme a URL. Se `urban_slice.json` estiver em `terrain_review`, o relatório expõe `terrainReview:true` — a simulação é provada direto, mas a view/tráfego ao vivo seguem pausados até sair desse estado.
+
+## Fora deste slice
+
+Ônibus Torino/Integra, barco, nado/mergulho e tráfego em rede ampla existem como staging/módulos históricos, mas **não estão ligados** ao `src/main.js` atual. Não tratar README/smoke antigos como prova desses sistemas.
+
+Gates D-E (performance/streaming + agua), com Vite/CDP e `?water=1`:
+
+```powershell
+$env:TARGET_URL='http://127.0.0.1:5173/?water=1'; npm run smoke:de
+npm run test:gates-de   # nucleo puro, sem browser
+```
+
+D exige FPS mediano >=24, draw calls <=600, triangulos <=2,5M, frameMsP95 <=50ms quando exposto, streaming presente e zero erro de setor/contexto. E exige agua ligada, nivel 0,35m, `heightAtPlayer` e grade de `sampleWaterHeight` dentro da faixa da onda (+/-0,815m) e `uTime` avancando. Tetos D calibraveis por `GATE_D_MIN_FPS/GATE_D_MAX_CALLS/GATE_D_MAX_TRIANGLES`; espera por `SMOKE_READY_TIMEOUT_MS`.

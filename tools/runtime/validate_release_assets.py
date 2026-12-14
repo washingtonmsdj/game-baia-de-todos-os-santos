@@ -1,0 +1,339 @@
+"""Valida o contrato de assets da release publicada em runtime.json.
+
+Engine-neutro e somente stdlib: nao abre Blender, nao regenera pacote e
+nao aprova status de gameplay. Confere que tudo que o manifesto promete
+existe no disco, com bytes/sha256 iguais, dentro da release declarada,
+sem ponteiro Git LFS disfarcado de asset, e que omissoes (ex.: onibus
+com --sem-onibus) estao declaradas em vez de fingidas.
+
+Uso:
+    python tools/runtime/validate_release_assets.py [--root .]
+        [--manifest prototypes/threejs-water-lab/public/world/runtime.json]
+        [--production world/areas/mvp-centro-lacerda/production.json]
+        [--strict-budget]
+
+Exit 0 = sem erros (avisos permitidos); exit 1 = contrato quebrado.
+Com --strict-budget, setor acima do orcamento tambem reprova.
+"""
+import argparse
+import hashlib
+import json
+import re
+import struct
+import sys
+from pathlib import Path
+
+SCHEMA = 'boas/runtime-world-v1'
+REQUIRED_ASSETS = ('surfaces', 'foundation', 'roads')
+KNOWN_ROLES = {'ground-core', 'water-core', 'ground-cell', 'visual-cell'}
+RESIDENT_ROLES = {'ground-core', 'water-core'}
+LFS_PREFIX = b'version https://git-lfs.github.com/spec/'
+SHA_RE = re.compile(r'^[0-9a-f]{64}$')
+RELEASE_RE = re.compile(r'^[0-9a-f]{20}$')
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_release(manifest, public_root, production_bytes=None,
+                     production_contract=None, strict_budget=False):
+    """Retorna relatorio dict; nunca levanta por dado invalido."""
+    errors, warnings = [], []
+    public_root = Path(public_root)
+
+    def err(msg):
+        errors.append(msg)
+
+    def warn(msg):
+        warnings.append(msg)
+
+    if not isinstance(manifest, dict):
+        return {'ok': False, 'errors': ['manifesto nao e objeto JSON'],
+                'warnings': [], 'assets': {}, 'sectors': {}}
+    if manifest.get('schema') != SCHEMA:
+        err(f"schema esperado {SCHEMA!r}, veio {manifest.get('schema')!r}")
+    release = manifest.get('release')
+    if not isinstance(release, str) or not RELEASE_RE.match(release):
+        err(f'release invalida: {release!r}')
+        release = release if isinstance(release, str) else ''
+    if not manifest.get('area_id'):
+        err('area_id ausente')
+    source = manifest.get('source') or {}
+    if not SHA_RE.match(str(source.get('sha256', ''))):
+        err('source.sha256 ausente ou invalido')
+    if production_bytes is not None:
+        actual = hashlib.sha256(production_bytes).hexdigest()
+        if manifest.get('production_sha256') != actual:
+            err('production_sha256 nao bate com o contrato de producao '
+                f"({manifest.get('production_sha256')} != {actual})")
+
+    assets = manifest.get('assets')
+    if not isinstance(assets, dict) or not assets:
+        err('assets ausente ou vazio')
+        assets = {}
+    sectors = manifest.get('sectors')
+    if not isinstance(sectors, list) or not sectors:
+        err('sectors ausente ou vazio')
+        sectors = []
+    omitted = manifest.get('omitted_assets')
+    if not isinstance(omitted, list) or not all(isinstance(x, str) for x in omitted):
+        err('omitted_assets deve ser lista de textos')
+        omitted = []
+
+    for key in REQUIRED_ASSETS:
+        if key not in assets:
+            err(f'asset obrigatorio ausente: {key}')
+    staging = (production_contract or {}).get('staging') or {}
+    if 'urban_slice' in staging and 'urban_slice' not in assets:
+        err('contrato declara staging.urban_slice mas a release nao emite assets.urban_slice')
+    # Veiculo: presente xor omitido declarado, nunca os dois nem nenhum.
+    if 'vehicle' in assets and 'vehicle' in omitted:
+        err('vehicle esta em assets e em omitted_assets ao mesmo tempo')
+    if 'vehicle' not in assets and 'vehicle' not in omitted:
+        err('vehicle ausente sem declaracao em omitted_assets')
+    if 'vehicle' in omitted:
+        limitations = ' '.join(str(x) for x in manifest.get('limitations') or [])
+        if 'nibus' not in limitations:  # onibus/ônibus, sem depender de acento
+            err('vehicle omitido sem limitacao declarada no manifesto')
+        else:
+            warn('vehicle omitido e declarado (pacote sem onibus)')
+    for key in omitted:
+        if key in assets:
+            err(f'asset omitido tambem presente: {key}')
+
+    seen_ids, seen_urls = {}, {}
+    checked = {}
+
+    def check_entry(kind, key, entry):
+        label = f'{kind}:{key}'
+        if not isinstance(entry, dict):
+            err(f'{label}: entrada nao e objeto')
+            return None
+        entry_id, url = entry.get('id'), entry.get('url')
+        sha, size = entry.get('sha256'), entry.get('bytes')
+        if not entry_id or not isinstance(entry_id, str):
+            err(f'{label}: id ausente')
+        elif entry_id in seen_ids:
+            err(f'{label}: id duplicado com {seen_ids[entry_id]}')
+        else:
+            seen_ids[entry_id] = label
+        if not isinstance(url, str) or '..' in url.split('/'):
+            err(f'{label}: url invalida {url!r}')
+            return None
+        prefix = f'/world/releases/{release}/'
+        if not url.startswith(prefix) or '/' in url[len(prefix):]:
+            err(f'{label}: url fora da release declarada: {url}')
+            return None
+        if url in seen_urls:
+            err(f'{label}: url duplicada com {seen_urls[url]}')
+        seen_urls[url] = label
+        if not SHA_RE.match(str(sha or '')):
+            err(f'{label}: sha256 invalido')
+        if not _is_int(size) or size <= 0:
+            err(f'{label}: bytes invalido {size!r}')
+        path = public_root / url.lstrip('/')
+        if not path.is_file():
+            err(f'{label}: arquivo ausente no disco: {url}')
+            return None
+        payload = path.read_bytes()
+        if payload.startswith(LFS_PREFIX):
+            err(f'{label}: arquivo e ponteiro Git LFS, nao asset materializado')
+            return None
+        if _is_int(size) and len(payload) != size:
+            err(f'{label}: bytes manifesto={size} disco={len(payload)}')
+        digest = hashlib.sha256(payload).hexdigest()
+        if sha != digest:
+            err(f'{label}: sha256 manifesto={sha} disco={digest}')
+        checked[url] = payload
+        if url.endswith('.json'):
+            try:
+                return json.loads(payload.decode('utf-8'))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                err(f'{label}: JSON invalido ({exc})')
+                return None
+        if url.endswith('.glb'):
+            if len(payload) < 20:
+                err(f'{label}: GLB curto demais')
+                return None
+            magic, version, declared = struct.unpack_from('<III', payload)
+            if magic != 0x46546C67 or version != 2 or declared != len(payload):
+                err(f'{label}: cabecalho GLB invalido')
+            return None
+        warn(f'{label}: extensao nao conferida alem de bytes/sha')
+        return None
+
+    parsed = {}
+    for key in sorted(assets):
+        parsed[key] = check_entry('asset', key, assets[key])
+
+    slice_doc = parsed.get('urban_slice')
+    if isinstance(slice_doc, dict):
+        slice_source = (slice_doc.get('source') or {}).get('sha256')
+        if slice_source != source.get('sha256'):
+            err('urban_slice.source.sha256 difere da fonte da release '
+                f'({slice_source} != {source.get("sha256")})')
+        status = slice_doc.get('status')
+        if status and status != 'playable':
+            warn(f'urban_slice status={status} (validacao de assets nao aprova gameplay)')
+    surfaces = parsed.get('surfaces')
+    if isinstance(surfaces, dict) and surfaces.get('coordinates') != 'X,Z,-Y':
+        err(f"surfaces.coordinates esperado 'X,Z,-Y', veio {surfaces.get('coordinates')!r}")
+    for key in ('foundation', 'roads'):
+        if key in parsed and parsed[key] is not None and not isinstance(parsed[key], dict):
+            err(f'asset {key} deveria ser objeto JSON')
+    vehicle = assets.get('vehicle')
+    if isinstance(vehicle, dict):
+        for field in ('source', 'dimensions', 'provenance'):
+            if not vehicle.get(field):
+                err(f'vehicle sem {field} no manifesto')
+
+    over_budget = []
+    total_bytes = total_triangles = total_calls = 0
+    for sector in sectors:
+        key = sector.get('id', '?') if isinstance(sector, dict) else '?'
+        check_entry('sector', key, sector)
+        if not isinstance(sector, dict):
+            continue
+        role = sector.get('role')
+        if role not in KNOWN_ROLES:
+            err(f'sector:{key}: role desconhecido {role!r}')
+        always = sector.get('always_loaded')
+        if role in RESIDENT_ROLES and always is not True:
+            err(f'sector:{key}: papel residente {role} sem always_loaded')
+        if role in KNOWN_ROLES - RESIDENT_ROLES and always is not False:
+            err(f'sector:{key}: papel streamavel {role} marcado always_loaded')
+        stats = sector.get('stats') or {}
+        budget = stats.get('budget') or {}
+        limits, over = budget.get('limits') or {}, budget.get('over')
+        measured = {'bytes': sector.get('bytes'),
+                    'triangles': stats.get('triangles'),
+                    'draw_calls': stats.get('draw_calls')}
+        expected_over = sorted(
+            name for name, value in measured.items()
+            if _is_int(value) and _is_int(limits.get(name)) and value > limits[name])
+        if over is not None and sorted(over) != expected_over:
+            err(f'sector:{key}: budget.over={over} recalculado={expected_over}')
+        if budget.get('ok') is not None and bool(budget['ok']) != (not expected_over):
+            err(f'sector:{key}: budget.ok inconsistente com os limites')
+        if expected_over:
+            over_budget.append(key)
+        total_bytes += sector.get('bytes') or 0
+        total_triangles += stats.get('triangles') or 0
+        total_calls += stats.get('draw_calls') or 0
+
+    if over_budget:
+        msg = f'setores acima do orcamento: {", ".join(sorted(over_budget))}'
+        if strict_budget:
+            err(msg)
+        else:
+            warn(msg)
+
+    inventory = manifest.get('inventory') or {}
+    expected_inventory = {
+        'sector_count': len(sectors),
+        'sector_bytes': total_bytes,
+        'sector_triangles': total_triangles,
+        'sector_draw_calls': total_calls,
+        'sectors_over_budget': sorted(over_budget),
+    }
+    for field, expected in expected_inventory.items():
+        if field in inventory:
+            actual = sorted(inventory[field]) if field == 'sectors_over_budget' else inventory[field]
+            if actual != expected:
+                err(f'inventory.{field}={inventory[field]!r} recalculado={expected!r}')
+        else:
+            warn(f'inventory.{field} ausente')
+
+    release_dir = public_root / 'world' / 'releases' / release
+    release_manifest = release_dir / 'manifest.json'
+    if release_manifest.is_file():
+        try:
+            twin = json.loads(release_manifest.read_text(encoding='utf-8'))
+            if twin != manifest:
+                err('manifest.json da release difere do runtime.json publicado')
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            err(f'manifest.json da release invalido ({exc})')
+    else:
+        warn('release sem manifest.json gemeo do runtime.json')
+    if release_dir.is_dir():
+        for path in sorted(release_dir.iterdir()):
+            if path.is_file() and path.name != 'manifest.json':
+                url = f'/world/releases/{release}/{path.name}'
+                if url not in seen_urls:
+                    warn(f'arquivo na release sem referencia no manifesto: {path.name}')
+
+    return {
+        'ok': not errors,
+        'schema': manifest.get('schema'),
+        'release': release,
+        'area_id': manifest.get('area_id'),
+        'errors': errors,
+        'warnings': warnings,
+        'assets': {key: {'id': (assets[key] or {}).get('id'),
+                         'url': (assets[key] or {}).get('url'),
+                         'bytes': (assets[key] or {}).get('bytes')}
+                   for key in sorted(assets)},
+        'omitted_assets': omitted,
+        'sectors': {'count': len(sectors), 'bytes': total_bytes,
+                    'triangles': total_triangles, 'draw_calls': total_calls,
+                    'over_budget': sorted(over_budget)},
+        'files_checked': len(checked),
+    }
+
+
+def require_valid_release(manifest, public_root, production_bytes=None,
+                          production_contract=None, strict_budget=False):
+    """Gate de publicacao: retorna o relatorio ou levanta ValueError.
+
+    Quem chama (package_world) so publica o runtime.json depois desta
+    chamada passar; se reprovar, o pacote anterior continua utilizavel
+    e a release quebrada fica sem ser apontada pelo manifesto vigente.
+    Avisos (ex.: setor acima do orcamento sem --strict-budget, onibus
+    omitido declarado, terrain_review) nao bloqueiam, mas voltam no
+    relatorio para quem publica declarar.
+    """
+    report = validate_release(manifest, public_root, production_bytes,
+                              production_contract, strict_budget)
+    if not report['ok']:
+        raise ValueError(
+            'Release reprovada pelo validador de assets, publicacao '
+            'abortada: ' + '; '.join(report['errors']))
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', default='.')
+    parser.add_argument('--manifest',
+                        default='prototypes/threejs-water-lab/public/world/runtime.json')
+    parser.add_argument('--production',
+                        default='world/areas/mvp-centro-lacerda/production.json')
+    parser.add_argument('--strict-budget', action='store_true')
+    args = parser.parse_args(argv)
+    root = Path(args.root)
+    manifest_path = root / args.manifest
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(json.dumps({'ok': False, 'errors': [f'manifesto ilegivel: {exc}']},
+                         ensure_ascii=False))
+        return 1
+    # public/world/runtime.json -> public/
+    public_root = manifest_path.resolve().parents[1]
+    production_path = root / args.production
+    production_bytes = production_contract = None
+    if production_path.is_file():
+        production_bytes = production_path.read_bytes()
+        try:
+            production_contract = json.loads(production_bytes.decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            production_contract = None
+    report = validate_release(manifest, public_root, production_bytes,
+                              production_contract, args.strict_budget)
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+    return 0 if report['ok'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

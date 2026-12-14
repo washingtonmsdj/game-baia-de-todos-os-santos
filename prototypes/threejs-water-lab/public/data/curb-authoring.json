@@ -1,0 +1,2943 @@
+{
+ "schema": "boas/curb-authoring-v1",
+ "approved": false,
+ "status": "candidate",
+ "coordinate_space": "runtime XZ, Y altura (metros)",
+ "generated_by": "tools/runtime/curb_authoring.py",
+ "source_schema": "boas/sidewalk-network-v1",
+ "source_status": "candidate",
+ "source_sha256": "fb038f7cf5ea00ed31cfb79e9c7a98ec16522cf1e4f092eba2637f804e1cc0d4",
+ "params": {
+  "curb_m": 0.15,
+  "max_slope": 0.083333,
+  "opening_flare_m": 0.15,
+  "min_segment_m": 0.4
+ },
+ "segments": [
+  {
+   "id": "curb:sw-0",
+   "edge": "sw-0",
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right",
+   "length_m": 1.964,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-2",
+   "edge": "sw-2",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "length_m": 28.55,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-3",
+   "edge": "sw-3",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "length_m": 12.044,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-5",
+   "edge": "sw-5",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left",
+   "length_m": 42.795,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-6",
+   "edge": "sw-6",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "length_m": 31.0,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-7",
+   "edge": "sw-7",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "length_m": 14.845,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-9",
+   "edge": "sw-9",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left",
+   "length_m": 46.245,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-10",
+   "edge": "sw-10",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right",
+   "length_m": 3.144,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-11",
+   "edge": "sw-11",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left",
+   "length_m": 5.144,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-12",
+   "edge": "sw-12",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right",
+   "length_m": 34.344,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-13",
+   "edge": "sw-13",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left",
+   "length_m": 33.295,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-15",
+   "edge": "sw-15",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right",
+   "length_m": 4.739,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-16",
+   "edge": "sw-16",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left",
+   "length_m": 2.94,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-17",
+   "edge": "sw-17",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "length_m": 29.1,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-18",
+   "edge": "sw-18",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "length_m": 15.185,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-20",
+   "edge": "sw-20",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left",
+   "length_m": 42.486,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-22",
+   "edge": "sw-22",
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left",
+   "length_m": 1.503,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-23",
+   "edge": "sw-23",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "length_m": 25.25,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-24",
+   "edge": "sw-24",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "length_m": 11.173,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-26",
+   "edge": "sw-26",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left",
+   "length_m": 36.223,
+   "opening_from_m": 1.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-27",
+   "edge": "sw-27",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right",
+   "length_m": 8.576,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-28",
+   "edge": "sw-28",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left",
+   "length_m": 8.176,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-29",
+   "edge": "sw-29",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right",
+   "length_m": 7.45,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-30",
+   "edge": "sw-30",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left",
+   "length_m": 6.849,
+   "opening_from_m": 0.0,
+   "opening_to_m": 0.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-31",
+   "edge": "sw-31",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right",
+   "length_m": 20.168,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-32",
+   "edge": "sw-32",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left",
+   "length_m": 21.218,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-33",
+   "edge": "sw-33",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right",
+   "length_m": 34.725,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  },
+  {
+   "id": "curb:sw-34",
+   "edge": "sw-34",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left",
+   "length_m": 34.025,
+   "opening_from_m": 0.0,
+   "opening_to_m": 1.0,
+   "half_band_m": 1.05,
+   "band_width_m": 2.1,
+   "approved": false
+  }
+ ],
+ "meshes": [
+  {
+   "id": "curb:sw-0",
+   "role": "curb",
+   "edge": "sw-0",
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     83.56,
+     69.944,
+     44.944
+    ],
+    [
+     82.427,
+     69.97,
+     46.548
+    ],
+    [
+     82.427,
+     70.12,
+     46.548
+    ],
+    [
+     83.56,
+     70.094,
+     44.944
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-0",
+   "role": "walkable",
+   "edge": "sw-0",
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     83.56,
+     70.094,
+     44.944
+    ],
+    [
+     82.427,
+     70.12,
+     46.548
+    ],
+    [
+     80.711,
+     70.12,
+     45.336
+    ],
+    [
+     81.844,
+     70.094,
+     43.732
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-2",
+   "role": "curb",
+   "edge": "sw-2",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     77.514,
+     69.937,
+     52.565
+    ],
+    [
+     58.871,
+     69.798,
+     74.188
+    ],
+    [
+     58.871,
+     69.948,
+     74.188
+    ],
+    [
+     77.514,
+     70.087,
+     52.565
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-2",
+   "role": "walkable",
+   "edge": "sw-2",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     77.514,
+     70.087,
+     52.565
+    ],
+    [
+     58.871,
+     69.948,
+     74.188
+    ],
+    [
+     57.281,
+     69.948,
+     72.816
+    ],
+    [
+     75.924,
+     70.087,
+     51.193
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-3",
+   "role": "curb",
+   "edge": "sw-3",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     58.871,
+     69.798,
+     74.188
+    ],
+    [
+     51.006,
+     69.694,
+     83.309
+    ],
+    [
+     51.006,
+     69.844,
+     83.309
+    ],
+    [
+     58.871,
+     69.948,
+     74.188
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-3",
+   "role": "walkable",
+   "edge": "sw-3",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     58.871,
+     69.948,
+     74.188
+    ],
+    [
+     51.006,
+     69.844,
+     83.309
+    ],
+    [
+     49.416,
+     69.844,
+     81.937
+    ],
+    [
+     57.281,
+     69.948,
+     72.816
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-5",
+   "role": "curb",
+   "edge": "sw-5",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left",
+   "quad": [
+    [
+     83.916,
+     66.972,
+     57.622
+    ],
+    [
+     55.97,
+     66.45,
+     90.032
+    ],
+    [
+     55.97,
+     66.6,
+     90.032
+    ],
+    [
+     83.916,
+     67.122,
+     57.622
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-5",
+   "role": "walkable",
+   "edge": "sw-5",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left",
+   "quad": [
+    [
+     83.916,
+     67.122,
+     57.622
+    ],
+    [
+     55.97,
+     66.6,
+     90.032
+    ],
+    [
+     57.56,
+     66.6,
+     91.404
+    ],
+    [
+     85.506,
+     67.122,
+     58.994
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-6",
+   "role": "curb",
+   "edge": "sw-6",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     44.253,
+     67.49,
+     90.688
+    ],
+    [
+     23.226,
+     66.216,
+     113.467
+    ],
+    [
+     23.226,
+     66.366,
+     113.467
+    ],
+    [
+     44.253,
+     67.64,
+     90.688
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-6",
+   "role": "walkable",
+   "edge": "sw-6",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     44.253,
+     67.64,
+     90.688
+    ],
+    [
+     23.226,
+     66.366,
+     113.467
+    ],
+    [
+     21.682,
+     66.366,
+     112.043
+    ],
+    [
+     42.709,
+     67.64,
+     89.264
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-7",
+   "role": "curb",
+   "edge": "sw-7",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     23.226,
+     66.216,
+     113.467
+    ],
+    [
+     13.157,
+     66.216,
+     124.375
+    ],
+    [
+     13.157,
+     66.366,
+     124.375
+    ],
+    [
+     23.226,
+     66.366,
+     113.467
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-7",
+   "role": "walkable",
+   "edge": "sw-7",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     23.226,
+     66.366,
+     113.467
+    ],
+    [
+     13.157,
+     66.366,
+     124.375
+    ],
+    [
+     11.614,
+     66.366,
+     122.951
+    ],
+    [
+     21.682,
+     66.366,
+     112.043
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-9",
+   "role": "curb",
+   "edge": "sw-9",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left",
+   "quad": [
+    [
+     50.679,
+     66.231,
+     95.668
+    ],
+    [
+     19.313,
+     66.216,
+     129.649
+    ],
+    [
+     19.313,
+     66.366,
+     129.649
+    ],
+    [
+     50.679,
+     66.381,
+     95.668
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-9",
+   "role": "walkable",
+   "edge": "sw-9",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left",
+   "quad": [
+    [
+     50.679,
+     66.381,
+     95.668
+    ],
+    [
+     19.313,
+     66.366,
+     129.649
+    ],
+    [
+     20.856,
+     66.366,
+     131.073
+    ],
+    [
+     52.223,
+     66.381,
+     97.092
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-10",
+   "role": "curb",
+   "edge": "sw-10",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right",
+   "quad": [
+    [
+     5.901,
+     66.216,
+     130.182
+    ],
+    [
+     3.286,
+     66.216,
+     131.927
+    ],
+    [
+     3.286,
+     66.366,
+     131.927
+    ],
+    [
+     5.901,
+     66.366,
+     130.182
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-10",
+   "role": "walkable",
+   "edge": "sw-10",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right",
+   "quad": [
+    [
+     5.901,
+     66.366,
+     130.182
+    ],
+    [
+     3.286,
+     66.366,
+     131.927
+    ],
+    [
+     2.12,
+     66.366,
+     130.181
+    ],
+    [
+     4.735,
+     66.366,
+     128.436
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-11",
+   "role": "curb",
+   "edge": "sw-11",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left",
+   "quad": [
+    [
+     10.812,
+     66.216,
+     136.644
+    ],
+    [
+     6.533,
+     66.216,
+     139.499
+    ],
+    [
+     6.533,
+     66.366,
+     139.499
+    ],
+    [
+     10.812,
+     66.366,
+     136.644
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-11",
+   "role": "walkable",
+   "edge": "sw-11",
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left",
+   "quad": [
+    [
+     10.812,
+     66.366,
+     136.644
+    ],
+    [
+     6.533,
+     66.366,
+     139.499
+    ],
+    [
+     7.699,
+     66.366,
+     141.245
+    ],
+    [
+     11.978,
+     66.366,
+     138.39
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-12",
+   "role": "curb",
+   "edge": "sw-12",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     59.838,
+     67.851,
+     10.023
+    ],
+    [
+     80.413,
+     69.842,
+     37.522
+    ],
+    [
+     80.413,
+     69.992,
+     37.522
+    ],
+    [
+     59.838,
+     68.001,
+     10.023
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-12",
+   "role": "walkable",
+   "edge": "sw-12",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     59.838,
+     68.001,
+     10.023
+    ],
+    [
+     80.413,
+     69.992,
+     37.522
+    ],
+    [
+     78.731,
+     69.992,
+     38.78
+    ],
+    [
+     58.156,
+     68.001,
+     11.281
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-13",
+   "role": "curb",
+   "edge": "sw-13",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     65.813,
+     67.281,
+     4.49
+    ],
+    [
+     85.76,
+     66.686,
+     31.148
+    ],
+    [
+     85.76,
+     66.836,
+     31.148
+    ],
+    [
+     65.813,
+     67.431,
+     4.49
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-13",
+   "role": "walkable",
+   "edge": "sw-13",
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     65.813,
+     67.431,
+     4.49
+    ],
+    [
+     85.76,
+     66.836,
+     31.148
+    ],
+    [
+     87.442,
+     66.836,
+     29.89
+    ],
+    [
+     67.495,
+     67.431,
+     3.232
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-15",
+   "role": "curb",
+   "edge": "sw-15",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right",
+   "quad": [
+    [
+     -26.159,
+     66.233,
+     108.578
+    ],
+    [
+     -23.074,
+     66.316,
+     104.981
+    ],
+    [
+     -23.074,
+     66.466,
+     104.981
+    ],
+    [
+     -26.159,
+     66.383,
+     108.578
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-15",
+   "role": "walkable",
+   "edge": "sw-15",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right",
+   "quad": [
+    [
+     -26.159,
+     66.383,
+     108.578
+    ],
+    [
+     -23.074,
+     66.466,
+     104.981
+    ],
+    [
+     -21.48,
+     66.466,
+     106.347
+    ],
+    [
+     -24.565,
+     66.383,
+     109.945
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-16",
+   "role": "curb",
+   "edge": "sw-16",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left",
+   "quad": [
+    [
+     -31.723,
+     66.214,
+     102.623
+    ],
+    [
+     -29.81,
+     66.21,
+     100.391
+    ],
+    [
+     -29.81,
+     66.36,
+     100.391
+    ],
+    [
+     -31.723,
+     66.364,
+     102.623
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-16",
+   "role": "walkable",
+   "edge": "sw-16",
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left",
+   "quad": [
+    [
+     -31.723,
+     66.364,
+     102.623
+    ],
+    [
+     -29.81,
+     66.36,
+     100.391
+    ],
+    [
+     -31.404,
+     66.36,
+     99.025
+    ],
+    [
+     -33.317,
+     66.364,
+     101.256
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-17",
+   "role": "curb",
+   "edge": "sw-17",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "quad": [
+    [
+     -13.906,
+     66.292,
+     94.777
+    ],
+    [
+     5.575,
+     68.235,
+     73.159
+    ],
+    [
+     5.575,
+     68.385,
+     73.159
+    ],
+    [
+     -13.906,
+     66.442,
+     94.777
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-17",
+   "role": "walkable",
+   "edge": "sw-17",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "quad": [
+    [
+     -13.906,
+     66.442,
+     94.777
+    ],
+    [
+     5.575,
+     68.385,
+     73.159
+    ],
+    [
+     7.135,
+     68.385,
+     74.565
+    ],
+    [
+     -12.346,
+     66.442,
+     96.183
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-18",
+   "role": "curb",
+   "edge": "sw-18",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "quad": [
+    [
+     5.575,
+     68.235,
+     73.159
+    ],
+    [
+     15.74,
+     68.042,
+     61.878
+    ],
+    [
+     15.74,
+     68.192,
+     61.878
+    ],
+    [
+     5.575,
+     68.385,
+     73.159
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-18",
+   "role": "walkable",
+   "edge": "sw-18",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "quad": [
+    [
+     5.575,
+     68.385,
+     73.159
+    ],
+    [
+     15.74,
+     68.192,
+     61.878
+    ],
+    [
+     17.3,
+     68.192,
+     63.284
+    ],
+    [
+     7.135,
+     68.385,
+     74.565
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-20",
+   "role": "curb",
+   "edge": "sw-20",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left",
+   "quad": [
+    [
+     -19.321,
+     66.565,
+     88.687
+    ],
+    [
+     9.12,
+     69.985,
+     57.124
+    ],
+    [
+     9.12,
+     70.135,
+     57.124
+    ],
+    [
+     -19.321,
+     66.715,
+     88.687
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-20",
+   "role": "walkable",
+   "edge": "sw-20",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left",
+   "quad": [
+    [
+     -19.321,
+     66.715,
+     88.687
+    ],
+    [
+     9.12,
+     70.135,
+     57.124
+    ],
+    [
+     7.56,
+     70.135,
+     55.718
+    ],
+    [
+     -20.881,
+     66.715,
+     87.281
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-22",
+   "role": "curb",
+   "edge": "sw-22",
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left",
+   "quad": [
+    [
+     13.911,
+     69.985,
+     51.785
+    ],
+    [
+     14.83,
+     69.985,
+     50.596
+    ],
+    [
+     14.83,
+     70.135,
+     50.596
+    ],
+    [
+     13.911,
+     70.135,
+     51.785
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-22",
+   "role": "walkable",
+   "edge": "sw-22",
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left",
+   "quad": [
+    [
+     13.911,
+     70.135,
+     51.785
+    ],
+    [
+     14.83,
+     70.135,
+     50.596
+    ],
+    [
+     13.168,
+     70.135,
+     49.312
+    ],
+    [
+     12.249,
+     70.135,
+     50.501
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-23",
+   "role": "curb",
+   "edge": "sw-23",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     10.498,
+     66.216,
+     124.383
+    ],
+    [
+     -8.482,
+     66.217,
+     107.729
+    ],
+    [
+     -8.482,
+     66.367,
+     107.729
+    ],
+    [
+     10.498,
+     66.366,
+     124.383
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-23",
+   "role": "walkable",
+   "edge": "sw-23",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     10.498,
+     66.366,
+     124.383
+    ],
+    [
+     -8.482,
+     66.367,
+     107.729
+    ],
+    [
+     -7.096,
+     66.367,
+     106.151
+    ],
+    [
+     11.883,
+     66.366,
+     122.804
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-24",
+   "role": "curb",
+   "edge": "sw-24",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     -8.481,
+     66.217,
+     107.729
+    ],
+    [
+     -16.88,
+     66.216,
+     100.361
+    ],
+    [
+     -16.88,
+     66.366,
+     100.361
+    ],
+    [
+     -8.481,
+     66.367,
+     107.729
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-24",
+   "role": "walkable",
+   "edge": "sw-24",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     -8.481,
+     66.367,
+     107.729
+    ],
+    [
+     -16.88,
+     66.366,
+     100.361
+    ],
+    [
+     -15.495,
+     66.366,
+     98.782
+    ],
+    [
+     -7.097,
+     66.367,
+     106.151
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-26",
+   "role": "curb",
+   "edge": "sw-26",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     5.648,
+     66.216,
+     128.243
+    ],
+    [
+     -21.579,
+     66.216,
+     104.352
+    ],
+    [
+     -21.579,
+     66.366,
+     104.352
+    ],
+    [
+     5.648,
+     66.366,
+     128.243
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-26",
+   "role": "walkable",
+   "edge": "sw-26",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     5.648,
+     66.366,
+     128.243
+    ],
+    [
+     -21.579,
+     66.366,
+     104.352
+    ],
+    [
+     -22.965,
+     66.366,
+     105.93
+    ],
+    [
+     4.263,
+     66.366,
+     129.822
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-27",
+   "role": "curb",
+   "edge": "sw-27",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     25.405,
+     69.9,
+     50.191
+    ],
+    [
+     30.685,
+     69.597,
+     43.433
+    ],
+    [
+     30.685,
+     69.747,
+     43.433
+    ],
+    [
+     25.405,
+     70.05,
+     50.191
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-27",
+   "role": "walkable",
+   "edge": "sw-27",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     25.405,
+     70.05,
+     50.191
+    ],
+    [
+     30.685,
+     69.747,
+     43.433
+    ],
+    [
+     32.339,
+     69.747,
+     44.725
+    ],
+    [
+     27.059,
+     70.05,
+     51.483
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-28",
+   "role": "curb",
+   "edge": "sw-28",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     19.381,
+     69.901,
+     45.231
+    ],
+    [
+     24.414,
+     69.922,
+     38.788
+    ],
+    [
+     24.414,
+     70.072,
+     38.788
+    ],
+    [
+     19.381,
+     70.051,
+     45.231
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-28",
+   "role": "walkable",
+   "edge": "sw-28",
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     19.381,
+     70.051,
+     45.231
+    ],
+    [
+     24.414,
+     70.072,
+     38.788
+    ],
+    [
+     22.76,
+     70.072,
+     37.496
+    ],
+    [
+     17.727,
+     70.051,
+     43.939
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-29",
+   "role": "curb",
+   "edge": "sw-29",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     35.361,
+     69.103,
+     37.43
+    ],
+    [
+     39.932,
+     68.471,
+     31.547
+    ],
+    [
+     39.932,
+     68.621,
+     31.547
+    ],
+    [
+     35.361,
+     69.253,
+     37.43
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-29",
+   "role": "walkable",
+   "edge": "sw-29",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right",
+   "quad": [
+    [
+     35.361,
+     69.253,
+     37.43
+    ],
+    [
+     39.932,
+     68.621,
+     31.547
+    ],
+    [
+     41.59,
+     68.621,
+     32.835
+    ],
+    [
+     37.019,
+     69.253,
+     38.718
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-30",
+   "role": "curb",
+   "edge": "sw-30",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left",
+   "quad": [
+    [
+     29.307,
+     69.946,
+     32.345
+    ],
+    [
+     33.509,
+     69.958,
+     26.937
+    ],
+    [
+     33.509,
+     70.108,
+     26.937
+    ],
+    [
+     29.307,
+     70.096,
+     32.345
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-30",
+   "role": "walkable",
+   "edge": "sw-30",
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left",
+   "quad": [
+    [
+     29.307,
+     70.096,
+     32.345
+    ],
+    [
+     33.509,
+     70.108,
+     26.937
+    ],
+    [
+     31.851,
+     70.108,
+     25.649
+    ],
+    [
+     27.649,
+     70.096,
+     31.057
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-31",
+   "role": "curb",
+   "edge": "sw-31",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     44.746,
+     67.88,
+     25.623
+    ],
+    [
+     57.396,
+     67.697,
+     9.916
+    ],
+    [
+     57.396,
+     67.847,
+     9.916
+    ],
+    [
+     44.746,
+     68.03,
+     25.623
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-31",
+   "role": "walkable",
+   "edge": "sw-31",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right",
+   "quad": [
+    [
+     44.746,
+     68.03,
+     25.623
+    ],
+    [
+     57.396,
+     67.847,
+     9.916
+    ],
+    [
+     59.032,
+     67.847,
+     11.233
+    ],
+    [
+     46.382,
+     68.03,
+     26.941
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-32",
+   "role": "curb",
+   "edge": "sw-32",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left",
+   "quad": [
+    [
+     38.656,
+     69.962,
+     20.591
+    ],
+    [
+     51.965,
+     69.972,
+     4.065
+    ],
+    [
+     51.965,
+     70.122,
+     4.065
+    ],
+    [
+     38.656,
+     70.112,
+     20.591
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-32",
+   "role": "walkable",
+   "edge": "sw-32",
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left",
+   "quad": [
+    [
+     38.656,
+     70.112,
+     20.591
+    ],
+    [
+     51.965,
+     70.122,
+     4.065
+    ],
+    [
+     50.329,
+     70.122,
+     2.748
+    ],
+    [
+     37.02,
+     70.112,
+     19.273
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-33",
+   "role": "curb",
+   "edge": "sw-33",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     0.479,
+     66.216,
+     133.382
+    ],
+    [
+     -25.944,
+     66.216,
+     110.851
+    ],
+    [
+     -25.944,
+     66.366,
+     110.851
+    ],
+    [
+     0.479,
+     66.366,
+     133.382
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-33",
+   "role": "walkable",
+   "edge": "sw-33",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right",
+   "quad": [
+    [
+     0.479,
+     66.366,
+     133.382
+    ],
+    [
+     -25.944,
+     66.366,
+     110.851
+    ],
+    [
+     -24.582,
+     66.366,
+     109.253
+    ],
+    [
+     1.841,
+     66.366,
+     131.784
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb:sw-34",
+   "role": "curb",
+   "edge": "sw-34",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     -2.828,
+     66.216,
+     135.95
+    ],
+    [
+     -28.719,
+     66.216,
+     113.874
+    ],
+    [
+     -28.719,
+     66.366,
+     113.874
+    ],
+    [
+     -2.828,
+     66.366,
+     135.95
+    ]
+   ],
+   "curb_m": 0.15,
+   "curb_status": "declared_candidate",
+   "collision": "lateral",
+   "approved": false
+  },
+  {
+   "id": "walkable-slab:sw-34",
+   "role": "walkable",
+   "edge": "sw-34",
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left",
+   "quad": [
+    [
+     -2.828,
+     66.366,
+     135.95
+    ],
+    [
+     -28.719,
+     66.366,
+     113.874
+    ],
+    [
+     -30.081,
+     66.366,
+     115.472
+    ],
+    [
+     -4.19,
+     66.366,
+     137.548
+    ]
+   ],
+   "curb_m": 0.15,
+   "band_width_m": 2.1,
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:slice-crossing-chile:from",
+   "role": "curb-ramp",
+   "crossing": "slice-crossing-chile",
+   "end": "from",
+   "quad": [
+    [
+     -20.148,
+     66.485,
+     88.148
+    ],
+    [
+     -21.392,
+     66.485,
+     89.306
+    ],
+    [
+     -22.618,
+     66.635,
+     87.988
+    ],
+    [
+     -21.374,
+     66.635,
+     86.83
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:slice-crossing-chile:to",
+   "role": "curb-ramp",
+   "crossing": "slice-crossing-chile",
+   "end": "to",
+   "quad": [
+    [
+     -13.173,
+     66.225,
+     95.644
+    ],
+    [
+     -14.417,
+     66.225,
+     96.802
+    ],
+    [
+     -13.191,
+     66.375,
+     98.12
+    ],
+    [
+     -11.947,
+     66.375,
+     96.962
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:6939750291:way-741297294-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     -25.423,
+     66.216,
+     110.633
+    ],
+    [
+     -26.603,
+     66.216,
+     109.409
+    ],
+    [
+     -25.308,
+     66.366,
+     108.159
+    ],
+    [
+     -24.128,
+     66.366,
+     109.383
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:6939750291:way-741297294-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     -29.571,
+     66.216,
+     114.636
+    ],
+    [
+     -30.751,
+     66.216,
+     113.412
+    ],
+    [
+     -32.046,
+     66.366,
+     114.662
+    ],
+    [
+     -30.866,
+     66.366,
+     115.886
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-231091558-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     12.269,
+     66.216,
+     125.035
+    ],
+    [
+     11.145,
+     66.216,
+     123.761
+    ],
+    [
+     12.494,
+     66.366,
+     122.57
+    ],
+    [
+     13.619,
+     66.366,
+     123.844
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-231091558-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     6.269,
+     66.216,
+     130.329
+    ],
+    [
+     5.145,
+     66.216,
+     129.055
+    ],
+    [
+     3.795,
+     66.366,
+     130.246
+    ],
+    [
+     4.92,
+     66.366,
+     131.52
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-158089951-seg-3:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "end": "from",
+   "quad": [
+    [
+     11.594,
+     66.216,
+     137.53
+    ],
+    [
+     12.86,
+     66.216,
+     136.394
+    ],
+    [
+     14.062,
+     66.366,
+     137.735
+    ],
+    [
+     12.796,
+     66.366,
+     138.87
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-158089951-seg-3:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "end": "to",
+   "quad": [
+    [
+     5.074,
+     66.216,
+     130.26
+    ],
+    [
+     6.34,
+     66.216,
+     129.124
+    ],
+    [
+     5.138,
+     66.366,
+     127.784
+    ],
+    [
+     3.872,
+     66.366,
+     128.919
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:6939750291:way-231091547-seg-3:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "end": "from",
+   "quad": [
+    [
+     -32.589,
+     66.216,
+     102.079
+    ],
+    [
+     -33.753,
+     66.216,
+     103.319
+    ],
+    [
+     -35.065,
+     66.366,
+     102.087
+    ],
+    [
+     -33.902,
+     66.366,
+     100.848
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:6939750291:way-231091547-seg-3:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "end": "to",
+   "quad": [
+    [
+     -25.442,
+     66.216,
+     108.783
+    ],
+    [
+     -26.606,
+     66.216,
+     110.023
+    ],
+    [
+     -25.293,
+     66.366,
+     111.254
+    ],
+    [
+     -24.13,
+     66.366,
+     110.015
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759713:way-30968017-seg-2:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "end": "from",
+   "quad": [
+    [
+     57.772,
+     67.793,
+     10.426
+    ],
+    [
+     59.024,
+     67.793,
+     9.276
+    ],
+    [
+     60.241,
+     67.943,
+     10.603
+    ],
+    [
+     58.988,
+     67.943,
+     11.752
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759713:way-30968017-seg-2:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "end": "to",
+   "quad": [
+    [
+     51.148,
+     69.972,
+     3.203
+    ],
+    [
+     52.4,
+     69.972,
+     2.053
+    ],
+    [
+     51.184,
+     70.122,
+     0.727
+    ],
+    [
+     49.931,
+     70.122,
+     1.876
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759713:way-231091546-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     66.635,
+     67.299,
+     3.681
+    ],
+    [
+     65.475,
+     67.299,
+     2.439
+    ],
+    [
+     66.791,
+     67.449,
+     1.21
+    ],
+    [
+     67.951,
+     67.449,
+     2.453
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759713:way-231091546-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     59.421,
+     67.688,
+     10.417
+    ],
+    [
+     58.261,
+     67.688,
+     9.175
+    ],
+    [
+     56.945,
+     67.838,
+     10.403
+    ],
+    [
+     58.105,
+     67.838,
+     11.646
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759718:way-158089951-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     89.672,
+     67.189,
+     51.805
+    ],
+    [
+     90.95,
+     67.189,
+     50.685
+    ],
+    [
+     92.137,
+     67.339,
+     52.038
+    ],
+    [
+     90.859,
+     67.339,
+     53.159
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:4007759718:way-158089951-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     83.137,
+     69.847,
+     44.353
+    ],
+    [
+     84.415,
+     69.847,
+     43.233
+    ],
+    [
+     83.228,
+     69.997,
+     41.879
+    ],
+    [
+     81.95,
+     69.997,
+     43.0
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-158089951-seg-2:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "end": "from",
+   "quad": [
+    [
+     18.832,
+     66.216,
+     131.723
+    ],
+    [
+     19.98,
+     66.216,
+     130.469
+    ],
+    [
+     21.307,
+     66.366,
+     131.686
+    ],
+    [
+     20.158,
+     66.366,
+     132.939
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:1703474645:way-158089951-seg-2:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "end": "to",
+   "quad": [
+    [
+     11.368,
+     66.216,
+     124.88
+    ],
+    [
+     12.516,
+     66.216,
+     123.626
+    ],
+    [
+     11.19,
+     66.366,
+     122.41
+    ],
+    [
+     10.041,
+     66.366,
+     123.663
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:34592721:way-231091547-seg-4:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "end": "from",
+   "quad": [
+    [
+     -25.461,
+     66.002,
+     91.473
+    ],
+    [
+     -26.479,
+     66.002,
+     92.835
+    ],
+    [
+     -27.92,
+     66.152,
+     91.756
+    ],
+    [
+     -26.902,
+     66.152,
+     90.395
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  },
+  {
+   "id": "curb-ramp-authored:crossing-declarada:34592721:way-231091547-seg-4:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "end": "to",
+   "quad": [
+    [
+     -16.43,
+     66.216,
+     98.231
+    ],
+    [
+     -17.448,
+     66.216,
+     99.593
+    ],
+    [
+     -16.007,
+     66.366,
+     100.671
+    ],
+    [
+     -14.989,
+     66.366,
+     99.31
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "declared_candidate",
+   "collision": "ground",
+   "approved": false
+  }
+ ],
+ "skipped": [
+  {
+   "edge": "sw-1",
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "left",
+   "reason": "aberturas consomem a aresta (0.00 m restantes)"
+  },
+  {
+   "edge": "sw-14",
+   "road_edge_id": "way-231091546-seg-1",
+   "side": "right",
+   "reason": "aberturas consomem a aresta (0.00 m restantes)"
+  },
+  {
+   "edge": "sw-21",
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "right",
+   "reason": "aberturas consomem a aresta (0.25 m restantes)"
+  }
+ ],
+ "stats": {
+  "curb_segments": 28,
+  "curb_length_m": 563.156,
+  "walkable_slabs": 28,
+  "curb_ramps": 20,
+  "crossings": 10,
+  "skipped": 3
+ },
+ "downstream": [
+  "aplicar na fonte (Blender, revisão filha) com automation/blender/curb_authoring_apply.py",
+  "reexportar superfícies: walkable/curb com desnível real",
+  "regenerar rede de calçada (Y dos nós sobe curb_m) e redrapear zebra/rampas — rampas devem sair de curb_not_found para draped_candidate",
+  "colisão lateral do meio-fio e ground da laje/rampa entram pelo role, sem parede invisível na abertura"
+ ],
+ "warnings": [
+  "autoria candidata declarada; curb_m assumido, não medido",
+  "Y base vem dos nós da rede (terrain_review); laje sobe curb_m sobre esse Y",
+  "abertura recuada ao longo da aresta é aproximação da boca da rampa; conferir no drape/visual"
+ ]
+}

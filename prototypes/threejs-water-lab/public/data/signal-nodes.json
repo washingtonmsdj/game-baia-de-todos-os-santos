@@ -1,0 +1,237 @@
+{
+  "schema": "boas/signal-nodes-v1",
+  "status": "candidate",
+  "approved": false,
+  "source_slice": "chile-ajuda-vassouras",
+  "coordinate_space": "X,Z,-Y",
+  "nodes": [
+    {
+      "id": "slice-crossing-chile:a",
+      "kind": "crossing",
+      "position": [
+        -19.67313,
+        66.671954,
+        88.43168
+      ],
+      "crossing_id": "slice-crossing-chile",
+      "signal_group": "ped",
+      "support": "pending",
+      "drape_required": true
+    },
+    {
+      "id": "slice-crossing-chile:b",
+      "kind": "crossing",
+      "position": [
+        -12.32746,
+        66.260295,
+        95.21703
+      ],
+      "crossing_id": "slice-crossing-chile",
+      "signal_group": "ped",
+      "support": "pending",
+      "drape_required": true
+    }
+  ],
+  "heads": [
+    {
+      "id": "signal:ped:slice-crossing-chile:a",
+      "kind": "pedestrian-signal-head",
+      "group": "ped",
+      "crossing_id": "slice-crossing-chile",
+      "waiting_node": "slice-crossing-chile:a",
+      "position": [
+        -12.32746,
+        66.260295,
+        95.21703
+      ],
+      "facing_heading_rad": -2.316563,
+      "lamps": [
+        "red",
+        "green"
+      ],
+      "lamp_mesh_names": {
+        "red": "SLICE_LAMP_ped_red_1",
+        "green": "SLICE_LAMP_ped_green_1"
+      },
+      "status": "candidate",
+      "location_verified": false
+    },
+    {
+      "id": "signal:ped:slice-crossing-chile:b",
+      "kind": "pedestrian-signal-head",
+      "group": "ped",
+      "crossing_id": "slice-crossing-chile",
+      "waiting_node": "slice-crossing-chile:b",
+      "position": [
+        -19.67313,
+        66.671954,
+        88.43168
+      ],
+      "facing_heading_rad": 0.825029,
+      "lamps": [
+        "red",
+        "green"
+      ],
+      "lamp_mesh_names": {
+        "red": "SLICE_LAMP_ped_red_0",
+        "green": "SLICE_LAMP_ped_green_0"
+      },
+      "status": "candidate",
+      "location_verified": false
+    },
+    {
+      "id": "signal:main",
+      "kind": "vehicle-signal-head",
+      "group": "main",
+      "position": [
+        -34.57724,
+        66.215667,
+        106.18335
+      ],
+      "stop_position": [
+        -31.27482,
+        66.215668,
+        109.0147
+      ],
+      "lamps": [
+        "red",
+        "amber",
+        "green"
+      ],
+      "lamp_mesh_names": {
+        "red": "SLICE_LAMP_main_red",
+        "amber": "SLICE_LAMP_main_amber",
+        "green": "SLICE_LAMP_main_green"
+      },
+      "status": "candidate",
+      "location_verified": false
+    },
+    {
+      "id": "signal:side",
+      "kind": "vehicle-signal-head",
+      "group": "side",
+      "position": [
+        -16.58772,
+        66.216803,
+        110.26204
+      ],
+      "stop_position": [
+        -14.4442,
+        66.21567,
+        107.81912
+      ],
+      "lamps": [
+        "red",
+        "amber",
+        "green"
+      ],
+      "lamp_mesh_names": {
+        "red": "SLICE_LAMP_side_red",
+        "amber": "SLICE_LAMP_side_amber",
+        "green": "SLICE_LAMP_side_green"
+      },
+      "status": "candidate",
+      "location_verified": false
+    }
+  ],
+  "crossing": {
+    "id": "slice-crossing-chile",
+    "length_m": 10.0,
+    "source_pedestrian_way_id": 1321755864,
+    "classification": "ADAPT_LOCAL",
+    "signal_group": "ped",
+    "crossing_time_min_s": 12,
+    "ped_phase_min_s": 12,
+    "control": {
+      "schema": "boas/crossing-control-decision-v1",
+      "control_type": "signalized_adaptation_candidate",
+      "signal_group": "ped",
+      "location_verified": false,
+      "fidelity_claim": false,
+      "npc_rule": "wait_signal_phase",
+      "vehicle_rule": "signal_phase",
+      "evidence_required": "nó OSM highway=traffic_signals/crossing=traffic_signals a <=25 m do centro, registro de campo datado, ou varredura completa do entorno provando ausência (reclassifica para não semaforizada)",
+      "reason": "fase ped é adaptação declarada de gameplay (ADAPT_LOCAL); não afirma semáforo real no ponto",
+      "approved": false
+    }
+  },
+  "timing": {
+    "ped_phase_s": 12,
+    "ped_minimum_s": 10.33,
+    "ped_speed_mps": 1.2,
+    "ped_clearance_s": 2,
+    "ped_phase_ok": true,
+    "purpose": "gameplay_adaptation_candidate",
+    "fidelity_claim": false
+  },
+  "phases": [
+    {
+      "group": "main",
+      "name": "Chile",
+      "seconds": 14
+    },
+    {
+      "group": "mainAmber",
+      "name": "Amarelo Chile",
+      "seconds": 3
+    },
+    {
+      "group": "allRed",
+      "name": "Limpeza",
+      "seconds": 2
+    },
+    {
+      "group": "side",
+      "name": "Vassouras",
+      "seconds": 12
+    },
+    {
+      "group": "sideAmber",
+      "name": "Amarelo Vassouras",
+      "seconds": 3
+    },
+    {
+      "group": "allRed",
+      "name": "Limpeza",
+      "seconds": 2
+    },
+    {
+      "group": "ped",
+      "name": "Travessia",
+      "seconds": 12
+    },
+    {
+      "group": "allRed",
+      "name": "Limpeza pedonal",
+      "seconds": 3
+    }
+  ],
+  "erros": [],
+  "avisos": [
+    "localização semafórica real não verificada (ADAPT_LOCAL); focos são candidatos derivados dos endpoints"
+  ],
+  "provenance": {
+    "generated_by": "tools/runtime/signal_nodes.py",
+    "source_file": "prototypes/threejs-water-lab/public/data/urban_slice.json",
+    "source_sha256": "2024ef7868246fa6b4c54b8713318274cb4d0460acc10ffce65e5d458c180212",
+    "source_slice_id": "chile-ajuda-vassouras",
+    "source_slice_status": "terrain_review",
+    "source_slice_source": {
+      "file": "blender/salvador_lacerda_r30b30_conexao_real_recorte.blend",
+      "revision": "R30B.30",
+      "sha256": "28c608846d8da3a7e918b7e3f8744b1c456d89176849f81406a0ddce71ad0132",
+      "scene": "SALVADOR | ESBOCO OFICIAL",
+      "exporter": "tools/runtime/regenerate_slice_surfaces.py",
+      "sidecar": "prototypes/threejs-water-lab/public/data/circuit_surfaces.json",
+      "sidecar_sha256": "be31b2a7ab0b233f81c8abe22d25e7952a955d13985056acac69ced982d75c4b"
+    },
+    "note": "derivado dos endpoints declarados da travessia e das fases do slice; localização semafórica real não verificada (ADAPT_LOCAL) até prova OSM/campo; approved=false"
+  },
+  "validation": {
+    "ok": true,
+    "erros": [],
+    "avisos": [
+      "localização semafórica real não verificada (ADAPT_LOCAL); focos são candidatos derivados dos endpoints"
+    ]
+  }
+}

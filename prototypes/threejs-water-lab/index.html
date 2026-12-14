@@ -1,14 +1,21 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Bay of All Saints · teste urbano</title></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Bay of All Saints · teste urbano</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2318333e%27/%3E%3Ccircle cx=%278%27 cy=%276%27 r=%273%27 fill=%27%23e8b34b%27/%3E%3Cpath d=%27M2 12c2-1.5 4-1.5 6 0s4 1.5 6 0v2H2z%27 fill=%27%233a7ca5%27/%3E%3C/svg%3E"></head>
 <body>
-  <div id="app"></div><div id="loading">Carregando a cidade oficial…</div>
+  <div id="app"></div><div id="loading" role="status" aria-live="polite">Carregando a cidade oficial…</div>
   <div class="hud">
     <div class="brand">BAY OF ALL SAINTS <span>Rua Chile · teste urbano</span></div>
     <div id="status">Inicializando</div>
-    <div class="actions"><button id="play">Jogar</button><button id="reset">Reiniciar · R</button><button id="overview">Ver circuito</button></div>
+    <div class="actions"><button id="play">Jogar</button><button id="reset">Reiniciar · R</button><button id="overview">Ver circuito</button><button id="help-btn" aria-expanded="false" aria-controls="help-screen">Ajuda · H</button><button id="pause-btn" aria-expanded="false" aria-controls="pause-menu">Pausa · Esc</button></div>
     <details id="details"><summary>Controles e objetivo · H</summary><p>Caminhe pelo passeio, espere o sinal de pedestres e atravesse a faixa. Observe os carros formando fila e saindo no verde.</p><p>WASD: caminhar · mouse: olhar · setas: olhar sem mouse · Shift: correr · Espaço: pular · R: voltar ao início · Esc: soltar mouse.</p><p>O teste abrange Rua Chile, Ladeira da Praça, Rua da Ajuda e Rua das Vassouras. Sinais e travessia são adaptações provisórias de gameplay. Os limites da circulação acompanham as superfícies implementadas.</p><div id="world-stats"></div><div id="fps"></div></details>
-    <div class="help">Clique em Jogar · WASD mover · mouse olhar · R reiniciar · H ajuda</div>
+    <div id="runtime-hud" data-testid="runtime-hud" data-nivel="atencao" aria-live="polite">Estado do runtime
+carregando…</div>
+    <div id="objetivo-tutorial" data-testid="objetivo-tutorial" role="region" aria-label="Objetivo do corredor"><div data-objetivo-titulo>Objetivo · O liga/desliga</div><div data-objetivo-texto>carregando…</div><div class="objetivo-trilho"><span data-objetivo-barra></span></div><div data-objetivo-dica></div></div>
+    <div id="bussola-marcos" data-testid="bussola-marcos" role="img" aria-label="Bússola de marcos do corredor"><canvas width="360" height="48"></canvas><div data-bussola-rotulo>carregando…</div></div>
+    <div id="minimapa-corredor" data-testid="minimapa-corredor" role="img" aria-label="Minimapa do corredor"><div class="minimapa-titulo">Corredor Chile · Ajuda · Vassouras <span>M liga/desliga</span></div><canvas width="180" height="180"></canvas><div data-minimapa-rotulo>carregando…</div></div>
+    <div id="help-screen" data-testid="help-screen" data-open="false" hidden></div>
+    <div id="pause-menu" data-testid="pause-menu" data-open="false" hidden></div>
+    <div class="help">Clique em Jogar · WASD mover · mouse olhar · R reiniciar · H ajuda · Esc pausa</div>
     <details style="position:absolute;bottom:55px;left:20px;max-width:500px;background:#18333edb;font-size:11px"><summary>Diagnóstico da revisão</summary><pre id="diagnostics" data-testid="diagnostics" style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre></details>
   </div><script type="module" src="/src/main.js"></script>
 </body></html>

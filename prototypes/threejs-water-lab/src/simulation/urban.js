@@ -1,19 +1,129 @@
 // Regras independentes do renderizador. Distâncias em metros, tempo em segundos.
+// Rota fechada (tour do slice) e rota aberta (viagem origem->destino da IA)
+// convivem: fechada usa s modular; aberta tem começo e fim — o carro freia
+// no destino, espera, e a próxima viagem nasce do destino (sem teleporte).
+import {NPCGrafo,GrafoNPC,RegistroBloqueios,regraControleTravessia} from './npcGrafo.js';
+import {prepararFontePedonal} from './pedestrianSource.js';
+import {prepararSignalNodes,estadoDosFocos} from './signalNodes.js';
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const modulo=(s,length)=>(s%length+length)%length;
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+// Headway de seguimento: gap parado (para-choque) + tempo de headway sobre
+// a velocidade do lider. A curva antiga tratava o lider como obstaculo
+// parado (desired=sqrt(2*b*(gap-s0))): sem gap de equilibrio — qualquer
+// gap >= s0+v^2/(2b) ficava (medido 8,49 m a 5 m/s, headway 2,66 s) — e o
+// seguidor freava na largada da fila (descarga 2,25 s/carro). Agora o
+// desired do seguidor parte da velocidade do lider: equilibrio em
+// gap = s0 + T*vLider, e lider parado volta a curva de parada de antes.
+const HEADWAY={gapParado:2.2,tempo:0.5,frenagem:3,tau:1.2};
+
+// Cedencia declarada (vehicle_rule=yield_to_pedestrian_in_crossing das
+// travessias nao semaforizadas candidatas): pedestre DENTRO do corredor
+// (NPC na aresta de travessia ou jogador no segmento) vira linha de
+// parada antes da faixa, nao obstaculo generico so quando ja esta na
+// frente do carro. Quem espera no meio-fio nao segura o carro; travessia
+// sinalizada continua governada pela fase (vehicle_rule=signal_phase).
+// Carro que ja passou da linha de parada quando o pedestre entra limpa
+// o corredor em vez de parar dentro dele (o obstaculo generico de
+// pedestre na frente continua valendo como emergencia).
+const CEDENCIA={folgaParadaM:1,alcanceM:45,raioPedestreM:.35};
+const finite3=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
+function distanciaSegmentoXZ(p,a,b){
+  const dx=b[0]-a[0],dz=b[2]-a[2],len2=dx*dx+dz*dz;
+  const u=len2>0?clamp(((p[0]-a[0])*dx+(p[2]-a[2])*dz)/len2,0,1):0;
+  const q=[a[0]+dx*u,a[1]+(b[1]-a[1])*u,a[2]+dz*u];
+  return {distance:Math.hypot(p[0]-q[0],p[2]-q[2]),u,point:q};
+}
+export function travessiasDeCedencia(grafo){
+  const nodes=new Map((grafo?.nodes??[]).map(n=>[n.id,n.position]));
+  const out=[];
+  for(const e of grafo?.edges??[]){
+    if(e.kind!=='crossing'||e.control?.vehicle_rule!=='yield_to_pedestrian_in_crossing')continue;
+    const regra=regraControleTravessia(e);
+    if(!regra.valido||regra.rule!=='gap_acceptance')continue;
+    const from=nodes.get(e.from),to=nodes.get(e.to);
+    if(!finite3(from)||!finite3(to))continue;
+    const width=Number.isFinite(e.width_m)&&e.width_m>0?clamp(e.width_m,1,4):1.7;
+    out.push({id:e.crossing_id??e.id,edgeId:e.id,from:from.slice(),to:to.slice(),
+      width_m:width,rule:e.control.vehicle_rule,approved:e.approved===true});
+  }
+  return out;
+}
+export function ocupantesCedencia(crossing,pedestrians=[],player=null){
+  const dentro=p=>{
+    if(!finite3(p))return false;
+    const d=distanciaSegmentoXZ(p,crossing.from,crossing.to);
+    return d.distance<=crossing.width_m/2+CEDENCIA.raioPedestreM&&Math.abs(p[1]-d.point[1])<3;
+  };
+  const ocupantes=[];
+  for(const ped of pedestrians??[])
+    if(ped?.crossing&&ped.edge===crossing.edgeId&&dentro(ped.p))ocupantes.push(ped.id);
+  if(player&&dentro(player))ocupantes.push('jogador');
+  return ocupantes;
+}
+function intersecaoSegmentosXZ(a,b,c,d){
+  const r=[b[0]-a[0],b[2]-a[2]],s=[d[0]-c[0],d[2]-c[2]];
+  const den=r[0]*s[1]-r[1]*s[0];
+  if(Math.abs(den)<1e-9)return null;
+  const t=((c[0]-a[0])*s[1]-(c[2]-a[2])*s[0])/den;
+  const u=((c[0]-a[0])*r[1]-(c[2]-a[2])*r[0])/den;
+  return t>=0&&t<=1&&u>=0&&u<=1?{t,u}:null;
+}
+// Linhas de parada de cedencia da rota: intersecao geometrica da rota
+// com o segmento da travessia, recuada meia largura da faixa + meio
+// carro + folga. Rota que nao cruza a travessia nao cede nela.
+export function paradasCedenciaNaRota(route,crossing,carLength=4.8){
+  const paradas=[];
+  for(let i=0;i<route.samples.length-1;i++){
+    const a=route.samples[i],b=route.samples[i+1];
+    const hit=intersecaoSegmentosXZ(a.p,b.p,crossing.from,crossing.to);
+    if(!hit)continue;
+    const conflitoS=a.s+(b.s-a.s)*hit.t;
+    const paradaS=conflitoS-(crossing.width_m/2+carLength/2+CEDENCIA.folgaParadaM);
+    if(paradas.some(p=>Math.abs(p.conflitoS-conflitoS)<2))continue;
+    paradas.push({crossingId:crossing.id,edgeId:crossing.edgeId,rule:crossing.rule,
+      conflitoS,paradaS,width_m:crossing.width_m});
+  }
+  return paradas;
+}
+export function paradaCedenciaAdiante(route,crossingId,carS){
+  let best=null;
+  for(const p of route.cedenciaParadas??[]){
+    if(p.crossingId!==crossingId)continue;
+    const gapM=route.ahead(carS,p.paradaS);
+    if(gapM<0||gapM>CEDENCIA.alcanceM)continue;
+    if(!best||gapM<best.gapM)best={...p,gapM};
+  }
+  return best;
+}
 
 export class Route {
   constructor(record) {
     Object.assign(this,record);
-    const points=record.points.slice(0,-1),curve=[];
-    for(let i=0;i<points.length;i++) {
-      const p=points[i],prev=points[(i+points.length-1)%points.length],next=points[(i+1)%points.length];
-      const trim=Math.min(2.1,distance(prev,p)*.28,distance(p,next)*.28);
-      const a=lerp(p,prev,trim/distance(prev,p)),b=lerp(p,next,trim/distance(p,next));
-      for(let k=0;k<=6;k++) { const t=k/6;curve.push(lerp(lerp(a,p,t),lerp(p,b,t),t)); }
+    this.fechada=record.fechada!==false;
+    const curve=[];
+    if(this.fechada) {
+      const points=record.points.slice(0,-1);
+      for(let i=0;i<points.length;i++) {
+        const p=points[i],prev=points[(i+points.length-1)%points.length],next=points[(i+1)%points.length];
+        const trim=Math.min(2.1,distance(prev,p)*.28,distance(p,next)*.28);
+        const a=lerp(p,prev,trim/distance(prev,p)),b=lerp(p,next,trim/distance(p,next));
+        for(let k=0;k<=6;k++) { const t=k/6;curve.push(lerp(lerp(a,p,t),lerp(p,b,t),t)); }
+      }
+      curve.push(curve[0]);
+    } else {
+      const points=record.points;
+      curve.push(points[0]);
+      for(let i=1;i<points.length-1;i++) {
+        const p=points[i],prev=points[i-1],next=points[i+1];
+        const trim=Math.min(2.1,distance(prev,p)*.28,distance(p,next)*.28);
+        const a=lerp(p,prev,trim/distance(prev,p)),b=lerp(p,next,trim/distance(p,next));
+        for(let k=0;k<=6;k++) { const t=k/6;curve.push(lerp(lerp(a,p,t),lerp(p,b,t),t)); }
+      }
+      curve.push(points.at(-1));
     }
-    curve.push(curve[0]);this.samples=[{p:curve[0],s:0}];let s=0;
+    this.samples=[{p:curve[0],s:0}];let s=0;
     for(let i=1;i<curve.length;i++) {
       const a=curve[i-1],b=curve[i],n=Math.max(1,Math.ceil(distance(a,b)/.8));
       for(let j=1;j<=n;j++) {const p=lerp(a,b,j/n);s+=distance(this.samples.at(-1).p,p);this.samples.push({p,s});}
@@ -21,7 +131,8 @@ export class Route {
     this.length=s;
   }
   at(position) {
-    const s=modulo(position,this.length);let low=0,high=this.samples.length-1;
+    const s=this.fechada?modulo(position,this.length):clamp(position,0,this.length);
+    let low=0,high=this.samples.length-1;
     while(high-low>1) {const mid=(high+low)>>1;if(this.samples[mid].s<s)low=mid;else high=mid;}
     const a=this.samples[low],b=this.samples[high],p=lerp(a.p,b.p,(s-a.s)/Math.max(.0001,b.s-a.s));
     const direction=lerp([0,0,0],b.p,1).map((v,i)=>v-a.p[i]);const l=Math.hypot(...direction);
@@ -31,7 +142,10 @@ export class Route {
     let best=null;
     for(let i=0;i<this.samples.length-1;i++) {
       const a=this.samples[i],b=this.samples[i+1];
-      if(around!==null && modulo(a.s-around,this.length)>range)continue;
+      if(around!==null) {
+        const delta=this.fechada?modulo(a.s-around,this.length):a.s-around;
+        if(this.fechada?delta>range:(delta<-6||delta>range))continue;
+      }
       const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],len=dx*dx+dz*dz;
       const t=Math.max(0,Math.min(1,((p[0]-a.p[0])*dx+(p[2]-a.p[2])*dz)/Math.max(.0001,len)));
       const q=lerp(a.p,b.p,t),d=distance(p,q),s=a.s+(b.s-a.s)*t;
@@ -39,86 +153,428 @@ export class Route {
     }
     return best;
   }
-  ahead(s,target) {return modulo(target-s,this.length);}
+  ahead(s,target) {return this.fechada?modulo(target-s,this.length):target-s;}
 }
 
 export class UrbanSimulation {
-  constructor(config,carLength=4.8) {
-    this.config=config;this.routes=config.routes.map(r=>new Route(r));this.carLength=carLength;
-    for(const r of this.routes)r.stop=r.project(config.signals.find(s=>s.group===r.signal_group).stop_position).s;
-    this.time=0;this.phaseIndex=0;this.phaseTime=0;this.reservation=null;
-    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0};
-    this.cars=Array.from({length:8},(_,i)=>{const route=this.routes[i%2];const s=26+i*34;return {id:i,route,s,speed:0,laps:0,wait:0,wasStopped:false,...route.at(s)};});
-    this.pedestrians=Array.from({length:6},(_,i)=>({id:i,stage:0,t:0,wait:i*2,side:i%2===0?0:1,p:config.crossing.points[i%2].slice(),crossing:false,walked:0}));
+  // fontePedonal: resultado de prepararFontePedonal() (grafo real drapeado
+  // ou slice). Sem ela, o padrão segue o slice urbano — smoke não muda.
+  constructor(config,carLength=4.8,fontePedonal=null,signalGate=null) {
+    // Gate semaforico do dado (signal-nodes): doc cru e preparado aqui;
+    // sem dado valido, fallback declarado para as fases do slice.
+    this.signalGate=signalGate?.fonte?signalGate:prepararSignalNodes(signalGate,config);
+    this.config=config;this.carLength=carLength;
+    this.modoViagem=Array.isArray(config.viagens)&&config.viagens.length>0;
+    this.pedestrianSource=fontePedonal??prepararFontePedonal({config});
+    this.pedestrianGraph=new GrafoNPC(this.pedestrianSource.grafo);
+    this.pedestrianBlockages=new RegistroBloqueios();
+    this.travessiasCedencia=travessiasDeCedencia(this.pedestrianSource.grafo);
+    this.cedenciasAtivas=[];
+    this.routes=(this.modoViagem?config.viagens:config.routes).map(r=>this.prepararRota(r));
+    this.time=0;this.phaseIndex=0;this.phaseTime=0;this.reservation=null;this.platoon=null;
+    this.clearanceBlocked=null;this.ultimaDescarga={};this.headwaySoma=0;
+    // Fase ped sob demanda (actuated): sem pedestre esperando/aproximando/
+    // cruzando e sem jogador junto a travessia, a fase ped (e a limpeza
+    // pedonal seguinte) e pulada; com demanda servida e travessia vazia,
+    // o verde ped termina cedo (gap-out) apos o minimo. config.pedSobDemanda
+    // ===false volta ao tempo fixo (A/B e fallback declarado).
+    this.pedSobDemanda=config.pedSobDemanda!==false;
+    this.pedCall=null;this.pedSemDemandaDesde=null;this.pedVazioDesde=null;this.pedDemandaAtual=null;
+    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0,clearanceBlocks:0,clearanceWaitSeconds:0,clearanceTravessiaSeconds:0,clearanceVeiculoSeconds:0,platoonJoins:0,platoonMax:0,platoonFollowersEntered:0,headwayDescargaCount:0,headwayDescargaMeanS:0,headwayDescargaMinS:null,minGapBumperM:null,viagensConcluidas:0,viagensSemDestino:0,distanciaViagensM:0,pedPhaseSkips:0,pedPhaseSkippedSeconds:0,pedPhaseGapOuts:0,pedPhaseSavedSeconds:0,pedCalls:0,pedCallExpiradas:0,pedDemandWaitMaxS:0,cedenciaStops:0,cedenciaWaitSeconds:0,cedenciaAtivasMax:0};
+    this.cars=Array.from({length:8},(_,i)=>{
+      const route=this.routes[i%this.routes.length];
+      const s=this.modoViagem?0:26+i*34;
+      return {id:i,route,s,speed:0,laps:0,wait:0,wasStopped:false,entered:false,
+        viagemSequencia:route.sequencia??0,viagensConcluidas:0,
+        estadoViagem:this.modoViagem?'viajando':null,esperaDestino:0,proximaViagem:null,platoonRole:null,cedencia:null,cedendo:false,
+        ...route.at(s)};
+    });
+    this.pedestrians=Array.from({length:6},(_,i)=>{
+      const par=this.pedestrianSource.pares[i%this.pedestrianSource.pares.length];
+      const {origem,destino}=par;
+      const lane=par.lane??.48;
+      const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem,destino,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane});
+      return {id:i,npc,wait:par.delay_s??i*2,side:i%2===0?0:1,lane,p:npc.p.slice(),heading:npc.heading.slice(),crossing:false,walked:0,estado:'aguardando-spawn'};
+    });
+  }
+  prepararRota(record) {
+    const route=new Route(record);
+    route.stop=null;route.approach=null;
+    const signal=route.signal_group?this.config.signals.find(s=>s.group===route.signal_group):null;
+    if(signal) {
+      const projection=route.project(signal.stop_position);
+      if(projection&&projection.distance<=6) {
+        route.stop=projection.s;
+        // Aproximacao = grupo + linha de parada. Platoon so junta quem vem
+        // da MESMA aproximacao; outra perna do mesmo grupo continua parando.
+        route.approach=signal.group+'@'+signal.stop_position[0].toFixed(1)+','+signal.stop_position[2].toFixed(1);
+      }
+    }
+    // Segmentos onde a rota aberta entra no raio de conflito do cruzamento
+    // (18 m do centro, mesmo raio do clearance). Serve ao anti-bloqueio:
+    // nao entrar na caixa se a fila parada a frente prenderia o carro dentro.
+    route.conflict=[];
+    if(!route.fechada&&this.config.junction) {
+      let seg=null;
+      for(const sample of route.samples) {
+        const dentro=distance(sample.p,this.config.junction)<18;
+        if(dentro&&!seg)seg={entry:sample.s,exit:sample.s};
+        else if(dentro)seg.exit=sample.s;
+        else if(seg){route.conflict.push(seg);seg=null;}
+      }
+      if(seg)route.conflict.push(seg);
+    }
+    route.cedenciaParadas=(this.travessiasCedencia??[])
+      .flatMap(c=>paradasCedenciaNaRota(route,c,this.carLength));
+    return route;
   }
   get phase() {return this.config.phases[this.phaseIndex];}
-  get pedestrianGreen() {return this.phase.group==='ped';}
-  permits(group) {return this.phase.group===group;}
+  get pedestrianGreen() {return this.permits('ped');}
+  permits(group) {
+    // Clearance estendido e all-red efetivo mesmo se o dado nao tiver fase
+    // allRed: ninguem novo entra no conflito enquanto ele nao esvazia.
+    if(this.clearanceBlocked&&(group==='main'||group==='side'||group==='ped'))return false;
+    return this.phase.group===group && (group!=='ped' || this.signalGate.fonte!=='signal-nodes' || this.signalGate.pedPhaseOk);
+  }
+  // Clearance (amarelo/allRed do dado): a transicao so espera quem ja esta
+  // DENTRO do conflito. Carro parado na fila antes da linha de parada nao
+  // bloqueia — a linha fica a 12 m do centro do cruzamento e o raio antigo
+  // de 18 m contava a fila legal como ocupacao: a fase travava para sempre
+  // (medido: side 188 s, ped bloqueado 176 s pela fila main esperando main).
+  passouParada(car) {
+    if(car.route.stop===null)return true;
+    const gap=car.route.ahead(car.s,car.route.stop);
+    return car.route.fechada ? gap>car.route.length-35 : gap<0;
+  }
+  junctionOccupied() {
+    return this.cars.some(c=>distance(c.p,this.config.junction)<18 && this.passouParada(c));
+  }
   crossingOccupied(player) {
     const [a,b]=this.config.crossing.points,center=lerp(a,b,.5);
-    return this.cars.some(c=>distance(c.p,center)<this.carLength/2+3.2) || this.pedestrians.some(p=>p.crossing) || (player && distance(player,center)<5.3);
+    return this.cars.some(c=>distance(c.p,center)<this.carLength/2+3.2 && this.passouParada(c)) || this.pedestrians.some(p=>p.crossing) || (player && distance(player,center)<5.3);
+  }
+  concluirViagem(car) {
+    car.s=car.route.length;Object.assign(car,car.route.at(car.s));
+    car.speed=0;car.cedencia=null;car.cedendo=false;car.viagensConcluidas++;this.metrics.viagensConcluidas++;
+    this.metrics.distanciaViagensM+=car.route.length_m??car.route.length;
+    this.sairPlatoon(car);
+    const origem=car.route.destino,sequencia=car.viagemSequencia+1;
+    const proxima=this.config.planejarProximaViagem?.({carId:car.id,origem,sequencia,viagemAnterior:car.route});
+    if(proxima&&proxima.origem===origem&&Array.isArray(proxima.points)&&proxima.points.length>1) {
+      car.proximaViagem=proxima;car.viagemSequencia=sequencia;
+      car.estadoViagem='espera-destino';car.esperaDestino=1;
+    } else {
+      car.proximaViagem=null;car.estadoViagem='sem-destino';
+      this.metrics.viagensSemDestino++;
+    }
+  }
+  iniciarProximaViagem(car) {
+    car.route=this.prepararRota(car.proximaViagem);
+    if(this.modoViagem)this.routes[car.id]=car.route;
+    car.proximaViagem=null;car.s=0;car.speed=0;car.wait=0;car.wasStopped=false;car.entered=false;
+    car.estadoViagem='viajando';car.platoonRole=null;Object.assign(car,car.route.at(0));
+  }
+  // Platoon da mesma aproximacao: a reserva do cruzamento deixa de ser de
+  // um carro so (o lider atravessava sozinho ate sair a 17 m do centro e a
+  // fila da mesma perna esperava na linha mesmo no verde). Seguidores da
+  // mesma aproximacao entram atras do lider mantendo o headway normal de
+  // car-following; perna conflitante/outra aproximacao continua parando, e
+  // seguidor que nao passou da linha quando o verde acaba sai do platoon e
+  // para — a seguranca do clearance nao afrouxa.
+  sairPlatoon(car) {
+    car.platoonRole=null;car.entered=false;
+    if(!this.platoon)return;
+    this.platoon.members=this.platoon.members.filter(id=>id!==car.id);
+    if(!this.platoon.members.length){this.platoon=null;this.reservation=null;return;}
+    if(this.platoon.leader===car.id) {
+      this.platoon.leader=this.platoon.members[0];this.reservation=this.platoon.leader;
+      const novo=this.cars.find(c=>c.id===this.platoon.leader);
+      if(novo)novo.platoonRole='leader';
+    }
+  }
+  podarPlatoon() {
+    if(!this.platoon)return;
+    for(const id of [...this.platoon.members]) {
+      const car=this.cars.find(c=>c.id===id);
+      if(!car||car.estadoViagem==='espera-destino'||car.estadoViagem==='sem-destino') {if(car)this.sairPlatoon(car);continue;}
+      if(car.entered&&distance(car.p,this.config.junction)>17)this.sairPlatoon(car);
+      else if(car.platoonRole==='follower'&&!this.passouParada(car)&&!this.permits(this.platoon.group))this.sairPlatoon(car);
+    }
+  }
+  admitirPlatoon() {
+    this.podarPlatoon();
+    const elegivel=c=>c.estadoViagem!=='espera-destino'&&c.estadoViagem!=='sem-destino'&&c.route.stop!==null&&c.route.approach!==null;
+    if(!this.platoon) {
+      const candidates=this.cars.filter(c=>elegivel(c)&&this.permits(c.route.signal_group)&&c.route.ahead(c.s,c.route.stop)>=0&&c.route.ahead(c.s,c.route.stop)<17).sort((a,b)=>b.wait-a.wait||a.id-b.id);
+      if(!candidates.length)return;
+      const leader=candidates[0];
+      leader.platoonRole='leader';this.reservation=leader.id;
+      this.platoon={leader:leader.id,group:leader.route.signal_group,approach:leader.route.approach,members:[leader.id]};
+      this.metrics.platoonMax=Math.max(this.metrics.platoonMax,1);
+    }
+    // Seguidores: mesma aproximacao, verde com tempo de atravessar, ordem
+    // da fila respeitada e teto de 4 por platoon.
+    const restanteVerde=this.phase.seconds-this.phaseTime;
+    while(this.platoon&&this.platoon.members.length<4&&this.permits(this.platoon.group)) {
+      const fila=this.cars.filter(c=>elegivel(c)&&c.route.approach===this.platoon.approach&&!this.platoon.members.includes(c.id))
+        .map(c=>({car:c,gap:c.route.ahead(c.s,c.route.stop)}))
+        .filter(x=>x.gap>=0&&x.gap<20)
+        .sort((a,b)=>a.gap-b.gap||a.car.id-b.car.id);
+      if(!fila.length)break;
+      const {car,gap}=fila[0];
+      const tempoTravessia=1+(gap+12)/5+(this.platoon.members.length-1)*1.4; // ate o centro do cruzamento
+      if(restanteVerde<=tempoTravessia)break;
+      car.platoonRole='follower';this.platoon.members.push(car.id);
+      this.metrics.platoonJoins++;
+      this.metrics.platoonMax=Math.max(this.metrics.platoonMax,this.platoon.members.length);
+    }
+  }
+  // Demanda pedonal detectavel: NPC esperando o sinal, NPC a <=18 m da
+  // entrada da travessia sinalizada na propria rota, NPC cruzando, ou
+  // jogador junto a um extremo da travessia (<=7 m, proxy da botoeira) /
+  // dentro dela. Fora da zona de deteccao nao ha chamada — como detector
+  // real, quem chega depois espera o proximo ciclo.
+  demandaPedestre(player=null) {
+    let esperando=0,aproximando=0,cruzando=0;
+    for(const ped of this.pedestrians) {
+      if(ped.wait>0)continue;
+      if(ped.crossing){cruzando++;continue;}
+      if(ped.estado==='aguardando-sinal'){esperando++;continue;}
+      const npc=ped.npc,edges=npc.route?.edges??[];
+      let restante=null,acumulado=0;
+      for(let i=npc.edgeIndex;i<edges.length;i++) {
+        const e=edges[i];
+        if(e.kind==='crossing'&&e.signal_group==='ped'){restante=acumulado;break;}
+        const a=npc.graph.nodes.get(npc.route.nodes[i])?.position,b=npc.graph.nodes.get(npc.route.nodes[i+1])?.position;
+        if(!a||!b)break;
+        const len=distance(a,b);
+        acumulado+=i===npc.edgeIndex?len*(1-npc.t):len;
+        if(acumulado>18)break;
+      }
+      if(restante!==null&&restante<=18)aproximando++;
+    }
+    let jogador=false;
+    if(player&&this.config.crossing?.points) {
+      const [a,b]=this.config.crossing.points,centro=lerp(a,b,.5);
+      jogador=distance(player,a)<=7||distance(player,b)<=7||distance(player,centro)<5.3;
+    }
+    const gateOk=this.signalGate.fonte!=='signal-nodes'||this.signalGate.pedPhaseOk;
+    return {demanda:esperando+aproximando+cruzando>0||jogador,esperando,aproximando,cruzando,jogador,gateOk};
+  }
+  // Chamada latched (botoeira): demanda durante as fases veiculares fica
+  // registrada ate a fase ped servir; se a demanda some por >5 s antes
+  // (jogador foi embora, NPC replanejou), a chamada expira declarada em
+  // vez de parar o transito por ninguem.
+  atualizarChamadaPed(player) {
+    const d=this.demandaPedestre(player);
+    this.pedDemandaAtual=d;
+    if(!this.pedSobDemanda)return d;
+    if(this.phase.group==='ped') {
+      if(this.pedCall) {
+        this.metrics.pedDemandWaitMaxS=Math.max(this.metrics.pedDemandWaitMaxS,this.time-this.pedCall.desde);
+        this.pedCall=null;
+      }
+      this.pedSemDemandaDesde=null;
+      return d;
+    }
+    if(d.demanda) {
+      if(!this.pedCall){this.pedCall={desde:this.time};this.metrics.pedCalls++;}
+      this.pedSemDemandaDesde=null;
+    } else if(this.pedCall) {
+      if(this.pedSemDemandaDesde===null)this.pedSemDemandaDesde=this.time;
+      else if(this.time-this.pedSemDemandaDesde>5){this.pedCall=null;this.pedSemDemandaDesde=null;this.metrics.pedCallExpiradas++;}
+    }
+    return d;
   }
   update(dt,player=null) {
     this.time+=dt;this.metrics.steps++;this.phaseTime+=dt;
+    const demandaPed=this.atualizarChamadaPed(player);
+    // Gap-out do verde ped: minimo de 7 s (intervalo de entrada) e
+    // travessia vazia/sem demanda por 3 s seguidos terminam a fase cedo;
+    // a limpeza pedonal (allRed) seguinte roda inteira e o clearance
+    // continua segurando os carros se alguem estiver na travessia.
+    if(this.pedSobDemanda&&this.phase.group==='ped'&&this.phaseTime<this.phase.seconds) {
+      if(!demandaPed.demanda) {
+        if(this.pedVazioDesde===null)this.pedVazioDesde=this.time;
+        if(this.phaseTime>=7&&this.time-this.pedVazioDesde>=3) {
+          this.metrics.pedPhaseGapOuts++;
+          this.metrics.pedPhaseSavedSeconds+=this.phase.seconds-this.phaseTime;
+          this.phaseIndex=(this.phaseIndex+1)%this.config.phases.length;
+          this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};this.pedVazioDesde=null;
+        }
+      } else this.pedVazioDesde=null;
+    } else this.pedVazioDesde=null;
     if(this.phaseTime>=this.phase.seconds) {
-      const next=(this.phaseIndex+1)%this.config.phases.length,group=this.config.phases[next].group;
-      // All-red clearance lasts until the crossing/intersection is actually clear.
-      const blocked=group==='ped' ? this.cars.some(c=>distance(c.p,this.config.junction)<18) : (group==='main'||group==='side') && this.crossingOccupied(player);
-      if(!blocked) {this.phaseIndex=next;this.phaseTime=0;this.metrics.phaseChanges++;}
-    }
-    const owner=this.cars.find(c=>c.id===this.reservation);
-    if(owner && owner.entered && distance(owner.p,this.config.junction)>17) {owner.entered=false;this.reservation=null;}
-    const candidates=this.cars.filter(c=>this.permits(c.route.signal_group) && c.route.ahead(c.s,c.route.stop)<17).sort((a,b)=>b.wait-a.wait||a.id-b.id);
-    if(this.reservation===null && candidates.length)this.reservation=candidates[0].id;
-    const previous=this.cars.map(c=>({id:c.id,p:c.p.slice()}));
+      let next=(this.phaseIndex+1)%this.config.phases.length,group=this.config.phases[next].group;
+      // Skip sob demanda: a proxima fase e ped mas nao ha chamada nem
+      // demanda (ou o gate do dado reprova a fase ped) — pula a fase ped
+      // e a limpeza pedonal seguinte, que so existe para quem cruzou.
+      let pulou=0;
+      if(this.pedSobDemanda&&group==='ped'&&((!this.pedCall&&!demandaPed.demanda)||!demandaPed.gateOk)) {
+        const depoisPed=(next+1)%this.config.phases.length;
+        pulou=this.config.phases[next].seconds;
+        next=depoisPed;
+        if(this.config.phases[next].group==='allRed'){pulou+=this.config.phases[next].seconds;next=(next+1)%this.config.phases.length;}
+        group=this.config.phases[next].group;
+      }
+      // Clearance estende (allRed/amarelo seguram) so com conflito real
+      // dentro; o motivo fica declarado em snapshot().clearance.
+      const reason=group==='ped' ? (this.junctionOccupied()?'veiculo-no-cruzamento':null)
+        : (group==='main'||group==='side') && this.crossingOccupied(player) ? 'travessia-ocupada' : null;
+      if(!reason) {
+        if(pulou>0){this.metrics.pedPhaseSkips++;this.metrics.pedPhaseSkippedSeconds+=pulou;this.pedCall=null;}
+        this.phaseIndex=next;this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};
+      }
+      else {
+        if(this.clearanceBlocked!==reason)this.metrics.clearanceBlocks++;
+        this.clearanceBlocked=reason;this.metrics.clearanceWaitSeconds+=dt;if(reason==='travessia-ocupada')this.metrics.clearanceTravessiaSeconds+=dt;else this.metrics.clearanceVeiculoSeconds+=dt;
+      }
+    } else this.clearanceBlocked=null;
+    this.cedenciasAtivas=this.travessiasCedencia
+      .map(crossing=>({crossing,ocupantes:ocupantesCedencia(crossing,this.pedestrians,player)}))
+      .filter(a=>a.ocupantes.length>0);
+    this.metrics.cedenciaAtivasMax=Math.max(this.metrics.cedenciaAtivasMax,this.cedenciasAtivas.length);
+    this.admitirPlatoon();
+    const previous=this.cars.map(c=>({id:c.id,p:c.p.slice(),speed:c.speed}));
     for(const car of this.cars) {
-      let remaining=Infinity;const stopGap=car.route.ahead(car.s,car.route.stop);const owns=car.id===this.reservation;
-      if(stopGap<35 && !owns)remaining=Math.min(remaining,stopGap);
+      if(car.estadoViagem==='espera-destino') {
+        car.speed=0;car.wait+=dt;car.esperaDestino-=dt;car.cedencia=null;car.cedendo=false;
+        if(car.esperaDestino<=0)this.iniciarProximaViagem(car);
+        continue;
+      }
+      if(car.estadoViagem==='sem-destino') {car.speed=0;car.wait+=dt;car.cedencia=null;car.cedendo=false;continue;}
+      let remaining=Infinity,remainingQueueStopped=Infinity,remainingStatic=Infinity,desiredFollow=Infinity,remainingMove=Infinity;
+      const stopGap=car.route.stop===null?Infinity:car.route.ahead(car.s,car.route.stop);
+      const owns=!!this.platoon&&this.platoon.members.includes(car.id);
+      if(stopGap>=0&&stopGap<35 && !owns)remainingStatic=Math.min(remainingStatic,stopGap);
+      if(!car.route.fechada)remainingStatic=Math.min(remainingStatic,Math.max(0,car.route.length-car.s));
+      remaining=Math.min(remaining,remainingStatic);
       for(const other of previous) {
         if(other.id===car.id)continue;
         const projection=car.route.project(other.p,car.s,32);
         if(projection && projection.distance<3.5) {
           const gap=car.route.ahead(car.s,projection.s);
-          if(gap>.2)remaining=Math.min(remaining,gap-this.carLength-2.2);
+          if(gap>.2) {
+            const gapBumper=gap-this.carLength;
+            remaining=Math.min(remaining,gapBumper-HEADWAY.gapParado);
+            // O lider anda durante o dt: o teto de movimento nao pode tratar
+            // o lider como parado, senao no gap s0 o seguidor nao sai do
+            // lugar (move=0) e a fila descarrega em onda lenta. Fator 0,85
+            // cobre a frenagem do lider dentro do frame.
+            remainingMove=Math.min(remainingMove,gapBumper-HEADWAY.gapParado+other.speed*dt*.85);
+            if(gap<25&&(this.metrics.minGapBumperM===null||gapBumper<this.metrics.minGapBumperM))this.metrics.minGapBumperM=gapBumper;
+            // Desired do seguidor: parte da velocidade do lider e so pede
+            // gap extra alem de s0+T*vLider. Lider parado = curva antiga.
+            const folga=gapBumper-HEADWAY.gapParado-HEADWAY.tempo*other.speed;
+            // Folga negativa (perto demais p/ a velocidade) reduz o desired
+            // abaixo do lider p/ reabrir o gap ate o equilibrio s0+T*v;
+            // sem isto o gap congelava no minimo parado mesmo a 5 m/s.
+            desiredFollow=Math.min(desiredFollow,folga>=0
+              ? Math.sqrt(other.speed*other.speed+2*HEADWAY.frenagem*folga)
+              : Math.max(0,other.speed+folga/HEADWAY.tau));
+            if(other.speed<.5)remainingQueueStopped=Math.min(remainingQueueStopped,gapBumper-HEADWAY.gapParado);
+          }
         }
       }
       for(const p of [player,...this.pedestrians.map(p=>p.p)].filter(Boolean)) {
         const projection=car.route.project(p,car.s,30);
         if(projection && projection.distance<1.55 && Math.abs(p[1]-car.p[1])<2.5) {
           const gap=car.route.ahead(car.s,projection.s);
-          if(gap>.1)remaining=Math.min(remaining,gap-this.carLength/2-1.4);
+          if(gap>.1){remainingStatic=Math.min(remainingStatic,gap-this.carLength/2-1.4);remaining=Math.min(remaining,remainingStatic);}
         }
       }
-      const desired=Math.min(car.route.speed_m_s,Math.sqrt(2*3*Math.max(0,remaining)));
+      // Cedencia declarada: travessia nao semaforizada ocupada segura
+      // o carro na linha de parada antes do corredor, mesmo com o
+      // pedestre ainda fora da faixa dele.
+      let cedencia=null;
+      for(const ativa of this.cedenciasAtivas){
+        const parada=paradaCedenciaAdiante(car.route,ativa.crossing.id,car.s);
+        if(parada&&(!cedencia||parada.gapM<cedencia.gapM))
+          cedencia={...parada,ocupantes:ativa.ocupantes};
+      }
+      car.cedencia=cedencia;
+      if(cedencia){
+        remainingStatic=Math.min(remainingStatic,cedencia.gapM);
+        remaining=Math.min(remaining,remainingStatic);
+        if(cedencia.gapM<.05&&car.speed<.5){
+          if(!car.cedendo){this.metrics.cedenciaStops++;car.cedendo=true;}
+          this.metrics.cedenciaWaitSeconds+=dt;
+        }
+      } else car.cedendo=false;
+      // Anti-bloqueio da caixa: se a fila PARADA a frente nao deixa espaco
+      // para sair do raio de conflito, para antes de entrar. Sem isto um
+      // carro sem grupo semaforico entrava, ficava preso atras da fila da
+      // perna seguinte dentro do raio e o clearance do ped nunca liberava
+      // (deadlock medido t=222 s). Fila em movimento nao segura: platoon
+      // descarregando atras do lider continua entrando.
+      for(const seg of car.route.conflict??[]) {
+        const ateEntrada=seg.entry-car.s;
+        if(ateEntrada>=0&&ateEntrada<35&&remainingQueueStopped<(seg.exit-car.s)+this.carLength)
+          remainingStatic=Math.min(remainingStatic,ateEntrada-(this.carLength/2+1)); // centro fora do raio, frente tambem
+      remaining=Math.min(remaining,remainingStatic);
+      }
+      const desired=Math.min(car.route.speed_m_s,Math.sqrt(2*HEADWAY.frenagem*Math.max(0,remainingStatic)),desiredFollow);
       car.speed=Math.max(0,car.speed+Math.max(-5*dt,Math.min(2*dt,desired-car.speed)));
-      const move=Math.max(0,Math.min(car.speed*dt,remaining));
-      if(remaining<.015) {car.speed=0;car.wait+=dt;if(!car.wasStopped && !this.permits(car.route.signal_group) && stopGap<1){this.metrics.stoppedRed++;car.wasStopped=true;}}
+      const move=Math.max(0,Math.min(car.speed*dt,remainingStatic,remainingMove));
+      if(Math.min(remainingStatic,remainingMove)<.015) {car.speed=0;car.wait+=dt;if(!car.wasStopped && !this.permits(car.route.signal_group) && stopGap>=0&&stopGap<1){this.metrics.stoppedRed++;car.wasStopped=true;}}
       else {if(car.wasStopped){this.metrics.releasedGreen++;car.wasStopped=false;}car.wait=0;}
-      const s=car.s+move;if(s>=car.route.length){car.laps++;this.metrics.laps++;}
-      car.s=modulo(s,car.route.length);Object.assign(car,car.route.at(car.s));
-      if(owns && distance(car.p,this.config.junction)<7)car.entered=true;
+      const s=car.s+move;
+      if(car.route.fechada) {
+        if(s>=car.route.length){car.laps++;this.metrics.laps++;}
+        car.s=modulo(s,car.route.length);Object.assign(car,car.route.at(car.s));
+      } else if(car.route.length-s<=.35) {
+        this.concluirViagem(car);
+      } else {
+        car.s=s;Object.assign(car,car.route.at(car.s));
+      }
+      if(car.route.approach&&stopGap>=0&&stopGap<35&&this.passouParada(car)&&this.permits(car.route.signal_group)) {
+        const ultima=this.ultimaDescarga[car.route.approach];
+        if(ultima!==undefined) {
+          const headway=this.time-ultima;
+          if(headway>.3&&headway<15) {
+            this.metrics.headwayDescargaCount++;this.headwaySoma+=headway;
+            this.metrics.headwayDescargaMeanS=this.headwaySoma/this.metrics.headwayDescargaCount;
+            if(this.metrics.headwayDescargaMinS===null||headway<this.metrics.headwayDescargaMinS)this.metrics.headwayDescargaMinS=headway;
+          }
+        }
+        this.ultimaDescarga[car.route.approach]=this.time;
+      }
+      if(owns && !car.entered && distance(car.p,this.config.junction)<7) {
+        car.entered=true;
+        if(car.platoonRole==='follower')this.metrics.platoonFollowersEntered++;
+      }
     }
-    const queue=this.cars.filter(c=>c.speed<.1).length;this.metrics.maxQueue=Math.max(queue,this.metrics.maxQueue);
+    this.filaPorAproximacao={};
+    for(const c of this.cars) {
+      if(c.estadoViagem==='espera-destino'||c.estadoViagem==='sem-destino')continue;
+      if(c.route.approach&&c.speed<1&&!this.passouParada(c))
+        this.filaPorAproximacao[c.route.approach]=(this.filaPorAproximacao[c.route.approach]??0)+1;
+    }
+    const queue=Math.max(0,...Object.values(this.filaPorAproximacao));
+    this.metrics.maxQueue=Math.max(queue,this.metrics.maxQueue);
     this.updatePedestrians(dt,player);
     for(let i=0;i<this.cars.length;i++)for(let j=i+1;j<this.cars.length;j++)if(distance(this.cars[i].p,this.cars[j].p)<this.carLength*.85)this.metrics.overlaps++;
   }
   updatePedestrians(dt,player) {
-    const [a,b]=this.config.crossing.points;
-    const crossingDirection=[b[0]-a[0],0,b[2]-a[2]],l=Math.hypot(...crossingDirection),f=[crossingDirection[2]/l,0,-crossingDirection[0]/l];
+    // NPC por grafo (pedestrian-runtime-v1): destino, sinal, avoidance e
+    // replanejamento vêm de npcGrafo.js; aqui só lane lateral, espera de
+    // spawn e ida/volta. Sem teleporte: chegou, espera e volta andando.
+    const laneP=ped=>ped.npc.p.slice();
+    // Heading do carro p/ gap_acceptance: ETA ate o corredor da
+    // travessia (control.npc_rule), nao so distancia radial.
+    const carsNPC=this.cars.map(c=>({p:c.p,speed:c.speed,heading:c.route.at(c.s).direction}));
     for(const ped of this.pedestrians) {
-      if(ped.wait>0){ped.wait-=dt;continue;}
-      const start=ped.side===0?a:b,end=ped.side===0?b:a,offset=ped.side===0?.48:-.48;
-      const lateral=ped.stage===0?.4:ped.stage===1?-.4:0;
-      const shift=p=>[p[0]+f[0]*offset+crossingDirection[0]/l*lateral,p[1]+.12,p[2]+f[2]*offset+crossingDirection[2]/l*lateral];
-      let from,to;
-      if(ped.stage===0) {from=shift(start);to=shift(start.map((v,i)=>v+f[i]*10));}
-      else if(ped.stage===1) {from=shift(start.map((v,i)=>v+f[i]*10));to=shift(start);}
-      else {from=shift(start);to=shift(end);if(ped.t===0 && !this.pedestrianGreen)continue;}
-      const length=distance(from,to);const next=Math.min(1,ped.t+dt*1.35/length),p=lerp(from,to,next);
-      if(this.pedestrians.some(other=>other.id!==ped.id && other.crossing===ped.crossing && distance(other.p,p)<.65 && distance(other.p,to)<distance(ped.p,to)) || (player && distance(player,p)<.75))continue;
-      ped.t=next;ped.p=p;ped.crossing=ped.stage===2;ped.walked+=dt*1.35;
-      if(next===1){ped.t=0;ped.stage++;if(ped.stage>2){ped.stage=0;ped.side=1-ped.side;ped.crossing=false;ped.wait=1+ped.id*.3;this.metrics.pedestrianCrossings++;}}
+      if(ped.wait>0){ped.wait-=dt;ped.estado='aguardando-spawn';ped.p=laneP(ped);continue;}
+      const others=this.pedestrians.filter(o=>o!==ped&&o.wait<=0).map(o=>({id:o.id,p:o.p,estado:o.estado,crossing:o.crossing,progressoTravessia:o.npc.route.edges[o.npc.edgeIndex]?.kind==='crossing'?o.npc.t:-1,esperaAcumulada:o.npc.esperaAcumulada}));
+      const snap=ped.npc.update(dt,{signalGreen:g=>this.permits(g),others,player,cars:carsNPC});
+      ped.heading=snap.heading;ped.crossing=snap.crossing;ped.walked=snap.walked;ped.estado=snap.estado;ped.motivoEspera=snap.motivoEspera;ped.regraControle=snap.regraControle;ped.brechaMinima_s=snap.brechaMinima_s;ped.edge=snap.edge;ped.p=laneP(ped);
+      if(snap.done){
+        this.metrics.pedestrianCrossings++;
+        const origem=ped.npc.destino,destino=ped.npc.origem;
+        ped.side=1-ped.side;ped.wait=1+ped.id*.3;
+        ped.npc.definirRota(origem,destino);ped.estado='aguardando-spawn';ped.crossing=false;ped.p=laneP(ped);
+      }
     }
   }
-  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,reservation:this.reservation,metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait})),pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),crossing:p.crossing,walked:p.walked}))};}
+  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,clearance:{blocked:!!this.clearanceBlocked,reason:this.clearanceBlocked,overrunSeconds:Math.max(0,this.phaseTime-this.phase.seconds),nextGroup:this.config.phases[(this.phaseIndex+1)%this.config.phases.length].group},reservation:this.reservation,fila:{porAproximacao:{...(this.filaPorAproximacao??{})},maxima:Math.max(0,...Object.values(this.filaPorAproximacao??{}))},platoon:this.platoon?{leader:this.platoon.leader,group:this.platoon.group,approach:this.platoon.approach,members:[...this.platoon.members],size:this.platoon.members.length}:null,modoViagem:this.modoViagem,pedDemand:{sobDemanda:this.pedSobDemanda,chamada:!!this.pedCall,chamadaDesde:this.pedCall?.desde??null,...(this.pedDemandaAtual??{demanda:false,esperando:0,aproximando:0,cruzando:0,jogador:false,gateOk:true})},pedestrianGraph:this.pedestrianSource.resumo,cedencia:{travessias:this.travessiasCedencia.map(c=>c.id),ativas:this.cedenciasAtivas.map(a=>({crossingId:a.crossing.id,ocupantes:a.ocupantes}))},signalNodes:{...this.signalGate.resumo,focos:estadoDosFocos(this.signalGate,this.clearanceBlocked?'allRed':this.phase.group)},metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait,platoon:c.platoonRole,approach:c.route.approach,cedencia:c.cedencia?{crossingId:c.cedencia.crossingId,rule:c.cedencia.rule,gapM:Math.round(c.cedencia.gapM*100)/100,ocupantes:c.cedencia.ocupantes}:null,cedendo:!!c.cedendo,viagem:c.route.fechada?null:{origem:c.route.origem,destino:c.route.destino,estado:c.estadoViagem,sequencia:c.viagemSequencia,concluidas:c.viagensConcluidas,restanteM:Math.max(0,c.route.length-c.s),signal_group:c.route.signal_group}})),pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),heading:p.heading.slice(),crossing:p.crossing,walked:p.walked,estado:p.estado,motivoEspera:p.motivoEspera??null,regraControle:p.regraControle??null,brechaMinima_s:p.brechaMinima_s??null,edge:p.edge??null,destino:p.npc.destino,replans:p.npc.replans}))};}
 }

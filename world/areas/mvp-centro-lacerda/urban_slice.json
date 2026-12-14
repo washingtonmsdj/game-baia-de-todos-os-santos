@@ -48,37 +48,37 @@
       "points": [
         [
           -23.46419,
-          66.215668,
+          66.21567,
           99.90459
         ],
         [
           -19.65895,
-          66.215753,
+          66.21567,
           95.78514
         ],
         [
           15.47551,
-          69.563416,
+          69.563418,
           56.7935
         ],
         [
           20.07077,
-          69.592431,
+          69.592447,
           50.84608
         ],
         [
           30.02885,
-          68.97886,
+          68.978852,
           38.09853
         ],
         [
           39.26256,
-          69.153449,
+          69.153446,
           26.21481
         ],
         [
           58.21578,
-          69.333649,
+          69.333644,
           2.68056
         ],
         [
@@ -88,27 +88,27 @@
         ],
         [
           89.1747,
-          68.427361,
+          68.427357,
           44.10268
         ],
         [
           83.5084,
-          68.857017,
+          68.857019,
           52.12165
         ],
         [
           50.46973,
-          67.374901,
+          67.374904,
           90.43909
         ],
         [
           12.55783,
-          66.215668,
+          66.21567,
           131.51189
         ],
         [
           -23.46419,
-          66.215668,
+          66.21567,
           99.90459
         ]
       ],
@@ -161,37 +161,37 @@
       "points": [
         [
           -23.46419,
-          66.215668,
+          66.21567,
           99.90459
         ],
         [
           -19.65895,
-          66.215753,
+          66.21567,
           95.78514
         ],
         [
           15.47551,
-          69.563416,
+          69.563418,
           56.7935
         ],
         [
           20.07077,
-          69.592431,
+          69.592447,
           50.84608
         ],
         [
           30.02885,
-          68.97886,
+          68.978852,
           38.09853
         ],
         [
           39.26256,
-          69.153449,
+          69.153446,
           26.21481
         ],
         [
           58.21578,
-          69.333649,
+          69.333644,
           2.68056
         ],
         [
@@ -201,37 +201,37 @@
         ],
         [
           89.1747,
-          68.427361,
+          68.427357,
           44.10268
         ],
         [
           83.5084,
-          68.857017,
+          68.857019,
           52.12165
         ],
         [
           50.46973,
-          67.374901,
+          67.374904,
           90.43909
         ],
         [
           12.55783,
-          66.215668,
+          66.21567,
           131.51189
         ],
         [
           1.95681,
-          66.215668,
+          66.21567,
           138.58444
         ],
         [
           -31.88607,
-          66.21566,
+          66.215664,
           109.72764
         ],
         [
           -23.46419,
-          66.215668,
+          66.21567,
           99.90459
         ]
       ],
@@ -244,12 +244,12 @@
       "group": "main",
       "stop_position": [
         -31.27482,
-        66.25067,
+        66.215668,
         109.0147
       ],
       "position": [
         -34.57724,
-        66.25067,
+        66.215667,
         106.18335
       ]
     },
@@ -257,19 +257,19 @@
       "group": "side",
       "stop_position": [
         -14.4442,
-        66.25067,
+        66.21567,
         107.81912
       ],
       "position": [
         -16.58772,
-        66.25067,
+        66.216803,
         110.26204
       ]
     }
   ],
   "junction": [
     -23.46419,
-    66.25067,
+    66.21567,
     99.90459
   ],
   "crossing": {
@@ -280,19 +280,19 @@
     "points": [
       [
         -19.67313,
-        66.651927,
+        66.671954,
         88.43168
       ],
       [
         -12.32746,
-        66.67562,
+        66.260295,
         95.21703
       ]
     ]
   },
   "spawn": [
     -16.28045,
-    67.042399,
+    68.359228,
     84.75884
   ],
   "heading": -2.316564223886003,
@@ -336,7 +336,7 @@
     {
       "name": "Travessia",
       "group": "ped",
-      "seconds": 10
+      "seconds": 12
     },
     {
       "name": "Limpeza pedonal",
@@ -371,11 +371,61 @@
       "classification": "ADAPT_LOCAL",
       "description": "Perfil de pista derivado das alturas dos nós na malha-fonte; calçada 0,12m com rebaixo e faixa de transição de terreno 2m. Corrige saltos do pavimento; DEM e implantação XY preservados.",
       "width_verified_m": null
+    },
+    {
+      "classification": "SOURCE_LIMITATION",
+      "description": "Superfícies regeneradas do sidecar circuit_surfaces.json (recorte B30 sem Blender): road/walkable/curb/terrain, terrain com role próprio como superfície caminhável do circuito (sem calçada autoral no export); spawn/travessia/sinais com Y corrigido do sidecar. Obstáculos seguem visual-footprint candidate."
     }
   ],
   "bus_stops": [],
   "limitations": [
     "Só este circuito urbano é validado. Ligação à Cidade Baixa e funcionamento do Lacerda fora desta slice.",
-    "Sem ponto de ônibus verificado no trecho; rota de ônibus pendente."
-  ]
+    "Sem ponto de ônibus verificado no trecho; rota de ônibus pendente.",
+    "Terrain caminhável não é calçada autoral; gate segue terrain_review até package + smoke vivo."
+  ],
+  "spawns": {
+    "npc": [
+      {
+        "id": "real-chile-perto",
+        "node_id": "osm:12230823948",
+        "destino": "osm:12230823962",
+        "rate_per_min": 2,
+        "delay_s": 0
+      },
+      {
+        "id": "real-chile-meio",
+        "node_id": "osm:12230823949",
+        "destino": "osm:12230823962",
+        "rate_per_min": 2,
+        "delay_s": 3
+      },
+      {
+        "id": "real-chile-cruzamento",
+        "node_id": "osm:13144235883",
+        "destino": "osm:12230823962",
+        "rate_per_min": 2,
+        "delay_s": 6
+      },
+      {
+        "id": "real-chile-longe",
+        "node_id": "osm:13144235880",
+        "destino": "osm:13304581717",
+        "rate_per_min": 2,
+        "delay_s": 9
+      }
+    ]
+  },
+  "source": {
+    "file": "blender/salvador_lacerda_r30b30_conexao_real_recorte.blend",
+    "revision": "R30B.30",
+    "sha256": "28c608846d8da3a7e918b7e3f8744b1c456d89176849f81406a0ddce71ad0132",
+    "scene": "SALVADOR | ESBOCO OFICIAL",
+    "exporter": "tools/runtime/regenerate_slice_surfaces.py",
+    "sidecar": "prototypes/threejs-water-lab/public/data/circuit_surfaces.json",
+    "sidecar_sha256": "be31b2a7ab0b233f81c8abe22d25e7952a955d13985056acac69ced982d75c4b"
+  },
+  "walkable_fallback": {
+    "role": "terrain",
+    "note": "terrain recortado é a superfície caminhável do circuito; role próprio, não é walkable autoral (export B30 sem calçada do circuito)"
+  }
 }

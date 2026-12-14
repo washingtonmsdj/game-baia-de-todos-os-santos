@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { WORLD } from './worldConfig.js';
-
-export const WATER_LEVEL = WORLD.waterLevel;
+// Sem top-level await/manifest: quem chama passa o mundo do runtime já carregado.
+export const WATER_LEVEL = 0.35;
+export const DEFAULT_OCEAN_BOUNDS = Object.freeze({minX:-1400,maxX:-365,minZ:-1580,maxZ:900});
 
 export const WAVES = [
   { dir: new THREE.Vector2(1.0, 0.18).normalize(), amp: 0.42, length: 18.0, speed: 1.35, chop: 0.38 },
@@ -10,8 +10,8 @@ export const WAVES = [
   { dir: new THREE.Vector2(0.22, -0.98).normalize(), amp: 0.055, length: 2.1, speed: 0.58, chop: 0.12 },
 ];
 
-export function sampleWaterHeight(x, z, time) {
-  let height = WATER_LEVEL;
+export function sampleWaterHeight(x, z, time, waterLevel = WATER_LEVEL) {
+  let height = waterLevel;
   for (const wave of WAVES) {
     const k = (Math.PI * 2) / wave.length;
     const phase = k * (wave.dir.x * x + wave.dir.y * z) + time * wave.speed;
@@ -113,11 +113,12 @@ void main() {
 }
 `;
 
-export function createWaterMesh() {
-  const bounds = WORLD.oceanBounds;
+export function createWaterMesh(world = {}) {
+  const bounds = world.oceanBounds ?? DEFAULT_OCEAN_BOUNDS;
+  const waterLevel = world.waterLevel ?? WATER_LEVEL;
   const width = bounds.maxX - bounds.minX;
   const depth = bounds.maxZ - bounds.minZ;
-  const geometry = new THREE.PlaneGeometry(width, depth, 300, 340);
+  const geometry = new THREE.PlaneGeometry(width, depth, 180, 220);
   geometry.rotateX(-Math.PI / 2);
   geometry.translate((bounds.minX + bounds.maxX) * 0.5, 0, (bounds.minZ + bounds.maxZ) * 0.5);
   const material = new THREE.ShaderMaterial({
@@ -128,7 +129,7 @@ export function createWaterMesh() {
     depthWrite: true,
     uniforms: {
       uTime: { value: 0 },
-      uWaterLevel: { value: WATER_LEVEL },
+      uWaterLevel: { value: waterLevel },
       uShoreX: { value: bounds.maxX },
       uSunDirection: { value: new THREE.Vector3(0.35, 0.84, 0.42).normalize() },
       uDeepColor: { value: new THREE.Color('#063f55') },
@@ -140,6 +141,7 @@ export function createWaterMesh() {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
-  mesh.name = 'All Saints Runtime Water Prototype';
+  mesh.name = 'Bay of All Saints · água runtime experimental';
+  mesh.userData.waterLevel = waterLevel;
   return mesh;
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadGlbAsset, disposeScene } from './assets.js';
+import { readinessAt, sortSectorsForLoad } from './streamingGate.mjs';
 
 function distanceToBounds(position,bounds) {
   const dx=Math.max(bounds[0][0]-position.x,0,position.x-bounds[1][0]);
@@ -18,12 +19,16 @@ export class StreamingCity {
     this.loaded=new Map(); this.pending=new Map(); this.errors=new Map();
     this.desired=new Set(); this.active=0; this.disposed=false;
     this.onProgress=onProgress;
+    this.sectorHooks=null; // {onLoaded(entry,scene),onUnloaded(entry,scene)}
     this.position=new THREE.Vector3();
     this.overview=false;
   }
   async initialize(position) {
     this.setInterest(position,false);
-    const essential=this.manifest.sectors.filter(s=>this.desired.has(s.id));
+    // Chao sob os pes primeiro (ground-cell), residente depois: a
+    // ordem do manifesto nao pode por fachada antes do terreno.
+    const essential=sortSectorsForLoad(
+      this.manifest.sectors.filter(s=>this.desired.has(s.id)),position);
     // Duas cargas no máximo, inclusive na inicialização.
     let cursor=0;
     await Promise.all(Array.from({length:this.options.concurrency},async()=>{
@@ -47,6 +52,7 @@ export class StreamingCity {
         this.object.add(gltf.scene);
         this.loaded.set(entry.id,gltf.scene);
         this.errors.delete(entry.id);
+        this.sectorHooks?.onLoaded?.(entry,gltf.scene);
       } catch(error) {
         this.errors.set(entry.id,error.message);
         throw error;
@@ -69,21 +75,53 @@ export class StreamingCity {
     for(const entry of this.manifest.sectors) {
       if(!entry.always_loaded && !overview && this.loaded.has(entry.id) &&
          distanceToBounds(position,entry.bounds)>this.options.unload_radius_m) {
+        this.sectorHooks?.onUnloaded?.(entry,this.loaded.get(entry.id));
         disposeScene(this.loaded.get(entry.id)); this.loaded.delete(entry.id);
       }
     }
-    const queue=this.manifest.sectors.filter(s=>this.desired.has(s.id) && !this.loaded.has(s.id) &&
-      !this.pending.has(s.id) && !this.errors.has(s.id))
-      .sort((a,b)=>distanceToBounds(position,a.bounds)-distanceToBounds(position,b.bounds));
+    const queue=sortSectorsForLoad(this.manifest.sectors.filter(s=>this.desired.has(s.id) &&
+      !this.loaded.has(s.id) && !this.pending.has(s.id) && !this.errors.has(s.id)),position);
     for(const entry of queue.slice(0,Math.max(0,this.options.concurrency-this.active))) {
       this.load(entry).catch(error=>console.error('Falha de setor oficial:',entry.id,error));
     }
     this.onProgress(this.getStats());
   }
-  isReadyAt(position) {
-    return this.manifest.sectors.filter(s=>s.always_loaded || distanceToBounds(position,s.bounds)===0)
-      .every(s=>this.loaded.has(s.id));
+  // Gate de prontidao: exige a(s) ground-cell(s) contendo o ponto
+  // (chao visual fatiado, nao residente), os residentes e o visual
+  // contendo o ponto. Sem ground-cell no ponto, nao esta pronto e o
+  // motivo vem declarado (ver streamingGate.mjs).
+  readinessAt(position) {
+    return readinessAt(this.manifest.sectors,this.loaded,position,
+      {pendingIds:this.pending,errorIds:this.errors});
   }
-  getStats() { return {loaded:this.loaded.size,total:this.manifest.sectors.length,pending:this.active,errors:[...this.errors.entries()]}; }
-  dispose() { this.disposed=true; for(const scene of this.loaded.values()) disposeScene(scene); this.loaded.clear(); }
+  isReadyAt(position) { return this.readinessAt(position).ready; }
+  // Hooks de setor p/ quem precisa dos materiais reais do loader (ex.:
+  // causticas no fundo) sem varrer a cena. Replay imediato dos ja
+  // carregados: setores residentes/chao ja prontos entram antes.
+  setSectorHooks(hooks) {
+    this.sectorHooks=hooks;
+    if(hooks?.onLoaded) for(const entry of this.manifest.sectors)
+      if(this.loaded.has(entry.id)) hooks.onLoaded(entry,this.loaded.get(entry.id));
+  }
+  // position opcional: snapshot deve passar os pes do jogador; sem
+  // argumento usa a posicao de interesse do streaming (camera).
+  getStats(position=this.position) {
+    const byRole={};
+    for(const entry of this.manifest.sectors) {
+      const role=entry.role??'sem-papel';
+      byRole[role]??={loaded:0,total:0};
+      byRole[role].total++;
+      if(this.loaded.has(entry.id)) byRole[role].loaded++;
+    }
+    const readiness=this.readinessAt(position);
+    return {loaded:this.loaded.size,total:this.manifest.sectors.length,pending:this.active,
+      errors:[...this.errors.entries()],byRole,ready:readiness.ready,
+      groundReady:readiness.groundReady,readiness};
+  }
+  dispose() { this.disposed=true;
+    for(const entry of this.manifest.sectors) if(this.loaded.has(entry.id)) {
+      this.sectorHooks?.onUnloaded?.(entry,this.loaded.get(entry.id));
+      disposeScene(this.loaded.get(entry.id));
+    }
+    this.loaded.clear(); }
 }

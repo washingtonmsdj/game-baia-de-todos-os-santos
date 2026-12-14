@@ -1,0 +1,184 @@
+import hashlib
+import json
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.runtime.validate_release_assets import require_valid_release, validate_release
+
+RELEASE = 'a' * 20
+SOURCE_SHA = 'b' * 64
+
+
+def glb(payload=b'{}'):
+    doc = payload + b' ' * (-len(payload) % 4)
+    body = struct.pack('<II', len(doc), 0x4E4F534A) + doc
+    body += struct.pack('<II', 0, 0x004E4942)
+    return struct.pack('<III', 0x46546C67, 2, 12 + len(body)) + body
+
+
+class ReleaseFixture:
+    def __init__(self, root):
+        self.public = Path(root) / 'public'
+        self.dir = self.public / 'world' / 'releases' / RELEASE
+        self.dir.mkdir(parents=True)
+        self.manifest = {
+            'schema': 'boas/runtime-world-v1', 'release': RELEASE,
+            'area_id': 'mvp-centro-lacerda',
+            'source': {'sha256': SOURCE_SHA},
+            'assets': {}, 'sectors': [], 'omitted_assets': ['vehicle'],
+            'limitations': ['Pacote gerado com --sem-onibus: asset do onibus omitido.'],
+            'inventory': {},
+        }
+
+    def emit(self, key, filename, payload, **extra):
+        (self.dir / filename).write_bytes(payload)
+        entry = {'id': key, 'url': f'/world/releases/{RELEASE}/{filename}',
+                 'sha256': hashlib.sha256(payload).hexdigest(),
+                 'bytes': len(payload), **extra}
+        return entry
+
+    def build(self):
+        m = self.manifest
+        m['assets']['urban_slice'] = self.emit(
+            'urban-slice', 'urban_slice.json',
+            json.dumps({'status': 'terrain_review',
+                        'source': {'sha256': SOURCE_SHA}}).encode())
+        m['assets']['surfaces'] = self.emit(
+            'gameplay-surfaces', 'surfaces.json',
+            json.dumps({'coordinates': 'X,Z,-Y', 'meshes': []}).encode())
+        for key in ('foundation', 'roads'):
+            m['assets'][key] = self.emit(key, key + '.json', b'{}')
+        sector = self.emit(
+            'water-core', 'water-core.glb', glb(), role='water-core',
+            always_loaded=True,
+            stats={'triangles': 10, 'draw_calls': 1,
+                   'budget': {'limits': {'bytes': 8388608, 'triangles': 250000,
+                                          'draw_calls': 300},
+                              'over': [], 'ok': True}})
+        m['sectors'] = [sector]
+        m['inventory'] = {'sector_count': 1, 'sector_bytes': sector['bytes'],
+                          'sector_triangles': 10, 'sector_draw_calls': 1,
+                          'sectors_over_budget': []}
+        (self.dir / 'manifest.json').write_text(json.dumps(m), encoding='utf-8')
+        return m
+
+
+class ValidateReleaseAssetsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = ReleaseFixture(self.tmp.name)
+        self.manifest = self.fx.build()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def validate(self, **kw):
+        return validate_release(self.manifest, self.fx.public, **kw)
+
+    def test_valid_release_sem_onibus_declarado(self):
+        report = self.validate()
+        self.assertTrue(report['ok'], report['errors'])
+        self.assertEqual(report['files_checked'], 5)
+        self.assertTrue(any('terrain_review' in w for w in report['warnings']))
+
+    def test_sha_divergente_reprova(self):
+        self.manifest['assets']['roads']['sha256'] = 'c' * 64
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('sha256' in e for e in report['errors']))
+
+    def test_ponteiro_lfs_reprova(self):
+        pointer = b'version https://git-lfs.github.com/spec/v1\noid sha256:x\n'
+        entry = self.fx.emit('roads', 'roads.json', pointer)
+        self.manifest['assets']['roads'] = entry
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('Git LFS' in e for e in report['errors']))
+
+    def test_vehicle_ausente_sem_declaracao_reprova(self):
+        self.manifest['omitted_assets'] = []
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('vehicle ausente' in e for e in report['errors']))
+
+    def test_urban_slice_fonte_divergente_reprova(self):
+        entry = self.fx.emit(
+            'urban-slice', 'urban_slice.json',
+            json.dumps({'source': {'sha256': 'd' * 64}}).encode())
+        self.manifest['assets']['urban_slice'] = entry
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('urban_slice.source' in e for e in report['errors']))
+
+    def test_url_fora_da_release_e_inventario_errado_reprovam(self):
+        self.manifest['assets']['roads']['url'] = '/data/roads.json'
+        self.manifest['inventory']['sector_count'] = 99
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('fora da release' in e for e in report['errors']))
+        self.assertTrue(any('inventory.sector_count' in e for e in report['errors']))
+
+    def test_over_budget_avisa_e_strict_reprova(self):
+        sector = self.manifest['sectors'][0]
+        sector['stats']['draw_calls'] = 301
+        sector['stats']['budget']['over'] = ['draw_calls']
+        sector['stats']['budget']['ok'] = False
+        self.manifest['inventory']['sector_draw_calls'] = 301
+        self.manifest['inventory']['sectors_over_budget'] = ['water-core']
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        self.assertTrue(self.validate()['ok'])
+        self.assertFalse(self.validate(strict_budget=True)['ok'])
+
+    def test_require_valid_release_aprova_e_devolve_relatorio(self):
+        report = require_valid_release(self.manifest, self.fx.public)
+        self.assertTrue(report['ok'])
+        self.assertEqual(report['files_checked'], 5)
+        self.assertTrue(report['warnings'])  # avisos declarados, sem bloquear
+
+    def test_require_valid_release_reprova_levantando_com_motivo(self):
+        self.manifest['assets']['roads']['sha256'] = 'c' * 64
+        with self.assertRaises(ValueError) as ctx:
+            require_valid_release(self.manifest, self.fx.public)
+        self.assertIn('publicacao abortada', str(ctx.exception))
+        self.assertIn('sha256', str(ctx.exception))
+
+    def test_require_valid_release_strict_budget_reprova(self):
+        sector = self.manifest['sectors'][0]
+        sector['stats']['draw_calls'] = 301
+        sector['stats']['budget']['over'] = ['draw_calls']
+        sector['stats']['budget']['ok'] = False
+        self.manifest['inventory']['sector_draw_calls'] = 301
+        self.manifest['inventory']['sectors_over_budget'] = ['water-core']
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        # Sem strict: aviso declarado, publicacao segue.
+        self.assertTrue(require_valid_release(self.manifest, self.fx.public)['ok'])
+        with self.assertRaises(ValueError):
+            require_valid_release(self.manifest, self.fx.public,
+                                  strict_budget=True)
+
+    def test_package_valida_antes_de_publicar_runtime(self):
+        # Ordem no fonte: manifest gemeo -> validador -> runtime.json.
+        # Se alguem inverter, release quebrada volta a so aparecer no boot.
+        source = (Path(__file__).resolve().parents[1]
+                  / 'tools/runtime/package_world.py').read_text(encoding='utf-8')
+        gate = source.index('require_valid_release(')
+        publish = source.index("atomic(public/'world/runtime.json'")
+        self.assertLess(gate, publish)
+        self.assertIn('--strict-budget', source)
+
+    def test_staging_urban_slice_exige_asset(self):
+        del self.manifest['assets']['urban_slice']
+        report = self.validate(
+            production_contract={'staging': {'urban_slice': 'x.json'}})
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('staging.urban_slice' in e for e in report['errors']))
+
+
+if __name__ == '__main__':
+    unittest.main()

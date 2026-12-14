@@ -161,22 +161,34 @@ for o in list(scene.objects):
     if min(distance(p,s) for s in segments)>40 or hi[2]-lo[2]<2:continue
     obstacles.append({'name':o.name,'bounds':[lo,hi],'source':'visual-footprint candidate'})
 
+# Fase ped dimensionada pela travessia (ped_a/ped_b = 10,0 m): pedestre
+# lento a 1,0 m/s + 2 s de folga = 12 s. A 1,2 m/s o minimo e 10,33 s;
+# os 10 s anteriores reprovavam o gate do semaforo. Escala se a travessia crescer.
+ped_phase_seconds=max(12,math.ceil((ped_b-ped_a).length/1.0+2))
 def runtime(p):return [round(p[0],5),round(p[2],5),round(-p[1],5)]
-config={'schema':'boas/urban-slice-v1','id':'chile-ajuda-vassouras','status':'gameplay_candidate','coordinate_space':'X,Z,-Y','source_graph':'r30a7/road_graph','source_fit':'candidate_only','routes':[],'signals':[{**s,'stop_position':runtime(s['stop_position']),'position':runtime(s['position'])} for s in signals], 'junction':runtime(junction),'crossing':{'id':'slice-crossing-chile','source_pedestrian_way_id':1321755864,'classification':'ADAPT_LOCAL','reason':'travessia controlada provisória conectando passeios; localização semafórica real não verificada','points':[runtime(ped_a),runtime(ped_b)]},'spawn':runtime(ped_a+forward*5+Vector((0,0,.16))),'heading':math.atan2(normal.x,-normal.y),'obstacles':[], 'surfaces':[], 'bounds':{'minX':-44,'maxX':103,'minZ':-9,'maxZ':152}, 'phases':[{'name':'Chile','group':'main','seconds':14},{'name':'Amarelo Chile','group':'mainAmber','seconds':3},{'name':'Limpeza','group':'allRed','seconds':2},{'name':'Vassouras','group':'side','seconds':12},{'name':'Amarelo Vassouras','group':'sideAmber','seconds':3},{'name':'Limpeza','group':'allRed','seconds':2},{'name':'Travessia','group':'ped','seconds':10},{'name':'Limpeza pedonal','group':'allRed','seconds':3}], 'adaptations':[{'classification':'ERROR','description':'Proxy de suporte reprojetado sobre a fonte visual atual; sem offset global.'},{'classification':'ADAPT_LOCAL','description':'Corredor rodoviário 6,4 m secondary / 4,2 m residencial; passeios 1,7 m, rampas e raios locais para circulação. Não são medidas levantadas.','width_m_verified':None},{'classification':'SOURCE_LIMITATION','description':'Fit XY candidate_only e DEM vertical insuficiente; não afirmar precisão cartográfica.'}], 'bus_stops':[], 'limitations':['Só este circuito urbano é validado. Ligação à Cidade Baixa e funcionamento do Lacerda fora desta slice.','Sem ponto de ônibus verificado no trecho; rota de ônibus pendente.']}
+config={'schema':'boas/urban-slice-v1','id':'chile-ajuda-vassouras','status':'gameplay_candidate','coordinate_space':'X,Z,-Y','source_graph':'r30a7/road_graph','source_fit':'candidate_only','routes':[],'signals':[{**s,'stop_position':runtime(s['stop_position']),'position':runtime(s['position'])} for s in signals], 'junction':runtime(junction),'crossing':{'id':'slice-crossing-chile','source_pedestrian_way_id':1321755864,'classification':'ADAPT_LOCAL','reason':'travessia controlada provisória conectando passeios; localização semafórica real não verificada','points':[runtime(ped_a),runtime(ped_b)]},'spawn':runtime(ped_a+forward*5+Vector((0,0,.16))),'heading':math.atan2(normal.x,-normal.y),'obstacles':[], 'surfaces':[], 'bounds':{'minX':-44,'maxX':103,'minZ':-9,'maxZ':152}, 'phases':[{'name':'Chile','group':'main','seconds':14},{'name':'Amarelo Chile','group':'mainAmber','seconds':3},{'name':'Limpeza','group':'allRed','seconds':2},{'name':'Vassouras','group':'side','seconds':12},{'name':'Amarelo Vassouras','group':'sideAmber','seconds':3},{'name':'Limpeza','group':'allRed','seconds':2},{'name':'Travessia','group':'ped','seconds':ped_phase_seconds},{'name':'Limpeza pedonal','group':'allRed','seconds':3}], 'adaptations':[{'classification':'ERROR','description':'Proxy de suporte reprojetado sobre a fonte visual atual; sem offset global.'},{'classification':'ADAPT_LOCAL','description':'Corredor rodoviário 6,4 m secondary / 4,2 m residencial; passeios 1,7 m, rampas e raios locais para circulação. Não são medidas levantadas.','width_m_verified':None},{'classification':'SOURCE_LIMITATION','description':'Fit XY candidate_only e DEM vertical insuficiente; não afirmar precisão cartográfica.'}], 'bus_stops':[], 'limitations':['Só este circuito urbano é validado. Ligação à Cidade Baixa e funcionamento do Lacerda fora desta slice.','Sem ponto de ônibus verificado no trecho; rota de ônibus pendente.']}
 for i,r in enumerate(routes):
     config['routes'].append({'id':['vassouras','chile'][i],'signal_group':['side','main'][i], 'node_ids':r,'edge_ids':[edges[(a,b)]['id'] for a,b in zip(r,r[1:])], 'osm_way_ids':list(dict.fromkeys(edges[(a,b)]['osm_way_id'] for a,b in zip(r,r[1:]))),'points':[runtime((*nodes[id]['blender_xy'],grade[id]+.13)) for id in r], 'loop':True,'speed_m_s':5})
 for o in surface_objects:
     me=o.data;me.calc_loop_triangles();config['surfaces'].append({'name':o.name,'role':o['boas_role'],'positions':[c for v in me.vertices for c in runtime(o.matrix_world@v.co)],'indices':[v for t in me.loop_triangles for v in t.vertices]})
 for item in obstacles:
     lo,hi=item['bounds'];item['bounds']=[[lo[0],lo[2],-hi[1]],[hi[0],hi[2],-lo[1]]];config['obstacles'].append(item)
-public=ROOT/'prototypes/threejs-water-lab/public/data/urban_slice.json';public.write_text(json.dumps(config,ensure_ascii=False,separators=(',',':')),encoding='utf8')
-# Store the same gameplay contract inside the .blend and versioned area metadata.
-text=bpy.data.texts.new('BOAS_URBAN_SLICE.json');text.write(json.dumps({k:v for k,v in config.items() if k!='surfaces'},ensure_ascii=False,indent=2))
-area=ROOT/'world/areas/mvp-centro-lacerda/urban_slice.json';area.write_text(json.dumps({k:v for k,v in config.items() if k not in ('surfaces','obstacles')},ensure_ascii=False,indent=2),encoding='utf8')
 scene['boas_urban_slice_id']=config['id']
 output=ROOT/'blender/salvador_lacerda_mvp_r30c1_urban_slice.blend'
 bpy.ops.wm.save_as_mainfile(filepath=str(output))
 contract['world_source'].update(file=output.relative_to(ROOT).as_posix(),sha256=hashlib.sha256(output.read_bytes()).hexdigest(),revision='R30C.1')
+# Proveniência: carimbar com a revisão filha recém-salva (sha real do
+# arquivo), antes de escrever os JSONs. O texto interno do .blend é
+# anterior ao carimbo; o sidecar JSON é a proveniência válida.
+import sys;sys.path.insert(0,str(ROOT));from tools.runtime.slice_provenance import stamp_slice;stamp_slice(config,contract['world_source'],'automation/blender/urban_slice_apply.py')
+public=ROOT/'prototypes/threejs-water-lab/public/data/urban_slice.json';public.write_text(json.dumps(config,ensure_ascii=False,separators=(',',':')),encoding='utf8')
+# Signal-nodes com proveniencia: derivado do config recem-carimbado,
+# sha dos bytes exatos do slice publico recem-escrito. Reescrita
+# posterior do slice (partition/terrain_review) exige regenerar:
+# python tools/runtime/signal_nodes.py --check acusa arquivo velho.
+from tools.runtime.signal_nodes import write_signal_nodes;write_signal_nodes(config,ROOT/'prototypes/threejs-water-lab/public/data/signal-nodes.json',source_file='prototypes/threejs-water-lab/public/data/urban_slice.json',source_bytes=public.read_bytes())
+text=bpy.data.texts.new('BOAS_URBAN_SLICE.json');text.write(json.dumps({k:v for k,v in config.items() if k!='surfaces'},ensure_ascii=False,indent=2))
+area=ROOT/'world/areas/mvp-centro-lacerda/urban_slice.json';area.write_text(json.dumps({k:v for k,v in config.items() if k not in ('surfaces','obstacles')},ensure_ascii=False,indent=2),encoding='utf8')
 contract['export']['visual_collection_ids'].append('40')
 contract['runtime']['spawn']={'x':config['spawn'][0],'z':config['spawn'][2],'headingDeg':0}
 contract['runtime']['streaming'].update(load_radius_m=160,unload_radius_m=230)

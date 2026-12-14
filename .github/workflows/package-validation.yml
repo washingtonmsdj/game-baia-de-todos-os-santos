@@ -1,0 +1,91 @@
+name: Validar package do mundo
+
+# Gate de publicação do runtime: empacota a cidade B30 e valida a
+# release gerada (assets, inventário, orçamento de setores) antes de
+# qualquer runtime.json apontar para ela. O validador já roda embutido
+# no fim do package_world.py (fail-closed); aqui ele roda de novo,
+# standalone, como conferência independente do que ficou em disco.
+#
+# --sem-onibus é honesto e temporário: o manifesto canônico do Torino
+# ainda não existe (export na janela Blender única pendente) e a
+# omissão vai declarada no manifesto. Quando o ônibus entrar, tirar a
+# flag — sem ela o package exige o staging completo do veículo.
+
+on:
+  push:
+    paths:
+      - "tools/runtime/**"
+      - "tests/test_validate_release_assets.py"
+      - "world/areas/mvp-centro-lacerda/production.json"
+      - "prototypes/threejs-water-lab/public/assets/city/**"
+      - "prototypes/threejs-water-lab/public/data/official_surfaces.json"
+      - "prototypes/threejs-water-lab/public/data/foundation_runtime.json"
+      - "prototypes/threejs-water-lab/public/data/road_graph.json"
+      - "prototypes/threejs-water-lab/public/data/urban_slice.json"
+      - ".github/workflows/package-validation.yml"
+  pull_request:
+    paths:
+      - "tools/runtime/**"
+      - "tests/test_validate_release_assets.py"
+      - "world/areas/mvp-centro-lacerda/production.json"
+      - "prototypes/threejs-water-lab/public/assets/city/**"
+      - "prototypes/threejs-water-lab/public/data/official_surfaces.json"
+      - "prototypes/threejs-water-lab/public/data/foundation_runtime.json"
+      - "prototypes/threejs-water-lab/public/data/road_graph.json"
+      - "prototypes/threejs-water-lab/public/data/urban_slice.json"
+      - ".github/workflows/package-validation.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: package-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout sem baixar o LFS inteiro
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      # O package confere o sha256 da fonte B30 e lê o GLB da cidade;
+      # os dois são LFS. Baixar só esses dois, não os 105 arquivos LFS.
+      - name: Baixar fonte B30 e GLB da cidade (LFS seletivo)
+        run: |
+          git lfs pull --include="blender/salvador_lacerda_r30b30_conexao_real_recorte.blend,prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb"
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compilar empacotador e validador
+        run: |
+          python -m py_compile tools/runtime/package_world.py tools/runtime/validate_release_assets.py tests/test_validate_release_assets.py
+
+      - name: Testes do validador de release
+        run: |
+          python -m unittest tests.test_validate_release_assets -v
+
+      # Empacota com orçamento estrito: setor acima do teto reprova.
+      # O validador embutido roda antes de publicar o runtime.json;
+      # reprovou, nada aponta para a release quebrada.
+      - name: Empacotar mundo (orçamento estrito)
+        run: |
+          python tools/runtime/package_world.py --sem-onibus --strict-budget
+
+      - name: Validar release publicada (standalone)
+        run: |
+          python tools/runtime/validate_release_assets.py
+
+      - name: Guardar manifesto e relatório do package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-validation
+          path: |
+            prototypes/threejs-water-lab/public/world/runtime.json
+            docs/reports/runtime/package_world.json
+          if-no-files-found: ignore

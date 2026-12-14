@@ -1,5 +1,18 @@
 # Estado Atual do Projeto — Bay of All Saints
 
+## 30/11/2026 — B56: gameplay pedonal dos píeres em validação
+
+A revisão local mais recente de validação é blender/salvador_lacerda_r30b56_pieres_gameplay.blend (R30B.56), SHA-256 456700b06ee738630f27a42e8245097347bf96da5ec2bc1953a66f3223d897fd. O hash do arquivo local confere com world/areas/mvp-centro-lacerda/blender-revisions.json. B56 deriva de B55 e permanece validation_candidate; não é fonte de produção nem aprovação final. A produção/runtime continuam apontando para B30, e a autoria registrada continua B41. B97 permanece em outro dispositivo e não deve ser promovida ou substituída por esta sessão.
+
+Evidência B56: os dois footprints fechados OSM (1426173139, 1426173140) mantêm geometria de referência; cada superfície walkable tem colisão geometricamente idêntica. Os quatro grafos pedonais esperados (1426173138, 1426173325, 1426173326, 1426173327) existem. Os dois píeres lineares (1321682676, 1321682677) continuam apenas como eixos de referência, sem largura inventada. Terreno, água, cais e runtime não foram alterados/exportados; approved=false.
+
+A auditoria de reabertura docs/reports/blender/pier_gameplay_r30b56_audit.json confirma igualdade visual/colisão dos footprints, contagem e IDs dos grafos, e preservação dos eixos lineares. Ainda falta validar visual e geometricamente a conectividade dos quatro footways com terreno/cais e a continuidade dos acessos aos decks. Não promover gameplay/runtime nem alterar a cena antes dessa revisão. Próximo passo: inspecionar B56 na única janela Blender via OrdaX Blender MCP, medir endpoints/superfícies e registrar evidência; só corrigir se houver desconexão comprovada.
+
+Validação local em 30/11/2026: compileall aprovado; 127 testes Python aprovados; registry de referências com 0 erros e 2 avisos conhecidos (bounds WGS84 não fechados e referência insuficiente para cais-praca-cairu). Nenhum arquivo .blend foi alterado nesta validação.
+
+
+A sessão local confirma a janela B56 aberta (Blender PID 10596); há outra janela (Unsaved) (PID 4976), que deve ser ignorada. O acesso local completo não substitui o perfil MCP device-blender-control: as leituras Blender MCP são bloqueadas antes do dispatch. BlendMCP fallback 9877 está sem listener. Nenhuma alteração na cena foi feita nesta retomada.
+
 
 ## 04/10/2026 — B45: Misericórdia validada; próximo foco waterfront
 

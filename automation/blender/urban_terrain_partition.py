@@ -119,7 +119,10 @@ def runtime(p):return [round(p.x,6),round(p.z,6),round(-p.y,6)]
 for o in created:
     o.data.calc_loop_triangles();config['surfaces'].append({'name':o.name,'role':o['boas_role'],'positions':[v for p in o.data.vertices for v in runtime(o.matrix_world@p.co)],'indices':[v for t in o.data.loop_triangles for v in t.vertices]})
 config['status']='terrain_review';config['adaptations'].append({'classification':'ERROR','description':'Removidas sobreposições. Terreno/pista/passeio particionados a partir dos mesmos triângulos e alturas, sem offset da pista.'})
-config_path.write_text(json.dumps(config,ensure_ascii=False,separators=(',',':')),encoding='utf8')
 output=root/'blender/salvador_lacerda_mvp_r30c3_terrain_partition.blend';bpy.ops.wm.save_as_mainfile(filepath=str(output));c['world_source'].update(file=output.relative_to(root).as_posix(),revision='R30C.3',sha256=hashlib.sha256(output.read_bytes()).hexdigest(),selection_reason='Correção de sobreposição: chão particionado sobre a malha-fonte; gameplay ainda em revisão');c['runtime']['world']['spawn']=c['runtime']['spawn'];cp.write_text(json.dumps(c,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+# Proveniência: carimbar com a revisão filha recém-salva (sha real),
+# antes de escrever o JSON da slice.
+import sys;sys.path.insert(0,str(root));from tools.runtime.slice_provenance import stamp_slice;stamp_slice(config,c['world_source'],'automation/blender/urban_terrain_partition.py')
+config_path.write_text(json.dumps(config,ensure_ascii=False,separators=(',',':')),encoding='utf8')
 report={'source':c['world_source'],'classification':'ERROR','affected_fragments':affected,'projected_area_before_m2':sourcearea,'partition_area_m2':totalarea,'area_error_m2':abs(sum(totalarea.values())-sourcearea),'road_vertical_offset_m':0,'sidewalk_raise_m':.12,'geography_xy_changed':False,'dem_changed':False,'scope':'somente terreno e malha da slice; tráfego suspenso para revisão'}
 (root/'docs/reports/blender/urban_terrain_partition.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');print(json.dumps(report,ensure_ascii=False))

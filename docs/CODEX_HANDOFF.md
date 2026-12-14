@@ -1,3 +1,16 @@
+## 30/11/2026 — Continuidade B56: píeres e conectividade pedonal
+
+Estado verificado no checkout local main (fcc3636): B56 está aberta no Blender 5.2.2 e seu SHA-256 confere com o ponteiro de revisão. B56 é candidata de validação derivada de B55, não produção. Preservar B97 no dispositivo separado; não selecionar revisões pelo nome, número, data ou janela aberta. production.json continua apontando para B30 e blender-revisions.json mantém B41 como autoria e B56 como validation_candidate.
+
+A auditoria B56 confirma dois footprints OSM com superfícies walkable e colisão idêntica, quatro grafos pedonais esperados e dois píeres lineares sem largura inventada. Não houve alteração de terreno/água/cais nem exportação runtime. A auditoria ainda não comprova a conexão dos grafos com o terreno/cais: esse é o gate imediato. Próximo passo: revisão visual e medição de endpoints/superfícies na única janela Blender via OrdaX Blender MCP; corrigir apenas desconexões comprovadas, salvar nova revisão e reabrir para auditoria. Não promover B56 antes disso.
+
+Validação local de 30/11/2026: compileall aprovado, 127 testes aprovados, registry com 0 erros/2 avisos conhecidos. Alterações locais preexistentes em arquivos Blender e no protótipo Three.js devem ser preservadas e inspecionadas separadamente; não descartá-las.
+
+
+Estado de sessão confirmado após a retomada: a janela correta salvador_lacerda_r30b56_pieres_gameplay está aberta no Blender 5.2.2 (PID 10596). Existe também uma janela separada (Unsaved) (PID 4976); não adotar, salvar nem usar essa janela. A janela B56 não está em primeiro plano e nenhuma interação de mouse/foco foi feita.
+
+O grant atual do dispositivo cobre full-computer-control e computer.access_status confirma acesso local completo, mas as chamadas MCP blender_status e blender_scene_snapshot são negadas antes do dispatch por ausência do perfil específico device-blender-control. O catálogo de dispositivos também indica que repository-catalog-read não está autorizado. A porta BlendMCP fallback 9877 não tem listener. Portanto, o bloqueio é de autorização MCP do Blender, não ausência do arquivo ou do processo Blender. Não contornar pelo terminal/CLI nem iniciar servidor paralelo; retomar pela sessão gerenciada após o Owner conceder o perfil específico.
+
 
 ## 04/10/2026 — Handoff B45 e próxima frente costeira
 

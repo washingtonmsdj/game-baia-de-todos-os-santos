@@ -1,0 +1,246 @@
+{
+  "schema": "boas/bus-stop-v1",
+  "status": "candidate",
+  "coordinate_space": "X,Z,-Y",
+  "source_network": "boas/road-network-v1",
+  "source_slice": "chile-ajuda-vassouras",
+  "network_status": "terrain_review",
+  "nota": "Candidatas de gameplay sobre arestas longas da rede atual. Ponto real exige highway=bus_stop do OSM ou survey; pedestrian_node_id liga ao grafo pedonal drapeado ao aplicar.",
+  "stops": [
+    {
+      "id": "candidata-way-158089951-seg-2",
+      "status": "candidate",
+      "edge_id": "way-158089951-seg-2",
+      "lane_id": "way-158089951-seg-2#lane-0",
+      "s_m": 35.4,
+      "side": "right",
+      "plataforma_largura_m": 2,
+      "plataforma_comprimento_m": 15,
+      "pedestrian_node_id": null,
+      "routes": [
+        "chile",
+        "vassouras"
+      ],
+      "pose": {
+        "edge_id": "way-158089951-seg-2",
+        "lane_id": "way-158089951-seg-2#lane-0",
+        "comprimento_aresta_m": 55.89532235751039,
+        "heading_rad": -0.7454003639206229,
+        "onibus_centro": [
+          30.52870787169242,
+          67.374901,
+          112.04269239585858
+        ],
+        "onibus_frente": [
+          26.459111518976584,
+          67.374901,
+          116.45159084399299
+        ],
+        "onibus_traseira": [
+          34.59830422440825,
+          67.374901,
+          107.63379394772417
+        ],
+        "porta": [
+          26.336139869291195,
+          67.374901,
+          114.70502192941399
+        ],
+        "plataforma_centro": [
+          25.36250812866151,
+          67.374901,
+          113.80631940152259
+        ],
+        "zona_espera": {
+          "centro": [
+            25.36250812866151,
+            67.374901,
+            113.80631940152259
+          ],
+          "comprimento_m": 15,
+          "largura_m": 2,
+          "heading_rad": -0.7454003639206229
+        },
+        "s_frente_m": 35.4,
+        "s_porta_m": 34.199999999999996,
+        "s_traseira_m": 23.4
+      }
+    },
+    {
+      "id": "candidata-way-231091547-seg-5",
+      "status": "candidate",
+      "edge_id": "way-231091547-seg-5",
+      "lane_id": "way-231091547-seg-5#lane-0",
+      "s_m": 33.7,
+      "side": "right",
+      "plataforma_largura_m": 2,
+      "plataforma_comprimento_m": 15,
+      "pedestrian_node_id": null,
+      "routes": [
+        "chile",
+        "vassouras"
+      ],
+      "pose": {
+        "edge_id": "way-231091547-seg-5",
+        "lane_id": "way-231091547-seg-5#lane-0",
+        "comprimento_aresta_m": 52.48598164635201,
+        "heading_rad": 2.4081829842197946,
+        "onibus_centro": [
+          -1.1163885107715075,
+          66.215753,
+          75.20691331696969
+        ],
+        "onibus_frente": [
+          2.9000508009747357,
+          66.215753,
+          70.7495356960967
+        ],
+        "onibus_traseira": [
+          -5.132827822517751,
+          66.215753,
+          79.66429093784268
+        ],
+        "porta": [
+          3.0439556830609957,
+          66.215753,
+          72.49450457401737
+        ],
+        "plataforma_centro": [
+          4.028293241003781,
+          66.215753,
+          73.38146825536134
+        ],
+        "zona_espera": {
+          "centro": [
+            4.028293241003781,
+            66.215753,
+            73.38146825536134
+          ],
+          "comprimento_m": 15,
+          "largura_m": 2,
+          "heading_rad": 2.4081829842197946
+        },
+        "s_frente_m": 33.7,
+        "s_porta_m": 32.5,
+        "s_traseira_m": 21.700000000000003
+      }
+    },
+    {
+      "id": "candidata-way-158089951-seg-1",
+      "status": "candidate",
+      "edge_id": "way-158089951-seg-1",
+      "lane_id": "way-158089951-seg-1#lane-0",
+      "s_m": 32.8,
+      "side": "right",
+      "plataforma_largura_m": 2,
+      "plataforma_comprimento_m": 15,
+      "pedestrian_node_id": null,
+      "routes": [
+        "chile",
+        "vassouras"
+      ],
+      "pose": {
+        "edge_id": "way-158089951-seg-1",
+        "lane_id": "way-158089951-seg-1#lane-0",
+        "comprimento_aresta_m": 50.59426769430011,
+        "heading_rad": -0.7115548477252767,
+        "onibus_centro": [
+          66.00767518765625,
+          68.857017,
+          72.41856185975382
+        ],
+        "onibus_frente": [
+          62.08960246847481,
+          68.857017,
+          76.96264660447483
+        ],
+        "onibus_traseira": [
+          69.92574790683769,
+          68.857017,
+          67.87447711503282
+        ],
+        "porta": [
+          61.90759900405788,
+          68.857017,
+          75.22123920270458
+        ],
+        "plataforma_centro": [
+          60.904113622931995,
+          68.857017,
+          74.35599814388534
+        ],
+        "zona_espera": {
+          "centro": [
+            60.904113622931995,
+            68.857017,
+            74.35599814388534
+          ],
+          "comprimento_m": 15,
+          "largura_m": 2,
+          "heading_rad": -0.7115548477252767
+        },
+        "s_frente_m": 32.8,
+        "s_porta_m": 31.599999999999998,
+        "s_traseira_m": 20.799999999999997
+      }
+    },
+    {
+      "id": "candidata-way-231091558-seg-0",
+      "status": "candidate",
+      "edge_id": "way-231091558-seg-0",
+      "lane_id": "way-231091558-seg-0#lane-0",
+      "s_m": 31.5,
+      "side": "right",
+      "plataforma_largura_m": 2,
+      "plataforma_comprimento_m": 15,
+      "pedestrian_node_id": null,
+      "routes": [
+        "vassouras"
+      ],
+      "pose": {
+        "edge_id": "way-231091558-seg-0",
+        "lane_id": "way-231091558-seg-0#lane-0",
+        "comprimento_aresta_m": 47.922931235165485,
+        "heading_rad": -2.2910087800200927,
+        "onibus_centro": [
+          -6.609643406258723,
+          66.215668,
+          114.69350829365368
+        ],
+        "onibus_frente": [
+          -11.119637148907835,
+          66.215668,
+          110.73624200980748
+        ],
+        "onibus_traseira": [
+          -2.099649663609613,
+          66.215668,
+          118.65077457749987
+        ],
+        "porta": [
+          -9.376719315060699,
+          66.215668,
+          110.56932159626378
+        ],
+        "plataforma_centro": [
+          -8.502823010711332,
+          66.215668,
+          109.5733646447621
+        ],
+        "zona_espera": {
+          "centro": [
+            -8.502823010711332,
+            66.215668,
+            109.5733646447621
+          ],
+          "comprimento_m": 15,
+          "largura_m": 2,
+          "heading_rad": -2.2910087800200927
+        },
+        "s_frente_m": 31.5,
+        "s_porta_m": 30.3,
+        "s_traseira_m": 19.5
+      }
+    }
+  ]
+}

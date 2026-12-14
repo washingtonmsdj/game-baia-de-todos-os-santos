@@ -1,0 +1,2836 @@
+{
+ "schema": "boas/sidewalk-network-v1",
+ "status": "candidate",
+ "approved": false,
+ "coordinate_space": "X,Z,-Y",
+ "source_network": "boas/road-network-v1",
+ "network_status": "terrain_review",
+ "authored": {
+  "largura_m": 2,
+  "offset_regra": "borda real road<->walkable por aresta/lado: interna+clamp(faixa/2,0.55,1.05), mediana dos perfis",
+  "fallback_offset_m": 2.75,
+  "corner_inset": "borda interna medida ao longo da aresta",
+  "support": "pending — exige auditoria walkable/terreno por nó"
+ },
+ "offsets": {
+  "way-158089951-seg-0|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.65,
+   "amostras": 5,
+   "amostras_validas": 3,
+   "fracao_valida": 0.6
+  },
+  "way-158089951-seg-0|right": {
+   "status": "measured",
+   "offset_m": 5.15,
+   "borda_interna_m": 4.1,
+   "offset_p25_m": 5.15,
+   "offset_p75_m": 5.15,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-1|left": {
+   "status": "measured",
+   "offset_m": 4.95,
+   "borda_interna_m": 3.9,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.95,
+   "amostras": 23,
+   "amostras_validas": 23,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-1|right": {
+   "status": "measured",
+   "offset_m": 5.3,
+   "borda_interna_m": 4.25,
+   "offset_p25_m": 5.25,
+   "offset_p75_m": 5.35,
+   "amostras": 23,
+   "amostras_validas": 22,
+   "fracao_valida": 0.957
+  },
+  "way-158089951-seg-2|left": {
+   "status": "measured",
+   "offset_m": 4.75,
+   "borda_interna_m": 3.7,
+   "offset_p25_m": 4.65,
+   "offset_p75_m": 4.75,
+   "amostras": 25,
+   "amostras_validas": 25,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-2|right": {
+   "status": "measured",
+   "offset_m": 5.45,
+   "borda_interna_m": 4.4,
+   "offset_p25_m": 5.45,
+   "offset_p75_m": 5.55,
+   "amostras": 25,
+   "amostras_validas": 25,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-3|left": {
+   "status": "measured",
+   "offset_m": 4.35,
+   "borda_interna_m": 3.3,
+   "offset_p25_m": 4.35,
+   "offset_p75_m": 4.35,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-3|right": {
+   "status": "measured",
+   "offset_m": 5.85,
+   "borda_interna_m": 4.8,
+   "offset_p25_m": 5.85,
+   "offset_p75_m": 5.85,
+   "amostras": 5,
+   "amostras_validas": 4,
+   "fracao_valida": 0.8
+  },
+  "way-231091546-seg-0|left": {
+   "status": "measured",
+   "offset_m": 6.05,
+   "borda_interna_m": 5.0,
+   "offset_p25_m": 6.05,
+   "offset_p75_m": 6.15,
+   "amostras": 20,
+   "amostras_validas": 20,
+   "fracao_valida": 1.0
+  },
+  "way-231091546-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.15,
+   "borda_interna_m": 3.1,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 4.15,
+   "amostras": 20,
+   "amostras_validas": 18,
+   "fracao_valida": 0.9
+  },
+  "way-231091546-seg-1|left": {
+   "status": "unmeasured",
+   "offset_m": 2.75,
+   "borda_interna_m": null,
+   "amostras": 5,
+   "amostras_validas": 1,
+   "fracao_valida": 0.2,
+   "motivo": "faixa walkable >=0,9 m insuficiente nos perfis"
+  },
+  "way-231091546-seg-1|right": {
+   "status": "measured",
+   "offset_m": 4.15,
+   "borda_interna_m": 3.1,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 5.45,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-3|left": {
+   "status": "measured",
+   "offset_m": 5.55,
+   "borda_interna_m": 4.5,
+   "offset_p25_m": 5.55,
+   "offset_p75_m": 5.65,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-3|right": {
+   "status": "measured",
+   "offset_m": 4.65,
+   "borda_interna_m": 3.6,
+   "offset_p25_m": 4.65,
+   "offset_p75_m": 4.75,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-4|left": {
+   "status": "measured",
+   "offset_m": 7.1,
+   "borda_interna_m": 6.15,
+   "offset_p25_m": 5.95,
+   "offset_p75_m": 8.25,
+   "amostras": 5,
+   "amostras_validas": 2,
+   "fracao_valida": 0.4
+  },
+  "way-231091547-seg-4|right": {
+   "status": "unmeasured",
+   "offset_m": 2.75,
+   "borda_interna_m": null,
+   "amostras": 5,
+   "amostras_validas": 1,
+   "fracao_valida": 0.2,
+   "motivo": "faixa walkable >=0,9 m insuficiente nos perfis"
+  },
+  "way-231091547-seg-5|left": {
+   "status": "measured",
+   "offset_m": 5.55,
+   "borda_interna_m": 4.5,
+   "offset_p25_m": 5.45,
+   "offset_p75_m": 5.55,
+   "amostras": 24,
+   "amostras_validas": 24,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-5|right": {
+   "status": "measured",
+   "offset_m": 4.65,
+   "borda_interna_m": 3.6,
+   "offset_p25_m": 4.55,
+   "offset_p75_m": 4.65,
+   "amostras": 24,
+   "amostras_validas": 24,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-6|left": {
+   "status": "measured",
+   "offset_m": 5.35,
+   "borda_interna_m": 4.3,
+   "offset_p25_m": 5.35,
+   "offset_p75_m": 5.35,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-6|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 5.25,
+   "amostras": 5,
+   "amostras_validas": 3,
+   "fracao_valida": 0.6
+  },
+  "way-231091558-seg-0|left": {
+   "status": "measured",
+   "offset_m": 3.15,
+   "borda_interna_m": 2.1,
+   "offset_p25_m": 3.05,
+   "offset_p75_m": 3.15,
+   "amostras": 21,
+   "amostras_validas": 19,
+   "fracao_valida": 0.905
+  },
+  "way-231091558-seg-0|right": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.15,
+   "amostras": 21,
+   "amostras_validas": 20,
+   "fracao_valida": 0.952
+  },
+  "way-30968017-seg-0|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.35,
+   "amostras": 6,
+   "amostras_validas": 6,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.85,
+   "amostras": 6,
+   "amostras_validas": 6,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-1|left": {
+   "status": "measured",
+   "offset_m": 5.15,
+   "borda_interna_m": 4.1,
+   "offset_p25_m": 4.95,
+   "offset_p75_m": 5.45,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-1|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.85,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-2|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 4.75,
+   "offset_p75_m": 5.25,
+   "amostras": 13,
+   "amostras_validas": 13,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-2|right": {
+   "status": "measured",
+   "offset_m": 4.95,
+   "borda_interna_m": 3.9,
+   "offset_p25_m": 4.95,
+   "offset_p75_m": 4.95,
+   "amostras": 13,
+   "amostras_validas": 12,
+   "fracao_valida": 0.923
+  },
+  "way-741297294-seg-0|left": {
+   "status": "measured",
+   "offset_m": 2.15,
+   "borda_interna_m": 1.1,
+   "offset_p25_m": 2.05,
+   "offset_p75_m": 2.15,
+   "amostras": 20,
+   "amostras_validas": 19,
+   "fracao_valida": 0.95
+  },
+  "way-741297294-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.05,
+   "borda_interna_m": 3.0,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 4.15,
+   "amostras": 20,
+   "amostras_validas": 19,
+   "fracao_valida": 0.95
+  }
+ },
+ "nodes": [
+  {
+   "id": "corner:way-158089951-seg-0:right:from",
+   "position": [
+    82.702,
+    69.944,
+    44.338
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right",
+   "s_m": 3.928,
+   "offset_m": 5.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:right:to",
+   "position": [
+    81.569,
+    69.97,
+    45.942
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right",
+   "s_m": 5.891,
+   "offset_m": 5.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:left:from",
+   "position": [
+    90.311,
+    67.189,
+    51.245
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "left",
+   "s_m": 5.178,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:left:to",
+   "position": [
+    89.899,
+    67.185,
+    51.828
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "left",
+   "s_m": 5.891,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:right:from",
+   "position": [
+    76.719,
+    69.937,
+    51.879
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "s_m": 4.25,
+   "offset_m": 5.3,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "position": [
+    58.076,
+    69.798,
+    73.502
+   ],
+   "kind": "bus-stop-sidewalk",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "s_m": 32.8,
+   "offset_m": 5.3,
+   "offset_status": "measured",
+   "stop_id": "candidata-way-158089951-seg-1"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:right:to",
+   "position": [
+    50.211,
+    69.694,
+    82.623
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "s_m": 44.844,
+   "offset_m": 5.3,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.5,
+   "corner_support": "measured"
+  },
+  {
+   "id": "bus-stop:candidata-way-158089951-seg-1",
+   "position": [
+    58.859,
+    69.806,
+    72.593
+   ],
+   "kind": "bus-stop-platform",
+   "support": "pending",
+   "drape_required": true,
+   "stop_id": "candidata-way-158089951-seg-1",
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right",
+   "s_m": 31.6,
+   "offset_m": 5.3,
+   "offset_status": "measured",
+   "platform_reauthored": "centro medido da calçada"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:left:from",
+   "position": [
+    84.711,
+    66.972,
+    58.308
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left",
+   "s_m": 3.9,
+   "offset_m": 4.95,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:left:to",
+   "position": [
+    56.765,
+    66.45,
+    90.718
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left",
+   "s_m": 46.694,
+   "offset_m": 4.95,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:right:from",
+   "position": [
+    43.481,
+    67.49,
+    89.976
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "s_m": 4.4,
+   "offset_m": 5.45,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "position": [
+    22.454,
+    66.216,
+    112.755
+   ],
+   "kind": "bus-stop-sidewalk",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "s_m": 35.4,
+   "offset_m": 5.45,
+   "offset_status": "measured",
+   "stop_id": "candidata-way-158089951-seg-2"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:right:to",
+   "position": [
+    11.707,
+    66.216,
+    124.398
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "s_m": 51.245,
+   "offset_m": 5.45,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "bus-stop:candidata-way-158089951-seg-2",
+   "position": [
+    23.268,
+    66.216,
+    111.873
+   ],
+   "kind": "bus-stop-platform",
+   "support": "pending",
+   "drape_required": true,
+   "stop_id": "candidata-way-158089951-seg-2",
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right",
+   "s_m": 34.2,
+   "offset_m": 5.45,
+   "offset_status": "measured",
+   "platform_reauthored": "centro medido da calçada"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:left:from",
+   "position": [
+    51.451,
+    66.231,
+    96.38
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left",
+   "s_m": 3.7,
+   "offset_m": 4.75,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:left:to",
+   "position": [
+    19.406,
+    66.216,
+    131.096
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left",
+   "s_m": 50.945,
+   "offset_m": 4.75,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:right:from",
+   "position": [
+    5.318,
+    66.216,
+    129.309
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right",
+   "s_m": 4.8,
+   "offset_m": 5.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:right:to",
+   "position": [
+    2.703,
+    66.216,
+    131.054
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right",
+   "s_m": 7.944,
+   "offset_m": 5.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:left:from",
+   "position": [
+    12.227,
+    66.216,
+    136.962
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left",
+   "s_m": 3.3,
+   "offset_m": 4.35,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:left:to",
+   "position": [
+    7.116,
+    66.216,
+    140.372
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left",
+   "s_m": 9.444,
+   "offset_m": 4.35,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:right:from",
+   "position": [
+    58.398,
+    67.793,
+    9.851
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right",
+   "s_m": 5.85,
+   "offset_m": 4.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 2.75,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:right:to",
+   "position": [
+    79.572,
+    69.842,
+    38.151
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right",
+   "s_m": 41.195,
+   "offset_m": 4.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:left:from",
+   "position": [
+    66.055,
+    67.299,
+    3.06
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left",
+   "s_m": 5.0,
+   "offset_m": 6.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:left:to",
+   "position": [
+    86.601,
+    66.686,
+    30.519
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left",
+   "s_m": 39.295,
+   "offset_m": 6.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-1:right:from",
+   "position": [
+    83.189,
+    69.878,
+    43.004
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-1",
+   "side": "right",
+   "s_m": 2.967,
+   "offset_m": 4.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091546-seg-1:right:to",
+   "position": [
+    83.776,
+    69.847,
+    43.793
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091546-seg-1",
+   "side": "right",
+   "s_m": 3.951,
+   "offset_m": 4.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.5,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:right:from",
+   "position": [
+    -26.013,
+    66.216,
+    110.021
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right",
+   "s_m": 3.6,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:right:to",
+   "position": [
+    -22.277,
+    66.316,
+    105.664
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right",
+   "s_m": 9.339,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:left:from",
+   "position": [
+    -33.171,
+    66.216,
+    102.699
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left",
+   "s_m": 4.5,
+   "offset_m": 5.55,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:left:to",
+   "position": [
+    -30.607,
+    66.21,
+    99.708
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left",
+   "s_m": 8.439,
+   "offset_m": 5.55,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-4:left:from",
+   "position": [
+    -25.97,
+    66.002,
+    92.154
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-4",
+   "side": "left",
+   "s_m": 3.993,
+   "offset_m": 7.1,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.75,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:right:from",
+   "position": [
+    -13.795,
+    66.225,
+    96.223
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "s_m": 3.6,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "position": [
+    6.355,
+    68.235,
+    73.862
+   ],
+   "kind": "bus-stop-sidewalk",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "s_m": 33.7,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "stop_id": "candidata-way-231091547-seg-5"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:right:to",
+   "position": [
+    16.52,
+    68.042,
+    62.581
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "s_m": 48.886,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "bus-stop:candidata-way-231091547-seg-5",
+   "position": [
+    5.551,
+    68.251,
+    74.754
+   ],
+   "kind": "bus-stop-platform",
+   "support": "pending",
+   "drape_required": true,
+   "stop_id": "candidata-way-231091547-seg-5",
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right",
+   "s_m": 32.5,
+   "offset_m": 4.65,
+   "offset_status": "measured",
+   "platform_reauthored": "centro medido da calçada"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:left:from",
+   "position": [
+    -20.77,
+    66.485,
+    88.727
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left",
+   "s_m": 4.5,
+   "offset_m": 5.55,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:left:to",
+   "position": [
+    8.34,
+    69.985,
+    56.421
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left",
+   "s_m": 47.986,
+   "offset_m": 5.55,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:right:from",
+   "position": [
+    21.151,
+    69.038,
+    57.38
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "right",
+   "s_m": 3.006,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:right:to",
+   "position": [
+    21.306,
+    69.116,
+    57.18
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "right",
+   "s_m": 3.26,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:left:from",
+   "position": [
+    13.08,
+    69.985,
+    51.143
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left",
+   "s_m": 3.006,
+   "offset_m": 5.35,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:left:to",
+   "position": [
+    13.999,
+    69.985,
+    49.954
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left",
+   "s_m": 4.51,
+   "offset_m": 5.35,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:right:from",
+   "position": [
+    11.942,
+    66.216,
+    124.253
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "s_m": 5.25,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "position": [
+    -7.789,
+    66.217,
+    106.94
+   ],
+   "kind": "bus-stop-sidewalk",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "s_m": 31.5,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "stop_id": "candidata-way-231091558-seg-0"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:right:to",
+   "position": [
+    -16.939,
+    66.216,
+    98.912
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "s_m": 43.673,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "bus-stop:candidata-way-231091558-seg-0",
+   "position": [
+    -6.887,
+    66.217,
+    107.732
+   ],
+   "kind": "bus-stop-platform",
+   "support": "pending",
+   "drape_required": true,
+   "stop_id": "candidata-way-231091558-seg-0",
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right",
+   "s_m": 30.3,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "platform_reauthored": "centro medido da calçada"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:left:from",
+   "position": [
+    5.707,
+    66.216,
+    129.692
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left",
+   "s_m": 6.35,
+   "offset_m": 3.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 4.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:left:to",
+   "position": [
+    -22.272,
+    66.216,
+    105.141
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left",
+   "s_m": 43.573,
+   "offset_m": 3.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 2.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:right:from",
+   "position": [
+    26.232,
+    69.9,
+    50.837
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right",
+   "s_m": 3.8,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:right:to",
+   "position": [
+    31.512,
+    69.597,
+    44.079
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right",
+   "s_m": 12.376,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:left:from",
+   "position": [
+    18.554,
+    69.901,
+    44.585
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left",
+   "s_m": 4.0,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:left:to",
+   "position": [
+    23.587,
+    69.922,
+    38.142
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left",
+   "s_m": 12.176,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:right:from",
+   "position": [
+    36.19,
+    69.103,
+    38.074
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right",
+   "s_m": 3.8,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:right:to",
+   "position": [
+    40.761,
+    68.471,
+    32.191
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right",
+   "s_m": 11.249,
+   "offset_m": 4.85,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:left:from",
+   "position": [
+    28.478,
+    69.946,
+    31.701
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left",
+   "s_m": 4.1,
+   "offset_m": 5.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:left:to",
+   "position": [
+    32.68,
+    69.958,
+    26.293
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left",
+   "s_m": 10.949,
+   "offset_m": 5.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:right:from",
+   "position": [
+    45.564,
+    67.88,
+    26.282
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right",
+   "s_m": 3.9,
+   "offset_m": 4.95,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:right:to",
+   "position": [
+    58.841,
+    67.688,
+    9.796
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right",
+   "s_m": 25.067,
+   "offset_m": 4.95,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:left:from",
+   "position": [
+    37.838,
+    69.962,
+    19.932
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left",
+   "s_m": 4.0,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:left:to",
+   "position": [
+    51.774,
+    69.972,
+    2.628
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left",
+   "s_m": 26.217,
+   "offset_m": 5.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 0.0,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:right:from",
+   "position": [
+    1.16,
+    66.216,
+    132.583
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right",
+   "s_m": 4.5,
+   "offset_m": 4.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.5,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:right:to",
+   "position": [
+    -26.024,
+    66.216,
+    109.403
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right",
+   "s_m": 40.225,
+   "offset_m": 4.05,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 1.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:left:from",
+   "position": [
+    -3.509,
+    66.216,
+    136.749
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left",
+   "s_m": 5.35,
+   "offset_m": 2.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 4.25,
+   "corner_support": "measured"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:left:to",
+   "position": [
+    -30.161,
+    66.216,
+    114.024
+   ],
+   "kind": "corner",
+   "support": "pending",
+   "drape_required": true,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left",
+   "s_m": 40.375,
+   "offset_m": 2.15,
+   "offset_status": "measured",
+   "corner_setback_extra_m": 3.0,
+   "corner_support": "measured"
+  }
+ ],
+ "edges": [
+  {
+   "id": "sw-0",
+   "from": "corner:way-158089951-seg-0:right:from",
+   "to": "corner:way-158089951-seg-0:right:to",
+   "kind": "sidewalk",
+   "length_m": 1.964,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-1",
+   "from": "corner:way-158089951-seg-0:left:from",
+   "to": "corner:way-158089951-seg-0:left:to",
+   "kind": "sidewalk",
+   "length_m": 0.714,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-0",
+   "side": "left"
+  },
+  {
+   "id": "sw-2",
+   "from": "corner:way-158089951-seg-1:right:from",
+   "to": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "kind": "sidewalk",
+   "length_m": 28.55,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right"
+  },
+  {
+   "id": "sw-3",
+   "from": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "to": "corner:way-158089951-seg-1:right:to",
+   "kind": "sidewalk",
+   "length_m": 12.044,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "right"
+  },
+  {
+   "id": "sw-4",
+   "from": "bus-stop:candidata-way-158089951-seg-1",
+   "to": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "kind": "platform-access",
+   "length_m": 1.2,
+   "width_m": 2,
+   "stop_id": "candidata-way-158089951-seg-1"
+  },
+  {
+   "id": "sw-5",
+   "from": "corner:way-158089951-seg-1:left:from",
+   "to": "corner:way-158089951-seg-1:left:to",
+   "kind": "sidewalk",
+   "length_m": 42.795,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-1",
+   "side": "left"
+  },
+  {
+   "id": "sw-6",
+   "from": "corner:way-158089951-seg-2:right:from",
+   "to": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "kind": "sidewalk",
+   "length_m": 31.0,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right"
+  },
+  {
+   "id": "sw-7",
+   "from": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "to": "corner:way-158089951-seg-2:right:to",
+   "kind": "sidewalk",
+   "length_m": 15.845,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "right"
+  },
+  {
+   "id": "sw-8",
+   "from": "bus-stop:candidata-way-158089951-seg-2",
+   "to": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "kind": "platform-access",
+   "length_m": 1.2,
+   "width_m": 2,
+   "stop_id": "candidata-way-158089951-seg-2"
+  },
+  {
+   "id": "sw-9",
+   "from": "corner:way-158089951-seg-2:left:from",
+   "to": "corner:way-158089951-seg-2:left:to",
+   "kind": "sidewalk",
+   "length_m": 47.245,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-2",
+   "side": "left"
+  },
+  {
+   "id": "sw-10",
+   "from": "corner:way-158089951-seg-3:right:from",
+   "to": "corner:way-158089951-seg-3:right:to",
+   "kind": "sidewalk",
+   "length_m": 3.144,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "right"
+  },
+  {
+   "id": "sw-11",
+   "from": "corner:way-158089951-seg-3:left:from",
+   "to": "corner:way-158089951-seg-3:left:to",
+   "kind": "sidewalk",
+   "length_m": 6.144,
+   "width_m": 2,
+   "road_edge_id": "way-158089951-seg-3",
+   "side": "left"
+  },
+  {
+   "id": "sw-12",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-231091546-seg-0:right:to",
+   "kind": "sidewalk",
+   "length_m": 35.344,
+   "width_m": 2,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-13",
+   "from": "corner:way-231091546-seg-0:left:from",
+   "to": "corner:way-231091546-seg-0:left:to",
+   "kind": "sidewalk",
+   "length_m": 34.295,
+   "width_m": 2,
+   "road_edge_id": "way-231091546-seg-0",
+   "side": "left"
+  },
+  {
+   "id": "sw-14",
+   "from": "corner:way-231091546-seg-1:right:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "kind": "sidewalk",
+   "length_m": 0.983,
+   "width_m": 2,
+   "road_edge_id": "way-231091546-seg-1",
+   "side": "right"
+  },
+  {
+   "id": "sw-15",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-231091547-seg-3:right:to",
+   "kind": "sidewalk",
+   "length_m": 5.739,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "right"
+  },
+  {
+   "id": "sw-16",
+   "from": "corner:way-231091547-seg-3:left:from",
+   "to": "corner:way-231091547-seg-3:left:to",
+   "kind": "sidewalk",
+   "length_m": 3.94,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-3",
+   "side": "left"
+  },
+  {
+   "id": "sw-17",
+   "from": "corner:way-231091547-seg-5:right:from",
+   "to": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "kind": "sidewalk",
+   "length_m": 30.1,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right"
+  },
+  {
+   "id": "sw-18",
+   "from": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "to": "corner:way-231091547-seg-5:right:to",
+   "kind": "sidewalk",
+   "length_m": 15.185,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "right"
+  },
+  {
+   "id": "sw-19",
+   "from": "bus-stop:candidata-way-231091547-seg-5",
+   "to": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "kind": "platform-access",
+   "length_m": 1.201,
+   "width_m": 2,
+   "stop_id": "candidata-way-231091547-seg-5"
+  },
+  {
+   "id": "sw-20",
+   "from": "corner:way-231091547-seg-5:left:from",
+   "to": "corner:way-231091547-seg-5:left:to",
+   "kind": "sidewalk",
+   "length_m": 43.486,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-5",
+   "side": "left"
+  },
+  {
+   "id": "sw-21",
+   "from": "corner:way-231091547-seg-6:right:from",
+   "to": "corner:way-231091547-seg-6:right:to",
+   "kind": "sidewalk",
+   "length_m": 0.253,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "right"
+  },
+  {
+   "id": "sw-22",
+   "from": "corner:way-231091547-seg-6:left:from",
+   "to": "corner:way-231091547-seg-6:left:to",
+   "kind": "sidewalk",
+   "length_m": 1.503,
+   "width_m": 2,
+   "road_edge_id": "way-231091547-seg-6",
+   "side": "left"
+  },
+  {
+   "id": "sw-23",
+   "from": "corner:way-231091558-seg-0:right:from",
+   "to": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "kind": "sidewalk",
+   "length_m": 26.25,
+   "width_m": 2,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-24",
+   "from": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "to": "corner:way-231091558-seg-0:right:to",
+   "kind": "sidewalk",
+   "length_m": 12.173,
+   "width_m": 2,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-25",
+   "from": "bus-stop:candidata-way-231091558-seg-0",
+   "to": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "kind": "platform-access",
+   "length_m": 1.2,
+   "width_m": 2,
+   "stop_id": "candidata-way-231091558-seg-0"
+  },
+  {
+   "id": "sw-26",
+   "from": "corner:way-231091558-seg-0:left:from",
+   "to": "corner:way-231091558-seg-0:left:to",
+   "kind": "sidewalk",
+   "length_m": 37.223,
+   "width_m": 2,
+   "road_edge_id": "way-231091558-seg-0",
+   "side": "left"
+  },
+  {
+   "id": "sw-27",
+   "from": "corner:way-30968017-seg-0:right:from",
+   "to": "corner:way-30968017-seg-0:right:to",
+   "kind": "sidewalk",
+   "length_m": 8.576,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-28",
+   "from": "corner:way-30968017-seg-0:left:from",
+   "to": "corner:way-30968017-seg-0:left:to",
+   "kind": "sidewalk",
+   "length_m": 8.176,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-0",
+   "side": "left"
+  },
+  {
+   "id": "sw-29",
+   "from": "corner:way-30968017-seg-1:right:from",
+   "to": "corner:way-30968017-seg-1:right:to",
+   "kind": "sidewalk",
+   "length_m": 7.45,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "right"
+  },
+  {
+   "id": "sw-30",
+   "from": "corner:way-30968017-seg-1:left:from",
+   "to": "corner:way-30968017-seg-1:left:to",
+   "kind": "sidewalk",
+   "length_m": 6.849,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-1",
+   "side": "left"
+  },
+  {
+   "id": "sw-31",
+   "from": "corner:way-30968017-seg-2:right:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "kind": "sidewalk",
+   "length_m": 21.168,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "right"
+  },
+  {
+   "id": "sw-32",
+   "from": "corner:way-30968017-seg-2:left:from",
+   "to": "corner:way-30968017-seg-2:left:to",
+   "kind": "sidewalk",
+   "length_m": 22.218,
+   "width_m": 2,
+   "road_edge_id": "way-30968017-seg-2",
+   "side": "left"
+  },
+  {
+   "id": "sw-33",
+   "from": "corner:way-741297294-seg-0:right:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "kind": "sidewalk",
+   "length_m": 35.725,
+   "width_m": 2,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "right"
+  },
+  {
+   "id": "sw-34",
+   "from": "corner:way-741297294-seg-0:left:from",
+   "to": "corner:way-741297294-seg-0:left:to",
+   "kind": "sidewalk",
+   "length_m": 35.025,
+   "width_m": 2,
+   "road_edge_id": "way-741297294-seg-0",
+   "side": "left"
+  },
+  {
+   "id": "sw-35",
+   "from": "corner:way-158089951-seg-0:right:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "kind": "corner-link",
+   "length_m": 1.204,
+   "width_m": 2,
+   "road_node_id": "4007759718"
+  },
+  {
+   "id": "sw-36",
+   "from": "corner:way-158089951-seg-0:right:to",
+   "to": "corner:way-158089951-seg-1:right:from",
+   "kind": "corner-link",
+   "length_m": 7.666,
+   "width_m": 2,
+   "road_node_id": "13304581714"
+  },
+  {
+   "id": "sw-37",
+   "from": "corner:way-158089951-seg-0:left:to",
+   "to": "corner:way-158089951-seg-1:left:from",
+   "kind": "corner-link",
+   "length_m": 8.301,
+   "width_m": 2,
+   "road_node_id": "13304581714"
+  },
+  {
+   "id": "sw-38",
+   "from": "corner:way-158089951-seg-2:right:to",
+   "to": "corner:way-231091558-seg-0:right:from",
+   "kind": "corner-link",
+   "length_m": 0.276,
+   "width_m": 2,
+   "road_node_id": "1703474645"
+  },
+  {
+   "id": "sw-39",
+   "from": "corner:way-158089951-seg-3:right:from",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "kind": "corner-link",
+   "length_m": 0.546,
+   "width_m": 2,
+   "road_node_id": "1703474645"
+  },
+  {
+   "id": "sw-40",
+   "from": "corner:way-158089951-seg-3:right:to",
+   "to": "corner:way-741297294-seg-0:right:from",
+   "kind": "corner-link",
+   "length_m": 2.172,
+   "width_m": 2,
+   "road_node_id": "6939750290"
+  },
+  {
+   "id": "sw-41",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "kind": "corner-link",
+   "length_m": 0.446,
+   "width_m": 2,
+   "road_node_id": "4007759713"
+  },
+  {
+   "id": "sw-42",
+   "from": "corner:way-231091546-seg-0:right:to",
+   "to": "corner:way-231091546-seg-1:right:from",
+   "kind": "corner-link",
+   "length_m": 6.053,
+   "width_m": 2,
+   "road_node_id": "13304581715"
+  },
+  {
+   "id": "sw-43",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "kind": "corner-link",
+   "length_m": 0.618,
+   "width_m": 2,
+   "road_node_id": "6939750291"
+  },
+  {
+   "id": "sw-44",
+   "from": "corner:way-231091547-seg-3:right:to",
+   "to": "corner:way-231091558-seg-0:left:to",
+   "kind": "corner-link",
+   "length_m": 0.523,
+   "width_m": 2,
+   "road_node_id": "34592721"
+  },
+  {
+   "id": "sw-45",
+   "from": "corner:way-231091547-seg-4:left:from",
+   "to": "corner:way-231091547-seg-5:left:from",
+   "kind": "corner-link",
+   "length_m": 6.228,
+   "width_m": 2,
+   "road_node_id": "13304581716"
+  },
+  {
+   "id": "sw-46",
+   "from": "corner:way-231091547-seg-5:right:to",
+   "to": "corner:way-231091547-seg-6:right:from",
+   "kind": "corner-link",
+   "length_m": 6.964,
+   "width_m": 2,
+   "road_node_id": "13348016139"
+  },
+  {
+   "id": "sw-47",
+   "from": "corner:way-231091547-seg-5:left:to",
+   "to": "corner:way-231091547-seg-6:left:from",
+   "kind": "corner-link",
+   "length_m": 7.094,
+   "width_m": 2,
+   "road_node_id": "13348016139"
+  },
+  {
+   "id": "sw-48",
+   "from": "corner:way-231091547-seg-6:left:to",
+   "to": "corner:way-30968017-seg-0:left:from",
+   "kind": "corner-link",
+   "length_m": 7.041,
+   "width_m": 2,
+   "road_node_id": "34592712"
+  },
+  {
+   "id": "sw-49",
+   "from": "corner:way-30968017-seg-0:right:to",
+   "to": "corner:way-30968017-seg-1:right:from",
+   "kind": "corner-link",
+   "length_m": 7.612,
+   "width_m": 2,
+   "road_node_id": "13348016147"
+  },
+  {
+   "id": "sw-50",
+   "from": "corner:way-30968017-seg-0:left:to",
+   "to": "corner:way-30968017-seg-1:left:from",
+   "kind": "corner-link",
+   "length_m": 8.088,
+   "width_m": 2,
+   "road_node_id": "13348016147"
+  },
+  {
+   "id": "sw-51",
+   "from": "corner:way-30968017-seg-1:right:to",
+   "to": "corner:way-30968017-seg-2:right:from",
+   "kind": "corner-link",
+   "length_m": 7.615,
+   "width_m": 2,
+   "road_node_id": "4002451307"
+  },
+  {
+   "id": "sw-52",
+   "from": "corner:way-30968017-seg-1:left:to",
+   "to": "corner:way-30968017-seg-2:left:from",
+   "kind": "corner-link",
+   "length_m": 8.189,
+   "width_m": 2,
+   "road_node_id": "4002451307"
+  },
+  {
+   "id": "sw-53",
+   "from": "corner:way-231091547-seg-5:left:from",
+   "to": "corner:way-231091547-seg-5:right:from",
+   "kind": "crossing",
+   "length_m": 10.239,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 13,
+   "ped_phase_min_s": 13,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "signalized_adaptation_candidate",
+    "signal_group": "ped",
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "wait_signal_phase",
+    "vehicle_rule": "signal_phase",
+    "evidence_required": "nó OSM highway=traffic_signals/crossing=traffic_signals a <=25 m do centro, registro de campo datado, ou varredura completa do entorno provando ausência (reclassifica para não semaforizada)",
+    "reason": "fase ped é adaptação declarada de gameplay (ADAPT_LOCAL); não afirma semáforo real no ponto",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "crossing_id": "slice-crossing-chile",
+   "declared_in": "road-network",
+   "classification": "ADAPT_LOCAL",
+   "source_pedestrian_way_id": 1321755864,
+   "signal_group": "ped",
+   "endpoint_snap_m": [
+    1.136,
+    1.779
+   ]
+  },
+  {
+   "id": "sw-54",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-741297294-seg-0:left:to",
+   "kind": "crossing",
+   "length_m": 5.765,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 8,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "6939750291",
+   "crossing_road_edge_id": "way-741297294-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "sw-55",
+   "from": "corner:way-158089951-seg-2:right:to",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "kind": "crossing",
+   "length_m": 8.002,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 11,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-231091558-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "sw-56",
+   "from": "corner:way-158089951-seg-3:left:from",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "kind": "crossing",
+   "length_m": 9.765,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-158089951-seg-3",
+   "signal_group": null
+  },
+  {
+   "id": "sw-57",
+   "from": "corner:way-231091547-seg-3:left:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "kind": "crossing",
+   "length_m": 9.799,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "6939750291",
+   "crossing_road_edge_id": "way-231091547-seg-3",
+   "signal_group": null
+  },
+  {
+   "id": "sw-58",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-30968017-seg-2:left:to",
+   "kind": "crossing",
+   "length_m": 9.8,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759713",
+   "crossing_road_edge_id": "way-30968017-seg-2",
+   "signal_group": null
+  },
+  {
+   "id": "sw-59",
+   "from": "corner:way-231091546-seg-0:left:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "kind": "crossing",
+   "length_m": 9.87,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759713",
+   "crossing_road_edge_id": "way-231091546-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "sw-60",
+   "from": "corner:way-158089951-seg-0:left:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "kind": "crossing",
+   "length_m": 9.912,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759718",
+   "crossing_road_edge_id": "way-158089951-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "sw-61",
+   "from": "corner:way-158089951-seg-2:left:to",
+   "to": "corner:way-231091558-seg-0:right:from",
+   "kind": "crossing",
+   "length_m": 10.126,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 13,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-158089951-seg-2",
+   "signal_group": null
+  },
+  {
+   "id": "sw-62",
+   "from": "corner:way-231091547-seg-4:left:from",
+   "to": "corner:way-231091558-seg-0:right:to",
+   "kind": "crossing",
+   "length_m": 11.28,
+   "width_m": 1.7,
+   "access": "candidate",
+   "approved": false,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 14,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:34592721:way-231091547-seg-4",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "34592721",
+   "crossing_road_edge_id": "way-231091547-seg-4",
+   "signal_group": null
+  }
+ ],
+ "stops": [
+  {
+   "stop_id": "candidata-way-158089951-seg-2",
+   "pedestrian_node_id": "bus-stop:candidata-way-158089951-seg-2",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-158089951-seg-2"
+  },
+  {
+   "stop_id": "candidata-way-231091547-seg-5",
+   "pedestrian_node_id": "bus-stop:candidata-way-231091547-seg-5",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-231091547-seg-5"
+  },
+  {
+   "stop_id": "candidata-way-158089951-seg-1",
+   "pedestrian_node_id": "bus-stop:candidata-way-158089951-seg-1",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-158089951-seg-1"
+  },
+  {
+   "stop_id": "candidata-way-231091558-seg-0",
+   "pedestrian_node_id": "bus-stop:candidata-way-231091558-seg-0",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-231091558-seg-0"
+  }
+ ],
+ "crossings": [
+  {
+   "id": "slice-crossing-chile",
+   "from": "corner:way-231091547-seg-5:left:from",
+   "to": "corner:way-231091547-seg-5:right:from",
+   "length_m": 10.239,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 13,
+   "ped_phase_min_s": 13,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "signalized_adaptation_candidate",
+    "signal_group": "ped",
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "wait_signal_phase",
+    "vehicle_rule": "signal_phase",
+    "evidence_required": "nó OSM highway=traffic_signals/crossing=traffic_signals a <=25 m do centro, registro de campo datado, ou varredura completa do entorno provando ausência (reclassifica para não semaforizada)",
+    "reason": "fase ped é adaptação declarada de gameplay (ADAPT_LOCAL); não afirma semáforo real no ponto",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "crossing_id": "slice-crossing-chile",
+   "declared_in": "road-network",
+   "classification": "ADAPT_LOCAL",
+   "source_pedestrian_way_id": 1321755864,
+   "signal_group": "ped",
+   "endpoint_snap_m": [
+    1.136,
+    1.779
+   ]
+  },
+  {
+   "id": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-741297294-seg-0:left:to",
+   "length_m": 5.765,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 8,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "6939750291",
+   "crossing_road_edge_id": "way-741297294-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "from": "corner:way-158089951-seg-2:right:to",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 8.002,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 11,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-231091558-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "from": "corner:way-158089951-seg-3:left:from",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 9.765,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-158089951-seg-3",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "from": "corner:way-231091547-seg-3:left:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "length_m": 9.799,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "6939750291",
+   "crossing_road_edge_id": "way-231091547-seg-3",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-30968017-seg-2:left:to",
+   "length_m": 9.8,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759713",
+   "crossing_road_edge_id": "way-30968017-seg-2",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "from": "corner:way-231091546-seg-0:left:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "length_m": 9.87,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759713",
+   "crossing_road_edge_id": "way-231091546-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "from": "corner:way-158089951-seg-0:left:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "length_m": 9.912,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 12,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "4007759718",
+   "crossing_road_edge_id": "way-158089951-seg-0",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "from": "corner:way-158089951-seg-2:left:to",
+   "to": "corner:way-231091558-seg-0:right:from",
+   "length_m": 10.126,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 13,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "1703474645",
+   "crossing_road_edge_id": "way-158089951-seg-2",
+   "signal_group": null
+  },
+  {
+   "id": "crossing-declarada:34592721:way-231091547-seg-4",
+   "from": "corner:way-231091547-seg-4:left:from",
+   "to": "corner:way-231091558-seg-0:right:to",
+   "length_m": 11.28,
+   "kind": "crossing",
+   "access": "candidate",
+   "approved": false,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "support": "pending",
+   "drape_required": true,
+   "crossing_time_min_s": 14,
+   "ped_phase_min_s": null,
+   "control": {
+    "schema": "boas/crossing-control-decision-v1",
+    "control_type": "unsignalized_candidate",
+    "signal_group": null,
+    "location_verified": false,
+    "fidelity_claim": false,
+    "npc_rule": "gap_acceptance",
+    "vehicle_rule": "yield_to_pedestrian_in_crossing",
+    "evidence_required": "conferir faixa/semáforo real no braço (OSM/campo); se houver semáforo, reclassificar com evidência",
+    "reason": "travessia declarada em braço de cruzamento sem grupo de sinal: gameplay não semaforizado candidato, sem afirmar faixa real nem ausência de semáforo",
+    "approved": false
+   },
+   "requirements": {
+    "zebra": "author_pending",
+    "rampas_meio_fio": "author_pending",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_ausencia_ou_presenca_semaforo"
+   },
+   "crossing_id": "crossing-declarada:34592721:way-231091547-seg-4",
+   "declared_in": "sidewalk-network",
+   "classification": "CANDIDATE_JUNCTION_ARM",
+   "road_node_id": "34592721",
+   "crossing_road_edge_id": "way-231091547-seg-4",
+   "signal_group": null
+  }
+ ],
+ "stats": {
+  "nodes": 63,
+  "edges": 63,
+  "corner_links": 18,
+  "crossings_declared": 10,
+  "components_before_crossings": 11,
+  "components_after_crossings": 1,
+  "corner_links_rejected_unsupported": 49,
+  "omitted_unmeasured_sides": [
+   "way-231091546-seg-1|left",
+   "way-231091547-seg-4|right"
+  ],
+  "dropped_unsupported_corners": [
+   "corner:way-231091547-seg-4:left:to"
+  ]
+ },
+ "validation": {
+  "erros": [],
+  "avisos": [
+   "offset nao medido em 2 lados (cadeia omitida sem parada)",
+   "rede viária terrain_review",
+   "suporte pendente: não promover sem auditoria por nó",
+   "10 travessias declaradas candidatas (approved=false): zebra/rampas/suporte pendentes"
+  ],
+  "componentes": 1,
+  "paradas_todas_alcancaveis": true,
+  "paradas_alcancaveis": {
+   "candidata-way-158089951-seg-2": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-231091547-seg-5": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-158089951-seg-1": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-231091558-seg-0": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ]
+  }
+ },
+ "provenance": {
+  "road_network_sha256": "1b61c830ef1cc704323040c7bea2626caddcd6e573ee66d69909420c6a848399",
+  "paradas_sha256": "b6385cf9577be4a84333514cdc0e0fdfed10908a70e2e60ade79bbe8db8ca811",
+  "superficies_sha256": "2024ef7868246fa6b4c54b8713318274cb4d0460acc10ffce65e5d458c180212",
+  "superficies_status": "terrain_review",
+  "superficies_source": {
+   "file": "blender/salvador_lacerda_r30b30_conexao_real_recorte.blend",
+   "revision": "R30B.30",
+   "sha256": "28c608846d8da3a7e918b7e3f8744b1c456d89176849f81406a0ddce71ad0132",
+   "scene": "SALVADOR | ESBOCO OFICIAL",
+   "exporter": "tools/runtime/regenerate_slice_surfaces.py",
+   "sidecar": "prototypes/threejs-water-lab/public/data/circuit_surfaces.json",
+   "sidecar_sha256": "be31b2a7ab0b233f81c8abe22d25e7952a955d13985056acac69ced982d75c4b"
+  },
+  "generator": "tools/runtime/sidewalk_network.py"
+ }
+}

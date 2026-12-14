@@ -1,0 +1,11505 @@
+{
+ "schema": "boas/crossing-geometry-v1",
+ "approved": false,
+ "status": "candidate",
+ "coordinate_space": "runtime XZ, Y altura (metros)",
+ "generated_by": "tools/runtime/crossing_geometry.py",
+ "source_schema": "boas/sidewalk-network-v1",
+ "source_status": "candidate",
+ "source_sha256": "fb038f7cf5ea00ed31cfb79e9c7a98ec16522cf1e4f092eba2637f804e1cc0d4",
+ "params": {
+  "curb_m": 0.15,
+  "max_slope": 0.083333,
+  "stripe_width_m": 0.4,
+  "stripe_gap_m": 0.4,
+  "paint_offset_m": 0.02,
+  "end_inset_m": 0.25
+ },
+ "crossings": [
+  {
+   "id": "slice-crossing-chile",
+   "from": "corner:way-231091547-seg-5:left:from",
+   "to": "corner:way-231091547-seg-5:right:from",
+   "length_m": 10.239,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": "ped",
+   "zebra": [
+    "zebra:slice-crossing-chile:0",
+    "zebra:slice-crossing-chile:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:slice-crossing-chile:from",
+    "curb-ramp:slice-crossing-chile:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "signal_group_declarado"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-741297294-seg-0:left:to",
+   "length_m": 5.765,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:6939750291:way-741297294-seg-0:0",
+    "zebra:crossing-declarada:6939750291:way-741297294-seg-0:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:6939750291:way-741297294-seg-0:from",
+    "curb-ramp:crossing-declarada:6939750291:way-741297294-seg-0:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "from": "corner:way-158089951-seg-2:right:to",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 8.002,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:1703474645:way-231091558-seg-0:0",
+    "zebra:crossing-declarada:1703474645:way-231091558-seg-0:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:1703474645:way-231091558-seg-0:from",
+    "curb-ramp:crossing-declarada:1703474645:way-231091558-seg-0:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "from": "corner:way-158089951-seg-3:left:from",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 9.765,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:1703474645:way-158089951-seg-3:0",
+    "zebra:crossing-declarada:1703474645:way-158089951-seg-3:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-3:from",
+    "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-3:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "from": "corner:way-231091547-seg-3:left:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "length_m": 9.799,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:6939750291:way-231091547-seg-3:0",
+    "zebra:crossing-declarada:6939750291:way-231091547-seg-3:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:6939750291:way-231091547-seg-3:from",
+    "curb-ramp:crossing-declarada:6939750291:way-231091547-seg-3:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-30968017-seg-2:left:to",
+   "length_m": 9.8,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:4007759713:way-30968017-seg-2:0",
+    "zebra:crossing-declarada:4007759713:way-30968017-seg-2:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:4007759713:way-30968017-seg-2:from",
+    "curb-ramp:crossing-declarada:4007759713:way-30968017-seg-2:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "from": "corner:way-231091546-seg-0:left:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "length_m": 9.87,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:4007759713:way-231091546-seg-0:0",
+    "zebra:crossing-declarada:4007759713:way-231091546-seg-0:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:4007759713:way-231091546-seg-0:from",
+    "curb-ramp:crossing-declarada:4007759713:way-231091546-seg-0:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "from": "corner:way-158089951-seg-0:left:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "length_m": 9.912,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:4007759718:way-158089951-seg-0:0",
+    "zebra:crossing-declarada:4007759718:way-158089951-seg-0:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:4007759718:way-158089951-seg-0:from",
+    "curb-ramp:crossing-declarada:4007759718:way-158089951-seg-0:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "from": "corner:way-158089951-seg-2:left:to",
+   "to": "corner:way-231091558-seg-0:right:from",
+   "length_m": 10.126,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:1703474645:way-158089951-seg-2:0",
+    "zebra:crossing-declarada:1703474645:way-158089951-seg-2:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-2:from",
+    "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-2:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  },
+  {
+   "id": "crossing-declarada:34592721:way-231091547-seg-4",
+   "from": "corner:way-231091547-seg-4:left:from",
+   "to": "corner:way-231091558-seg-0:right:to",
+   "length_m": 11.28,
+   "width_m": 1.7,
+   "width_status": "unverified",
+   "signal_group": null,
+   "zebra": [
+    "zebra:crossing-declarada:34592721:way-231091547-seg-4:0",
+    "zebra:crossing-declarada:34592721:way-231091547-seg-4:1"
+   ],
+   "curb_ramps": [
+    "curb-ramp:crossing-declarada:34592721:way-231091547-seg-4:from",
+    "curb-ramp:crossing-declarada:34592721:way-231091547-seg-4:to"
+   ],
+   "requirements": {
+    "zebra": "geometry_generated_candidate",
+    "rampas_meio_fio": "geometry_generated_candidate",
+    "suporte": "pending/drape_required",
+    "semaforo": "verificar_localizacao_real"
+   },
+   "approved": false
+  }
+ ],
+ "meshes": [
+  {
+   "id": "zebra:slice-crossing-chile:0",
+   "role": "zebra",
+   "crossing": "slice-crossing-chile",
+   "quad": [
+    [
+     -20.16,
+     66.499,
+     88.501
+    ],
+    [
+     -20.453,
+     66.499,
+     88.774
+    ],
+    [
+     -13.819,
+     66.251,
+     95.904
+    ],
+    [
+     -13.526,
+     66.251,
+     95.631
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      -20.16,
+      66.596,
+      88.501
+     ],
+     [
+      -20.306,
+      66.56,
+      88.638
+     ],
+     [
+      -20.453,
+      66.525,
+      88.774
+     ],
+     [
+      -19.497,
+      66.565,
+      89.214
+     ],
+     [
+      -19.643,
+      66.528,
+      89.35
+     ],
+     [
+      -19.79,
+      66.495,
+      89.487
+     ],
+     [
+      -18.833,
+      66.553,
+      89.927
+     ],
+     [
+      -18.98,
+      66.521,
+      90.064
+     ],
+     [
+      -19.126,
+      66.49,
+      90.2
+     ],
+     [
+      -18.17,
+      66.523,
+      90.64
+     ],
+     [
+      -18.316,
+      66.48,
+      90.776
+     ],
+     [
+      -18.463,
+      66.452,
+      90.913
+     ],
+     [
+      -17.506,
+      66.5,
+      91.353
+     ],
+     [
+      -17.653,
+      66.472,
+      91.49
+     ],
+     [
+      -17.799,
+      66.444,
+      91.626
+     ],
+     [
+      -16.843,
+      66.449,
+      92.066
+     ],
+     [
+      -16.989,
+      66.412,
+      92.202
+     ],
+     [
+      -17.136,
+      66.383,
+      92.339
+     ],
+     [
+      -16.18,
+      66.416,
+      92.779
+     ],
+     [
+      -16.326,
+      66.395,
+      92.915
+     ],
+     [
+      -16.473,
+      66.375,
+      93.052
+     ],
+     [
+      -15.516,
+      66.359,
+      93.492
+     ],
+     [
+      -15.663,
+      66.332,
+      93.629
+     ],
+     [
+      -15.809,
+      66.309,
+      93.765
+     ],
+     [
+      -14.853,
+      66.322,
+      94.205
+     ],
+     [
+      -14.999,
+      66.311,
+      94.341
+     ],
+     [
+      -15.146,
+      66.299,
+      94.478
+     ],
+     [
+      -14.189,
+      66.274,
+      94.918
+     ],
+     [
+      -14.336,
+      66.264,
+      95.054
+     ],
+     [
+      -14.482,
+      66.256,
+      95.191
+     ],
+     [
+      -13.526,
+      66.258,
+      95.631
+     ],
+     [
+      -13.672,
+      66.254,
+      95.767
+     ],
+     [
+      -13.819,
+      66.25,
+      95.904
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     -20.16,
+     66.596,
+     88.501
+    ],
+    [
+     -20.453,
+     66.525,
+     88.774
+    ],
+    [
+     -13.819,
+     66.25,
+     95.904
+    ],
+    [
+     -13.526,
+     66.258,
+     95.631
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 66.25,
+    "y_max": 66.596,
+    "max_delta_m": 0.104
+   }
+  },
+  {
+   "id": "zebra:slice-crossing-chile:1",
+   "role": "zebra",
+   "crossing": "slice-crossing-chile",
+   "quad": [
+    [
+     -20.746,
+     66.499,
+     89.046
+    ],
+    [
+     -21.039,
+     66.499,
+     89.319
+    ],
+    [
+     -14.405,
+     66.251,
+     96.449
+    ],
+    [
+     -14.112,
+     66.251,
+     96.176
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      -20.746,
+      66.457,
+      89.046
+     ],
+     [
+      -20.892,
+      66.423,
+      89.183
+     ],
+     [
+      -21.039,
+      66.393,
+      89.319
+     ],
+     [
+      -20.083,
+      66.429,
+      89.759
+     ],
+     [
+      -20.229,
+      66.398,
+      89.896
+     ],
+     [
+      -20.376,
+      66.379,
+      90.032
+     ],
+     [
+      -19.419,
+      66.426,
+      90.472
+     ],
+     [
+      -19.566,
+      66.394,
+      90.609
+     ],
+     [
+      -19.712,
+      66.362,
+      90.745
+     ],
+     [
+      -18.756,
+      66.399,
+      91.185
+     ],
+     [
+      -18.902,
+      66.381,
+      91.322
+     ],
+     [
+      -19.049,
+      66.364,
+      91.458
+     ],
+     [
+      -18.092,
+      66.388,
+      91.898
+     ],
+     [
+      -18.239,
+      66.36,
+      92.035
+     ],
+     [
+      -18.385,
+      66.332,
+      92.171
+     ],
+     [
+      -17.429,
+      66.354,
+      92.611
+     ],
+     [
+      -17.575,
+      66.341,
+      92.748
+     ],
+     [
+      -17.722,
+      66.328,
+      92.884
+     ],
+     [
+      -16.766,
+      66.334,
+      93.324
+     ],
+     [
+      -16.912,
+      66.313,
+      93.46
+     ],
+     [
+      -17.059,
+      66.292,
+      93.597
+     ],
+     [
+      -16.102,
+      66.295,
+      94.037
+     ],
+     [
+      -16.249,
+      66.288,
+      94.173
+     ],
+     [
+      -16.395,
+      66.28,
+      94.31
+     ],
+     [
+      -15.439,
+      66.276,
+      94.75
+     ],
+     [
+      -15.585,
+      66.264,
+      94.887
+     ],
+     [
+      -15.732,
+      66.254,
+      95.023
+     ],
+     [
+      -14.775,
+      66.25,
+      95.463
+     ],
+     [
+      -14.922,
+      66.248,
+      95.6
+     ],
+     [
+      -15.068,
+      66.246,
+      95.736
+     ],
+     [
+      -14.112,
+      66.245,
+      96.176
+     ],
+     [
+      -14.258,
+      66.243,
+      96.312
+     ],
+     [
+      -14.405,
+      66.24,
+      96.449
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     -20.746,
+     66.457,
+     89.046
+    ],
+    [
+     -21.039,
+     66.393,
+     89.319
+    ],
+    [
+     -14.405,
+     66.24,
+     96.449
+    ],
+    [
+     -14.112,
+     66.245,
+     96.176
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 66.24,
+    "y_max": 66.457,
+    "max_delta_m": 0.106
+   }
+  },
+  {
+   "id": "curb-ramp:slice-crossing-chile:from",
+   "role": "curb-ramp",
+   "crossing": "slice-crossing-chile",
+   "end": "from",
+   "quad": [
+    [
+     -20.148,
+     66.485,
+     88.148
+    ],
+    [
+     -21.392,
+     66.485,
+     89.306
+    ],
+    [
+     -22.618,
+     66.635,
+     87.988
+    ],
+    [
+     -21.374,
+     66.635,
+     86.83
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -20.148,
+      66.644,
+      88.148
+     ],
+     [
+      -20.77,
+      66.498,
+      88.727
+     ],
+     [
+      -21.392,
+      66.353,
+      89.306
+     ],
+     [
+      -20.454,
+      66.659,
+      87.818
+     ],
+     [
+      -21.076,
+      66.511,
+      88.397
+     ],
+     [
+      -21.698,
+      66.362,
+      88.977
+     ],
+     [
+      -20.761,
+      66.674,
+      87.489
+     ],
+     [
+      -21.383,
+      66.523,
+      88.068
+     ],
+     [
+      -22.005,
+      66.371,
+      88.647
+     ],
+     [
+      -21.067,
+      66.69,
+      87.16
+     ],
+     [
+      -21.69,
+      66.535,
+      87.739
+     ],
+     [
+      -22.311,
+      66.381,
+      88.317
+     ],
+     [
+      -21.374,
+      66.705,
+      86.83
+     ],
+     [
+      -21.996,
+      66.547,
+      87.409
+     ],
+     [
+      -22.618,
+      66.39,
+      87.988
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -20.148,
+     66.644,
+     88.148
+    ],
+    [
+     -21.392,
+     66.353,
+     89.306
+    ],
+    [
+     -22.618,
+     66.39,
+     87.988
+    ],
+    [
+     -21.374,
+     66.705,
+     86.83
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "low_y": [
+     66.634,
+     66.343
+    ],
+    "high_y": [
+     66.38,
+     66.695
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.049,
+    "run_m": 1.8,
+    "slope_real": 0.027288,
+    "required_run_m": 0.589,
+    "curb_status": "measured_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.245
+   }
+  },
+  {
+   "id": "curb-ramp:slice-crossing-chile:to",
+   "role": "curb-ramp",
+   "crossing": "slice-crossing-chile",
+   "end": "to",
+   "quad": [
+    [
+     -13.173,
+     66.225,
+     95.644
+    ],
+    [
+     -14.417,
+     66.225,
+     96.802
+    ],
+    [
+     -13.191,
+     66.375,
+     98.12
+    ],
+    [
+     -11.947,
+     66.375,
+     96.962
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -13.173,
+      66.251,
+      95.644
+     ],
+     [
+      -13.795,
+      66.238,
+      96.223
+     ],
+     [
+      -14.417,
+      66.226,
+      96.802
+     ],
+     [
+      -12.866,
+      66.245,
+      95.974
+     ],
+     [
+      -13.489,
+      66.236,
+      96.552
+     ],
+     [
+      -14.111,
+      66.226,
+      97.132
+     ],
+     [
+      -12.56,
+      66.239,
+      96.303
+     ],
+     [
+      -13.182,
+      66.233,
+      96.882
+     ],
+     [
+      -13.804,
+      66.226,
+      97.461
+     ],
+     [
+      -12.253,
+      66.233,
+      96.633
+     ],
+     [
+      -12.875,
+      66.23,
+      97.212
+     ],
+     [
+      -13.498,
+      66.226,
+      97.791
+     ],
+     [
+      -11.947,
+      66.227,
+      96.962
+     ],
+     [
+      -12.569,
+      66.227,
+      97.541
+     ],
+     [
+      -13.191,
+      66.227,
+      98.12
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -13.173,
+     66.251,
+     95.644
+    ],
+    [
+     -14.417,
+     66.226,
+     96.802
+    ],
+    [
+     -13.191,
+     66.227,
+     98.12
+    ],
+    [
+     -11.947,
+     66.227,
+     96.962
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.241,
+     66.216
+    ],
+    "high_y": [
+     66.217,
+     66.217
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.012,
+    "run_m": 1.8,
+    "slope_real": -0.006651,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.148
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:6939750291:way-741297294-seg-0:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "quad": [
+    [
+     -25.776,
+     66.236,
+     110.626
+    ],
+    [
+     -26.054,
+     66.236,
+     110.339
+    ],
+    [
+     -29.842,
+     66.236,
+     113.994
+    ],
+    [
+     -29.564,
+     66.236,
+     114.282
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 7,
+    "cols": 3,
+    "positions": [
+     [
+      -25.776,
+      66.236,
+      110.626
+     ],
+     [
+      -25.915,
+      66.236,
+      110.483
+     ],
+     [
+      -26.054,
+      66.236,
+      110.339
+     ],
+     [
+      -26.407,
+      66.236,
+      111.235
+     ],
+     [
+      -26.546,
+      66.236,
+      111.092
+     ],
+     [
+      -26.685,
+      66.236,
+      110.948
+     ],
+     [
+      -27.039,
+      66.336,
+      111.845
+     ],
+     [
+      -27.178,
+      66.336,
+      111.701
+     ],
+     [
+      -27.317,
+      66.336,
+      111.557
+     ],
+     [
+      -27.67,
+      66.236,
+      112.454
+     ],
+     [
+      -27.809,
+      66.236,
+      112.31
+     ],
+     [
+      -27.948,
+      66.236,
+      112.166
+     ],
+     [
+      -28.301,
+      66.236,
+      113.063
+     ],
+     [
+      -28.44,
+      66.236,
+      112.919
+     ],
+     [
+      -28.579,
+      66.236,
+      112.776
+     ],
+     [
+      -28.933,
+      66.236,
+      113.673
+     ],
+     [
+      -29.072,
+      66.236,
+      113.529
+     ],
+     [
+      -29.211,
+      66.236,
+      113.385
+     ],
+     [
+      -29.564,
+      66.236,
+      114.282
+     ],
+     [
+      -29.703,
+      66.236,
+      114.138
+     ],
+     [
+      -29.842,
+      66.236,
+      113.994
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.776,
+     66.236,
+     110.626
+    ],
+    [
+     -26.054,
+     66.236,
+     110.339
+    ],
+    [
+     -29.842,
+     66.236,
+     113.994
+    ],
+    [
+     -29.564,
+     66.236,
+     114.282
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 21,
+    "supported": 21,
+    "support_roles": {
+     "terrain": 6,
+     "road": 12,
+     "curb": 3
+    },
+    "y_min": 66.236,
+    "y_max": 66.336,
+    "max_delta_m": 0.1
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:6939750291:way-741297294-seg-0:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "quad": [
+    [
+     -26.332,
+     66.236,
+     110.051
+    ],
+    [
+     -26.61,
+     66.236,
+     109.763
+    ],
+    [
+     -30.398,
+     66.236,
+     113.419
+    ],
+    [
+     -30.12,
+     66.236,
+     113.706
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 7,
+    "cols": 3,
+    "positions": [
+     [
+      -26.332,
+      66.236,
+      110.051
+     ],
+     [
+      -26.471,
+      66.236,
+      109.907
+     ],
+     [
+      -26.61,
+      66.236,
+      109.763
+     ],
+     [
+      -26.963,
+      66.236,
+      110.66
+     ],
+     [
+      -27.102,
+      66.236,
+      110.516
+     ],
+     [
+      -27.241,
+      66.236,
+      110.372
+     ],
+     [
+      -27.595,
+      66.336,
+      111.269
+     ],
+     [
+      -27.734,
+      66.336,
+      111.126
+     ],
+     [
+      -27.873,
+      66.236,
+      110.982
+     ],
+     [
+      -28.226,
+      66.236,
+      111.879
+     ],
+     [
+      -28.365,
+      66.236,
+      111.735
+     ],
+     [
+      -28.504,
+      66.236,
+      111.591
+     ],
+     [
+      -28.857,
+      66.236,
+      112.488
+     ],
+     [
+      -28.996,
+      66.236,
+      112.344
+     ],
+     [
+      -29.135,
+      66.236,
+      112.2
+     ],
+     [
+      -29.489,
+      66.236,
+      113.097
+     ],
+     [
+      -29.628,
+      66.236,
+      112.953
+     ],
+     [
+      -29.767,
+      66.236,
+      112.81
+     ],
+     [
+      -30.12,
+      66.236,
+      113.706
+     ],
+     [
+      -30.259,
+      66.236,
+      113.562
+     ],
+     [
+      -30.398,
+      66.236,
+      113.419
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20
+    ]
+   },
+   "quad_draped": [
+    [
+     -26.332,
+     66.236,
+     110.051
+    ],
+    [
+     -26.61,
+     66.236,
+     109.763
+    ],
+    [
+     -30.398,
+     66.236,
+     113.419
+    ],
+    [
+     -30.12,
+     66.236,
+     113.706
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 21,
+    "supported": 21,
+    "support_roles": {
+     "terrain": 4,
+     "road": 15,
+     "curb": 2
+    },
+    "y_min": 66.236,
+    "y_max": 66.336,
+    "max_delta_m": 0.1
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:6939750291:way-741297294-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     -25.423,
+     66.216,
+     110.633
+    ],
+    [
+     -26.603,
+     66.216,
+     109.409
+    ],
+    [
+     -25.308,
+     66.366,
+     108.159
+    ],
+    [
+     -24.128,
+     66.366,
+     109.383
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -25.423,
+      66.226,
+      110.633
+     ],
+     [
+      -26.013,
+      66.226,
+      110.021
+     ],
+     [
+      -26.603,
+      66.226,
+      109.409
+     ],
+     [
+      -25.099,
+      66.226,
+      110.32
+     ],
+     [
+      -25.689,
+      66.226,
+      109.709
+     ],
+     [
+      -26.279,
+      66.226,
+      109.097
+     ],
+     [
+      -24.776,
+      66.226,
+      110.008
+     ],
+     [
+      -25.366,
+      66.226,
+      109.396
+     ],
+     [
+      -25.956,
+      66.226,
+      108.784
+     ],
+     [
+      -24.452,
+      66.226,
+      109.695
+     ],
+     [
+      -25.042,
+      66.226,
+      109.084
+     ],
+     [
+      -25.632,
+      66.226,
+      108.472
+     ],
+     [
+      -24.128,
+      66.226,
+      109.383
+     ],
+     [
+      -24.718,
+      66.226,
+      108.771
+     ],
+     [
+      -25.308,
+      66.226,
+      108.159
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.423,
+     66.226,
+     110.633
+    ],
+    [
+     -26.603,
+     66.226,
+     109.409
+    ],
+    [
+     -25.308,
+     66.226,
+     108.159
+    ],
+    [
+     -24.128,
+     66.226,
+     109.383
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 1.5e-05,
+    "required_run_m": 0.0,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:6939750291:way-741297294-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     -29.571,
+     66.216,
+     114.636
+    ],
+    [
+     -30.751,
+     66.216,
+     113.412
+    ],
+    [
+     -32.046,
+     66.366,
+     114.662
+    ],
+    [
+     -30.866,
+     66.366,
+     115.886
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -29.571,
+      66.226,
+      114.636
+     ],
+     [
+      -30.161,
+      66.226,
+      114.024
+     ],
+     [
+      -30.751,
+      66.226,
+      113.412
+     ],
+     [
+      -29.895,
+      66.226,
+      114.948
+     ],
+     [
+      -30.485,
+      66.226,
+      114.337
+     ],
+     [
+      -31.075,
+      66.226,
+      113.725
+     ],
+     [
+      -30.218,
+      66.226,
+      115.261
+     ],
+     [
+      -30.808,
+      66.226,
+      114.649
+     ],
+     [
+      -31.398,
+      66.226,
+      114.037
+     ],
+     [
+      -30.542,
+      66.226,
+      115.573
+     ],
+     [
+      -31.132,
+      66.226,
+      114.962
+     ],
+     [
+      -31.722,
+      66.226,
+      114.35
+     ],
+     [
+      -30.866,
+      66.226,
+      115.886
+     ],
+     [
+      -31.456,
+      66.226,
+      115.274
+     ],
+     [
+      -32.046,
+      66.226,
+      114.662
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -29.571,
+     66.226,
+     114.636
+    ],
+    [
+     -30.751,
+     66.226,
+     113.412
+    ],
+    [
+     -32.046,
+     66.226,
+     114.662
+    ],
+    [
+     -30.866,
+     66.226,
+     115.886
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 2.6e-05,
+    "required_run_m": 0.001,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 2,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-231091558-seg-0:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "quad": [
+    [
+     11.917,
+     66.236,
+     125.013
+    ],
+    [
+     11.652,
+     66.236,
+     124.713
+    ],
+    [
+     6.027,
+     66.236,
+     129.677
+    ],
+    [
+     6.291,
+     66.236,
+     129.977
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 9,
+    "cols": 3,
+    "positions": [
+     [
+      11.917,
+      66.236,
+      125.013
+     ],
+     [
+      11.784,
+      66.236,
+      124.863
+     ],
+     [
+      11.652,
+      66.236,
+      124.713
+     ],
+     [
+      11.214,
+      66.236,
+      125.633
+     ],
+     [
+      11.081,
+      66.236,
+      125.483
+     ],
+     [
+      10.949,
+      66.236,
+      125.334
+     ],
+     [
+      10.511,
+      66.236,
+      126.254
+     ],
+     [
+      10.378,
+      66.236,
+      126.104
+     ],
+     [
+      10.246,
+      66.236,
+      125.954
+     ],
+     [
+      9.807,
+      66.236,
+      126.875
+     ],
+     [
+      9.675,
+      66.236,
+      126.725
+     ],
+     [
+      9.543,
+      66.236,
+      126.574
+     ],
+     [
+      9.104,
+      66.236,
+      127.495
+     ],
+     [
+      8.972,
+      66.236,
+      127.345
+     ],
+     [
+      8.839,
+      66.236,
+      127.195
+     ],
+     [
+      8.401,
+      66.236,
+      128.115
+     ],
+     [
+      8.269,
+      66.236,
+      127.966
+     ],
+     [
+      8.136,
+      66.236,
+      127.816
+     ],
+     [
+      7.697,
+      66.236,
+      128.736
+     ],
+     [
+      7.565,
+      66.236,
+      128.586
+     ],
+     [
+      7.433,
+      66.236,
+      128.436
+     ],
+     [
+      6.994,
+      66.236,
+      129.357
+     ],
+     [
+      6.862,
+      66.236,
+      129.207
+     ],
+     [
+      6.73,
+      66.236,
+      129.056
+     ],
+     [
+      6.291,
+      66.236,
+      129.977
+     ],
+     [
+      6.159,
+      66.236,
+      129.827
+     ],
+     [
+      6.027,
+      66.236,
+      129.677
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26
+    ]
+   },
+   "quad_draped": [
+    [
+     11.917,
+     66.236,
+     125.013
+    ],
+    [
+     11.652,
+     66.236,
+     124.713
+    ],
+    [
+     6.027,
+     66.236,
+     129.677
+    ],
+    [
+     6.291,
+     66.236,
+     129.977
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 27,
+    "supported": 27,
+    "support_roles": {
+     "road": 22,
+     "terrain": 5
+    },
+    "y_min": 66.236,
+    "y_max": 66.236,
+    "max_delta_m": 0.0
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-231091558-seg-0:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "quad": [
+    [
+     11.387,
+     66.236,
+     124.413
+    ],
+    [
+     11.123,
+     66.236,
+     124.113
+    ],
+    [
+     5.497,
+     66.236,
+     129.077
+    ],
+    [
+     5.762,
+     66.236,
+     129.377
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 9,
+    "cols": 3,
+    "positions": [
+     [
+      11.387,
+      66.236,
+      124.413
+     ],
+     [
+      11.255,
+      66.236,
+      124.263
+     ],
+     [
+      11.123,
+      66.236,
+      124.113
+     ],
+     [
+      10.684,
+      66.236,
+      125.034
+     ],
+     [
+      10.552,
+      66.236,
+      124.883
+     ],
+     [
+      10.42,
+      66.236,
+      124.733
+     ],
+     [
+      9.981,
+      66.236,
+      125.654
+     ],
+     [
+      9.849,
+      66.236,
+      125.504
+     ],
+     [
+      9.716,
+      66.236,
+      125.354
+     ],
+     [
+      9.278,
+      66.236,
+      126.274
+     ],
+     [
+      9.145,
+      66.236,
+      126.125
+     ],
+     [
+      9.013,
+      66.236,
+      125.975
+     ],
+     [
+      8.575,
+      66.236,
+      126.895
+     ],
+     [
+      8.442,
+      66.236,
+      126.745
+     ],
+     [
+      8.31,
+      66.236,
+      126.595
+     ],
+     [
+      7.871,
+      66.236,
+      127.516
+     ],
+     [
+      7.739,
+      66.236,
+      127.365
+     ],
+     [
+      7.607,
+      66.236,
+      127.215
+     ],
+     [
+      7.168,
+      66.236,
+      128.136
+     ],
+     [
+      7.036,
+      66.236,
+      127.986
+     ],
+     [
+      6.903,
+      66.236,
+      127.836
+     ],
+     [
+      6.465,
+      66.236,
+      128.757
+     ],
+     [
+      6.333,
+      66.236,
+      128.607
+     ],
+     [
+      6.2,
+      66.236,
+      128.457
+     ],
+     [
+      5.762,
+      66.236,
+      129.377
+     ],
+     [
+      5.63,
+      66.236,
+      129.227
+     ],
+     [
+      5.497,
+      66.236,
+      129.077
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26
+    ]
+   },
+   "quad_draped": [
+    [
+     11.387,
+     66.236,
+     124.413
+    ],
+    [
+     11.123,
+     66.236,
+     124.113
+    ],
+    [
+     5.497,
+     66.236,
+     129.077
+    ],
+    [
+     5.762,
+     66.236,
+     129.377
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 27,
+    "supported": 27,
+    "support_roles": {
+     "terrain": 6,
+     "road": 21
+    },
+    "y_min": 66.236,
+    "y_max": 66.236,
+    "max_delta_m": 0.0
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-231091558-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     12.269,
+     66.216,
+     125.035
+    ],
+    [
+     11.145,
+     66.216,
+     123.761
+    ],
+    [
+     12.494,
+     66.366,
+     122.57
+    ],
+    [
+     13.619,
+     66.366,
+     123.844
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      12.269,
+      66.226,
+      125.035
+     ],
+     [
+      11.707,
+      66.226,
+      124.398
+     ],
+     [
+      11.145,
+      66.226,
+      123.761
+     ],
+     [
+      12.607,
+      66.226,
+      124.737
+     ],
+     [
+      12.044,
+      66.226,
+      124.1
+     ],
+     [
+      11.482,
+      66.226,
+      123.463
+     ],
+     [
+      12.944,
+      66.226,
+      124.439
+     ],
+     [
+      12.382,
+      66.226,
+      123.802
+     ],
+     [
+      11.819,
+      66.226,
+      123.165
+     ],
+     [
+      13.281,
+      66.227,
+      124.142
+     ],
+     [
+      12.719,
+      66.226,
+      123.505
+     ],
+     [
+      12.157,
+      66.226,
+      122.868
+     ],
+     [
+      13.619,
+      66.227,
+      123.844
+     ],
+     [
+      13.056,
+      66.226,
+      123.207
+     ],
+     [
+      12.494,
+      66.226,
+      122.57
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     12.269,
+     66.226,
+     125.035
+    ],
+    [
+     11.145,
+     66.226,
+     123.761
+    ],
+    [
+     12.494,
+     66.226,
+     122.57
+    ],
+    [
+     13.619,
+     66.227,
+     123.844
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.217
+    ],
+    "low_roles": [
+     "road",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.001,
+    "run_m": 1.8,
+    "slope_real": 0.000347,
+    "required_run_m": 0.007,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-231091558-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     6.269,
+     66.216,
+     130.329
+    ],
+    [
+     5.145,
+     66.216,
+     129.055
+    ],
+    [
+     3.795,
+     66.366,
+     130.246
+    ],
+    [
+     4.92,
+     66.366,
+     131.52
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      6.269,
+      66.226,
+      130.329
+     ],
+     [
+      5.707,
+      66.226,
+      129.692
+     ],
+     [
+      5.145,
+      66.226,
+      129.055
+     ],
+     [
+      5.932,
+      66.226,
+      130.627
+     ],
+     [
+      5.37,
+      66.226,
+      129.99
+     ],
+     [
+      4.807,
+      66.226,
+      129.353
+     ],
+     [
+      5.595,
+      66.226,
+      130.925
+     ],
+     [
+      5.032,
+      66.226,
+      130.287
+     ],
+     [
+      4.47,
+      66.226,
+      129.651
+     ],
+     [
+      5.257,
+      66.226,
+      131.222
+     ],
+     [
+      4.695,
+      66.226,
+      130.585
+     ],
+     [
+      4.133,
+      66.226,
+      129.948
+     ],
+     [
+      4.92,
+      66.226,
+      131.52
+     ],
+     [
+      4.357,
+      66.226,
+      130.883
+     ],
+     [
+      3.795,
+      66.226,
+      130.246
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     6.269,
+     66.226,
+     130.329
+    ],
+    [
+     5.145,
+     66.226,
+     129.055
+    ],
+    [
+     3.795,
+     66.226,
+     130.246
+    ],
+    [
+     4.92,
+     66.226,
+     131.52
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "road",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.0,
+    "run_m": 1.8,
+    "slope_real": -9.8e-05,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-158089951-seg-3:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "quad": [
+    [
+     11.613,
+     66.236,
+     137.176
+    ],
+    [
+     11.911,
+     66.236,
+     136.909
+    ],
+    [
+     5.725,
+     66.236,
+     130.012
+    ],
+    [
+     5.427,
+     66.236,
+     130.279
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      11.613,
+      66.236,
+      137.176
+     ],
+     [
+      11.762,
+      66.236,
+      137.042
+     ],
+     [
+      11.911,
+      66.236,
+      136.909
+     ],
+     [
+      10.994,
+      66.336,
+      136.486
+     ],
+     [
+      11.143,
+      66.336,
+      136.353
+     ],
+     [
+      11.292,
+      66.336,
+      136.219
+     ],
+     [
+      10.376,
+      66.236,
+      135.797
+     ],
+     [
+      10.525,
+      66.236,
+      135.663
+     ],
+     [
+      10.674,
+      66.236,
+      135.53
+     ],
+     [
+      9.757,
+      66.236,
+      135.107
+     ],
+     [
+      9.906,
+      66.236,
+      134.973
+     ],
+     [
+      10.055,
+      66.236,
+      134.84
+     ],
+     [
+      9.139,
+      66.236,
+      134.417
+     ],
+     [
+      9.288,
+      66.236,
+      134.284
+     ],
+     [
+      9.437,
+      66.236,
+      134.15
+     ],
+     [
+      8.52,
+      66.236,
+      133.727
+     ],
+     [
+      8.669,
+      66.236,
+      133.594
+     ],
+     [
+      8.818,
+      66.236,
+      133.46
+     ],
+     [
+      7.901,
+      66.236,
+      133.038
+     ],
+     [
+      8.05,
+      66.236,
+      132.904
+     ],
+     [
+      8.199,
+      66.236,
+      132.771
+     ],
+     [
+      7.283,
+      66.236,
+      132.348
+     ],
+     [
+      7.432,
+      66.236,
+      132.215
+     ],
+     [
+      7.581,
+      66.236,
+      132.081
+     ],
+     [
+      6.664,
+      66.236,
+      131.658
+     ],
+     [
+      6.813,
+      66.236,
+      131.525
+     ],
+     [
+      6.962,
+      66.236,
+      131.391
+     ],
+     [
+      6.046,
+      66.236,
+      130.969
+     ],
+     [
+      6.195,
+      66.236,
+      130.835
+     ],
+     [
+      6.344,
+      66.236,
+      130.702
+     ],
+     [
+      5.427,
+      66.236,
+      130.279
+     ],
+     [
+      5.576,
+      66.236,
+      130.145
+     ],
+     [
+      5.725,
+      66.236,
+      130.012
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     11.613,
+     66.236,
+     137.176
+    ],
+    [
+     11.911,
+     66.236,
+     136.909
+    ],
+    [
+     5.725,
+     66.236,
+     130.012
+    ],
+    [
+     5.427,
+     66.236,
+     130.279
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "curb": 3,
+     "road": 24
+    },
+    "y_min": 66.236,
+    "y_max": 66.336,
+    "max_delta_m": 0.1
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-158089951-seg-3:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "quad": [
+    [
+     12.209,
+     66.236,
+     136.642
+    ],
+    [
+     12.507,
+     66.236,
+     136.375
+    ],
+    [
+     6.321,
+     66.236,
+     129.478
+    ],
+    [
+     6.023,
+     66.236,
+     129.745
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      12.209,
+      66.236,
+      136.642
+     ],
+     [
+      12.358,
+      66.236,
+      136.508
+     ],
+     [
+      12.507,
+      66.236,
+      136.375
+     ],
+     [
+      11.59,
+      66.236,
+      135.952
+     ],
+     [
+      11.739,
+      66.236,
+      135.819
+     ],
+     [
+      11.888,
+      66.236,
+      135.685
+     ],
+     [
+      10.972,
+      66.236,
+      135.263
+     ],
+     [
+      11.121,
+      66.236,
+      135.129
+     ],
+     [
+      11.27,
+      66.236,
+      134.996
+     ],
+     [
+      10.353,
+      66.236,
+      134.573
+     ],
+     [
+      10.502,
+      66.236,
+      134.439
+     ],
+     [
+      10.651,
+      66.236,
+      134.306
+     ],
+     [
+      9.735,
+      66.236,
+      133.883
+     ],
+     [
+      9.884,
+      66.236,
+      133.75
+     ],
+     [
+      10.033,
+      66.236,
+      133.616
+     ],
+     [
+      9.116,
+      66.236,
+      133.194
+     ],
+     [
+      9.265,
+      66.236,
+      133.06
+     ],
+     [
+      9.414,
+      66.236,
+      132.927
+     ],
+     [
+      8.497,
+      66.236,
+      132.504
+     ],
+     [
+      8.646,
+      66.236,
+      132.37
+     ],
+     [
+      8.795,
+      66.236,
+      132.237
+     ],
+     [
+      7.879,
+      66.236,
+      131.814
+     ],
+     [
+      8.028,
+      66.236,
+      131.681
+     ],
+     [
+      8.177,
+      66.236,
+      131.547
+     ],
+     [
+      7.26,
+      66.236,
+      131.124
+     ],
+     [
+      7.409,
+      66.236,
+      130.991
+     ],
+     [
+      7.558,
+      66.236,
+      130.857
+     ],
+     [
+      6.642,
+      66.236,
+      130.435
+     ],
+     [
+      6.791,
+      66.236,
+      130.301
+     ],
+     [
+      6.94,
+      66.236,
+      130.168
+     ],
+     [
+      6.023,
+      66.236,
+      129.745
+     ],
+     [
+      6.172,
+      66.236,
+      129.612
+     ],
+     [
+      6.321,
+      66.236,
+      129.478
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     12.209,
+     66.236,
+     136.642
+    ],
+    [
+     12.507,
+     66.236,
+     136.375
+    ],
+    [
+     6.321,
+     66.236,
+     129.478
+    ],
+    [
+     6.023,
+     66.236,
+     129.745
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 66.236,
+    "y_max": 66.236,
+    "max_delta_m": 0.0
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-3:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "end": "from",
+   "quad": [
+    [
+     11.594,
+     66.216,
+     137.53
+    ],
+    [
+     12.86,
+     66.216,
+     136.394
+    ],
+    [
+     14.062,
+     66.366,
+     137.735
+    ],
+    [
+     12.796,
+     66.366,
+     138.87
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      11.594,
+      66.226,
+      137.53
+     ],
+     [
+      12.227,
+      66.226,
+      136.962
+     ],
+     [
+      12.86,
+      66.226,
+      136.394
+     ],
+     [
+      11.894,
+      66.226,
+      137.865
+     ],
+     [
+      12.527,
+      66.226,
+      137.297
+     ],
+     [
+      13.16,
+      66.226,
+      136.729
+     ],
+     [
+      12.195,
+      66.226,
+      138.2
+     ],
+     [
+      12.828,
+      66.226,
+      137.632
+     ],
+     [
+      13.461,
+      66.226,
+      137.065
+     ],
+     [
+      12.495,
+      66.226,
+      138.535
+     ],
+     [
+      13.128,
+      66.226,
+      137.967
+     ],
+     [
+      13.761,
+      66.226,
+      137.4
+     ],
+     [
+      12.796,
+      66.226,
+      138.87
+     ],
+     [
+      13.429,
+      66.226,
+      138.303
+     ],
+     [
+      14.062,
+      66.226,
+      137.735
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     11.594,
+     66.226,
+     137.53
+    ],
+    [
+     12.86,
+     66.226,
+     136.394
+    ],
+    [
+     14.062,
+     66.226,
+     137.735
+    ],
+    [
+     12.796,
+     66.226,
+     138.87
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 0.000138,
+    "required_run_m": 0.003,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-3:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "end": "to",
+   "quad": [
+    [
+     5.074,
+     66.216,
+     130.26
+    ],
+    [
+     6.34,
+     66.216,
+     129.124
+    ],
+    [
+     5.138,
+     66.366,
+     127.784
+    ],
+    [
+     3.872,
+     66.366,
+     128.919
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      5.074,
+      66.226,
+      130.26
+     ],
+     [
+      5.707,
+      66.226,
+      129.692
+     ],
+     [
+      6.34,
+      66.226,
+      129.124
+     ],
+     [
+      4.774,
+      66.226,
+      129.925
+     ],
+     [
+      5.406,
+      66.226,
+      129.357
+     ],
+     [
+      6.04,
+      66.226,
+      128.789
+     ],
+     [
+      4.473,
+      66.226,
+      129.589
+     ],
+     [
+      5.106,
+      66.226,
+      129.022
+     ],
+     [
+      5.739,
+      66.226,
+      128.454
+     ],
+     [
+      4.172,
+      66.226,
+      129.254
+     ],
+     [
+      4.806,
+      66.226,
+      128.687
+     ],
+     [
+      5.438,
+      66.226,
+      128.119
+     ],
+     [
+      3.872,
+      66.226,
+      128.919
+     ],
+     [
+      4.505,
+      66.226,
+      128.352
+     ],
+     [
+      5.138,
+      66.226,
+      127.784
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     5.074,
+     66.226,
+     130.26
+    ],
+    [
+     6.34,
+     66.226,
+     129.124
+    ],
+    [
+     5.138,
+     66.226,
+     127.784
+    ],
+    [
+     3.872,
+     66.226,
+     128.919
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 0.000198,
+    "required_run_m": 0.004,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:6939750291:way-231091547-seg-3:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "quad": [
+    [
+     -32.578,
+     66.236,
+     102.432
+    ],
+    [
+     -32.852,
+     66.236,
+     102.724
+    ],
+    [
+     -26.07,
+     66.236,
+     109.086
+    ],
+    [
+     -25.796,
+     66.236,
+     108.794
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      -32.578,
+      66.236,
+      102.432
+     ],
+     [
+      -32.715,
+      66.236,
+      102.578
+     ],
+     [
+      -32.852,
+      66.236,
+      102.724
+     ],
+     [
+      -31.9,
+      66.236,
+      103.068
+     ],
+     [
+      -32.037,
+      66.236,
+      103.214
+     ],
+     [
+      -32.174,
+      66.236,
+      103.36
+     ],
+     [
+      -31.222,
+      66.236,
+      103.704
+     ],
+     [
+      -31.359,
+      66.236,
+      103.85
+     ],
+     [
+      -31.496,
+      66.236,
+      103.996
+     ],
+     [
+      -30.543,
+      66.236,
+      104.341
+     ],
+     [
+      -30.68,
+      66.236,
+      104.487
+     ],
+     [
+      -30.817,
+      66.236,
+      104.633
+     ],
+     [
+      -29.865,
+      66.236,
+      104.977
+     ],
+     [
+      -30.002,
+      66.236,
+      105.123
+     ],
+     [
+      -30.139,
+      66.236,
+      105.269
+     ],
+     [
+      -29.187,
+      66.236,
+      105.613
+     ],
+     [
+      -29.324,
+      66.236,
+      105.759
+     ],
+     [
+      -29.461,
+      66.236,
+      105.905
+     ],
+     [
+      -28.509,
+      66.236,
+      106.249
+     ],
+     [
+      -28.646,
+      66.236,
+      106.395
+     ],
+     [
+      -28.783,
+      66.236,
+      106.541
+     ],
+     [
+      -27.831,
+      66.236,
+      106.885
+     ],
+     [
+      -27.968,
+      66.236,
+      107.031
+     ],
+     [
+      -28.105,
+      66.236,
+      107.177
+     ],
+     [
+      -27.152,
+      66.236,
+      107.522
+     ],
+     [
+      -27.289,
+      66.236,
+      107.668
+     ],
+     [
+      -27.426,
+      66.236,
+      107.814
+     ],
+     [
+      -26.474,
+      66.336,
+      108.158
+     ],
+     [
+      -26.611,
+      66.336,
+      108.304
+     ],
+     [
+      -26.748,
+      66.336,
+      108.45
+     ],
+     [
+      -25.796,
+      66.236,
+      108.794
+     ],
+     [
+      -25.933,
+      66.236,
+      108.94
+     ],
+     [
+      -26.07,
+      66.236,
+      109.086
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     -32.578,
+     66.236,
+     102.432
+    ],
+    [
+     -32.852,
+     66.236,
+     102.724
+    ],
+    [
+     -26.07,
+     66.236,
+     109.086
+    ],
+    [
+     -25.796,
+     66.236,
+     108.794
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 24,
+     "curb": 3
+    },
+    "y_min": 66.236,
+    "y_max": 66.336,
+    "max_delta_m": 0.1
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:6939750291:way-231091547-seg-3:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "quad": [
+    [
+     -33.125,
+     66.236,
+     103.016
+    ],
+    [
+     -33.399,
+     66.236,
+     103.308
+    ],
+    [
+     -26.617,
+     66.236,
+     109.67
+    ],
+    [
+     -26.343,
+     66.236,
+     109.378
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      -33.125,
+      66.236,
+      103.016
+     ],
+     [
+      -33.262,
+      66.236,
+      103.162
+     ],
+     [
+      -33.399,
+      66.236,
+      103.308
+     ],
+     [
+      -32.447,
+      66.236,
+      103.652
+     ],
+     [
+      -32.584,
+      66.236,
+      103.798
+     ],
+     [
+      -32.721,
+      66.236,
+      103.944
+     ],
+     [
+      -31.769,
+      66.236,
+      104.288
+     ],
+     [
+      -31.906,
+      66.236,
+      104.434
+     ],
+     [
+      -32.043,
+      66.236,
+      104.58
+     ],
+     [
+      -31.09,
+      66.236,
+      104.925
+     ],
+     [
+      -31.227,
+      66.236,
+      105.071
+     ],
+     [
+      -31.364,
+      66.236,
+      105.217
+     ],
+     [
+      -30.412,
+      66.236,
+      105.561
+     ],
+     [
+      -30.549,
+      66.236,
+      105.707
+     ],
+     [
+      -30.686,
+      66.236,
+      105.853
+     ],
+     [
+      -29.734,
+      66.236,
+      106.197
+     ],
+     [
+      -29.871,
+      66.236,
+      106.343
+     ],
+     [
+      -30.008,
+      66.236,
+      106.489
+     ],
+     [
+      -29.056,
+      66.236,
+      106.833
+     ],
+     [
+      -29.193,
+      66.236,
+      106.979
+     ],
+     [
+      -29.33,
+      66.236,
+      107.125
+     ],
+     [
+      -28.378,
+      66.236,
+      107.469
+     ],
+     [
+      -28.515,
+      66.236,
+      107.615
+     ],
+     [
+      -28.652,
+      66.236,
+      107.761
+     ],
+     [
+      -27.699,
+      66.236,
+      108.106
+     ],
+     [
+      -27.836,
+      66.236,
+      108.252
+     ],
+     [
+      -27.973,
+      66.236,
+      108.398
+     ],
+     [
+      -27.021,
+      66.336,
+      108.742
+     ],
+     [
+      -27.158,
+      66.336,
+      108.888
+     ],
+     [
+      -27.295,
+      66.336,
+      109.034
+     ],
+     [
+      -26.343,
+      66.236,
+      109.378
+     ],
+     [
+      -26.48,
+      66.236,
+      109.524
+     ],
+     [
+      -26.617,
+      66.236,
+      109.67
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     -33.125,
+     66.236,
+     103.016
+    ],
+    [
+     -33.399,
+     66.236,
+     103.308
+    ],
+    [
+     -26.617,
+     66.236,
+     109.67
+    ],
+    [
+     -26.343,
+     66.236,
+     109.378
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 24,
+     "curb": 3
+    },
+    "y_min": 66.236,
+    "y_max": 66.336,
+    "max_delta_m": 0.1
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:6939750291:way-231091547-seg-3:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "end": "from",
+   "quad": [
+    [
+     -32.589,
+     66.216,
+     102.079
+    ],
+    [
+     -33.753,
+     66.216,
+     103.319
+    ],
+    [
+     -35.065,
+     66.366,
+     102.087
+    ],
+    [
+     -33.902,
+     66.366,
+     100.848
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -32.589,
+      66.226,
+      102.079
+     ],
+     [
+      -33.171,
+      66.226,
+      102.699
+     ],
+     [
+      -33.753,
+      66.226,
+      103.319
+     ],
+     [
+      -32.917,
+      66.226,
+      101.771
+     ],
+     [
+      -33.499,
+      66.226,
+      102.391
+     ],
+     [
+      -34.081,
+      66.226,
+      103.011
+     ],
+     [
+      -33.245,
+      66.226,
+      101.463
+     ],
+     [
+      -33.827,
+      66.226,
+      102.083
+     ],
+     [
+      -34.409,
+      66.226,
+      102.703
+     ],
+     [
+      -33.574,
+      66.226,
+      101.156
+     ],
+     [
+      -34.155,
+      66.226,
+      101.775
+     ],
+     [
+      -34.737,
+      66.226,
+      102.395
+     ],
+     [
+      -33.902,
+      66.226,
+      100.848
+     ],
+     [
+      -34.483,
+      66.226,
+      101.468
+     ],
+     [
+      -35.065,
+      66.226,
+      102.087
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -32.589,
+     66.226,
+     102.079
+    ],
+    [
+     -33.753,
+     66.226,
+     103.319
+    ],
+    [
+     -35.065,
+     66.226,
+     102.087
+    ],
+    [
+     -33.902,
+     66.226,
+     100.848
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 3e-06,
+    "required_run_m": 0.0,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:6939750291:way-231091547-seg-3:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "end": "to",
+   "quad": [
+    [
+     -25.442,
+     66.216,
+     108.783
+    ],
+    [
+     -26.606,
+     66.216,
+     110.023
+    ],
+    [
+     -25.293,
+     66.366,
+     111.254
+    ],
+    [
+     -24.13,
+     66.366,
+     110.015
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -25.442,
+      66.226,
+      108.783
+     ],
+     [
+      -26.024,
+      66.226,
+      109.403
+     ],
+     [
+      -26.606,
+      66.226,
+      110.023
+     ],
+     [
+      -25.114,
+      66.226,
+      109.091
+     ],
+     [
+      -25.696,
+      66.226,
+      109.711
+     ],
+     [
+      -26.278,
+      66.226,
+      110.331
+     ],
+     [
+      -24.786,
+      66.226,
+      109.399
+     ],
+     [
+      -25.368,
+      66.226,
+      110.019
+     ],
+     [
+      -25.95,
+      66.226,
+      110.638
+     ],
+     [
+      -24.458,
+      66.226,
+      109.707
+     ],
+     [
+      -25.04,
+      66.226,
+      110.327
+     ],
+     [
+      -25.621,
+      66.226,
+      110.946
+     ],
+     [
+      -24.13,
+      66.227,
+      110.015
+     ],
+     [
+      -24.712,
+      66.227,
+      110.635
+     ],
+     [
+      -25.293,
+      66.227,
+      111.254
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.442,
+     66.226,
+     108.783
+    ],
+    [
+     -26.606,
+     66.226,
+     110.023
+    ],
+    [
+     -25.293,
+     66.227,
+     111.254
+    ],
+    [
+     -24.13,
+     66.227,
+     110.015
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.217,
+     66.217
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.001,
+    "run_m": 1.8,
+    "slope_real": 0.000299,
+    "required_run_m": 0.006,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.139
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759713:way-30968017-seg-2:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "quad": [
+    [
+     57.787,
+     67.869,
+     10.072
+    ],
+    [
+     58.082,
+     67.869,
+     9.802
+    ],
+    [
+     51.796,
+     69.936,
+     2.947
+    ],
+    [
+     51.501,
+     69.936,
+     3.218
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      57.787,
+      67.926,
+      10.072
+     ],
+     [
+      57.934,
+      67.917,
+      9.937
+     ],
+     [
+      58.082,
+      67.907,
+      9.802
+     ],
+     [
+      57.158,
+      68.25,
+      9.387
+     ],
+     [
+      57.306,
+      68.241,
+      9.252
+     ],
+     [
+      57.453,
+      68.232,
+      9.117
+     ],
+     [
+      56.53,
+      68.569,
+      8.701
+     ],
+     [
+      56.677,
+      68.56,
+      8.566
+     ],
+     [
+      56.825,
+      68.551,
+      8.431
+     ],
+     [
+      55.901,
+      68.873,
+      8.016
+     ],
+     [
+      56.049,
+      68.865,
+      7.881
+     ],
+     [
+      56.196,
+      68.857,
+      7.745
+     ],
+     [
+      55.273,
+      69.153,
+      7.33
+     ],
+     [
+      55.42,
+      69.145,
+      7.195
+     ],
+     [
+      55.568,
+      69.138,
+      7.06
+     ],
+     [
+      54.644,
+      69.4,
+      6.645
+     ],
+     [
+      54.791,
+      69.395,
+      6.51
+     ],
+     [
+      54.939,
+      69.389,
+      6.374
+     ],
+     [
+      54.015,
+      69.609,
+      5.96
+     ],
+     [
+      54.163,
+      69.604,
+      5.824
+     ],
+     [
+      54.31,
+      69.599,
+      5.689
+     ],
+     [
+      53.387,
+      69.77,
+      5.274
+     ],
+     [
+      53.534,
+      69.766,
+      5.139
+     ],
+     [
+      53.682,
+      69.762,
+      5.004
+     ],
+     [
+      52.758,
+      69.883,
+      4.589
+     ],
+     [
+      52.906,
+      69.881,
+      4.453
+     ],
+     [
+      53.053,
+      69.878,
+      4.318
+     ],
+     [
+      52.13,
+      69.954,
+      3.903
+     ],
+     [
+      52.277,
+      69.952,
+      3.768
+     ],
+     [
+      52.425,
+      69.95,
+      3.633
+     ],
+     [
+      51.501,
+      69.989,
+      3.218
+     ],
+     [
+      51.648,
+      69.988,
+      3.083
+     ],
+     [
+      51.796,
+      69.987,
+      2.947
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     57.787,
+     67.926,
+     10.072
+    ],
+    [
+     58.082,
+     67.907,
+     9.802
+    ],
+    [
+     51.796,
+     69.987,
+     2.947
+    ],
+    [
+     51.501,
+     69.989,
+     3.218
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 67.907,
+    "y_max": 69.989,
+    "max_delta_m": 0.5
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759713:way-30968017-seg-2:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "quad": [
+    [
+     58.376,
+     67.869,
+     9.532
+    ],
+    [
+     58.671,
+     67.869,
+     9.261
+    ],
+    [
+     52.385,
+     69.936,
+     2.407
+    ],
+    [
+     52.09,
+     69.936,
+     2.677
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      58.376,
+      67.89,
+      9.532
+     ],
+     [
+      58.523,
+      67.881,
+      9.396
+     ],
+     [
+      58.671,
+      67.872,
+      9.261
+     ],
+     [
+      57.747,
+      68.214,
+      8.847
+     ],
+     [
+      57.895,
+      68.205,
+      8.711
+     ],
+     [
+      58.042,
+      68.196,
+      8.576
+     ],
+     [
+      57.119,
+      68.534,
+      8.161
+     ],
+     [
+      57.266,
+      68.525,
+      8.026
+     ],
+     [
+      57.414,
+      68.517,
+      7.89
+     ],
+     [
+      56.49,
+      68.841,
+      7.475
+     ],
+     [
+      56.638,
+      68.832,
+      7.34
+     ],
+     [
+      56.785,
+      68.824,
+      7.205
+     ],
+     [
+      55.862,
+      69.123,
+      6.79
+     ],
+     [
+      56.009,
+      69.116,
+      6.655
+     ],
+     [
+      56.157,
+      69.109,
+      6.519
+     ],
+     [
+      55.233,
+      69.376,
+      6.104
+     ],
+     [
+      55.38,
+      69.369,
+      5.969
+     ],
+     [
+      55.528,
+      69.363,
+      5.834
+     ],
+     [
+      54.604,
+      69.589,
+      5.419
+     ],
+     [
+      54.752,
+      69.584,
+      5.284
+     ],
+     [
+      54.899,
+      69.579,
+      5.149
+     ],
+     [
+      53.976,
+      69.754,
+      4.734
+     ],
+     [
+      54.123,
+      69.75,
+      4.598
+     ],
+     [
+      54.271,
+      69.745,
+      4.463
+     ],
+     [
+      53.347,
+      69.873,
+      4.048
+     ],
+     [
+      53.495,
+      69.869,
+      3.913
+     ],
+     [
+      53.642,
+      69.865,
+      3.778
+     ],
+     [
+      52.719,
+      69.948,
+      3.362
+     ],
+     [
+      52.866,
+      69.946,
+      3.227
+     ],
+     [
+      53.014,
+      69.945,
+      3.092
+     ],
+     [
+      52.09,
+      69.986,
+      2.677
+     ],
+     [
+      52.237,
+      69.985,
+      2.542
+     ],
+     [
+      52.385,
+      69.985,
+      2.407
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     58.376,
+     67.89,
+     9.532
+    ],
+    [
+     58.671,
+     67.872,
+     9.261
+    ],
+    [
+     52.385,
+     69.985,
+     2.407
+    ],
+    [
+     52.09,
+     69.986,
+     2.677
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 5,
+     "road": 28
+    },
+    "y_min": 67.872,
+    "y_max": 69.986,
+    "max_delta_m": 0.48
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759713:way-30968017-seg-2:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "end": "from",
+   "quad": [
+    [
+     57.772,
+     67.793,
+     10.426
+    ],
+    [
+     59.024,
+     67.793,
+     9.276
+    ],
+    [
+     60.241,
+     67.943,
+     10.603
+    ],
+    [
+     58.988,
+     67.943,
+     11.752
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      57.772,
+      67.84,
+      10.426
+     ],
+     [
+      58.398,
+      67.802,
+      9.851
+     ],
+     [
+      59.024,
+      67.765,
+      9.276
+     ],
+     [
+      58.076,
+      67.692,
+      10.758
+     ],
+     [
+      58.702,
+      67.656,
+      10.183
+     ],
+     [
+      59.328,
+      67.619,
+      9.608
+     ],
+     [
+      58.38,
+      67.544,
+      11.089
+     ],
+     [
+      59.006,
+      67.509,
+      10.514
+     ],
+     [
+      59.633,
+      67.474,
+      9.939
+     ],
+     [
+      58.684,
+      67.397,
+      11.421
+     ],
+     [
+      59.31,
+      67.362,
+      10.846
+     ],
+     [
+      59.937,
+      67.328,
+      10.271
+     ],
+     [
+      58.988,
+      67.249,
+      11.752
+     ],
+     [
+      59.614,
+      67.216,
+      11.178
+     ],
+     [
+      60.241,
+      67.183,
+      10.603
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     57.772,
+     67.84,
+     10.426
+    ],
+    [
+     59.024,
+     67.765,
+     9.276
+    ],
+    [
+     60.241,
+     67.183,
+     10.603
+    ],
+    [
+     58.988,
+     67.249,
+     11.752
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     67.83,
+     67.755
+    ],
+    "high_y": [
+     67.173,
+     67.239
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.587,
+    "run_m": 1.8,
+    "slope_real": -0.325835,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.76
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759713:way-30968017-seg-2:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "end": "to",
+   "quad": [
+    [
+     51.148,
+     69.972,
+     3.203
+    ],
+    [
+     52.4,
+     69.972,
+     2.053
+    ],
+    [
+     51.184,
+     70.122,
+     0.727
+    ],
+    [
+     49.931,
+     70.122,
+     1.876
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      51.148,
+      69.985,
+      3.203
+     ],
+     [
+      51.774,
+      69.983,
+      2.628
+     ],
+     [
+      52.4,
+      69.981,
+      2.053
+     ],
+     [
+      50.844,
+      69.987,
+      2.871
+     ],
+     [
+      51.47,
+      69.986,
+      2.296
+     ],
+     [
+      52.096,
+      69.984,
+      1.722
+     ],
+     [
+      50.54,
+      69.989,
+      2.539
+     ],
+     [
+      51.166,
+      69.988,
+      1.965
+     ],
+     [
+      51.792,
+      69.987,
+      1.39
+     ],
+     [
+      50.235,
+      69.991,
+      2.208
+     ],
+     [
+      50.862,
+      69.991,
+      1.633
+     ],
+     [
+      51.488,
+      69.99,
+      1.058
+     ],
+     [
+      49.931,
+      69.993,
+      1.876
+     ],
+     [
+      50.557,
+      69.993,
+      1.301
+     ],
+     [
+      51.184,
+      69.993,
+      0.727
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     51.148,
+     69.985,
+     3.203
+    ],
+    [
+     52.4,
+     69.981,
+     2.053
+    ],
+    [
+     51.184,
+     69.993,
+     0.727
+    ],
+    [
+     49.931,
+     69.993,
+     1.876
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     69.975,
+     69.971
+    ],
+    "high_y": [
+     69.983,
+     69.983
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.01,
+    "run_m": 1.8,
+    "slope_real": 0.005649,
+    "required_run_m": 0.122,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.129
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759713:way-231091546-seg-0:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "quad": [
+    [
+     66.282,
+     67.329,
+     3.669
+    ],
+    [
+     66.009,
+     67.329,
+     3.377
+    ],
+    [
+     59.16,
+     67.698,
+     9.772
+    ],
+    [
+     59.433,
+     67.698,
+     10.064
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      66.282,
+      67.149,
+      3.669
+     ],
+     [
+      66.145,
+      67.209,
+      3.523
+     ],
+     [
+      66.009,
+      67.268,
+      3.377
+     ],
+     [
+      65.597,
+      67.184,
+      4.309
+     ],
+     [
+      65.461,
+      67.244,
+      4.162
+     ],
+     [
+      65.324,
+      67.3,
+      4.016
+     ],
+     [
+      64.912,
+      67.216,
+      4.948
+     ],
+     [
+      64.776,
+      67.276,
+      4.802
+     ],
+     [
+      64.639,
+      67.336,
+      4.656
+     ],
+     [
+      64.227,
+      67.25,
+      5.588
+     ],
+     [
+      64.091,
+      67.311,
+      5.441
+     ],
+     [
+      63.954,
+      67.372,
+      5.295
+     ],
+     [
+      63.542,
+      67.284,
+      6.227
+     ],
+     [
+      63.406,
+      67.346,
+      6.081
+     ],
+     [
+      63.269,
+      67.407,
+      5.935
+     ],
+     [
+      62.858,
+      67.32,
+      6.867
+     ],
+     [
+      62.721,
+      67.382,
+      6.72
+     ],
+     [
+      62.584,
+      67.443,
+      6.575
+     ],
+     [
+      62.173,
+      67.354,
+      7.506
+     ],
+     [
+      62.036,
+      67.417,
+      7.36
+     ],
+     [
+      61.9,
+      67.479,
+      7.214
+     ],
+     [
+      61.488,
+      67.391,
+      8.146
+     ],
+     [
+      61.351,
+      67.453,
+      7.999
+     ],
+     [
+      61.215,
+      67.516,
+      7.854
+     ],
+     [
+      60.803,
+      67.425,
+      8.785
+     ],
+     [
+      60.666,
+      67.489,
+      8.639
+     ],
+     [
+      60.53,
+      67.553,
+      8.493
+     ],
+     [
+      60.118,
+      67.46,
+      9.425
+     ],
+     [
+      59.981,
+      67.524,
+      9.279
+     ],
+     [
+      59.845,
+      67.591,
+      9.133
+     ],
+     [
+      59.433,
+      67.498,
+      10.064
+     ],
+     [
+      59.296,
+      67.562,
+      9.918
+     ],
+     [
+      59.16,
+      67.63,
+      9.772
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     66.282,
+     67.149,
+     3.669
+    ],
+    [
+     66.009,
+     67.268,
+     3.377
+    ],
+    [
+     59.16,
+     67.63,
+     9.772
+    ],
+    [
+     59.433,
+     67.498,
+     10.064
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 8,
+     "road": 25
+    },
+    "y_min": 67.149,
+    "y_max": 67.63,
+    "max_delta_m": 0.201
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759713:way-231091546-seg-0:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "quad": [
+    [
+     65.736,
+     67.329,
+     3.084
+    ],
+    [
+     65.463,
+     67.329,
+     2.792
+    ],
+    [
+     58.614,
+     67.698,
+     9.187
+    ],
+    [
+     58.887,
+     67.698,
+     9.479
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      65.736,
+      67.392,
+      3.084
+     ],
+     [
+      65.6,
+      67.457,
+      2.938
+     ],
+     [
+      65.463,
+      67.523,
+      2.792
+     ],
+     [
+      65.051,
+      67.427,
+      3.724
+     ],
+     [
+      64.915,
+      67.493,
+      3.578
+     ],
+     [
+      64.778,
+      67.56,
+      3.431
+     ],
+     [
+      64.366,
+      67.464,
+      4.363
+     ],
+     [
+      64.23,
+      67.531,
+      4.217
+     ],
+     [
+      64.093,
+      67.597,
+      4.071
+     ],
+     [
+      63.681,
+      67.502,
+      5.002
+     ],
+     [
+      63.545,
+      67.568,
+      4.856
+     ],
+     [
+      63.408,
+      67.635,
+      4.71
+     ],
+     [
+      62.996,
+      67.539,
+      5.642
+     ],
+     [
+      62.86,
+      67.606,
+      5.496
+     ],
+     [
+      62.723,
+      67.673,
+      5.35
+     ],
+     [
+      62.312,
+      67.576,
+      6.281
+     ],
+     [
+      62.175,
+      67.643,
+      6.135
+     ],
+     [
+      62.038,
+      67.711,
+      5.989
+     ],
+     [
+      61.627,
+      67.614,
+      6.921
+     ],
+     [
+      61.49,
+      67.682,
+      6.775
+     ],
+     [
+      61.354,
+      67.75,
+      6.629
+     ],
+     [
+      60.942,
+      67.652,
+      7.56
+     ],
+     [
+      60.805,
+      67.72,
+      7.414
+     ],
+     [
+      60.669,
+      67.788,
+      7.268
+     ],
+     [
+      60.257,
+      67.69,
+      8.2
+     ],
+     [
+      60.12,
+      67.758,
+      8.054
+     ],
+     [
+      59.984,
+      67.827,
+      7.908
+     ],
+     [
+      59.572,
+      67.728,
+      8.84
+     ],
+     [
+      59.435,
+      67.797,
+      8.694
+     ],
+     [
+      59.299,
+      67.865,
+      8.547
+     ],
+     [
+      58.887,
+      67.767,
+      9.479
+     ],
+     [
+      58.751,
+      67.835,
+      9.333
+     ],
+     [
+      58.614,
+      67.904,
+      9.187
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     65.736,
+     67.392,
+     3.084
+    ],
+    [
+     65.463,
+     67.523,
+     2.792
+    ],
+    [
+     58.614,
+     67.904,
+     9.187
+    ],
+    [
+     58.887,
+     67.767,
+     9.479
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 5,
+     "road": 28
+    },
+    "y_min": 67.392,
+    "y_max": 67.904,
+    "max_delta_m": 0.206
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759713:way-231091546-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     66.635,
+     67.299,
+     3.681
+    ],
+    [
+     65.475,
+     67.299,
+     2.439
+    ],
+    [
+     66.791,
+     67.449,
+     1.21
+    ],
+    [
+     67.951,
+     67.449,
+     2.453
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      66.635,
+      67.057,
+      3.681
+     ],
+     [
+      66.055,
+      67.321,
+      3.06
+     ],
+     [
+      65.475,
+      67.585,
+      2.439
+     ],
+     [
+      66.964,
+      67.042,
+      3.374
+     ],
+     [
+      66.384,
+      67.298,
+      2.753
+     ],
+     [
+      65.804,
+      67.553,
+      2.132
+     ],
+     [
+      67.293,
+      67.027,
+      3.067
+     ],
+     [
+      66.713,
+      67.274,
+      2.446
+     ],
+     [
+      66.133,
+      67.521,
+      1.825
+     ],
+     [
+      67.622,
+      67.011,
+      2.76
+     ],
+     [
+      67.042,
+      67.25,
+      2.139
+     ],
+     [
+      66.462,
+      67.489,
+      1.517
+     ],
+     [
+      67.951,
+      66.996,
+      2.453
+     ],
+     [
+      67.371,
+      67.226,
+      1.831
+     ],
+     [
+      66.791,
+      67.457,
+      1.21
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     66.635,
+     67.057,
+     3.681
+    ],
+    [
+     65.475,
+     67.585,
+     2.439
+    ],
+    [
+     66.791,
+     67.457,
+     1.21
+    ],
+    [
+     67.951,
+     66.996,
+     2.453
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     67.047,
+     67.575
+    ],
+    "high_y": [
+     67.447,
+     66.986
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.095,
+    "run_m": 1.8,
+    "slope_real": -0.05281,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.453
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759713:way-231091546-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     59.421,
+     67.688,
+     10.417
+    ],
+    [
+     58.261,
+     67.688,
+     9.175
+    ],
+    [
+     56.945,
+     67.838,
+     10.403
+    ],
+    [
+     58.105,
+     67.838,
+     11.646
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      59.421,
+      67.417,
+      10.417
+     ],
+     [
+      58.841,
+      67.704,
+      9.796
+     ],
+     [
+      58.261,
+      67.991,
+      9.175
+     ],
+     [
+      59.092,
+      67.434,
+      10.724
+     ],
+     [
+      58.512,
+      67.722,
+      10.103
+     ],
+     [
+      57.932,
+      68.01,
+      9.482
+     ],
+     [
+      58.763,
+      67.452,
+      11.032
+     ],
+     [
+      58.183,
+      67.74,
+      10.41
+     ],
+     [
+      57.603,
+      68.028,
+      9.789
+     ],
+     [
+      58.434,
+      67.469,
+      11.339
+     ],
+     [
+      57.854,
+      67.758,
+      10.717
+     ],
+     [
+      57.274,
+      68.047,
+      10.096
+     ],
+     [
+      58.105,
+      67.487,
+      11.646
+     ],
+     [
+      57.525,
+      67.776,
+      11.024
+     ],
+     [
+      56.945,
+      68.066,
+      10.403
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     59.421,
+     67.417,
+     10.417
+    ],
+    [
+     58.261,
+     67.991,
+     9.175
+    ],
+    [
+     56.945,
+     68.066,
+     10.403
+    ],
+    [
+     58.105,
+     67.487,
+     11.646
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     67.407,
+     67.981
+    ],
+    "high_y": [
+     68.056,
+     67.477
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.072,
+    "run_m": 1.8,
+    "slope_real": 0.04026,
+    "required_run_m": 0.87,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.351
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759718:way-158089951-seg-0:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "quad": [
+    [
+     89.695,
+     67.276,
+     51.453
+    ],
+    [
+     89.996,
+     67.276,
+     51.189
+    ],
+    [
+     83.79,
+     69.8,
+     44.113
+    ],
+    [
+     83.49,
+     69.8,
+     44.377
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      89.695,
+      67.332,
+      51.453
+     ],
+     [
+      89.845,
+      67.316,
+      51.321
+     ],
+     [
+      89.996,
+      67.301,
+      51.189
+     ],
+     [
+      89.075,
+      67.673,
+      50.745
+     ],
+     [
+      89.225,
+      67.662,
+      50.613
+     ],
+     [
+      89.375,
+      67.649,
+      50.481
+     ],
+     [
+      88.454,
+      68.027,
+      50.038
+     ],
+     [
+      88.604,
+      68.007,
+      49.906
+     ],
+     [
+      88.755,
+      67.986,
+      49.774
+     ],
+     [
+      87.833,
+      68.387,
+      49.33
+     ],
+     [
+      87.984,
+      68.366,
+      49.198
+     ],
+     [
+      88.134,
+      68.345,
+      49.066
+     ],
+     [
+      87.213,
+      68.727,
+      48.623
+     ],
+     [
+      87.363,
+      68.705,
+      48.491
+     ],
+     [
+      87.514,
+      68.682,
+      48.359
+     ],
+     [
+      86.593,
+      69.037,
+      47.915
+     ],
+     [
+      86.743,
+      69.014,
+      47.783
+     ],
+     [
+      86.893,
+      68.992,
+      47.651
+     ],
+     [
+      85.972,
+      69.324,
+      47.207
+     ],
+     [
+      86.122,
+      69.303,
+      47.075
+     ],
+     [
+      86.272,
+      69.281,
+      46.943
+     ],
+     [
+      85.351,
+      69.536,
+      46.5
+     ],
+     [
+      85.502,
+      69.515,
+      46.368
+     ],
+     [
+      85.652,
+      69.494,
+      46.236
+     ],
+     [
+      84.731,
+      69.735,
+      45.792
+     ],
+     [
+      84.881,
+      69.712,
+      45.66
+     ],
+     [
+      85.031,
+      69.682,
+      45.528
+     ],
+     [
+      84.11,
+      69.83,
+      45.085
+     ],
+     [
+      84.261,
+      69.813,
+      44.953
+     ],
+     [
+      84.411,
+      69.797,
+      44.821
+     ],
+     [
+      83.49,
+      69.921,
+      44.377
+     ],
+     [
+      83.64,
+      69.907,
+      44.245
+     ],
+     [
+      83.79,
+      69.884,
+      44.113
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     89.695,
+     67.332,
+     51.453
+    ],
+    [
+     89.996,
+     67.301,
+     51.189
+    ],
+    [
+     83.79,
+     69.884,
+     44.113
+    ],
+    [
+     83.49,
+     69.921,
+     44.377
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 67.301,
+    "y_max": 69.921,
+    "max_delta_m": 0.533
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:4007759718:way-158089951-seg-0:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "quad": [
+    [
+     90.297,
+     67.276,
+     50.925
+    ],
+    [
+     90.597,
+     67.276,
+     50.661
+    ],
+    [
+     84.392,
+     69.8,
+     43.585
+    ],
+    [
+     84.091,
+     69.8,
+     43.849
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      90.297,
+      67.27,
+      50.925
+     ],
+     [
+      90.447,
+      67.255,
+      50.793
+     ],
+     [
+      90.597,
+      67.24,
+      50.661
+     ],
+     [
+      89.676,
+      67.611,
+      50.217
+     ],
+     [
+      89.826,
+      67.586,
+      50.085
+     ],
+     [
+      89.977,
+      67.561,
+      49.953
+     ],
+     [
+      89.056,
+      67.946,
+      49.51
+     ],
+     [
+      89.206,
+      67.925,
+      49.378
+     ],
+     [
+      89.356,
+      67.903,
+      49.246
+     ],
+     [
+      88.435,
+      68.303,
+      48.802
+     ],
+     [
+      88.585,
+      68.275,
+      48.67
+     ],
+     [
+      88.735,
+      68.244,
+      48.538
+     ],
+     [
+      87.815,
+      68.636,
+      48.095
+     ],
+     [
+      87.965,
+      68.604,
+      47.963
+     ],
+     [
+      88.115,
+      68.573,
+      47.831
+     ],
+     [
+      87.194,
+      68.946,
+      47.387
+     ],
+     [
+      87.344,
+      68.923,
+      47.255
+     ],
+     [
+      87.494,
+      68.89,
+      47.123
+     ],
+     [
+      86.573,
+      69.217,
+      46.679
+     ],
+     [
+      86.724,
+      69.183,
+      46.547
+     ],
+     [
+      86.874,
+      69.15,
+      46.415
+     ],
+     [
+      85.953,
+      69.451,
+      45.972
+     ],
+     [
+      86.103,
+      69.43,
+      45.84
+     ],
+     [
+      86.253,
+      69.405,
+      45.708
+     ],
+     [
+      85.332,
+      69.62,
+      45.264
+     ],
+     [
+      85.483,
+      69.59,
+      45.132
+     ],
+     [
+      85.633,
+      69.559,
+      45.0
+     ],
+     [
+      84.712,
+      69.764,
+      44.557
+     ],
+     [
+      84.862,
+      69.741,
+      44.425
+     ],
+     [
+      85.012,
+      69.711,
+      44.293
+     ],
+     [
+      84.091,
+      69.838,
+      43.849
+     ],
+     [
+      84.242,
+      69.815,
+      43.717
+     ],
+     [
+      84.392,
+      69.79,
+      43.585
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     90.297,
+     67.27,
+     50.925
+    ],
+    [
+     90.597,
+     67.24,
+     50.661
+    ],
+    [
+     84.392,
+     69.79,
+     43.585
+    ],
+    [
+     84.091,
+     69.838,
+     43.849
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 5,
+     "road": 28
+    },
+    "y_min": 67.24,
+    "y_max": 69.838,
+    "max_delta_m": 0.426
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759718:way-158089951-seg-0:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "end": "from",
+   "quad": [
+    [
+     89.672,
+     67.189,
+     51.805
+    ],
+    [
+     90.95,
+     67.189,
+     50.685
+    ],
+    [
+     92.137,
+     67.339,
+     52.038
+    ],
+    [
+     90.859,
+     67.339,
+     53.159
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      89.672,
+      67.261,
+      51.805
+     ],
+     [
+      90.311,
+      67.197,
+      51.245
+     ],
+     [
+      90.95,
+      67.134,
+      50.685
+     ],
+     [
+      89.969,
+      67.126,
+      52.143
+     ],
+     [
+      90.608,
+      67.069,
+      51.583
+     ],
+     [
+      91.247,
+      67.011,
+      51.023
+     ],
+     [
+      90.266,
+      66.991,
+      52.482
+     ],
+     [
+      90.904,
+      66.94,
+      51.922
+     ],
+     [
+      91.543,
+      66.888,
+      51.361
+     ],
+     [
+      90.562,
+      66.856,
+      52.821
+     ],
+     [
+      91.201,
+      66.811,
+      52.26
+     ],
+     [
+      91.84,
+      66.765,
+      51.7
+     ],
+     [
+      90.859,
+      66.721,
+      53.159
+     ],
+     [
+      91.498,
+      66.682,
+      52.599
+     ],
+     [
+      92.137,
+      66.642,
+      52.038
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     89.672,
+     67.261,
+     51.805
+    ],
+    [
+     90.95,
+     67.134,
+     50.685
+    ],
+    [
+     92.137,
+     66.642,
+     52.038
+    ],
+    [
+     90.859,
+     66.721,
+     53.159
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     67.251,
+     67.124
+    ],
+    "high_y": [
+     66.632,
+     66.711
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.516,
+    "run_m": 1.8,
+    "slope_real": -0.286612,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.697
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:4007759718:way-158089951-seg-0:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "end": "to",
+   "quad": [
+    [
+     83.137,
+     69.847,
+     44.353
+    ],
+    [
+     84.415,
+     69.847,
+     43.233
+    ],
+    [
+     83.228,
+     69.997,
+     41.879
+    ],
+    [
+     81.95,
+     69.997,
+     43.0
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      83.137,
+      69.938,
+      44.353
+     ],
+     [
+      83.776,
+      69.849,
+      43.793
+     ],
+     [
+      84.415,
+      69.76,
+      43.233
+     ],
+     [
+      82.84,
+      69.944,
+      44.015
+     ],
+     [
+      83.479,
+      69.856,
+      43.455
+     ],
+     [
+      84.118,
+      69.769,
+      42.894
+     ],
+     [
+      82.543,
+      69.949,
+      43.677
+     ],
+     [
+      83.183,
+      69.863,
+      43.116
+     ],
+     [
+      83.822,
+      69.777,
+      42.556
+     ],
+     [
+      82.247,
+      69.955,
+      43.338
+     ],
+     [
+      82.886,
+      69.87,
+      42.778
+     ],
+     [
+      83.525,
+      69.786,
+      42.218
+     ],
+     [
+      81.95,
+      69.96,
+      43.0
+     ],
+     [
+      82.589,
+      69.877,
+      42.439
+     ],
+     [
+      83.228,
+      69.794,
+      41.879
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     83.137,
+     69.938,
+     44.353
+    ],
+    [
+     84.415,
+     69.76,
+     43.233
+    ],
+    [
+     83.228,
+     69.794,
+     41.879
+    ],
+    [
+     81.95,
+     69.96,
+     43.0
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "low_y": [
+     69.928,
+     69.75
+    ],
+    "high_y": [
+     69.784,
+     69.95
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.028,
+    "run_m": 1.8,
+    "slope_real": 0.015613,
+    "required_run_m": 0.337,
+    "curb_status": "measured_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.203
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-158089951-seg-2:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "quad": [
+    [
+     18.816,
+     66.236,
+     131.369
+    ],
+    [
+     19.087,
+     66.236,
+     131.074
+    ],
+    [
+     11.991,
+     66.236,
+     124.569
+    ],
+    [
+     11.721,
+     66.236,
+     124.864
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      18.816,
+      66.236,
+      131.369
+     ],
+     [
+      18.951,
+      66.236,
+      131.221
+     ],
+     [
+      19.087,
+      66.236,
+      131.074
+     ],
+     [
+      18.107,
+      66.236,
+      130.719
+     ],
+     [
+      18.242,
+      66.236,
+      130.571
+     ],
+     [
+      18.377,
+      66.236,
+      130.424
+     ],
+     [
+      17.397,
+      66.236,
+      130.068
+     ],
+     [
+      17.532,
+      66.236,
+      129.921
+     ],
+     [
+      17.668,
+      66.236,
+      129.773
+     ],
+     [
+      16.688,
+      66.236,
+      129.417
+     ],
+     [
+      16.823,
+      66.236,
+      129.27
+     ],
+     [
+      16.958,
+      66.236,
+      129.123
+     ],
+     [
+      15.978,
+      66.236,
+      128.767
+     ],
+     [
+      16.113,
+      66.236,
+      128.62
+     ],
+     [
+      16.249,
+      66.236,
+      128.472
+     ],
+     [
+      15.268,
+      66.236,
+      128.117
+     ],
+     [
+      15.404,
+      66.236,
+      127.969
+     ],
+     [
+      15.539,
+      66.236,
+      127.822
+     ],
+     [
+      14.559,
+      66.236,
+      127.466
+     ],
+     [
+      14.694,
+      66.236,
+      127.319
+     ],
+     [
+      14.829,
+      66.236,
+      127.171
+     ],
+     [
+      13.849,
+      66.236,
+      126.816
+     ],
+     [
+      13.985,
+      66.236,
+      126.668
+     ],
+     [
+      14.12,
+      66.236,
+      126.521
+     ],
+     [
+      13.14,
+      66.236,
+      126.165
+     ],
+     [
+      13.275,
+      66.236,
+      126.018
+     ],
+     [
+      13.41,
+      66.236,
+      125.87
+     ],
+     [
+      12.43,
+      66.236,
+      125.514
+     ],
+     [
+      12.566,
+      66.236,
+      125.367
+     ],
+     [
+      12.701,
+      66.236,
+      125.219
+     ],
+     [
+      11.721,
+      66.236,
+      124.864
+     ],
+     [
+      11.856,
+      66.236,
+      124.716
+     ],
+     [
+      11.991,
+      66.236,
+      124.569
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     18.816,
+     66.236,
+     131.369
+    ],
+    [
+     19.087,
+     66.236,
+     131.074
+    ],
+    [
+     11.991,
+     66.236,
+     124.569
+    ],
+    [
+     11.721,
+     66.236,
+     124.864
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 66.236,
+    "y_max": 66.236,
+    "max_delta_m": 0.0
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:1703474645:way-158089951-seg-2:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "quad": [
+    [
+     19.357,
+     66.236,
+     130.78
+    ],
+    [
+     19.627,
+     66.236,
+     130.485
+    ],
+    [
+     12.532,
+     66.236,
+     123.98
+    ],
+    [
+     12.261,
+     66.236,
+     124.275
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 11,
+    "cols": 3,
+    "positions": [
+     [
+      19.357,
+      66.236,
+      130.78
+     ],
+     [
+      19.492,
+      66.236,
+      130.632
+     ],
+     [
+      19.627,
+      66.236,
+      130.485
+     ],
+     [
+      18.647,
+      66.236,
+      130.13
+     ],
+     [
+      18.782,
+      66.236,
+      129.982
+     ],
+     [
+      18.918,
+      66.236,
+      129.835
+     ],
+     [
+      17.938,
+      66.236,
+      129.479
+     ],
+     [
+      18.073,
+      66.236,
+      129.332
+     ],
+     [
+      18.208,
+      66.236,
+      129.184
+     ],
+     [
+      17.228,
+      66.236,
+      128.828
+     ],
+     [
+      17.363,
+      66.236,
+      128.681
+     ],
+     [
+      17.498,
+      66.236,
+      128.534
+     ],
+     [
+      16.519,
+      66.236,
+      128.178
+     ],
+     [
+      16.654,
+      66.236,
+      128.031
+     ],
+     [
+      16.789,
+      66.236,
+      127.883
+     ],
+     [
+      15.809,
+      66.236,
+      127.528
+     ],
+     [
+      15.944,
+      66.236,
+      127.38
+     ],
+     [
+      16.079,
+      66.236,
+      127.233
+     ],
+     [
+      15.099,
+      66.236,
+      126.877
+     ],
+     [
+      15.235,
+      66.236,
+      126.73
+     ],
+     [
+      15.37,
+      66.236,
+      126.582
+     ],
+     [
+      14.39,
+      66.236,
+      126.227
+     ],
+     [
+      14.525,
+      66.236,
+      126.079
+     ],
+     [
+      14.66,
+      66.236,
+      125.932
+     ],
+     [
+      13.68,
+      66.236,
+      125.576
+     ],
+     [
+      13.816,
+      66.236,
+      125.429
+     ],
+     [
+      13.951,
+      66.236,
+      125.281
+     ],
+     [
+      12.971,
+      66.236,
+      124.926
+     ],
+     [
+      13.106,
+      66.236,
+      124.778
+     ],
+     [
+      13.242,
+      66.236,
+      124.631
+     ],
+     [
+      12.261,
+      66.236,
+      124.275
+     ],
+     [
+      12.396,
+      66.236,
+      124.127
+     ],
+     [
+      12.532,
+      66.236,
+      123.98
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32
+    ]
+   },
+   "quad_draped": [
+    [
+     19.357,
+     66.236,
+     130.78
+    ],
+    [
+     19.627,
+     66.236,
+     130.485
+    ],
+    [
+     12.532,
+     66.236,
+     123.98
+    ],
+    [
+     12.261,
+     66.236,
+     124.275
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 33,
+    "supported": 33,
+    "support_roles": {
+     "terrain": 6,
+     "road": 27
+    },
+    "y_min": 66.236,
+    "y_max": 66.236,
+    "max_delta_m": 0.0
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-2:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "end": "from",
+   "quad": [
+    [
+     18.832,
+     66.216,
+     131.723
+    ],
+    [
+     19.98,
+     66.216,
+     130.469
+    ],
+    [
+     21.307,
+     66.366,
+     131.686
+    ],
+    [
+     20.158,
+     66.366,
+     132.939
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      18.832,
+      66.226,
+      131.723
+     ],
+     [
+      19.406,
+      66.226,
+      131.096
+     ],
+     [
+      19.98,
+      66.226,
+      130.469
+     ],
+     [
+      19.163,
+      66.226,
+      132.027
+     ],
+     [
+      19.738,
+      66.226,
+      131.4
+     ],
+     [
+      20.312,
+      66.226,
+      130.773
+     ],
+     [
+      19.495,
+      66.226,
+      132.331
+     ],
+     [
+      20.069,
+      66.226,
+      131.704
+     ],
+     [
+      20.643,
+      66.226,
+      131.077
+     ],
+     [
+      19.827,
+      66.226,
+      132.635
+     ],
+     [
+      20.401,
+      66.226,
+      132.008
+     ],
+     [
+      20.975,
+      66.226,
+      131.382
+     ],
+     [
+      20.158,
+      66.226,
+      132.939
+     ],
+     [
+      20.733,
+      66.226,
+      132.312
+     ],
+     [
+      21.307,
+      66.226,
+      131.686
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     18.832,
+     66.226,
+     131.723
+    ],
+    [
+     19.98,
+     66.226,
+     130.469
+    ],
+    [
+     21.307,
+     66.226,
+     131.686
+    ],
+    [
+     20.158,
+     66.226,
+     132.939
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "road",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.0,
+    "run_m": 1.8,
+    "slope_real": 0.000113,
+    "required_run_m": 0.002,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:1703474645:way-158089951-seg-2:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "end": "to",
+   "quad": [
+    [
+     11.368,
+     66.216,
+     124.88
+    ],
+    [
+     12.516,
+     66.216,
+     123.626
+    ],
+    [
+     11.19,
+     66.366,
+     122.41
+    ],
+    [
+     10.041,
+     66.366,
+     123.663
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      11.368,
+      66.226,
+      124.88
+     ],
+     [
+      11.942,
+      66.226,
+      124.253
+     ],
+     [
+      12.516,
+      66.226,
+      123.626
+     ],
+     [
+      11.036,
+      66.226,
+      124.576
+     ],
+     [
+      11.61,
+      66.226,
+      123.949
+     ],
+     [
+      12.184,
+      66.226,
+      123.322
+     ],
+     [
+      10.704,
+      66.226,
+      124.272
+     ],
+     [
+      11.279,
+      66.226,
+      123.645
+     ],
+     [
+      11.853,
+      66.226,
+      123.018
+     ],
+     [
+      10.373,
+      66.226,
+      123.967
+     ],
+     [
+      10.947,
+      66.226,
+      123.341
+     ],
+     [
+      11.521,
+      66.226,
+      122.714
+     ],
+     [
+      10.041,
+      66.226,
+      123.663
+     ],
+     [
+      10.616,
+      66.226,
+      123.036
+     ],
+     [
+      11.19,
+      66.226,
+      122.41
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     11.368,
+     66.226,
+     124.88
+    ],
+    [
+     12.516,
+     66.226,
+     123.626
+    ],
+    [
+     11.19,
+     66.226,
+     122.41
+    ],
+    [
+     10.041,
+     66.226,
+     123.663
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.0,
+    "run_m": 1.8,
+    "slope_real": -0.000138,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:34592721:way-231091547-seg-4:0",
+   "role": "zebra",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "quad": [
+    [
+     -25.41,
+     66.027,
+     91.823
+    ],
+    [
+     -25.65,
+     66.027,
+     92.144
+    ],
+    [
+     -17.019,
+     66.231,
+     98.602
+    ],
+    [
+     -16.78,
+     66.231,
+     98.282
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 12,
+    "cols": 3,
+    "positions": [
+     [
+      -25.41,
+      66.029,
+      91.823
+     ],
+     [
+      -25.53,
+      66.03,
+      91.983
+     ],
+     [
+      -25.65,
+      66.03,
+      92.144
+     ],
+     [
+      -24.625,
+      66.069,
+      92.41
+     ],
+     [
+      -24.745,
+      66.062,
+      92.571
+     ],
+     [
+      -24.865,
+      66.063,
+      92.731
+     ],
+     [
+      -23.841,
+      66.173,
+      92.997
+     ],
+     [
+      -23.961,
+      66.161,
+      93.158
+     ],
+     [
+      -24.081,
+      66.15,
+      93.318
+     ],
+     [
+      -23.056,
+      66.236,
+      93.585
+     ],
+     [
+      -23.176,
+      66.236,
+      93.745
+     ],
+     [
+      -23.296,
+      66.229,
+      93.905
+     ],
+     [
+      -22.272,
+      66.236,
+      94.172
+     ],
+     [
+      -22.392,
+      66.236,
+      94.332
+     ],
+     [
+      -22.511,
+      66.236,
+      94.492
+     ],
+     [
+      -21.487,
+      66.236,
+      94.759
+     ],
+     [
+      -21.607,
+      66.236,
+      94.919
+     ],
+     [
+      -21.727,
+      66.236,
+      95.079
+     ],
+     [
+      -20.703,
+      66.236,
+      95.346
+     ],
+     [
+      -20.822,
+      66.236,
+      95.506
+     ],
+     [
+      -20.942,
+      66.236,
+      95.667
+     ],
+     [
+      -19.918,
+      66.236,
+      95.933
+     ],
+     [
+      -20.038,
+      66.236,
+      96.093
+     ],
+     [
+      -20.158,
+      66.236,
+      96.254
+     ],
+     [
+      -19.134,
+      66.236,
+      96.52
+     ],
+     [
+      -19.253,
+      66.236,
+      96.681
+     ],
+     [
+      -19.373,
+      66.236,
+      96.841
+     ],
+     [
+      -18.349,
+      66.236,
+      97.108
+     ],
+     [
+      -18.469,
+      66.236,
+      97.268
+     ],
+     [
+      -18.588,
+      66.236,
+      97.428
+     ],
+     [
+      -17.565,
+      66.236,
+      97.695
+     ],
+     [
+      -17.684,
+      66.236,
+      97.855
+     ],
+     [
+      -17.804,
+      66.236,
+      98.015
+     ],
+     [
+      -16.78,
+      66.236,
+      98.282
+     ],
+     [
+      -16.899,
+      66.236,
+      98.442
+     ],
+     [
+      -17.019,
+      66.236,
+      98.602
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32,
+     30,
+     33,
+     31,
+     31,
+     33,
+     34,
+     31,
+     34,
+     32,
+     32,
+     34,
+     35
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.41,
+     66.029,
+     91.823
+    ],
+    [
+     -25.65,
+     66.03,
+     92.144
+    ],
+    [
+     -17.019,
+     66.236,
+     98.602
+    ],
+    [
+     -16.78,
+     66.236,
+     98.282
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 36,
+    "supported": 36,
+    "support_roles": {
+     "terrain": 12,
+     "road": 24
+    },
+    "y_min": 66.029,
+    "y_max": 66.236,
+    "max_delta_m": 0.153
+   }
+  },
+  {
+   "id": "zebra:crossing-declarada:34592721:way-231091547-seg-4:1",
+   "role": "zebra",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "quad": [
+    [
+     -25.89,
+     66.027,
+     92.464
+    ],
+    [
+     -26.129,
+     66.027,
+     92.784
+    ],
+    [
+     -17.499,
+     66.231,
+     99.243
+    ],
+    [
+     -17.259,
+     66.231,
+     98.922
+    ]
+   ],
+   "stripe_width_m": 0.4,
+   "paint_offset_m": 0.02,
+   "support": "draped_candidate",
+   "drape_required": false,
+   "approved": false,
+   "grid": {
+    "rows": 12,
+    "cols": 3,
+    "positions": [
+     [
+      -25.89,
+      66.031,
+      92.464
+     ],
+     [
+      -26.01,
+      66.031,
+      92.624
+     ],
+     [
+      -26.129,
+      66.031,
+      92.784
+     ],
+     [
+      -25.105,
+      66.063,
+      93.051
+     ],
+     [
+      -25.225,
+      66.064,
+      93.211
+     ],
+     [
+      -25.344,
+      66.064,
+      93.371
+     ],
+     [
+      -24.321,
+      66.126,
+      93.638
+     ],
+     [
+      -24.44,
+      66.115,
+      93.798
+     ],
+     [
+      -24.56,
+      66.107,
+      93.958
+     ],
+     [
+      -23.536,
+      66.21,
+      94.225
+     ],
+     [
+      -23.656,
+      66.201,
+      94.385
+     ],
+     [
+      -23.775,
+      66.192,
+      94.546
+     ],
+     [
+      -22.751,
+      66.236,
+      94.812
+     ],
+     [
+      -22.871,
+      66.236,
+      94.973
+     ],
+     [
+      -22.991,
+      66.236,
+      95.133
+     ],
+     [
+      -21.967,
+      66.236,
+      95.399
+     ],
+     [
+      -22.087,
+      66.236,
+      95.56
+     ],
+     [
+      -22.206,
+      66.236,
+      95.72
+     ],
+     [
+      -21.182,
+      66.236,
+      95.987
+     ],
+     [
+      -21.302,
+      66.236,
+      96.147
+     ],
+     [
+      -21.422,
+      66.236,
+      96.307
+     ],
+     [
+      -20.398,
+      66.236,
+      96.574
+     ],
+     [
+      -20.517,
+      66.236,
+      96.734
+     ],
+     [
+      -20.637,
+      66.236,
+      96.894
+     ],
+     [
+      -19.613,
+      66.236,
+      97.161
+     ],
+     [
+      -19.733,
+      66.236,
+      97.321
+     ],
+     [
+      -19.853,
+      66.236,
+      97.481
+     ],
+     [
+      -18.828,
+      66.236,
+      97.748
+     ],
+     [
+      -18.948,
+      66.236,
+      97.908
+     ],
+     [
+      -19.068,
+      66.236,
+      98.069
+     ],
+     [
+      -18.044,
+      66.236,
+      98.335
+     ],
+     [
+      -18.164,
+      66.236,
+      98.495
+     ],
+     [
+      -18.284,
+      66.236,
+      98.656
+     ],
+     [
+      -17.259,
+      66.236,
+      98.922
+     ],
+     [
+      -17.379,
+      66.236,
+      99.082
+     ],
+     [
+      -17.499,
+      66.236,
+      99.243
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14,
+     12,
+     15,
+     13,
+     13,
+     15,
+     16,
+     13,
+     16,
+     14,
+     14,
+     16,
+     17,
+     15,
+     18,
+     16,
+     16,
+     18,
+     19,
+     16,
+     19,
+     17,
+     17,
+     19,
+     20,
+     18,
+     21,
+     19,
+     19,
+     21,
+     22,
+     19,
+     22,
+     20,
+     20,
+     22,
+     23,
+     21,
+     24,
+     22,
+     22,
+     24,
+     25,
+     22,
+     25,
+     23,
+     23,
+     25,
+     26,
+     24,
+     27,
+     25,
+     25,
+     27,
+     28,
+     25,
+     28,
+     26,
+     26,
+     28,
+     29,
+     27,
+     30,
+     28,
+     28,
+     30,
+     31,
+     28,
+     31,
+     29,
+     29,
+     31,
+     32,
+     30,
+     33,
+     31,
+     31,
+     33,
+     34,
+     31,
+     34,
+     32,
+     32,
+     34,
+     35
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.89,
+     66.031,
+     92.464
+    ],
+    [
+     -26.129,
+     66.031,
+     92.784
+    ],
+    [
+     -17.499,
+     66.236,
+     99.243
+    ],
+    [
+     -17.259,
+     66.236,
+     98.922
+    ]
+   ],
+   "drape": {
+    "verdict": "draped_candidate",
+    "samples": 36,
+    "supported": 36,
+    "support_roles": {
+     "terrain": 7,
+     "road": 29
+    },
+    "y_min": 66.031,
+    "y_max": 66.236,
+    "max_delta_m": 0.134
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:34592721:way-231091547-seg-4:from",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "end": "from",
+   "quad": [
+    [
+     -25.461,
+     66.002,
+     91.473
+    ],
+    [
+     -26.479,
+     66.002,
+     92.835
+    ],
+    [
+     -27.92,
+     66.152,
+     91.756
+    ],
+    [
+     -26.902,
+     66.152,
+     90.395
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "high_edge_on_road",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -25.461,
+      66.011,
+      91.473
+     ],
+     [
+      -25.97,
+      66.012,
+      92.154
+     ],
+     [
+      -26.479,
+      66.013,
+      92.835
+     ],
+     [
+      -25.821,
+      65.996,
+      91.203
+     ],
+     [
+      -26.33,
+      65.997,
+      91.884
+     ],
+     [
+      -26.839,
+      65.999,
+      92.565
+     ],
+     [
+      -26.181,
+      65.981,
+      90.934
+     ],
+     [
+      -26.691,
+      65.982,
+      91.615
+     ],
+     [
+      -27.2,
+      65.984,
+      92.296
+     ],
+     [
+      -26.542,
+      65.966,
+      90.665
+     ],
+     [
+      -27.051,
+      65.967,
+      91.345
+     ],
+     [
+      -27.56,
+      65.969,
+      92.026
+     ],
+     [
+      -26.902,
+      65.951,
+      90.395
+     ],
+     [
+      -27.411,
+      65.952,
+      91.076
+     ],
+     [
+      -27.92,
+      65.954,
+      91.756
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -25.461,
+     66.011,
+     91.473
+    ],
+    [
+     -26.479,
+     66.013,
+     92.835
+    ],
+    [
+     -27.92,
+     65.954,
+     91.756
+    ],
+    [
+     -26.902,
+     65.951,
+     90.395
+    ]
+   ],
+   "drape": {
+    "verdict": "high_edge_on_road",
+    "low_y": [
+     66.001,
+     66.003
+    ],
+    "high_y": [
+     65.944,
+     65.941
+    ],
+    "low_roles": [
+     "terrain",
+     "road"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": -0.06,
+    "run_m": 1.8,
+    "slope_real": -0.033272,
+    "required_run_m": null,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.201
+   }
+  },
+  {
+   "id": "curb-ramp:crossing-declarada:34592721:way-231091547-seg-4:to",
+   "role": "curb-ramp",
+   "crossing": "crossing-declarada:34592721:way-231091547-seg-4",
+   "end": "to",
+   "quad": [
+    [
+     -16.43,
+     66.216,
+     98.231
+    ],
+    [
+     -17.448,
+     66.216,
+     99.593
+    ],
+    [
+     -16.007,
+     66.366,
+     100.671
+    ],
+    [
+     -14.989,
+     66.366,
+     99.31
+    ]
+   ],
+   "slope": 0.083333,
+   "run_m": 1.8,
+   "curb_m": 0.15,
+   "width_m": 1.7,
+   "curb_status": "assumed_not_measured",
+   "support": "curb_not_found",
+   "drape_required": true,
+   "approved": false,
+   "grid": {
+    "rows": 5,
+    "cols": 3,
+    "positions": [
+     [
+      -16.43,
+      66.226,
+      98.231
+     ],
+     [
+      -16.939,
+      66.226,
+      98.912
+     ],
+     [
+      -17.448,
+      66.226,
+      99.593
+     ],
+     [
+      -16.07,
+      66.226,
+      98.501
+     ],
+     [
+      -16.579,
+      66.226,
+      99.182
+     ],
+     [
+      -17.088,
+      66.226,
+      99.862
+     ],
+     [
+      -15.71,
+      66.226,
+      98.77
+     ],
+     [
+      -16.219,
+      66.226,
+      99.451
+     ],
+     [
+      -16.727,
+      66.226,
+      100.132
+     ],
+     [
+      -15.349,
+      66.226,
+      99.04
+     ],
+     [
+      -15.858,
+      66.226,
+      99.721
+     ],
+     [
+      -16.367,
+      66.226,
+      100.402
+     ],
+     [
+      -14.989,
+      66.226,
+      99.31
+     ],
+     [
+      -15.498,
+      66.226,
+      99.99
+     ],
+     [
+      -16.007,
+      66.226,
+      100.671
+     ]
+    ],
+    "indices": [
+     0,
+     3,
+     1,
+     1,
+     3,
+     4,
+     1,
+     4,
+     2,
+     2,
+     4,
+     5,
+     3,
+     6,
+     4,
+     4,
+     6,
+     7,
+     4,
+     7,
+     5,
+     5,
+     7,
+     8,
+     6,
+     9,
+     7,
+     7,
+     9,
+     10,
+     7,
+     10,
+     8,
+     8,
+     10,
+     11,
+     9,
+     12,
+     10,
+     10,
+     12,
+     13,
+     10,
+     13,
+     11,
+     11,
+     13,
+     14
+    ]
+   },
+   "quad_draped": [
+    [
+     -16.43,
+     66.226,
+     98.231
+    ],
+    [
+     -17.448,
+     66.226,
+     99.593
+    ],
+    [
+     -16.007,
+     66.226,
+     100.671
+    ],
+    [
+     -14.989,
+     66.226,
+     99.31
+    ]
+   ],
+   "drape": {
+    "verdict": "curb_not_found",
+    "low_y": [
+     66.216,
+     66.216
+    ],
+    "high_y": [
+     66.216,
+     66.216
+    ],
+    "low_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "high_roles": [
+     "terrain",
+     "terrain"
+    ],
+    "rise_m": 0.001,
+    "run_m": 1.8,
+    "slope_real": 0.000303,
+    "required_run_m": 0.007,
+    "curb_status": "not_confirmed_on_surfaces",
+    "interior_buried_samples": 0,
+    "max_delta_m": 0.14
+   }
+  }
+ ],
+ "stats": {
+  "crossings": 10,
+  "zebras": 20,
+  "curb_ramps": 20,
+  "signalized": 1,
+  "unsignalized": 9,
+  "drape_verdicts": {
+   "draped_candidate": 22,
+   "curb_not_found": 11,
+   "high_edge_on_road": 7
+  }
+ },
+ "warnings": [
+  "geometria candidata; drape mede suporte nas superfícies exportadas, não aprova faixa nem meio-fio",
+  "largura 1,7 m não verificada; rise da rampa medido por peça em drape.rise_m quando draped_candidate",
+  "slice segue terrain_review; approved=false em tudo"
+ ],
+ "drape": {
+  "method": "support-index barycentric on urban_slice surfaces",
+  "surfaces_sha256": "2024ef7868246fa6b4c54b8713318274cb4d0460acc10ffce65e5d458c180212",
+  "input_sha256": "32f396eaf518ff68e3b3703b2a8f4ec635e5c341a8373d953890ea6d5e72e3b9",
+  "triangles": 17121,
+  "verdicts": {
+   "draped_candidate": 22,
+   "curb_not_found": 11,
+   "high_edge_on_road": 7
+  }
+ }
+}

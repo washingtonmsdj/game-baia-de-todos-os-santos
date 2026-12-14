@@ -1,0 +1,195 @@
+// Carro cede a pedestre DENTRO da travessia nao semaforizada declarada
+// (vehicle_rule=yield_to_pedestrian_in_crossing): para antes do
+// corredor mesmo com o pedestre fora da faixa dele, libera quando o
+// corredor esvazia, e nao inventa cedencia para meio-fio, travessia
+// sinalizada ou rota que nao cruza a faixa.
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import {UrbanSimulation,Route,travessiasDeCedencia,ocupantesCedencia,
+  paradasCedenciaNaRota} from '../src/simulation/urban.js';
+import {prepararFonteCalcada} from '../src/simulation/sidewalkSource.js';
+import {NPCGrafo} from '../src/simulation/npcGrafo.js';
+import {gerarViagensIa,planejarProximaViagemIa} from '../src/roadNetwork.js';
+
+let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
+const ctl=(npc,vehicle,extra={})=>({schema:'boas/crossing-control-decision-v1',
+  control_type:npc==='gap_acceptance'?'unsignalized_candidate':'signalized_adaptation_candidate',
+  signal_group:npc==='wait_signal_phase'?'ped':null,location_verified:false,
+  fidelity_claim:false,npc_rule:npc,vehicle_rule:vehicle,approved:false,...extra});
+
+function fonte(vehicle='yield_to_pedestrian_in_crossing'){
+  const sinalizada=vehicle==='signal_phase';
+  const grafo={schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
+    approved:false,status:'candidate',
+    nodes:[{id:'a',position:[0,0,-10]},{id:'b',position:[0,0,10]}],
+    edges:[{id:'trav',crossing_id:'trav-x',from:'a',to:'b',kind:'crossing',
+      width_m:1.7,signal_group:sinalizada?'ped':null,
+      crossing_time_min_s:sinalizada?null:12,ped_phase_min_s:sinalizada?12:null,
+      espera_observacao_s:sinalizada?undefined:2,exige_trafego_livre:!sinalizada,
+      control:ctl(sinalizada?'wait_signal_phase':'gap_acceptance',vehicle)}],
+    spawns:[]};
+  return {fonte:'teste',motivo:null,grafo,
+    pares:Array.from({length:6},(_,i)=>({origem:i%2?'b':'a',destino:i%2?'a':'b',delay_s:999})),
+    resumo:{fonte:'teste',approved:false}};
+}
+function novaSim({vehicle,routeZ=0}={}){
+  const config={signals:[],junction:[0,0,200],
+    crossing:{points:[[0,0,-5],[0,0,5]]},
+    phases:[{name:'Main',group:'main',seconds:600}],
+    viagens:[{id:'v',fechada:false,signal_group:null,speed_m_s:6,
+      points:[[-40,0,routeZ],[40,0,routeZ]],origem:'o',destino:'d'}],
+    routes:[]};
+  const sim=new UrbanSimulation(config,4.8,fonte(vehicle));
+  sim.pedestrians.forEach(p=>{p.wait=999;p.crossing=false;p.edge=null;p.p=[0,0,-10];});
+  sim.cars.forEach((c,i)=>{if(i>0){c.estadoViagem='sem-destino';c.p=[1000+i*20,0,1000];}});
+  const car=sim.cars[0];
+  car.s=20;Object.assign(car,car.route.at(car.s));car.speed=6; // x=-20, 6 m/s
+  return {sim,car};
+}
+const rodar=(sim,segundos,player=null)=>{
+  for(let i=0;i<segundos*60;i++)sim.update(1/60,player);
+};
+
+ok('extrai so travessia gap com vehicle_rule de cedencia',()=>{
+  const lista=travessiasDeCedencia(fonte().grafo);
+  assert.equal(lista.length,1);assert.equal(lista[0].id,'trav-x');
+  assert.equal(travessiasDeCedencia(fonte('signal_phase').grafo).length,0);
+  const rota=new Route({id:'r',fechada:false,points:[[-40,0,0],[40,0,0]]});
+  const paradas=paradasCedenciaNaRota(rota,lista[0],4.8);
+  assert.equal(paradas.length,1);
+  // Conflito em s=40 (x=0); parada recuada .85+2.4+1=4.25 m.
+  assert.ok(Math.abs(paradas[0].conflitoS-40)<.01,paradas[0].conflitoS);
+  assert.ok(Math.abs(paradas[0].paradaS-35.75)<.01,paradas[0].paradaS);
+  const paralela=new Route({id:'p',fechada:false,points:[[-40,0,20],[40,0,20]]});
+  assert.equal(paradasCedenciaNaRota(paralela,lista[0],4.8).length,0);
+});
+
+ok('NPC na faixa fora da lane do carro: para antes do corredor e libera',()=>{
+  const {sim,car}=novaSim();
+  const ped=sim.pedestrians[0];
+  ped.crossing=true;ped.edge='trav';ped.p=[0,0,-5]; // dentro, longe da lane z=0
+  rodar(sim,10);
+  const snap=sim.snapshot();
+  assert.equal(car.speed,0);
+  assert.ok(car.p[0]>-4.6&&car.p[0]<-3.9,`centro parou em x=${car.p[0]}`);
+  assert.ok(car.p[0]+2.4<-0.85,'frente fora do corredor da faixa');
+  assert.equal(sim.metrics.cedenciaStops,1);
+  assert.ok(sim.metrics.cedenciaWaitSeconds>1);
+  assert.equal(snap.cedencia.ativas[0].crossingId,'trav-x');
+  assert.equal(snap.cars[0].cedendo,true);
+  assert.equal(snap.cars[0].cedencia.rule,'yield_to_pedestrian_in_crossing');
+  ped.crossing=false;ped.edge=null;ped.p=[0,0,10];
+  rodar(sim,8);
+  assert.ok(car.p[0]>10,`liberou e cruzou, x=${car.p[0]}`);
+  assert.equal(sim.metrics.overlaps,0);
+});
+
+ok('jogador dentro do corredor tambem faz ceder; fora nao',()=>{
+  const {sim,car}=novaSim();
+  rodar(sim,10,[0,0,4]);
+  assert.equal(car.speed,0);assert.ok(car.p[0]<-3.9);
+  assert.deepEqual(sim.snapshot().cedencia.ativas[0].ocupantes,['jogador']);
+  const fora=novaSim();
+  rodar(fora.sim,8,[0,0,12]);
+  assert.ok(fora.car.p[0]>10);assert.equal(fora.sim.metrics.cedenciaStops,0);
+});
+
+ok('meio-fio, sinalizada e rota paralela nao seguram o carro',()=>{
+  const meio=novaSim();
+  meio.sim.pedestrians[0].p=[0,0,-10]; // esperando, crossing=false
+  rodar(meio.sim,8);
+  assert.ok(meio.car.p[0]>10);assert.equal(meio.sim.metrics.cedenciaStops,0);
+  const sinal=novaSim({vehicle:'signal_phase'});
+  sinal.sim.pedestrians[0].crossing=true;
+  sinal.sim.pedestrians[0].edge='trav';
+  sinal.sim.pedestrians[0].p=[0,0,-5];
+  rodar(sinal.sim,8);
+  assert.ok(sinal.car.p[0]>10,'fase governa, sem cedencia declarada');
+  assert.equal(sinal.sim.metrics.cedenciaStops,0);
+  const paralela=novaSim({routeZ:20});
+  paralela.sim.pedestrians[0].crossing=true;
+  paralela.sim.pedestrians[0].edge='trav';
+  paralela.sim.pedestrians[0].p=[0,0,-5];
+  rodar(paralela.sim,8);
+  assert.ok(paralela.car.p[0]>10);assert.equal(paralela.sim.metrics.cedenciaStops,0);
+});
+
+ok('carro ja dentro do corredor limpa em vez de parar dentro',()=>{
+  const {sim,car}=novaSim();
+  car.s=40;Object.assign(car,car.route.at(car.s));car.speed=6; // x=0
+  sim.pedestrians[0].crossing=true;sim.pedestrians[0].edge='trav';
+  sim.pedestrians[0].p=[0,0,-5];
+  rodar(sim,4);
+  assert.ok(car.p[0]>10,`limpou o corredor, x=${car.p[0]}`);
+  assert.equal(sim.metrics.cedenciaStops,0);
+});
+
+ok('NPCs opostos na mesma travessia nao travam um no outro',()=>{
+  // Deadlock medido na rede real: encontro perto da saida, ambos
+  // aguardando-passagem, carro cedendo por 49,3 s. Lane oposta com
+  // sinal trocado cai no mesmo lado fisico — o pior caso.
+  const grafo=fonte().grafo;
+  const a=new NPCGrafo(grafo,{id:0,origem:'a',destino:'b',speed:1.35,lane:.35});
+  const b=new NPCGrafo(grafo,{id:1,origem:'b',destino:'a',speed:1.35,lane:-.35});
+  const outros=(eu,outro)=>[{id:outro.id,p:outro.p,estado:outro.estado,
+    crossing:outro.crossing,edge:outro.route.edges[outro.edgeIndex]?.id??null,t:outro.t,
+    progressoTravessia:outro.route.edges[outro.edgeIndex]?.kind==='crossing'?outro.t:-1,
+    esperaAcumulada:outro.esperaAcumulada}];
+  let t=0,maxPasso=0;const antes=new Map([[0,a.p.slice()],[1,b.p.slice()]]);
+  while((!a.done||!b.done)&&t<60){
+    a.update(1/60,{cars:[],others:outros(a,b)});
+    b.update(1/60,{cars:[],others:outros(b,a)});
+    for(const npc of [a,b]){
+      maxPasso=Math.max(maxPasso,Math.hypot(npc.p[0]-antes.get(npc.id)[0],
+        npc.p[2]-antes.get(npc.id)[2]));
+      antes.set(npc.id,npc.p.slice());
+    }
+    t+=1/60;
+  }
+  assert.equal(a.done,true,`a nao chegou em ${t.toFixed(1)} s (${a.estado})`);
+  assert.equal(b.done,true,`b nao chegou em ${t.toFixed(1)} s (${b.estado})`);
+  assert.ok(t<30,`travessia oposta levou ${t.toFixed(1)} s`);
+  assert.ok(maxPasso<=.03,`passo ${maxPasso}`);
+});
+
+// Rede real do pipeline, quando o teste roda dentro do repo: as 9
+// candidatas entram como travessias de cedencia e a simulacao com
+// NPC de calcada + viagens nao trava nem sobrepoe.
+const realUrl=new URL('../public/data/sidewalk-network.json',import.meta.url);
+const redeUrl=new URL('../public/data/road-network.json',import.meta.url);
+if(existsSync(realUrl)&&existsSync(redeUrl)){
+  const doc=JSON.parse(readFileSync(realUrl,'utf8'));
+  const rede=JSON.parse(readFileSync(redeUrl,'utf8'));
+  const fases=[{name:'Chile',group:'main',seconds:14},{name:'Amarelo',group:'mainAmber',seconds:3},
+    {name:'Limpeza',group:'allRed',seconds:2},{name:'Vassouras',group:'side',seconds:12},
+    {name:'Amarelo',group:'sideAmber',seconds:3},{name:'Limpeza',group:'allRed',seconds:2},
+    {name:'Travessia',group:'ped',seconds:12},{name:'Limpeza ped',group:'allRed',seconds:3}];
+  const config={signals:rede.signals,junction:rede.junction,
+    crossing:{points:rede.crossings[0].points},phases:fases,routes:[],
+    viagens:gerarViagensIa(rede,{quantidade:8}).viagens,
+    planejarProximaViagem:({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia})};
+  const fonteReal=prepararFonteCalcada({doc,config,quantidade:6});
+  assert.equal(fonteReal.fonte,'rede-calcada');
+  const sim=new UrbanSimulation(config,4.8,fonteReal);
+  assert.equal(sim.travessiasCedencia.length,9,
+    JSON.stringify(sim.travessiasCedencia.map(c=>c.id)));
+  const paradasRotas=sim.cars.reduce((s,c)=>s+c.route.cedenciaParadas.length,0);
+  for(let i=0;i<240*60;i++)sim.update(1/60,null);
+  const snap=sim.snapshot();
+  console.log('rede real cedencia travessias',sim.travessiasCedencia.length,
+    'paradas nas rotas iniciais',paradasRotas,
+    'stops',snap.metrics.cedenciaStops,
+    'espera_s',Math.round(snap.metrics.cedenciaWaitSeconds*10)/10,
+    'ativasMax',snap.metrics.cedenciaAtivasMax,
+    'viagens',snap.metrics.viagensConcluidas,
+    'pedCrossings',snap.metrics.pedestrianCrossings,
+    'overlaps',snap.metrics.overlaps,'red',snap.metrics.redViolations);
+  assert.equal(snap.metrics.overlaps,0);
+  assert.equal(snap.metrics.redViolations,0);
+  assert.ok(snap.metrics.viagensConcluidas>=8);
+  assert.ok(snap.metrics.pedestrianCrossings>0);
+  n++;console.log('ok',n,'rede real: 9 cedencias declaradas, 240 s sem travar');
+}else{
+  console.log('rede real ausente neste checkout (teste sintetico apenas)');
+}
+console.log(`${n}/${n} verdes`);

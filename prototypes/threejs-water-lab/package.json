@@ -10,7 +10,9 @@
     "smoke": "node scripts/runtime-smoke.mjs",
     "check": "npm run validate && npm run build",
     "preview": "vite preview --host 0.0.0.0",
-    "stage:bus": "node scripts/stage-integra-bus.mjs"
+    "stage:bus": "node scripts/stage-integra-bus.mjs",
+    "smoke:de": "node scripts/runtime-smoke-gates-de.mjs",
+    "test:gates-de": "node scripts/test-gates-de.mjs"
   },
   "dependencies": {
     "three": "^0.180.0"

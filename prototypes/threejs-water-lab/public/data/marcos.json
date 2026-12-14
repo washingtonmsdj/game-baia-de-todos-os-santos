@@ -1,0 +1,107 @@
+{
+  "schema": "boas/marcos-v1",
+  "status": "candidate",
+  "approved": false,
+  "coordinate_space": "runtime X,Z,-Y metros (GLB)",
+  "source_file": "prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb",
+  "source_sha256": "cdc76d660a960783a02d140aa05daf9adf6868d446f7ad9d1c9cbeea82644bec",
+  "sources": [
+    {
+      "file": "prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb",
+      "sha256": "cdc76d660a960783a02d140aa05daf9adf6868d446f7ad9d1c9cbeea82644bec"
+    },
+    {
+      "file": "prototypes/threejs-water-lab/public/data/foundation_runtime.json",
+      "sha256": "f7a5222ca3f58f47064975612867b6f8f227c3adbf221b171ac71efdff317343"
+    },
+    {
+      "file": "world/areas/mvp-centro-lacerda/locations.json",
+      "sha256": "0830604e39d846ea55a41a5f278ac565528b56d0772cb7bcce2369d32e845fed"
+    }
+  ],
+  "marcos": [
+    {
+      "id": "elevador-lacerda",
+      "label": "Elevador Lacerda",
+      "kind": "elevador",
+      "position": [
+        -47.192,
+        62.787,
+        -50.104
+      ],
+      "source": "glb-grupo:TORRE (23 objetos, centro do bbox XZ dos centros)",
+      "bbox_xz": [
+        -50.7,
+        -43.6,
+        -53.7,
+        -46.5
+      ]
+    },
+    {
+      "id": "praca-cairu",
+      "label": "Praça Cairu",
+      "kind": "praca",
+      "position": [
+        -110.74,
+        8.711,
+        -103.22
+      ],
+      "source": "glb-grupo:CAIRU (97 objetos, centro do bbox XZ dos centros)",
+      "bbox_xz": [
+        -165.2,
+        -56.3,
+        -153.6,
+        -52.9
+      ]
+    },
+    {
+      "id": "mercado-modelo",
+      "label": "Mercado Modelo",
+      "kind": "mercado",
+      "position": [
+        -115.563,
+        16.826,
+        -174.234
+      ],
+      "source": "glb-grupo:MERCADO,MERCADO corrigido (395 objetos, centro do bbox XZ dos centros)",
+      "bbox_xz": [
+        -150.4,
+        -80.7,
+        -209.6,
+        -138.9
+      ],
+      "verificacao": "foundation foundation-osm-way:59392558 via locations.json:mercado-modelo (centroide footprint, osm nao verificado) centroide=(-130.003,-190.454) dentro do bbox do grupo GLB"
+    },
+    {
+      "id": "palacio-rio-branco",
+      "label": "Palácio Rio Branco",
+      "kind": "hero",
+      "position": [
+        2.226,
+        77.2,
+        39.165
+      ],
+      "source": "glb-grupo:RIO BRANCO (41 objetos, centro do bbox XZ dos centros)",
+      "bbox_xz": [
+        -9.6,
+        14.1,
+        26.3,
+        52.0
+      ],
+      "verificacao": "foundation foundation-osm-way:402383814 via locations.json:palacio-rio-branco (centroide footprint, osm nao verificado) centroide=(-11.559,54.462) fora do bbox do grupo GLB"
+    }
+  ],
+  "ausentes": [
+    {
+      "id": "praca-castro-alves",
+      "label": "Praça Castro Alves",
+      "motivo": "nenhum objeto/footprint nomeado casando o padrao nas fontes"
+    },
+    {
+      "id": "praca-tome-de-sousa",
+      "label": "Praça Tomé de Sousa",
+      "motivo": "nenhum objeto/footprint nomeado casando o padrao nas fontes"
+    }
+  ],
+  "notes": "Posicao de objeto autoral/footprint nomeado; nao aprova georreferencia candidate nem terrain_review."
+}

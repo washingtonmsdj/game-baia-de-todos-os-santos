@@ -1,0 +1,188 @@
+// Bay of All Saints — reflexo planar da água (adaptador Three.js).
+// Duck-typed: recebe o namespace THREE de quem chama (testável sem
+// three instalado). Câmera espelhada no plano y=waterLevel + clipping
+// oblíquo (só o que está ACIMA da água entra no reflexo; fundo/cais
+// submerso não vaza) + amostragem projetiva distorcida pela normal
+// da onda no shader existente de water.js. Sem renderer/câmera ou
+// qualidade off: controlador desligado declarado, céu analítico do
+// shader segue sozinho — nada de reflexo fingido.
+import {
+  CANDIDATE_WATER_REFLECTION, qualityPreset, shouldRenderReflection,
+  validateWaterReflection,
+} from './reflexo-core.mjs';
+
+const FRAGMENT_ANCHOR = 'uniform vec3 uSunColor;';
+const REFLECTED_ANCHOR =
+  'vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0));';
+
+// Liga os uniforms + amostragem planar no ShaderMaterial de water.js.
+// Âncoras conferidas ANTES de mutar: shader diferente = recusa sem
+// deixar material meio-patchado. Idempotente.
+export function applyPlanarReflection(material, uniforms) {
+  if (!material?.isShaderMaterial || typeof material.fragmentShader !== 'string'
+      || !material.uniforms || !uniforms?.uReflectionMap) return false;
+  if (material.userData?.boasReflection) return true;
+  if (!material.fragmentShader.includes(FRAGMENT_ANCHOR)
+      || !material.fragmentShader.includes(REFLECTED_ANCHOR)) return false;
+  material.fragmentShader = material.fragmentShader
+    .replace(FRAGMENT_ANCHOR, `${FRAGMENT_ANCHOR}
+uniform sampler2D uReflectionMap;
+uniform mat4 uReflectionMatrix;
+uniform float uReflectionStrength;
+uniform float uReflectionDistortion;`)
+    .replace(REFLECTED_ANCHOR, `${REFLECTED_ANCHOR}
+  vec4 reflCoord = uReflectionMatrix * vec4(vWorldPos, 1.0);
+  vec2 reflUv = reflCoord.xy / max(reflCoord.w, 0.0001);
+  reflUv += N.xz * uReflectionDistortion;
+  float reflValid = step(0.0001, reflCoord.w)
+    * step(0.0, reflUv.x) * step(reflUv.x, 1.0)
+    * step(0.0, reflUv.y) * step(reflUv.y, 1.0);
+  vec3 planar = texture2D(uReflectionMap, clamp(reflUv, 0.001, 0.999)).rgb;
+  reflected = mix(reflected, planar, reflValid * uReflectionStrength);`);
+  Object.assign(material.uniforms, uniforms);
+  material.userData = { ...(material.userData ?? {}), boasReflection: true };
+  material.needsUpdate = true;
+  return true;
+}
+
+// Multiplicação 4x4 em arrays column-major (formato THREE).
+function multiply4(a, b) {
+  const out = new Array(16).fill(0);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
+      out[col * 4 + row] = sum;
+    }
+  }
+  return out;
+}
+const BIAS = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1];
+
+// Controlador do reflexo planar. update(frame, {cameraY,
+// underwaterBlend}) re-renderiza a cena espelhada no alvo conforme a
+// qualidade e devolve true se renderizou. Esconde a própria água (e
+// hideObjects, ex. halo de espuma) durante o passe e restaura alvo e
+// visibilidade mesmo se o render lançar.
+export function createPlanarReflection({
+  THREE, renderer, scene, camera, waterMesh, hideObjects = [],
+  waterLevel = 0.35, quality = 'medium',
+  config = CANDIDATE_WATER_REFLECTION,
+} = {}) {
+  const preset = qualityPreset(quality);
+  const valid = Boolean(THREE?.WebGLRenderTarget && THREE?.Matrix4
+    && renderer?.render && renderer?.setRenderTarget
+    && scene && camera?.clone && camera?.position
+    && waterMesh?.material && preset?.planar
+    && validateWaterReflection(config).ok);
+  if (!valid) {
+    return {
+      enabled: false, uniforms: null,
+      update: () => false, dispose: () => {},
+      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0 },
+    };
+  }
+
+  const size = preset.resolution;
+  const target = new THREE.WebGLRenderTarget(size, size, {
+    depthBuffer: true, stencilBuffer: false,
+  });
+  const virtualCamera = camera.clone();
+  const textureMatrix = new THREE.Matrix4();
+  const uniforms = {
+    uReflectionMap: { value: target.texture },
+    uReflectionMatrix: { value: textureMatrix },
+    uReflectionStrength: { value: 0 }, // só liga após o 1º passe real
+    uReflectionDistortion: { value: config.distortion },
+  };
+  const applied = applyPlanarReflection(waterMesh.material, uniforms);
+  let renders = 0;
+  let skipped = 0;
+  let disposed = false;
+
+  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0 } = {}) {
+    if (disposed || !applied
+        || !shouldRenderReflection({ frame, quality, cameraY, waterLevel, underwaterBlend })) {
+      skipped++;
+      return false;
+    }
+    // Câmera espelhada: posição/olhar/up refletidos no plano da água.
+    const pos = camera.position;
+    // getWorldDirection real do Three chama target.set(...).normalize():
+    // alvo precisa ser Vector3 de verdade (objeto puro quebrava o animate
+    // a cada frame com ?water=1). Fallback puro mantem a mesma interface.
+    const forward = THREE.Vector3 ? new THREE.Vector3(0, 0, -1) : {
+      x: 0, y: 0, z: -1,
+      set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
+      normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; },
+    };
+    camera.getWorldDirection?.(forward);
+    const mirrorY = (y) => 2 * waterLevel - y;
+    virtualCamera.position.set(pos.x, mirrorY(pos.y), pos.z);
+    const up = camera.up ?? { x: 0, y: 1, z: 0 };
+    virtualCamera.up.set(up.x, -up.y, up.z);
+    virtualCamera.fov = camera.fov; virtualCamera.aspect = camera.aspect;
+    virtualCamera.near = camera.near; virtualCamera.far = camera.far;
+    virtualCamera.lookAt(pos.x + forward.x, mirrorY(pos.y + forward.y), pos.z + forward.z);
+    virtualCamera.updateProjectionMatrix();
+    virtualCamera.updateMatrixWorld();
+    virtualCamera.matrixWorldInverse.copy(virtualCamera.matrixWorld).invert();
+
+    // Clipping oblíquo: plano y=waterLevel em espaço de vista da
+    // câmera espelhada (normal (0,1,0), d = waterLevel - pos.y).
+    const view = virtualCamera.matrixWorldInverse.elements;
+    const clip = [view[4], view[5], view[6], waterLevel - pos.y];
+    const proj = virtualCamera.projectionMatrix.elements;
+    const q = [
+      (Math.sign(clip[0]) + proj[8]) / proj[0],
+      (Math.sign(clip[1]) + proj[9]) / proj[5],
+      -1,
+      (1 + proj[10]) / proj[14],
+    ];
+    const scale = 2 / (clip[0] * q[0] + clip[1] * q[1] + clip[2] * q[2] + clip[3] * q[3]);
+    proj[2] = clip[0] * scale;
+    proj[6] = clip[1] * scale;
+    proj[10] = clip[2] * scale + 1;
+    proj[14] = clip[3] * scale;
+
+    // Matriz projetiva: bias * projeção * vista (amostra por vWorldPos).
+    const m = multiply4(BIAS, multiply4(proj, view));
+    textureMatrix.set(
+      m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
+      m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15],
+    );
+
+    const hidden = [waterMesh, ...hideObjects].filter(Boolean);
+    const visibility = hidden.map((o) => o.visible);
+    const previousTarget = renderer.getRenderTarget?.() ?? null;
+    try {
+      hidden.forEach((o) => { o.visible = false; });
+      renderer.setRenderTarget(target);
+      renderer.render(scene, virtualCamera);
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      hidden.forEach((o, i) => { o.visible = visibility[i]; });
+    }
+    uniforms.uReflectionStrength.value = config.strength;
+    renders++;
+    return true;
+  }
+
+  return {
+    enabled: applied,
+    uniforms,
+    update,
+    dispose() {
+      disposed = true;
+      uniforms.uReflectionStrength.value = 0;
+      target.dispose?.();
+    },
+    get snapshot() {
+      return {
+        enabled: applied && !disposed, quality, resolution: size,
+        updateEvery: preset.updateEvery, renders, skipped,
+        strength: uniforms.uReflectionStrength.value,
+      };
+    },
+  };
+}
