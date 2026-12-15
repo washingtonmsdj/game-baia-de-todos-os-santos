@@ -1,6 +1,7 @@
 // Teste da tela de inicio (lane 7): logica pura + fiacao com DOM falso.
 // Uso: node scripts/test-tela-inicio.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, DICAS_MENU,
   lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU,
   estimarRestanteBoot, aplicarFundoCapturaMenu, FUNDO_CAPTURA_MENU,
@@ -462,6 +463,25 @@ t('anuncios boot (rodada 8): marcos sem inundar leitor de tela', () => {
   assert.equal(anuncio.textContent, 'Cidade pronta. Aperte Jogar para entrar.');
   assert.equal(menu.snapshot().acessibilidade.anuncios.total, 3, 'pronto uma vez so');
   assert.ok(!markupMenu().includes('data-menu-etapa role="status"'), 'etapa visual nao e live');
+});
+
+t('T0 sob saturacao (rodada 9): nucleo visivel antes de arte/paineis ocultos', () => {
+  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const t0 = index.indexOf('__ALL_SAINTS_MENU_T0__');
+  assert.ok(t0 > 0, 'shim marca T0');
+  // Orcamento: antes do T0 so CSS critico + nucleo visivel do painel.
+  // Rodada 8: 13.626 bytes (arte SVG + paineis ocultos antes do shim).
+  assert.ok(t0 < 9000, `bytes antes do T0: ${t0} (orcamento 9000)`);
+  assert.ok(index.indexOf('class="menu-painel"') < t0, 'painel antes do shim');
+  assert.ok(t0 < index.indexOf('data-menu-controles-painel'), 'controles oculto depois do T0');
+  assert.ok(t0 < index.indexOf('data-menu-opcoes-painel'), 'opcoes ocultas depois do T0');
+  assert.ok(t0 < index.indexOf('class="menu-arte"'), 'arte decorativa depois do T0');
+  assert.ok(index.includes('espera=setInterval'), 'clique durante o parse abre ao parsear');
+  assert.ok(index.includes('.menu-painel{position:absolute;z-index:1'), 'painel acima da arte tardia');
+  // markupMenu (fallback) na mesma ordem do index
+  const html = markupMenu();
+  assert.ok(html.indexOf('class="menu-painel"') < html.indexOf('class="menu-arte"'),
+    'markupMenu: painel antes da arte');
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

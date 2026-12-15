@@ -1,18 +1,18 @@
 <!doctype html>
 <html lang="pt-BR">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Bay of All Saints</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2318333e%27/%3E%3Ccircle cx=%278%27 cy=%276%27 r=%273%27 fill=%27%23e8b34b%27/%3E%3Cpath d=%27M2 12c2-1.5 4-1.5 6 0s4 1.5 6 0v2H2z%27 fill=%27%233a7ca5%27/%3E%3C/svg%3E"><style id="menu-css-critico">
-/* Tela de inicio: CSS critico inline p/ o menu pintar antes do grafo
-   de modulos (three/rapier) e do styles.css. O refinamento vive no
-   styles.css (lane 7); sem JS o menu ja aparece com estado honesto. */
-#tela-inicio{position:fixed;inset:0;z-index:15;overflow:hidden;background:#123a52;color:#e8f2f5;font:14px system-ui,sans-serif}
+/* CSS critico do menu (pinta antes do grafo de modulos/styles.css).
+   Fundo em gradiente = placeholder da arte SVG, que parseia depois
+   do painel (rodada 9: T0 menor sob saturacao). */
+#tela-inicio{position:fixed;inset:0;z-index:15;overflow:hidden;background:linear-gradient(180deg,#f6c177 0,#e88ca0 34%,#7fb3c8 55%,#2e6f8e 72%,#123a52 100%);color:#e8f2f5;font:14px system-ui,sans-serif}
 #tela-inicio.menu-oculto,#tela-inicio[hidden]{display:none}
-.menu-arte{position:absolute;inset:0}.menu-arte svg{width:100%;height:100%;display:block}
+.menu-arte{position:absolute;inset:0;z-index:0}.menu-arte svg{width:100%;height:100%;display:block}
 /* Rodada 4: fundo com captura real aprovado (FUNDO_CAPTURA_MENU) */
 #tela-inicio.menu-com-captura .menu-arte{background-size:cover;background-position:center}
 #tela-inicio.menu-com-captura .menu-arte svg{opacity:.18}
 #tela-inicio.menu-com-captura::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0d2735b8,#0d273533 55%,transparent);pointer-events:none}
 #tela-inicio.menu-com-captura .menu-painel{z-index:1}
-.menu-painel{position:absolute;left:clamp(16px,6vw,84px);top:50%;transform:translateY(-50%);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:26px 28px;background:#0d2735e8;border:1px solid #d1e5e355;border-radius:14px;box-shadow:0 24px 70px #000a}
+.menu-painel{position:absolute;z-index:1;left:clamp(16px,6vw,84px);top:50%;transform:translateY(-50%);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:26px 28px;background:#0d2735e8;border:1px solid #d1e5e355;border-radius:14px;box-shadow:0 24px 70px #000a}
 .menu-kicker{margin:0 0 8px;color:#e5be57;font-size:11px;font-weight:750;letter-spacing:.14em;text-transform:uppercase}
 .menu-titulo{margin:0;font-size:clamp(40px,7vw,64px);line-height:.98;letter-spacing:.01em}
 .menu-tagline{margin:12px 0 0;color:#f2e3c9;font-size:16px;font-style:italic}
@@ -53,35 +53,6 @@
 </style></head>
 <body>
   <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-labelledby="menu-titulo" aria-describedby="menu-tagline menu-meta">
-  <div class="menu-arte" aria-hidden="true">
-    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
-      <defs>
-        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
-          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
-        </linearGradient>
-        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
-        </linearGradient>
-      </defs>
-      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
-      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
-      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
-      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
-      <g fill="#18333e">
-        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
-        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
-        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
-        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
-        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
-        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
-      </g>
-      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
-        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
-        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
-      </g>
-    </svg>
-  </div>
   <div class="menu-painel">
     <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
     <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
@@ -109,64 +80,10 @@
       <p data-menu-erro-dica></p>
       <button type="button" data-menu-retry>Tentar de novo</button>
     </div>
-    <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
-      <h2>Como jogar</h2>
-      <ul>
-        <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
-        <li><kbd>C</kbd> câmera top-down / terceira / primeira pessoa · roda do mouse: zoom</li>
-        <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
-        <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
-        <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
-        <li>No menu: <kbd>↑</kbd><kbd>↓</kbd> navegam entre as ações · <kbd>Enter</kbd> confirma · <kbd>Esc</kbd> fecha o painel aberto</li>
-      </ul>
-      <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
-    </div>
-    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
-      <h2>Qualidade e opções</h2>
-      <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
-        <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
-          <option value="automatica">Automática (ajusta pelo FPS)</option>
-          <option value="baixa">Baixa (mais FPS)</option>
-          <option value="media">Média</option>
-          <option value="alta">Alta</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Câmera ao entrar</span>
-        <select data-menu-opcao-camera aria-label="Câmera ao entrar">
-          <option value="top-down">De cima (top-down)</option>
-          <option value="terceira">Terceira pessoa</option>
-          <option value="primeira">Primeira pessoa</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Clima (visual)</span>
-        <select data-menu-opcao-clima aria-label="Clima visual">
-          <option value="dia">Dia</option>
-          <option value="crepusculo">Crepúsculo</option>
-          <option value="nevoa">Névoa da manhã</option>
-          <option value="chuva">Chuva leve</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
-        <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
-      <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
-        <span><input type="checkbox" data-menu-opcao-bobCorrida aria-label="Bob ao correr e pousar"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>Inclinação lateral da câmera</span>
-        <span><input type="checkbox" data-menu-opcao-leanStrafe aria-label="Inclinação lateral da câmera"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>Shake ao bater o carro</span>
-        <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
-        <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
-      <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
-    </div>
-    <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
-  </div></div>
 <script>
-/* Menu visivel antes do grafo de modulos; automacao/smoke pula sem flash.
-   Rodada 7: PRE-INTERATIVO. O markup pinta cedo, mas os listeners de
-   verdade (telaInicio.js) so ligam depois do grafo pesado (three/
-   rapier) — sob saturacao, segundos de botoes mortos. Este shim inline
-   responde NA HORA pelo essencial e enfileira o resto p/ o modulo
-   adotar sem perder nada: paineis abrem/fecham (Esc/setas idem), o
-   clique em Jogar vira pedido registrado, e opcao mexida entra na
-   fila. Quando o modulo liga, ele marca __ALL_SAINTS_MENU_INTERATIVO__
-   e o shim vira no-op. */
+/* Pre-interativo (rodada 7/9): responde na hora e enfileira p/ o
+   modulo adotar. Fica logo apos o nucleo visivel do painel, antes
+   dos paineis ocultos e da arte — T0 nao espera o que esta oculto. */
 window.__ALL_SAINTS_MENU_T0__ = performance.now();
 (function(){
   var p=new URLSearchParams(location.search);
@@ -185,12 +102,18 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
   function abrir(qual){var estava=pre.painelAberto;fechar();
     if(estava===qual)return qual;
     pre.painelAberto=qual;
-    if(qual==='controles'){q('[data-menu-controles-painel]').hidden=false;
-      q('[data-menu-controles]').setAttribute('aria-expanded','true');
-      q('[data-menu-controles-painel]').focus({preventScroll:true});}
-    else{q('[data-menu-opcoes-painel]').hidden=false;
-      q('[data-menu-opcoes]').setAttribute('aria-expanded','true');
-      var f=q('[data-menu-opcao-qualidade]'); if(f)f.focus({preventScroll:true});}
+    var painel=q(qual==='controles'?'[data-menu-controles-painel]':'[data-menu-opcoes-painel]');
+    if(!painel){/* clique durante o parse: painel ainda nao existe;
+       abre assim que parsear, se o modulo nao tiver ligado antes */
+      var espera=setInterval(function(){
+        if(window.__ALL_SAINTS_MENU_INTERATIVO__||pre.painelAberto!==qual){clearInterval(espera);return;}
+        if(q(qual==='controles'?'[data-menu-controles-painel]':'[data-menu-opcoes-painel]')){
+          clearInterval(espera);pre.painelAberto=null;abrir(qual);}},50);
+      return null;}
+    painel.hidden=false;
+    q(qual==='controles'?'[data-menu-controles]':'[data-menu-opcoes]').setAttribute('aria-expanded','true');
+    var f=qual==='controles'?painel:q('[data-menu-opcao-qualidade]');
+    if(f)f.focus({preventScroll:true});
     return null;}
   m.addEventListener('click',function(e){
     if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
@@ -238,6 +161,84 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
   });
 })();
 </script>
+    <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
+      <h2>Como jogar</h2>
+      <ul>
+        <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
+        <li><kbd>C</kbd> câmera top-down / terceira / primeira pessoa · roda do mouse: zoom</li>
+        <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
+        <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
+        <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
+        <li>No menu: <kbd>↑</kbd><kbd>↓</kbd> navegam entre as ações · <kbd>Enter</kbd> confirma · <kbd>Esc</kbd> fecha o painel aberto</li>
+      </ul>
+      <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
+    </div>
+    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
+      <h2>Qualidade e opções</h2>
+      <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
+        <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
+          <option value="automatica">Automática (ajusta pelo FPS)</option>
+          <option value="baixa">Baixa (mais FPS)</option>
+          <option value="media">Média</option>
+          <option value="alta">Alta</option>
+        </select></label>
+      <label class="menu-opcao-linha"><span>Câmera ao entrar</span>
+        <select data-menu-opcao-camera aria-label="Câmera ao entrar">
+          <option value="top-down">De cima (top-down)</option>
+          <option value="terceira">Terceira pessoa</option>
+          <option value="primeira">Primeira pessoa</option>
+        </select></label>
+      <label class="menu-opcao-linha"><span>Clima (visual)</span>
+        <select data-menu-opcao-clima aria-label="Clima visual">
+          <option value="dia">Dia</option>
+          <option value="crepusculo">Crepúsculo</option>
+          <option value="nevoa">Névoa da manhã</option>
+          <option value="chuva">Chuva leve</option>
+        </select></label>
+      <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
+        <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
+      <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
+        <span><input type="checkbox" data-menu-opcao-bobCorrida aria-label="Bob ao correr e pousar"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Inclinação lateral da câmera</span>
+        <span><input type="checkbox" data-menu-opcao-leanStrafe aria-label="Inclinação lateral da câmera"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Shake ao bater o carro</span>
+        <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
+        <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
+      <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
+    </div>
+    <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
+  </div>
+  <div class="menu-arte" aria-hidden="true">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <defs>
+        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
+          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
+        </linearGradient>
+        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
+        </linearGradient>
+      </defs>
+      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
+      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
+      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
+      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
+      <g fill="#18333e">
+        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
+        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
+        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
+        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
+        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
+        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
+      </g>
+      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
+        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
+        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
+      </g>
+    </svg>
+  </div>
+  </div>
   <div id="app"></div><div id="loading" role="status" aria-live="polite">Carregando a cidade oficial…</div>
   <div class="hud">
     <div class="brand">BAY OF ALL SAINTS <span>Rua Chile · teste urbano</span></div>

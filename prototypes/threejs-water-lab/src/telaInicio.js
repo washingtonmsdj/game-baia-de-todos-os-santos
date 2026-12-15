@@ -214,37 +214,10 @@ export function resumoMissaoMenu({ recorde = null, camera = null, save = null } 
   };
 }
 
+// Rodada 9: painel antes da arte (igual ao index) — o nucleo visivel
+// parseia/pinta sem esperar o SVG decorativo; z-index mantem a ordem visual.
 export function markupMenu() {
   return `
-  <div class="menu-arte" aria-hidden="true">
-    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
-      <defs>
-        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
-          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
-        </linearGradient>
-        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
-        </linearGradient>
-      </defs>
-      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
-      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
-      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
-      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
-      <g fill="#18333e">
-        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
-        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
-        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
-        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
-        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
-        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
-      </g>
-      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
-        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
-        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
-      </g>
-    </svg>
-  </div>
   <div class="menu-painel">
     <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
     <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
@@ -319,6 +292,35 @@ export function markupMenu() {
       <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
     </div>
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
+  </div>
+  <div class="menu-arte" aria-hidden="true">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <defs>
+        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
+          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
+        </linearGradient>
+        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
+        </linearGradient>
+      </defs>
+      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
+      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
+      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
+      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
+      <g fill="#18333e">
+        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
+        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
+        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
+        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
+        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
+        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
+      </g>
+      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
+        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
+        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
+      </g>
+    </svg>
   </div>`;
 }
 
