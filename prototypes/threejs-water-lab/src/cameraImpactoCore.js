@@ -9,9 +9,15 @@
 // passo só. Frear forte é 12 m/s² (Δv de 0,2 m/s por quadro a
 // 60 Hz) e freio de mão decai exponencial: nenhum dos dois zera num
 // quadro. Encostado acelerando contra a parede bate a ~0,1 m/s por
-// quadro, abaixo do limiar — não sacode em loop. A direção do
-// impacto não é conhecida aqui (só a magnitude), então o shake é
-// ruído isotrópico determinístico + mergulho de pitch, declarado.
+// quadro, abaixo do limiar — não sacode em loop. Rodada 14: a
+// direção do impacto é a direção do deslocamento no quadro anterior
+// ao stop (o quadro do impacto reverte a posição, delta ~0) — o
+// veículo não precisa expor nada novo. O shake ganha um impulso
+// direcional ao longo dessa direção (tranco para a frente do
+// movimento, oscilando e decaindo) além do ruído determinístico;
+// quem decompõe no quadro da câmera (pitch de frente/ré, viés de
+// roll lateral) é o cameraModos. Sem direção conhecida (impacto
+// sem deslocamento prévio) o impulso é zero, declarado.
 //
 // Shake por trauma (estilo GTA): impacto soma trauma proporcional à
 // velocidade perdida, trauma decai linear e a amplitude é trauma^1,5
@@ -39,6 +45,9 @@ export const PARAMETROS_IMPACTO = Object.freeze({
   tauMergulho: 0.16,      // s, recuperação do mergulho
   deslocYMax: 0.05,       // m
   deslocLateralMax: 0.04, // m
+  deslocDirecionalMax: 0.045, // m: tranco ao longo da direção do impacto
+  tauImpulso: 0.22,       // s, decaimento do impulso direcional
+  freqImpulso: 30,        // rad/s da oscilação do tranco (~4,8 Hz)
   freioVelMin: 7,         // m/s: FOV de freio só em velocidade de rua
   freioDesacelInicio: 5,  // m/s²: arrasto sozinho não chega aqui
   freioDesacelCheia: 12,  // m/s²: freio cheio do núcleo (12 + arrasto)
@@ -56,7 +65,8 @@ const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt
 export function criarEstadoImpacto() {
   return { ultimoAlvo: null, contextoAnterior: null, velSuave: 0, velAnterior: 0,
     desaceleracao: 0, trauma: 0, fase: 0, mergulho: 0, fovFreio: 0,
-    impactos: 0, ultimoImpactoVel: 0, desdeImpacto: Infinity };
+    impactos: 0, ultimoImpactoVel: 0, desdeImpacto: Infinity,
+    ultimaDirecao: null, direcaoImpacto: null, impulso: 0 };
 }
 
 function snapshot(estado) {
@@ -71,6 +81,13 @@ function snapshot(estado) {
     fovFreio: estado.fovFreio, desaceleracao: estado.desaceleracao,
     velocidade: estado.velSuave, impactos: estado.impactos,
     ultimoImpactoVel: estado.ultimoImpactoVel, desdeImpacto: estado.desdeImpacto,
+    // direcional (r14): direção unitária [x,z] do movimento pré-impacto,
+    // tranco escalar ao longo dela e impulso 0..1 decaindo
+    direcaoImpacto: estado.direcaoImpacto ? [...estado.direcaoImpacto] : null,
+    deslocDirecional: estado.impulso * PARAMETROS_IMPACTO.deslocDirecionalMax
+      * Math.cos(Math.min(estado.desdeImpacto, 10) * PARAMETROS_IMPACTO.freqImpulso),
+    impulso: estado.impulso,
+    mergulhoMagnitude: -estado.mergulho,
   };
 }
 
@@ -90,11 +107,16 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
 
   let velInst = 0;
   if (estado.ultimoAlvo) {
-    const distH = Math.hypot(alvo[0] - estado.ultimoAlvo[0], alvo[2] - estado.ultimoAlvo[2]);
+    const dx = alvo[0] - estado.ultimoAlvo[0], dz = alvo[2] - estado.ultimoAlvo[2];
+    const distH = Math.hypot(dx, dz);
     velInst = distH / passo;
+    // direção do movimento deste quadro; no quadro do impacto o delta
+    // é ~0 (posição revertida), então vale a do quadro anterior
+    if (distH > 0.001) estado.ultimaDirecao = [dx / distH, dz / distH];
     if (velInst > 30) { // teleporte/respawn/reset: neutro imediato
       estado.velSuave = 0; estado.velAnterior = 0; estado.desaceleracao = 0;
       estado.trauma = 0; estado.mergulho = 0; estado.fovFreio = 0;
+      estado.impulso = 0; estado.direcaoImpacto = null; estado.ultimaDirecao = null;
       estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
       return snapshot(estado);
     }
@@ -117,6 +139,8 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
         ? clamp((velAnt - P.traumaVelInicio) / P.traumaVelEscala, 0, 1) : 0;
       estado.trauma = clamp(estado.trauma + ganho, 0, 1);
       estado.mergulho = -P.mergulhoMax * ganho;
+      estado.direcaoImpacto = estado.ultimaDirecao ? [...estado.ultimaDirecao] : null;
+      estado.impulso = Math.max(estado.impulso, ganho);
       estado.impactos++; estado.ultimoImpactoVel = velAnt; estado.desdeImpacto = 0;
       // impacto não é freio: zera a cadeia de desaceleração
       estado.velSuave = velInst; estado.desaceleracao = 0;
@@ -139,7 +163,9 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     if (fovAlvo === 0 && Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
   }
 
-  if (!shakeAtivo) { estado.trauma = 0; estado.mergulho = 0; }
+  if (!shakeAtivo) { estado.trauma = 0; estado.mergulho = 0; estado.impulso = 0; }
+  estado.impulso *= Math.exp(-passo / P.tauImpulso);
+  if (estado.impulso < 0.005) estado.impulso = 0; // resíduo <0,03 cm
   estado.trauma = Math.max(0, estado.trauma - P.decaimentoTrauma * passo);
   estado.mergulho = ema(estado.mergulho, 0, passo, P.tauMergulho);
   if (Math.abs(estado.mergulho) < 0.0002) estado.mergulho = 0;
@@ -152,5 +178,6 @@ export function reiniciarImpacto(estado) {
   estado.velSuave = 0; estado.velAnterior = 0; estado.desaceleracao = 0;
   estado.trauma = 0; estado.fase = 0; estado.mergulho = 0; estado.fovFreio = 0;
   estado.impactos = 0; estado.ultimoImpactoVel = 0; estado.desdeImpacto = Infinity;
+  estado.ultimaDirecao = null; estado.direcaoImpacto = null; estado.impulso = 0;
   return estado;
 }

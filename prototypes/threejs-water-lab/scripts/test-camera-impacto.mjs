@@ -131,6 +131,49 @@ reiniciarImpacto(e);
 r = passoImpacto(e, { alvo: [x, 0, 0], dt, contexto: 'veiculo' });
 check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impactos}`);
 
+// 6b) direcional (r14): direção = deslocamento pré-impacto; tranco
+//     ao longo dela oscila e decai; ré inverte a direção; segundo
+//     impacto oposto atualiza; sem movimento prévio não inventa direção
+{
+  const dirigirDir = (estado, dir, v, seg) => {
+    let r; let [x, z] = estado.ultimoAlvo ? [estado.ultimoAlvo[0], estado.ultimoAlvo[2]] : [0, 0];
+    for (let t = 0; t < seg; t += dt) { x += dir[0] * v * dt; z += dir[1] * v * dt;
+      r = passoImpacto(estado, { alvo: [x, 0, z], dt, contexto: 'veiculo' }); }
+    return r;
+  };
+  let e = criarEstadoImpacto();
+  dirigirDir(e, [1, 0], 10, 1);
+  let r = dirigirDir(e, [1, 0], 0, dt); // quadro do impacto
+  check('direcional frente +X', r.impactos === 1 && r.direcaoImpacto?.[0] > 0.99
+    && Math.abs(r.direcaoImpacto[1]) < 0.01 && r.impulso > 0.7
+    && r.deslocDirecional > 0.03 && r.deslocDirecional <= 0.046,
+    `dir=${r.direcaoImpacto} impulso=${r.impulso.toFixed(2)} tranco=${(r.deslocDirecional*100).toFixed(1)}cm`);
+  let minTranco = 0, maxTranco = 0;
+  for (let t = 0; t < 1.2; t += dt) { r = passoImpacto(e, { alvo: e.ultimoAlvo, dt, contexto: 'veiculo' });
+    minTranco = Math.min(minTranco, r.deslocDirecional); maxTranco = Math.max(maxTranco, r.deslocDirecional); }
+  check('direcional oscila e decai sem resíduo', minTranco < -0.005 && r.impulso === 0
+    && r.deslocDirecional === 0, `min=${(minTranco*100).toFixed(1)}cm impulso=${r.impulso}`);
+  console.log(`direcional +X: tranco max=${(maxTranco*100).toFixed(1)}cm min=${(minTranco*100).toFixed(1)}cm`);
+  // diagonal e ré: direção acompanha o movimento, não o heading
+  e = criarEstadoImpacto();
+  dirigirDir(e, [0.6, -0.8], 10, 1);
+  r = dirigirDir(e, [0.6, -0.8], 0, dt);
+  check('direcional diagonal', Math.abs(r.direcaoImpacto[0] - 0.6) < 0.01
+    && Math.abs(r.direcaoImpacto[1] + 0.8) < 0.01, `dir=${r.direcaoImpacto}`);
+  dirigirDir(e, [-0.6, 0.8], 0, 1.5); // espera decair parado
+  dirigirDir(e, [-0.6, 0.8], 8, 1);   // ré no sentido oposto
+  r = dirigirDir(e, [-0.6, 0.8], 0, dt);
+  check('direcional ré atualiza direção', r.impactos === 2
+    && Math.abs(r.direcaoImpacto[0] + 0.6) < 0.01
+    && Math.abs(r.direcaoImpacto[1] - 0.8) < 0.01, `dir=${r.direcaoImpacto} impactos=${r.impactos}`);
+  // desligado: conta impacto, impulso zero
+  e = criarEstadoImpacto();
+  dirigirDir(e, [1, 0], 10, 1);
+  r = passoImpacto(e, { alvo: e.ultimoAlvo, dt, contexto: 'veiculo', shakeAtivo: false });
+  check('direcional desligado neutro', r.impactos === 1 && r.impulso === 0
+    && r.deslocDirecional === 0, `impulso=${r.impulso}`);
+}
+
 // 7) integração: cameraModos real (three) — dirigindo ocupado, colisão
 //    sacode via aplicarShakeVeiculo + deslocamento, freio fecha o FOV
 //    líquido. Na VM sem three pula.

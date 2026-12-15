@@ -329,12 +329,16 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     deslocamentoBobMundo() {
       if (st.modo === 'top-down' || !st.leanSnap) return [0, 0, 0];
       if (st.veiculoOcupado) {
-        // dip de entrar/sair + deslocamento do shake de colisão
+        // dip de entrar/sair + deslocamento do shake de colisão:
+        // ruído lateral no quadro da câmera + tranco direcional (r14)
+        // ao longo da direção do movimento pré-impacto, em mundo
         const { yaw } = orientacaoDaCamera();
         const lateral = st.impactoSnap?.deslocLateral ?? 0;
-        return [Math.cos(yaw) * lateral,
+        const dir = st.impactoSnap?.direcaoImpacto;
+        const tranco = dir ? (st.impactoSnap?.deslocDirecional ?? 0) : 0;
+        return [Math.cos(yaw) * lateral + (dir ? dir[0] * tranco : 0),
           st.leanSnap.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
-          -Math.sin(yaw) * lateral];
+          -Math.sin(yaw) * lateral + (dir ? dir[1] * tranco : 0)];
       }
       if (st.modo !== 'primeira-pessoa') {
         return [0, st.leanSnap.dipVeiculo, 0];
@@ -351,9 +355,25 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // exato; no top-down o contexto neutro nunca gera trauma.
     aplicarShakeVeiculo() {
       const snap = st.impactoSnap;
-      if (!snap || (snap.roll === 0 && snap.pitch === 0)) return;
-      camera.rotateX(snap.pitch);
-      camera.rotateZ(snap.roll);
+      if (!snap || (snap.roll === 0 && snap.pitch === 0 && !snap.impulso)) return;
+      // Direcional (r14): decompõe a direção do impacto no quadro da
+      // câmera. Longitudinal +1 (olhando p/ onde ia) = mergulho de
+      // frente como antes; -1 (ré em 1ª pessoa) inverte p/ pitch de
+      // cabeça p/ trás. Lateral vira viés de roll p/ o lado oposto ao
+      // movimento. Tetos totais preservados por clamp (roll 1,5°,
+      // pitch 1,7° = ruído 1,0° + mergulho 0,7°).
+      let pitch = snap.pitch, roll = snap.roll;
+      const dir = snap.direcaoImpacto;
+      if (dir && snap.impulso > 0) {
+        const { yaw } = orientacaoDaCamera();
+        const longitudinal = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);
+        const lateral = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
+        pitch = (snap.pitch + snap.mergulhoMagnitude)
+          - snap.mergulhoMagnitude * longitudinal;
+        roll = snap.roll - lateral * 0.017 * snap.impulso;
+      }
+      camera.rotateX(clamp(pitch, -0.03, 0.03));
+      camera.rotateZ(clamp(roll, -0.026, 0.026));
     },
     zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
     setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
@@ -396,7 +416,11 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         fovFreio: Math.round(st.impactoSnap.fovFreio * 100) / 100,
         desaceleracao: Math.round(st.impactoSnap.desaceleracao * 100) / 100,
         impactos: st.impactoSnap.impactos,
-        ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100 } : null,
+        ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100,
+        impulso: Math.round((st.impactoSnap.impulso ?? 0) * 1000) / 1000,
+        deslocDirecional: Math.round((st.impactoSnap.deslocDirecional ?? 0) * 1000) / 1000,
+        direcaoImpacto: st.impactoSnap.direcaoImpacto
+          ? st.impactoSnap.direcaoImpacto.map((v) => Math.round(v * 1000) / 1000) : null } : null,
       bob: st.bobSnap ? { envelope: Math.round(st.bobSnap.envelope * 1000) / 1000,
         deslocamentoY: Math.round(st.bobSnap.deslocamentoY * 1000) / 1000,
         lateral: Math.round(st.bobSnap.lateral * 1000) / 1000,
