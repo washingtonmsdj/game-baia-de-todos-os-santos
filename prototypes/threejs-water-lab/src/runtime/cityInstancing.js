@@ -11,7 +11,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // Ground/water e nós com papel dinâmico/semântico de gameplay ficam intactos;
 // identidade dos fundidos vai em userData.sourceNames. Escape: ?instancing=0.
 const EXCLUDED_NAME = /(terreno|guia|cais|contencao|fundo|areia|water|foam|halo|lamp|semaforo|signal|collision|gameplay|spawn|crossing|travessia|elevador|elevator)/i;
-const EXCLUDED_USERDATA = ['game_role', 'boas_runtime_role', 'ordax_semantic_roles',
+const EXCLUDED_USERDATA = ['boas_runtime_role', 'ordax_semantic_roles',
   'boas_water_role', 'boas_visual_only', 'boas_ground_cell', 'elevator_id',
   'elevator_role', 'boas_location_id'];
 const BUCKET_M = 64;
@@ -34,6 +34,10 @@ function eligible(mesh) {
   if (EXCLUDED_NAME.test(mesh.name || '')) return false;
   const userData = mesh.userData || {};
   if (EXCLUDED_USERDATA.some((key) => key in userData)) return false;
+  // Volumes OSM estaticos: game_role sem consumidor em runtime (grep r11);
+  // fundir preserva triangulos e a identidade vai em sourceNames/sourceBoxes.
+  // Qualquer outro game_role segue protegido.
+  if (userData.game_role && userData.game_role !== 'static_building_blockout') return false;
   for (let node = mesh; node; node = node.parent) if (node.visible === false) return false;
   return true;
 }
@@ -92,7 +96,16 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     const material = first.material;
     const sourceNames = items.slice(0, 50).map(({ mesh }) => mesh.name || '(sem nome)');
     const userData = { boasRuntimeMerged: true, sourceCount: items.length,
-      sourceNames, materialName: material.name || null };
+      sourceNames, materialName: material.name || null,
+      // Caixas-fonte no espaco da cena do setor: janelas de fachada (lane 3)
+      // coletam por predio mesmo depois do merge.
+      sourceBoxes: items.map(({ mesh, relative }) => {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const box = mesh.geometry.boundingBox.clone().applyMatrix4(relative);
+        return { name: mesh.name || '(sem nome)',
+          min: { x: box.min.x, y: box.min.y, z: box.min.z },
+          max: { x: box.max.x, y: box.max.y, z: box.max.z } };
+      }) };
     let replacement = null;
     const sameGeometry = items.every(({ mesh }) => mesh.geometry.uuid === first.geometry.uuid);
     if (sameGeometry) {

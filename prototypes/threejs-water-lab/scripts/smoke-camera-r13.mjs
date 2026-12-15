@@ -1,0 +1,138 @@
+// Smoke vivo rodada 13 (lane 1): snapshots r5-r12 no jogo real.
+// Vite+Chrome headless portas proprias, ?autostart=1. Amostrador na
+// pagina registra min/max de TODOS os campos numericos de
+// cameraModos.snapshot()+topDown.snapshot() por fase (zoom auto,
+// re/esterco, chase, FOV/pitch, bob/dip, lean, impacto/freio),
+// dirigindo e a pe com teclas reais via CDP.
+// Uso: node scripts/smoke-camera-r13.mjs [--porta 5293] [--cdp 9393]
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const args = process.argv.slice(2);
+const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+const PORTA = Number(opt('--porta', 5293)), CDP = Number(opt('--cdp', 9393));
+const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = join(LAB, 'artifacts', 'camera-r13');
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const resultado = { quando: new Date().toISOString(), console: [], excecoes: [], fases: {}, ok: false, erro: null };
+const filhos = [];
+const gravar = () => { mkdirSync(DIR, { recursive: true }); writeFileSync(join(DIR, 'smoke.json'), JSON.stringify(resultado, null, 2)); };
+async function esperarHttp(url, ms) { const fim = Date.now() + ms; while (Date.now() < fim) { try { const r = await fetch(url); if (r.ok) return r; } catch {} await dormir(500); } throw new Error(`timeout ${url}`); }
+const acharChrome = () => ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  join(process.env.LOCALAPPDATA ?? '', 'Google\\Chrome\\Application\\chrome.exe')].find((c) => existsSync(c));
+
+async function main() {
+  const vite = spawn(process.execPath, [join(LAB, 'node_modules', 'vite', 'bin', 'vite.js'),
+    '--port', String(PORTA), '--strictPort', '--host', '127.0.0.1'], { cwd: LAB, stdio: 'ignore' });
+  filhos.push(vite);
+  await esperarHttp(`http://127.0.0.1:${PORTA}/`, 60000);
+  const chromeExe = acharChrome(); if (!chromeExe) throw new Error('chrome nao encontrado');
+  const perfil = join(process.env.TEMP ?? LAB, `bay-smoke-cam13-${CDP}`);
+  const chrome = spawn(chromeExe, ['--headless=new', `--remote-debugging-port=${CDP}`,
+    `--user-data-dir=${perfil}`, '--no-first-run', '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
+  filhos.push(chrome);
+  const lista = await (await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30000)).json();
+  const ws = new WebSocket(lista.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0; const pend = new Map();
+  ws.onmessage = (ev) => { const m = JSON.parse(ev.data);
+    if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); return; }
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error')
+      resultado.console.push((m.params.args ?? []).map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300));
+    if (m.method === 'Runtime.exceptionThrown')
+      resultado.excecoes.push(String(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text ?? '').slice(0, 300)); };
+  const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const avaliar = async (e) => { const r = await cdp('Runtime.evaluate', { expression: e, returnByValue: true }); return r.result?.result?.value; };
+  const foto = async (nome) => { const r = await cdp('Page.captureScreenshot', { format: 'png' });
+    if (r.result?.data) writeFileSync(join(DIR, nome), Buffer.from(r.result.data, 'base64')); return Boolean(r.result?.data); };
+  mkdirSync(DIR, { recursive: true });
+  await cdp('Runtime.enable'); await cdp('Page.enable');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  const VK = { KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68, KeyC: 67, KeyE: 69, Space: 32, ShiftLeft: 16 };
+  const tecla = async (code, down) => cdp('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp',
+    key: code === 'Space' ? ' ' : code === 'ShiftLeft' ? 'Shift' : code.slice(3).toLowerCase(),
+    code, windowsVirtualKeyCode: VK[code], nativeVirtualKeyCode: VK[code] });
+  const segurar = async (codes, ms) => { for (const c of codes) await tecla(c, true); await dormir(ms); for (const c of [...codes].reverse()) await tecla(c, false); };
+  const toque = async (code, ms = 250) => { await tecla(code, true); await dormir(ms); await tecla(code, false); };
+
+  const t0 = Date.now();
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&vehicle=1&water=1&autostart=1` });
+  let boot = null;
+  while (Date.now() - t0 < 150000) { await dormir(2000);
+    const v = await avaliar(`JSON.stringify((()=>{const s=window.__ALL_SAINTS__?.snapshot?.();return s?{boot:s.boot?.status,grounded:s.player?.grounded,falls:s.player?.falls,fonte:s.ruasAutorais?.fonte,modo:s.cameraMode?.mode}:null;})())`);
+    if (v) { const b = JSON.parse(v); if (b) { boot = b; if (boot.boot === 'pronto' && boot.grounded) break; } } }
+  resultado.boot = { ...boot, emMs: Date.now() - t0 }; gravar();
+  if (boot?.boot !== 'pronto') throw new Error(`boot nao pronto: ${JSON.stringify(boot)}`);
+  // clique no canvas p/ foco/teclas (pointer lock pode falhar headless, declarado)
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: 640, y: 360, button: 'left', clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640, y: 360, button: 'left', clickCount: 1 });
+  await dormir(1000);
+
+  // Amostrador: min/max de todo campo numerico dos snapshots de camera.
+  await avaliar(`(()=>{window.__CAM13__={fase:null,dados:{}};
+    const achatar=(o,p,out)=>{if(!o||typeof o!=='object')return;for(const[k,v]of Object.entries(o)){
+      const c=p?p+'.'+k:k; if(typeof v==='number'&&isFinite(v))out[c]=v;
+      else if(v&&typeof v==='object'&&!Array.isArray(v))achatar(v,c,out);}};
+    window.__CAM13__.timer=setInterval(()=>{const C=window.__CAM13__;if(!C.fase)return;
+      const a=window.__ALL_SAINTS__;if(!a)return;
+      const d=C.dados[C.fase]??={amostras:0,modos:{},extremos:{},velMaxKmh:0,ocupado:false};
+      d.amostras++; const cm=a.cameraModos?.snapshot?.()??{};
+      d.modos[cm.mode]=(d.modos[cm.mode]??0)+1;
+      const campos={}; achatar(cm,'cm',campos); achatar(a.topDown?.snapshot?.()??{},'td',campos);
+      for(const[k,v]of Object.entries(campos)){const e=d.extremos[k]??={min:v,max:v};
+        e.min=Math.min(e.min,v);e.max=Math.max(e.max,v);d.extremos[k]=e;}
+      const vs=a.vehicle?.snapshot?.(); if(vs){d.velMaxKmh=Math.max(d.velMaxKmh,Math.abs(vs.speedKmh??0));d.ocupado=d.ocupado||!!vs.occupied;}
+      d.ultimo={cm,td:a.topDown?.snapshot?.()??null,veiculo:vs?{occupied:vs.occupied,speedKmh:vs.speedKmh,nearPlayer:vs.nearPlayer}:null,
+        player:a.player?{feet:a.player.feet,grounded:a.player.grounded,falls:a.player.falls,distance:a.player.distance}:null};
+    },100); return true;})()`);
+  const fase = async (nome, fn) => { await avaliar(`window.__CAM13__.fase=${JSON.stringify(nome)}`);
+    await fn(); await avaliar(`window.__CAM13__.fase=null`);
+    resultado.fases[nome] = JSON.parse(await avaliar(`JSON.stringify(window.__CAM13__.dados[${JSON.stringify(nome)}]??null)`));
+    gravar(); };
+
+  await foto('1-top-down.png');
+  await fase('td-andar', async () => { await segurar(['KeyW'], 5000); });
+  await toque('KeyC'); await dormir(1200); await foto('2-terceira.png');
+  await fase('tp-correr', async () => { await segurar(['ShiftLeft', 'KeyW'], 8000); });
+  await fase('tp-strafe', async () => { await segurar(['ShiftLeft', 'KeyA'], 4000); });
+  await toque('KeyC'); await dormir(1200); await foto('3-primeira.png');
+  await fase('fp-correr-pular', async () => { await segurar(['ShiftLeft', 'KeyW'], 6000);
+    await tecla('ShiftLeft', true); await tecla('KeyW', true); await toque('Space', 200); await dormir(3500);
+    await tecla('KeyW', false); await tecla('ShiftLeft', false); });
+  await fase('fp-strafe', async () => { await segurar(['ShiftLeft', 'KeyD'], 4000); });
+  await toque('KeyC'); await dormir(1200);
+  // veiculo: E (spawn perto); se nao ocupar, registra e segue
+  await toque('KeyE', 300); await dormir(1500);
+  resultado.entrouVeiculo = JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()??null)`));
+  await foto('4-veiculo-topdown.png');
+  await fase('carro-td-acelerar', async () => { await segurar(['KeyW'], 15000); });
+  await fase('carro-td-re-esterco', async () => { await segurar(['KeyS'], 5000); await segurar(['KeyS', 'KeyA'], 6000); });
+  await toque('KeyC'); await dormir(1200); await foto('5-carro-terceira.png');
+  await fase('carro-tp-acelerar', async () => { await segurar(['KeyW'], 14000); });
+  await fase('carro-tp-frear', async () => { await segurar(['KeyS'], 6000); });
+  await fase('carro-tp-impacto-tentativa', async () => { await segurar(['KeyW'], 15000); });
+  await dormir(1000);
+  resultado.final = JSON.parse(await avaliar(`JSON.stringify((()=>{const s=window.__ALL_SAINTS__?.snapshot?.();
+    return {modo:s?.cameraMode?.mode,grounded:s?.player?.grounded,falls:s?.player?.falls,
+      fonte:s?.ruasAutorais?.fonte,veiculo:s?.vehicle?{occupied:s.vehicle.occupied,speedKmh:s.vehicle.speedKmh}:null};})())`));
+  // resumo: campos-chave presentes + extremos relevantes
+  const todos = {};
+  for (const f of Object.values(resultado.fases)) for (const [k, e] of Object.entries(f?.extremos ?? {})) {
+    const t = todos[k] ??= { min: e.min, max: e.max }; t.min = Math.min(t.min, e.min); t.max = Math.max(t.max, e.max); }
+  resultado.camposCamera = Object.keys(todos).sort();
+  resultado.extremosChave = Object.fromEntries(Object.entries(todos).filter(([k]) =>
+    /zoom|lado|re\b|cameraRe|chase|fov|bob|lean|impacto|trauma|freio|pitch|height|ombro|dip/i.test(k)));
+  resultado.ok = Boolean(resultado.boot?.fonte === 'rede' && resultado.excecoes.length === 0
+    && Object.keys(resultado.fases).length >= 8);
+  gravar();
+  console.log(JSON.stringify({ ok: resultado.ok, boot: resultado.boot, entrou: resultado.entrouVeiculo?.occupied,
+    fases: Object.fromEntries(Object.entries(resultado.fases).map(([n, f]) => [n,
+      { amostras: f?.amostras, modos: f?.modos, velMaxKmh: f?.velMaxKmh, ocupado: f?.ocupado }])),
+    extremosChave: resultado.extremosChave, final: resultado.final,
+    console: resultado.console, excecoes: resultado.excecoes }, null, 2));
+  ws.close();
+}
+main().catch((e) => { resultado.erro = String(e?.stack ?? e); gravar(); console.error(resultado.erro); process.exitCode = 1; })
+  .finally(async () => { await dormir(500); for (const f of filhos) { try { f.kill(); } catch {} } });

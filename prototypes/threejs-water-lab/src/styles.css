@@ -142,3 +142,11 @@ details#details{display:none}
 .menu-missao{backdrop-filter:blur(2px)}
 @media(prefers-reduced-motion:reduce){.menu-acoes button{transition:none}.menu-acoes button:hover:not(:disabled){transform:none}.menu-barra span{transition:none}}
 @media(max-height:640px){.menu-missao{margin-top:12px;padding:10px 12px}.menu-missao-nota{display:none}}
+
+
+/* Lane 7 tela de inicio rodada 5 (2026-12-15): painel de opcoes no
+   menu inicial (qualidade/camera/bob-lean-shake-FOV dinamico), mesmo
+   schema da pausa. Fundo segue SVG ate aprovacao do dono. */
+.menu-opcoes{backdrop-filter:blur(2px)}
+.menu-opcao-linha select:focus-visible,.menu-opcao-linha input:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+@media(max-height:640px){.menu-opcao-linha{padding:5px 0}}

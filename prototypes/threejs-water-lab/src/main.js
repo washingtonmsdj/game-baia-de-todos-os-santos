@@ -32,7 +32,7 @@ import {createBootScreen} from './bootScreen.js';
 import {createStartScreen} from './telaInicio.js';
 import {lerSaveMissao,gravarSaveMissao,limparSaveMissao,montarSaveMissao,resumoSaveMissao} from './saveMissao.js';
 import {createHelpScreen} from './helpScreen.js';
-import {createPauseMenu,defaultSettings} from './pauseMenu.js';
+import {createPauseMenu,defaultSettings,loadSettings,parametrosCameraDeSettings} from './pauseMenu.js';
 import {createAdaptiveQuality} from './qualidadeAdaptativa.js';
 import {createPixelRatioState} from './pixelRatioAtual.js';
 import {createTopDownCamera,createPlayerAvatar} from './cameraTopDown.js';
@@ -244,13 +244,14 @@ try {
   let missaoSavePronto=false,ultimoSaveMs=0,ultimaEtapaSave=null;
   let ultimoSaveMissao=(()=>{const r=resumoSaveMissao(lerSaveMissao(saveStorage));return r?{presente:true,...r,restaurado:false}:{presente:false};})();
   const salvarMissaoAgora=()=>{
-    if(!missaoSavePronto||menuAberto)return;
+    // Autostart (smoke/dev) nao grava nem sobrescreve o save do menu.
+    if(!missaoSavePronto||menuAberto||menu.snapshot().autostart)return;
     const snap=objetivo.snapshot();
     if(!snap?.enabled)return;
     if(snap.concluido){if(ultimoSaveMissao.presente){limparSaveMissao(saveStorage);ultimoSaveMissao={presente:false,concluida:true};}return;}
     const vsnap=vehicle?.occupied?vehicle.snapshot():null;
     const save=montarSaveMissao({concluidas:snap.concluidas??[],pontos:snap.missao?.pontos??0,posicao:player.feet,duracaoMs:snap.duracaoMs??0,contexto:vsnap?'veiculo':'ape',veiculoPosicao:vsnap?.position??null,veiculoHeadingRad:vsnap?.heading??null});
-    if(save&&gravarSaveMissao(saveStorage,save)){ultimoSaveMs=Date.now();ultimaEtapaSave=snap.etapa?.id??null;ultimoSaveMissao={presente:true,...resumoSaveMissao(save),restaurado:ultimoSaveMissao.restaurado??false};}
+    if(save&&gravarSaveMissao(saveStorage,save)){ultimoSaveMs=Date.now();ultimaEtapaSave=snap.etapa?.id??null;ultimoSaveMissao={presente:true,...resumoSaveMissao(save),restaurado:ultimoSaveMissao.restaurado??false,contextoRestaurado:ultimoSaveMissao.contextoRestaurado??null};}
   };
   const salvarMissaoThrottled=()=>{
     if(!missaoSavePronto||menuAberto)return;
@@ -305,7 +306,7 @@ try {
   // pessoa (estilo GTA) e o modo final; primeira pessoa continua disponivel.
   // C alterna top-down -> terceira -> primeira. ?camera=td|tp|fp escolhe o inicial
   // (?camera=fp e ?topdown=0 continuam valendo como antes).
-  const cameraModos=criarCameraModos({camera,topDown,avatar:avatarJogador,raycast:criarRaycastRapier(physics.world,RAPIER,{ignorarCorpo:physics.body}),domElement:renderer.domElement});
+  const cameraModos=criarCameraModos({camera,topDown,avatar:avatarJogador,raycast:criarRaycastRapier(physics.world,RAPIER,{ignorarCorpo:physics.body}),domElement:renderer.domElement,parametros:parametrosCameraDeSettings(loadSettings((()=>{try{return localStorage;}catch{return null;}})(),defaultSettings({maxFps:manifest.settings.render.max_fps})))});
   if(Number.isFinite(cameraSalva.distanciaTp))cameraModos.setDistancia(cameraSalva.distanciaTp);
   let salvarCameraTimer=0;renderer.domElement.addEventListener('wheel',()=>{clearTimeout(salvarCameraTimer);salvarCameraTimer=setTimeout(salvarCamera,400);},{passive:true});
   const aplicarModoCamera=(modo)=>{if(modo==='top-down'){suppressPauseLock=true;controls.unlock();overview=false;orbit.enabled=false;}else{lastModoAPe=modo;if(modo==='primeira-pessoa')player.syncCamera();}return modo;};
@@ -383,6 +384,7 @@ try {
     maxFpsAtual=s.maxFps;camera.fov=s.fov;camera.updateProjectionMatrix();
     controls.pointerSpeed=s.sensibilidade;waterRuntime?.setAudioMuted?.(s.mudo);
     document.querySelector('#runtime-hud').style.display=s.mostrarHud?'':'none';minimapa.setVisible(s.mostrarHud);bussola.setVisible(s.mostrarHud);objetivo.setVisible(s.mostrarHud);
+    cameraModos.setParametros(parametrosCameraDeSettings(s));
   };
   // Menu de pausa criado ANTES da ajuda de proposito: o listener de
   // Esc dele roda primeiro e, com a ajuda aberta, nao alterna — um Esc
@@ -391,7 +393,15 @@ try {
   const pauseMenu=createPauseMenu(document.querySelector('#pause-menu'),{button:document.querySelector('#pause-btn'),defaults:defaultSettings({maxFps:manifest.settings.render.max_fps}),storage:(()=>{try{return localStorage;}catch{return null;}})(),audioLigado:audioEnabled,isBlocked:()=>helpOpen,onSettings:aplicarConfiguracoes,onRestart:()=>{overview=false;orbit.enabled=false;if(vehicle?.occupied)vehicle.reset();else player.reset();},onHelp:()=>help.open(),onToggle:open=>{pauseOpen=open;if(open){if(controls.isLocked)wasLockedBeforePause=true;controls.unlock();accumulator=0;last=performance.now();}else if(wasLockedBeforePause&&!overview&&!topDown.active&&!vehicle?.occupied){wasLockedBeforePause=false;controls.lock();}else wasLockedBeforePause=false;}});
   const helpScreen=createHelpScreen(document.querySelector('#help-screen'),{button:document.querySelector('#help-btn'),modes:{terrainReview,traffic:trafficEnabled,vehicle:vehicleEnabled,water:waterEnabled,audio:audioEnabled,npcReal:npcRealEnabled,npcCalcada:npcCalcadaEnabled,viagem:viagemOptIn},onToggle:open=>{helpOpen=open;if(open)controls.unlock();}});
   help=helpScreen;
-  missaoSavePronto=true;menu.ligarOpcoes(()=>pauseMenu.open());menu.ligarAjuda(()=>help.open());
+  missaoSavePronto=true;
+  // Rodada 5: opções do menu inicial (qualidade/câmera/bob-shake) no
+  // mesmo schema da pausa; aplicar via pauseMenu.setSettings mantém
+  // uma fonte só. ?camera=/?topdown=0 vencem o modo salvo nesta sessão.
+  menu.ligarOpcoes(({settings,cameraModo})=>{pauseMenu.setSettings(settings);
+    if(params.has('camera')||params.get('topdown')==='0')return;
+    const modo=cameraModo==='terceira'?'terceira-pessoa':cameraModo==='primeira'?'primeira-pessoa':cameraModo;
+    if(modo&&modo!==cameraModos.mode){aplicarModoCamera(cameraModos.set(modo,alvoCamera()));salvarCamera();}});
+  menu.ligarAjuda(()=>help.open());
   // Esc com o mouse capturado nao chega como keydown (o navegador sai
   // do pointer lock): a perda do lock abre a pausa. Desbloqueios
   // intencionais (ajuda aberta, vista do circuito, pausa ja aberta)

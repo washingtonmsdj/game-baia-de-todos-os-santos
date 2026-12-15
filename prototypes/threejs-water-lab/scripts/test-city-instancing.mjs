@@ -24,5 +24,24 @@ const groundStats = optimizeSectorScene(ground, { id: 'ground-cell-0-0', role: '
 check('ground intocado', groundStats.enabled === false && ground.children.length === 6);
 const aggregate = aggregateInstancingStats([stats, groundStats]);
 check('agregado calls salvos', aggregate.callsSavedEstimate === 12 && aggregate.sectors === 1);
+// r11: volumes OSM estaticos fundem; outro game_role segue protegido.
+const osmScene = new THREE.Group();
+const osmMaterial = new THREE.MeshStandardMaterial({ name: 'MVP | volumes OSM existentes' });
+for (let i = 0; i < 10; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 8), osmMaterial);
+  m.name = `OSM | predio ${i}`; m.position.set(i * 12, 6, 0);
+  m.userData.game_role = 'static_building_blockout';
+  osmScene.add(m);
+}
+const dinamico = new THREE.Mesh(shared, material);
+dinamico.name = 'porta movel'; dinamico.userData.game_role = 'dynamic_door';
+osmScene.add(dinamico);
+const osmStats = optimizeSectorScene(osmScene, { id: 'city-cell-0-0', role: 'visual-cell' });
+check('OSM estatico funde por balde 11 -> 3', osmStats.meshesBefore === 11 && osmStats.meshesAfter === 3);
+check('game_role dinamico preservado', osmScene.children.some((o) => o.name === 'porta movel'));
+const fundido = osmScene.children.find((o) => o.userData?.sourceCount === 6);
+check('sourceBoxes por predio', fundido?.userData.sourceBoxes?.length === 6 &&
+  Math.abs(fundido.userData.sourceBoxes[3].min.x - 32) < 0.001 &&
+  Math.abs(fundido.userData.sourceBoxes[3].max.y - 12) < 0.001);
 console.log(`${passed}/${passed + failed}`);
 process.exit(failed ? 1 : 0);

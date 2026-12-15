@@ -19,6 +19,20 @@ export function collectBuildingBoxes(root) {
       .map((m) => m?.name || '').join(' ');
     const name = `${materialName} ${object.name || ''}`;
     if (!BUILDING_NAME.test(name) || SKIP_NAME.test(materialName)) return;
+    // Mesh fundido pelo merge de cidade: expandir as caixas-fonte por predio.
+    if (Array.isArray(object.userData?.sourceBoxes) && object.userData.sourceBoxes.length) {
+      for (const fonte of object.userData.sourceBoxes) {
+        const b = new THREE.Box3(
+          new THREE.Vector3(fonte.min.x, fonte.min.y, fonte.min.z),
+          new THREE.Vector3(fonte.max.x, fonte.max.y, fonte.max.z))
+          .applyMatrix4(object.matrixWorld);
+        if (!Number.isFinite(b.min.x) || b.isEmpty()) continue;
+        boxes.push({ name: fonte.name || object.name || materialName,
+          min: { x: b.min.x, y: b.min.y, z: b.min.z },
+          max: { x: b.max.x, y: b.max.y, z: b.max.z } });
+      }
+      return;
+    }
     box.setFromObject(object);
     if (!Number.isFinite(box.min.x) || box.isEmpty()) return;
     boxes.push({ name: object.name || materialName,

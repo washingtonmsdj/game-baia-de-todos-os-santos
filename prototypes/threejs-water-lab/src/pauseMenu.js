@@ -2,8 +2,11 @@
 // Núcleo puro (normalizar/persistir/HTML escapado) + ligação DOM
 // mínima, sem dependência de Three.js: testável com elemento falso.
 // Quem aplica de verdade é o main (pixelRatio, teto de FPS, FOV,
-// sensibilidade do PointerLockControls, mudo do áudio da água e
-// visibilidade do HUD de runtime) via onSettings(settings).
+// sensibilidade do PointerLockControls, mudo do áudio da água,
+// visibilidade do HUD e os parâmetros de movimento da câmera —
+// bob/lean/shake/FOV dinâmico da lane 1) via onSettings(settings).
+// Rodada 5 da tela de início: o mesmo schema alimenta o painel de
+// opções do menu inicial (telaInicio.js), uma fonte só.
 // Configuração inválida/ausente cai para o padrão declarado — nunca
 // inventa valor fora da faixa nem aprova terrain_review.
 
@@ -19,6 +22,11 @@ export function defaultSettings({ maxFps = 30 } = {}) {
     sensibilidade: 1,
     mudo: false,
     mostrarHud: true,
+    // Movimento de câmera (lane 1), todos ligados por padrão:
+    bobCorrida: true,   // bob correndo + dip ao pousar (1ª pessoa)
+    leanStrafe: true,   // inclinação lateral + dip entrar/sair do carro
+    shakeColisao: true, // shake proporcional ao bater o carro
+    fovDinamico: true,  // FOV abre com velocidade e fecha ao frear
   };
 }
 
@@ -39,6 +47,10 @@ export function normalizeSettings(raw, defaults = defaultSettings()) {
     sensibilidade: Math.round(clamp(entrada.sensibilidade, 0.3, 2, base.sensibilidade) * 10) / 10,
     mudo: typeof entrada.mudo === 'boolean' ? entrada.mudo : base.mudo,
     mostrarHud: typeof entrada.mostrarHud === 'boolean' ? entrada.mostrarHud : base.mostrarHud,
+    bobCorrida: typeof entrada.bobCorrida === 'boolean' ? entrada.bobCorrida : base.bobCorrida,
+    leanStrafe: typeof entrada.leanStrafe === 'boolean' ? entrada.leanStrafe : base.leanStrafe,
+    shakeColisao: typeof entrada.shakeColisao === 'boolean' ? entrada.shakeColisao : base.shakeColisao,
+    fovDinamico: typeof entrada.fovDinamico === 'boolean' ? entrada.fovDinamico : base.fovDinamico,
   };
 }
 
@@ -58,6 +70,19 @@ export function saveSettings(storage, settings) {
   } catch {
     return false; // sem storage (privado/cheio): sessão segue, declarado no snapshot
   }
+}
+
+// Settings -> parâmetros do cameraModos (lane 1). Agrupamentos
+// declarados: bob cobre o dip de pouso, lean cobre o dip de
+// entrar/sair do veículo e FOV dinâmico cobre kick + freio.
+export function parametrosCameraDeSettings(settings) {
+  const s = normalizeSettings(settings);
+  return {
+    bobCorrida: s.bobCorrida, dipPouso: s.bobCorrida,
+    leanStrafe: s.leanStrafe, dipVeiculo: s.leanStrafe,
+    shakeColisao: s.shakeColisao,
+    fovKick: s.fovDinamico, fovFreio: s.fovDinamico,
+  };
 }
 
 const escapar = (valor) => String(valor ?? '')
@@ -96,6 +121,15 @@ export function htmlPausa(settings, { audioLigado = false } = {}) {
       <span><input type="checkbox" data-setting="mudo"${s.mudo ? ' checked' : ''} aria-label="Silenciar som ambiente"> Silenciar${audioLigado ? '' : ' <em>(áudio desligado nesta sessão — ?water=1&amp;audio=1)</em>'}</span></label>
     <label class="pause-linha"><span>HUD de estado do runtime</span>
       <span><input type="checkbox" data-setting="mostrarHud"${s.mostrarHud ? ' checked' : ''} aria-label="Mostrar HUD de estado"> Mostrar</span></label>
+    <h3>Movimento da câmera</h3>
+    <label class="pause-linha"><span>Bob ao correr e pousar (1ª pessoa)</span>
+      <span><input type="checkbox" data-setting="bobCorrida"${s.bobCorrida ? ' checked' : ''} aria-label="Bob ao correr e pousar"> Ligado</span></label>
+    <label class="pause-linha"><span>Inclinação lateral e entrar/sair do carro</span>
+      <span><input type="checkbox" data-setting="leanStrafe"${s.leanStrafe ? ' checked' : ''} aria-label="Inclinação lateral da câmera"> Ligado</span></label>
+    <label class="pause-linha"><span>Shake ao bater o carro</span>
+      <span><input type="checkbox" data-setting="shakeColisao"${s.shakeColisao ? ' checked' : ''} aria-label="Shake ao bater o carro"> Ligado</span></label>
+    <label class="pause-linha"><span>FOV dinâmico (velocidade e freio)</span>
+      <span><input type="checkbox" data-setting="fovDinamico"${s.fovDinamico ? ' checked' : ''} aria-label="FOV dinâmico"> Ligado</span></label>
     <div class="pause-acoes">
       <button type="button" data-pause-action="padroes">Restaurar padrões</button>
     </div>

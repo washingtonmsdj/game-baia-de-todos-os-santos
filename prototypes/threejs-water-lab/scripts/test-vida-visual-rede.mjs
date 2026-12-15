@@ -4,6 +4,7 @@ import { authoredSidewalkPlacements } from '../src/visualLife.js';
 import { extrairRedeAutoral, criarMinimapaCorredor, janelaZoom, estadoMinimapa, ruaMaisProxima } from '../src/minimapaCorredor.js';
 import { readFileSync } from 'node:fs';
 import { criarBussolaMarcos, estadoBussola } from '../src/bussolaMarcos.js';
+import { criarObjetivoTutorial } from '../src/objetivoTutorial.js';
 
 // Faixa de calcada x[-60,60] z[10,16] y=50; pista z[-6,8]; rampa x[-4,4]
 // z[8,16]; predio candidato cobrindo x[30,44] z[9,17].
@@ -248,4 +249,99 @@ const estBussolaDireta = estadoBussola(
     vias: redeVias.vias, nomesRuas: { 111: 'Rua Teste Real' } },
   { jogador: [2, 50, 12], headingRad: 0 });
 assert.equal(estBussolaDireta.ruaAtual.nome, 'Rua Teste Real');
-console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra}`);
+// Par nas bocas SEM zebra (crossing_unmarked): mesma fixture da zebra
+// sem decal, aresta unmarked. Par inteiro nas duas bocas, flancos
+// sobre a calcada; um lado bloqueado = nenhum par; teto proprio de
+// 24 bocas com stride (fora do teto declarado, nao inundar laranja).
+const docSemZebra = { ...docZebra, decals: { items: [] },
+  navigation: { nodes: docZebra.navigation.nodes,
+    edges: [{ kind: 'crossing_unmarked', from: 'boca-norte', to: 'boca-sul' }] } };
+const rSemZebra = authoredSidewalkPlacements(docSemZebra);
+assert.equal(rSemZebra.stats.arestasSemZebra, 1);
+assert.equal(rSemZebra.stats.bocasSemZebra, 2,
+  `bocas=${rSemZebra.stats.bocasSemZebra}`);
+assert.equal(rSemZebra.stats.bocasSemZebraConfirmadas, 2,
+  `confirmadas=${rSemZebra.stats.bocasSemZebraConfirmadas} semPar=${rSemZebra.stats.bocasSemZebraSemPar} motivos=${JSON.stringify(rSemZebra.stats.bocasSemZebraMotivos)}`);
+assert.equal(rSemZebra.stats.balizadoresBocaSemZebra, 4);
+const deBocaSemZebra = rSemZebra.placements.bollards.filter((b) => b.bocaSemZebra);
+assert.equal(deBocaSemZebra.length, 4);
+for (const b of deBocaSemZebra) {
+  assert.ok(b.travessia, 'boca sem zebra tambem e reforcado');
+  assert.ok(Math.abs(b.x) >= 0.9 && Math.abs(b.x) <= 3.0, `flanco x=${b.x}`);
+  assert.ok(Math.abs(b.z) >= 10 && Math.abs(b.z) <= 16, `boca fora da calcada z=${b.z}`);
+}
+assert.ok(deBocaSemZebra.some((b) => b.x > 0 && b.z > 0)
+  && deBocaSemZebra.some((b) => b.x < 0 && b.z > 0)
+  && deBocaSemZebra.some((b) => b.x > 0 && b.z < 0)
+  && deBocaSemZebra.some((b) => b.x < 0 && b.z < 0),
+  'par dos dois lados nas duas bocas sem zebra');
+// Travessia com zebra perto nao ganha par sem zebra duplicado.
+const rComZebraPerto = authoredSidewalkPlacements({ ...docZebra,
+  navigation: { nodes: docZebra.navigation.nodes, edges: [
+    { kind: 'crossing', crossing: 'zebra-teste', from: 'boca-norte', to: 'boca-sul' },
+    { kind: 'crossing_unmarked', from: 'boca-norte', to: 'boca-sul' }] } });
+assert.equal(rComZebraPerto.stats.bocasSemZebraComZebra, 1);
+assert.equal(rComZebraPerto.stats.balizadoresBocaSemZebra, 0);
+// Um lado sem calcada confirmada = par nenhum, declarado.
+const rSemZebraUmLado = authoredSidewalkPlacements({ ...docSemZebra,
+  building_collision: docZebraUmLado.building_collision });
+assert.equal(rSemZebraUmLado.stats.bocasSemZebraConfirmadas, 0,
+  `confirmadas=${rSemZebraUmLado.stats.bocasSemZebraConfirmadas}`);
+assert.equal(rSemZebraUmLado.stats.bocasSemZebraSemPar, 2);
+assert.ok(!rSemZebraUmLado.placements.bollards.some((b) => b.bocaSemZebra));
+// Teto proprio: 32 travessias unmarked espacadas = candidatas > 24,
+// confirmadas <= 24 e foraDoTeto declarado; balizadores <= 48.
+const segLongoN = [], segLongoS = [];
+for (let x = -420; x < 420; x += 10) {
+  segLongoN.push({ layer: 'visual', role: 'sidewalk', ...quad(x, x + 10, 10, 16, 50) });
+  segLongoS.push({ layer: 'visual', role: 'sidewalk', ...quad(x, x + 10, -16, -10, 50) });
+}
+const nosTeto = [], arestasTeto = [];
+for (let i = 0; i < 32; i++) {
+  const x = -400 + i * 25;
+  nosTeto.push({ id: `n${i}`, position: [x, 50, 10] },
+    { id: `s${i}`, position: [x, 50, -10] });
+  arestasTeto.push({ kind: 'crossing_unmarked', from: `n${i}`, to: `s${i}` });
+}
+const rTeto = authoredSidewalkPlacements({ id: 'teto', meshes: [
+  ...segLongoN, ...segLongoS,
+  { layer: 'visual', role: 'carriageway', ...quad(-420, 420, -8, 8, 49.85) }],
+  building_collision: { obstacles: [] },
+  navigation: { nodes: nosTeto, edges: arestasTeto } });
+assert.ok(rTeto.stats.bocasSemZebraCandidatas > 24,
+  `candidatas=${rTeto.stats.bocasSemZebraCandidatas}`);
+assert.ok(rTeto.stats.bocasSemZebraConfirmadas <= 24,
+  `confirmadas=${rTeto.stats.bocasSemZebraConfirmadas}`);
+assert.equal(rTeto.stats.bocasSemZebraForaDoTeto,
+  rTeto.stats.bocasSemZebraCandidatas - rTeto.stats.bocasSemZebraConfirmadas);
+assert.ok(rTeto.stats.balizadoresBocaSemZebra <= 48,
+  `balizadores=${rTeto.stats.balizadoresBocaSemZebra}`);
+assert.equal(rTeto.stats.balizadoresBocaSemZebra,
+  rTeto.placements.bollards.filter((b) => b.bocaSemZebra).length);
+// Rua atual no painel do objetivo: mesmo corredor compartilhado do
+// minimapa; nome no snapshot/dataset/aria, sem nome = motivo.
+const elObjetivo = () => { const filhos = {
+    '[data-objetivo-titulo]': { textContent: '' },
+    '[data-objetivo-texto]': { textContent: '' },
+    '[data-objetivo-dica]': { textContent: '' },
+    '[data-objetivo-barra]': { style: {} } };
+  return { dataset: {}, hidden: false, attrs: {}, filhos,
+    querySelector: (s) => filhos[s] ?? null,
+    setAttribute(k, v) { this.attrs[k] = v; } }; };
+const corredorObj = { marcos: [
+    { id: 'spawn', label: 'Início', x: 0, z: 12 },
+    { id: 'juncao', label: 'Junção', x: 0, z: -40 }],
+  ruaAtual: { nome: 'Rua Teste Real', motivo: 'nomeada' } };
+const elObj = elObjetivo();
+const objetivoRua = criarObjetivoTutorial(elObj,
+  { corredor: corredorObj, storage: null });
+const estObj = objetivoRua.update({ jogador: [2, 50, 12], headingRad: 0 });
+assert.equal(estObj.ruaAtual.nome, 'Rua Teste Real');
+assert.equal(elObj.dataset.ruaAtual, 'Rua Teste Real');
+assert.match(elObj.attrs['aria-label'], /Rua atual Rua Teste Real/);
+corredorObj.ruaAtual = { nome: null, motivo: 'via-sem-nome-no-dado' };
+const estObjSemNome = objetivoRua.update({ jogador: [2, 50, 12], headingRad: 0 });
+assert.equal(estObjSemNome.ruaAtual.nome, null);
+assert.equal(elObj.dataset.ruaMotivo, 'via-sem-nome-no-dado');
+assert.match(elObj.attrs['aria-label'], /Sem nome de rua \(via-sem-nome-no-dado\)/);
+console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra} bocasSemZebra=${rSemZebra.stats.bocasSemZebraConfirmadas}/${rSemZebra.stats.bocasSemZebra} teto=${rTeto.stats.bocasSemZebraConfirmadas}/${rTeto.stats.bocasSemZebraCandidatas}`);

@@ -176,6 +176,22 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
   const texto=el?.querySelector?.('[data-objetivo-texto]')??null;
   const dica=el?.querySelector?.('[data-objetivo-dica]')??null;
   const barra=el?.querySelector?.('[data-objetivo-barra]')??null;
+  // Linha da rua atual criada pelo JS (sem tocar index/styles do
+  // agente 7): o minimapa publica corredor.ruaAtual no MESMO objeto
+  // que este painel recebe, entao objetivo/bussola/minimapa mostram
+  // o mesmo nome com a mesma histerese. Sem nome no dado a linha
+  // some e o motivo fica no dataset/aria, nunca nome inventado.
+  let linhaRua=el?.querySelector?.('[data-objetivo-rua]')??null;
+  if(linhaRua&&!('style' in linhaRua))linhaRua=null;
+  if(!linhaRua&&el?.appendChild&&typeof document!=='undefined'&&document.createElement){
+    linhaRua=document.createElement('div');
+    linhaRua.setAttribute('data-objetivo-rua','');
+    linhaRua.style.cssText='margin-top:2px;font-size:11px;font-weight:700;'
+      +'letter-spacing:.02em;color:#e5be57;white-space:nowrap;'
+      +'overflow:hidden;text-overflow:ellipsis';
+    if(el.insertBefore&&dica)el.insertBefore(linhaRua,dica);
+    else el.appendChild(linhaRua);
+  }
   function update(entrada={}){
     ultimaEntrada=entrada;
     ultimo=avancarObjetivo(estado,{...entrada,visivel,
@@ -190,7 +206,8 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
         distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM)};
         gravarRecorde(cofre,recorde);}
     }
-    ultimo={...ultimo,missao:{...ultimo.missao,recorde,novoRecorde}};
+    ultimo={...ultimo,ruaAtual:dados?.ruaAtual??null,
+      missao:{...ultimo.missao,recorde,novoRecorde}};
     if(el){
       el.hidden=!visivel||!ultimo.enabled;
       el.dataset.etapa=ultimo.concluido?'concluido':(ultimo.etapa?.id??'sem-objetivo');
@@ -199,6 +216,15 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
       el.dataset.concluido=String(ultimo.concluido);
       el.dataset.distancia=ultimo.distanciaM===null?'sem-alvo'
         :String(Math.round(ultimo.distanciaM));
+      el.dataset.ruaAtual=ultimo.ruaAtual?.nome??'sem-nome';
+      el.dataset.ruaMotivo=ultimo.ruaAtual?.motivo??'nomeada';
+      if(linhaRua){
+        if(ultimo.ruaAtual?.nome){
+          linhaRua.textContent=`Rua atual: ${ultimo.ruaAtual.nome}`;
+          linhaRua.style.display='';
+          linhaRua.setAttribute?.('title','Rua atual (nome candidato do dado)');
+        }else{linhaRua.textContent='';linhaRua.style.display='none';}
+      }
       const cabeca=ultimo.concluido?'Objetivo concluído'
         :`Objetivo · etapa ${ultimo.indice}/${ultimo.total}`;
       const corpo=ultimo.concluido
@@ -214,7 +240,10 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
       if(texto)texto.textContent=corpo;
       if(dica)dica.textContent=ultimo.dica??'';
       if(barra)barra.style.width=`${Math.round(ultimo.progresso*100)}%`;
-      el.setAttribute?.('aria-label',`${cabeca}: ${corpo}. ${ultimo.dica??''}`);
+      const ruaTxt=ultimo.ruaAtual?.nome
+        ?` Rua atual ${ultimo.ruaAtual.nome} (nome candidato do dado).`
+        :(ultimo.ruaAtual?` Sem nome de rua (${ultimo.ruaAtual.motivo}).`:'');
+      el.setAttribute?.('aria-label',`${cabeca}: ${corpo}. ${ultimo.dica??''}${ruaTxt}`);
     }
     return ultimo;
   }
@@ -241,7 +270,8 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
       estado.comecouEm=agoraMs-duracao;
       novoRecorde=false;recordeGravado=false;
       ultimo=avancarObjetivo(estado,{visivel,agoraMs});
-      ultimo={...ultimo,missao:{...ultimo.missao,recorde,novoRecorde}};
+      ultimo={...ultimo,ruaAtual:dados?.ruaAtual??null,
+      missao:{...ultimo.missao,recorde,novoRecorde}};
       return ultimo;
     },
     snapshot:()=>ultimo};
