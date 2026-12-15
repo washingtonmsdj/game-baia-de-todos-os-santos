@@ -18,10 +18,11 @@ const TIMEOUT = Number(opt('--timeout-ms', 300000));
 const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SAIDA_DIR = join(LAB, 'artifacts', 'agua-orla-reflexo-r12');
 const URL_JOGO = `http://127.0.0.1:${PORTA}/?ruas=1&traffic=1&npc=calcada&vehicle=1&water=1&autostart=1&camera=td`;
+// Oceano primeiro (A/B + paleta), canal depois; pier e placeholder
+// (r8) e o job tem teto ~370 s sob saturacao — pier fora da r12.
 const PONTOS = [
-  { nome: 'pier', x: -267, y: 8.1, z: -304 },
-  { nome: 'canal', x: -310, y: 2.0, z: -304 },
   { nome: 'oceano', x: -420, y: 3.0, z: -304 },
+  { nome: 'canal', x: -310, y: 2.0, z: -304 },
 ];
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const resultado = { quando: new Date().toISOString(), url: URL_JOGO, console: [], excecoes: [], pontos: {}, adaptativo: null, ok: false, erro: null };
@@ -148,24 +149,25 @@ async function main() {
   for (const ponto of PONTOS) {
     await avaliar(`(()=>{const a=window.__ALL_SAINTS__;
       Object.defineProperty(a.player,'feet',{configurable:true,get:()=>[${ponto.x},${ponto.y},${ponto.z}]});return a.player.feet;})()`);
-    const assentado = await esperarAssentado(240000);
+    const assentado = await esperarAssentado(150000);
     const registro = { assentado: assentado.assentado, esperaMs: assentado.esperaMs, streaming: assentado.streaming };
-    if (ponto.nome === 'pier') {
+    if (ponto.nome === 'oceano') {
       registro.topDown = { estado: await estado(), medida: await medir(4000) };
       await teclaC(); // top-down -> terceira pessoa
     }
+    resultado.pontos[ponto.nome] = registro; gravar();
     registro.congelado = JSON.parse(await avaliar(
       `JSON.stringify(window.__ALL_SAINTS__.waterRuntime.setTimeFrozen(true, 42))`));
     registro.estado384 = await estado();
-    registro.medida384 = await medir(4000);
+    registro.medida384 = await medir(3000);
     await esperarRenders(2);
-    registro.foto384 = await fotoDe(`${ponto.nome}-384.png`);
+    registro.foto384 = await fotoDe(`${ponto.nome}-384.png`); gravar();
     registro.troca512 = await avaliar(`window.__ALL_SAINTS__.waterRuntime.setReflectionResolution(512)`);
     await esperarRenders(2);
     registro.estado512 = await estado();
-    registro.medida512 = await medir(4000);
+    registro.medida512 = await medir(3000);
     await esperarRenders(2);
-    registro.foto512 = await fotoDe(`${ponto.nome}-512.png`);
+    registro.foto512 = await fotoDe(`${ponto.nome}-512.png`); gravar();
     await avaliar(`window.__ALL_SAINTS__.waterRuntime.setReflectionResolution(384)`);
   resultado.costa = JSON.parse(await avaliar(`JSON.stringify((()=>{
     const w=window.__ALL_SAINTS__.waterRuntime;
@@ -176,14 +178,14 @@ async function main() {
       waterPolygon:w.waterPolygon,boatSpawn:w.boatSpawn,
       paleta:w.waterPalette,timeFrozen:w.timeFrozen};})())`));
     await esperarRenders(2);
-    registro.foto384b = await fotoDe(`${ponto.nome}-384b.png`);
+    registro.foto384b = await fotoDe(`${ponto.nome}-384b.png`); gravar();
     if (ponto.nome === 'oceano') {
       registro.paletaBase = JSON.parse(await avaliar(
         `JSON.stringify(window.__ALL_SAINTS__.waterRuntime.waterPalette)`));
       registro.paletaCandidataOk = await avaliar(
         `window.__ALL_SAINTS__.waterRuntime.setWaterPalette({fresnelCap:0.65,reflectTint:[0.85,1.0,1.05]})`);
       await esperarRenders(2);
-      registro.fotoPaleta = await fotoDe('oceano-paleta.png');
+      registro.fotoPaleta = await fotoDe('oceano-paleta.png'); gravar();
       registro.paletaAplicada = JSON.parse(await avaliar(
         `JSON.stringify(window.__ALL_SAINTS__.waterRuntime.waterPalette)`));
       await avaliar(`window.__ALL_SAINTS__.waterRuntime.setWaterPalette({fresnelCap:0.80,reflectTint:[1,1,1]})`);
@@ -216,13 +218,13 @@ async function main() {
   const pts = Object.values(resultado.pontos);
   const ad = resultado.adaptativo;
   resultado.ok = Boolean(boot.fonte === 'rede' && boot.waterEnabled === true
-    && pts.length === 3 && pts.every((p) => p.assentado
+    && pts.length === 2 && pts.every((p) => p.assentado
       && p.medida384.rendersDelta > 0 && p.medida512.rendersDelta > 0
       && p.medida384.reflexo.resolution === 384 && p.medida512.reflexo.resolution === 512
       && p.foto384.bytes > 10000 && p.foto512.bytes > 10000
       && p.foto384b.bytes > 10000 && p.congelado.frozen === true
       && p.congelado.time === 42 && p.descongelado.frozen === false)
-    && resultado.pontos.pier.topDown.medida.rendersDelta === 0
+    && resultado.pontos.oceano.topDown.medida.rendersDelta === 0
     && ad.aposDescer.reflexo.resolution === 256 && ad.aposDescer.reflexo.updateHz === 10
     && ad.travado.enabled === false
     && ad.final.reflexo.resolution === 384 && ad.final.reflexo.updateHz === 15
