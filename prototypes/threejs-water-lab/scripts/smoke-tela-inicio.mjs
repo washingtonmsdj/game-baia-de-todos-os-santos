@@ -1,0 +1,225 @@
+// Smoke da tela de inicio (lane 7). Vite + Chrome headless em portas
+// proprias; ?menu=1 forca o menu mesmo com webdriver. Mede tempo ate
+// o menu no DOM, screenshot do menu (1280x720 e 800x600, sem
+// sobreposicao painel/viewport), espera o boot atras do menu, clica
+// Jogar, confere entrada no jogo e screenshot. Depois confere
+// ?autostart=1 sem menu. Resultado incremental em
+// artifacts/tela-inicio/smoke.json.
+// Uso: node scripts/smoke-tela-inicio.mjs [--porta 5297] [--cdp 9397] [--timeout-ms 240000]
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+const opt = (nome, padrao) => { const i = args.indexOf(nome); return i >= 0 ? args[i + 1] : padrao; };
+const PORTA = Number(opt('--porta', 5297));
+const CDP = Number(opt('--cdp', 9397));
+const TIMEOUT = Number(opt('--timeout-ms', 240000));
+const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = join(LAB, 'artifacts', 'tela-inicio');
+const SAIDA = join(DIR, 'smoke.json');
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const resultado = { quando: new Date().toISOString(), console: [], excecoes: [], ok: false, erro: null };
+const filhos = [];
+function gravar() { mkdirSync(DIR, { recursive: true }); writeFileSync(SAIDA, JSON.stringify(resultado, null, 2)); }
+async function esperarHttp(url, ms) {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) { try { const r = await fetch(url); if (r.ok) return r; } catch {} await dormir(500); }
+  throw new Error(`timeout esperando ${url}`);
+}
+function acharChrome() {
+  return [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    join(process.env.LOCALAPPDATA ?? '', 'Google\\Chrome\\Application\\chrome.exe'),
+  ].find((c) => existsSync(c));
+}
+
+async function main() {
+  const vite = spawn(process.execPath, [join(LAB, 'node_modules', 'vite', 'bin', 'vite.js'),
+    '--port', String(PORTA), '--strictPort', '--host', '127.0.0.1'], { cwd: LAB, stdio: 'ignore' });
+  filhos.push(vite);
+  await esperarHttp(`http://127.0.0.1:${PORTA}/`, 60000);
+  const chromeExe = acharChrome();
+  if (!chromeExe) throw new Error('chrome.exe nao encontrado');
+  const perfil = join(process.env.TEMP ?? LAB, `bay-smoke-menu-${CDP}`);
+  const chrome = spawn(chromeExe, ['--headless=new', `--remote-debugging-port=${CDP}`,
+    `--user-data-dir=${perfil}`, '--no-first-run', '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
+  filhos.push(chrome);
+  const lista = await (await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30000)).json();
+  const pagina = lista.find((t) => t.type === 'page');
+  const ws = new WebSocket(pagina.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0; const pendentes = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pendentes.has(m.id)) { pendentes.get(m.id)(m); pendentes.delete(m.id); return; }
+    if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) {
+      resultado.console.push({ tipo: m.params.type, texto: (m.params.args ?? []).map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300) });
+    }
+    if (m.method === 'Runtime.exceptionThrown') {
+      resultado.excecoes.push(String(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text ?? '').slice(0, 300));
+    }
+  };
+  const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; pendentes.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const avaliar = async (expression) => {
+    const r = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+    return r.result?.result?.value;
+  };
+  const foto = async (nome) => {
+    mkdirSync(DIR, { recursive: true });
+    const r = await cdp('Page.captureScreenshot', { format: 'png' });
+    const dados = r.result?.data;
+    if (dados) writeFileSync(join(DIR, nome), Buffer.from(dados, 'base64'));
+    return Boolean(dados);
+  };
+  await cdp('Runtime.enable'); await cdp('Page.enable');
+  // Rodada 2: semeia recorde/camera reais no perfil do smoke para
+  // provar o cartao de missao e o botao Continuar (perfil descartavel).
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try{
+    localStorage.setItem('boas-missao-corredor-recorde-v1', JSON.stringify({pontos:310,duracaoMs:245000}));
+    localStorage.setItem('bay-camera-v1', JSON.stringify({modo:'top-down',alturaTopDown:44,distanciaTp:8}));
+  }catch(e){}` });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+
+  const exprMenu = `JSON.stringify((()=>{const m=document.querySelector('#tela-inicio');
+    const painel=document.querySelector('.menu-painel')?.getBoundingClientRect();
+    const jogar=document.querySelector('[data-menu-jogar]');
+    return {menuVisivel:!!m&&!m.hidden&&getComputedStyle(m).display!=='none',
+      titulo:document.querySelector('.menu-titulo')?.innerText??null,
+      tagline:document.querySelector('.menu-tagline')?.innerText??null,
+      jogarTexto:jogar?.innerText??null,jogarDesabilitado:jogar?.disabled??null,
+      missaoRecorde:document.querySelector('[data-menu-missao-recorde]')?.innerText??null,
+      missaoNota:document.querySelector('[data-menu-missao-nota]')?.innerText??null,
+      etapa:document.querySelector('[data-menu-etapa]')?.innerText??null,
+      menuT0:window.__ALL_SAINTS_MENU_T0__??null,
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,
+      boot:window.__ALL_SAINTS_BOOT__?.snapshot?.()??null,
+      painel:painel?{x:painel.x,y:painel.y,largura:painel.width,altura:painel.height,
+        dentroViewport:painel.x>=0&&painel.y>=0&&painel.x+painel.width<=innerWidth+1&&painel.y+painel.height<=innerHeight+1}:null,
+      viewport:{largura:innerWidth,altura:innerHeight}};})())`;
+
+  const t0 = Date.now();
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&vehicle=1&water=1&menu=1` });
+  // Menu cedo: antes do boot fechar (markup inline).
+  let cedo = null;
+  while (Date.now() - t0 < 30000) {
+    await dormir(500);
+    const v = await avaliar(exprMenu);
+    if (v) { cedo = JSON.parse(v); if (cedo.menuVisivel) break; }
+  }
+  resultado.menuCedo = { ...cedo, emMs: Date.now() - t0 };
+  resultado.fotoMenu1280 = await foto('menu-1280x720.png');
+  gravar();
+
+  // 800x600 sem sobreposicao/corte do painel.
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await dormir(800);
+  resultado.menu800 = JSON.parse(await avaliar(exprMenu));
+  resultado.fotoMenu800 = await foto('menu-800x600.png');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  gravar();
+
+  // Espera o mundo pre-carregar atras do menu.
+  let pronto = null;
+  while (Date.now() - t0 < TIMEOUT) {
+    await dormir(2000);
+    const v = await avaliar(exprMenu);
+    if (v) {
+      pronto = JSON.parse(v);
+      resultado.ultimoMenu = pronto; gravar();
+      if (pronto.menu?.estado === 'menu-pronto') break;
+      if (pronto.menu?.estado === 'erro') throw new Error(`boot erro atras do menu: ${JSON.stringify(pronto.boot?.erro)}`);
+    }
+  }
+  resultado.bootAtrasDoMenuMs = Date.now() - t0;
+  if (pronto?.menu?.estado !== 'menu-pronto') throw new Error(`menu nao ficou pronto: ${JSON.stringify(pronto?.menu)} boot=${JSON.stringify(pronto?.boot?.status)}`);
+
+  resultado.fotoMenuPronto = await foto('menu-pronto-continuar-1280x720.png');
+  gravar();
+
+  // Rodada 3: semeia save de missao real (etapa sinal, posicao perto
+  // do spawn lido do runtime) e recarrega o menu para provar o
+  // Continuar retomando etapa/pontos/posicao + fonte assinar.
+  resultado.semeaduraSave = JSON.parse(await avaliar(`JSON.stringify((()=>{const a=window.__ALL_SAINTS__;
+    const spawn=a?.config?.spawn??null; if(!spawn) return {ok:false};
+    const posicao=[spawn[0]+2,spawn[1],spawn[2]];
+    localStorage.setItem('boas-missao-save-v1', JSON.stringify({versao:1,etapaId:'sinal',
+      concluidas:['olhar','juncao'],pontos:60,posicao,headingRad:null,duracaoMs:90000,salvoEm:Date.now()}));
+    return {ok:true,spawn,posicao};})())`));
+  const tSave = Date.now();
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&vehicle=1&water=1&menu=1` });
+  let prontoSave = null;
+  while (Date.now() - tSave < TIMEOUT) {
+    await dormir(2000);
+    const v = await avaliar(exprMenu);
+    if (v) {
+      prontoSave = JSON.parse(v);
+      resultado.ultimoMenu = prontoSave; gravar();
+      if (prontoSave.menu?.estado === 'menu-pronto') break;
+      if (prontoSave.menu?.estado === 'erro') throw new Error(`boot erro atras do menu (save): ${JSON.stringify(prontoSave.boot?.erro)}`);
+    }
+  }
+  resultado.bootComSaveMs = Date.now() - tSave;
+  if (prontoSave?.menu?.estado !== 'menu-pronto') throw new Error(`menu com save nao ficou pronto: ${JSON.stringify(prontoSave?.menu)}`);
+  resultado.fotoMenuSave = await foto('menu-save-continuar-1280x720.png');
+  gravar();
+
+  // Clica Jogar de verdade (mouse CDP no centro do botao).
+  const caixa = JSON.parse(await avaliar(`JSON.stringify((()=>{const r=document.querySelector('[data-menu-jogar]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())`));
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: caixa.x, y: caixa.y, button: 'left', clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: caixa.x, y: caixa.y, button: 'left', clickCount: 1 });
+  await dormir(4000);
+  resultado.aposJogar = JSON.parse(await avaliar(`JSON.stringify((()=>{const a=window.__ALL_SAINTS__;const s=a?.snapshot?.();
+    return {menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,menuSnap:s?.menu??null,
+      menuOculto:document.querySelector('#tela-inicio')?.hidden??null,
+      grounded:s?.player?.grounded??null,falls:s?.player?.falls??null,
+      posicao:s?.player?.position??null,objetivo:s?.objetivo??null,saveMissao:s?.saveMissao??null,
+      fonte:s?.ruasAutorais?.fonte??null,camera:s?.cameraMode?.mode??null,
+      boot:s?.boot?.status??null};})())`));
+  resultado.fotoJogo = await foto('jogo-apos-jogar.png');
+  gravar();
+
+  // Autostart: sem menu, direto no jogo (compatibilidade dos smokes).
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&autostart=1` });
+  let auto = null;
+  const t1 = Date.now();
+  while (Date.now() - t1 < TIMEOUT) {
+    await dormir(2000);
+    const v = await avaliar(`JSON.stringify((()=>{const s=window.__ALL_SAINTS__?.snapshot?.();
+      return {menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,
+        menuOculto:document.querySelector('#tela-inicio')?.hidden??null,
+        grounded:s?.player?.grounded??null,boot:s?.boot?.status??null};})())`);
+    if (v) { auto = JSON.parse(v); if (auto.boot === 'pronto' && auto.grounded === true) break; }
+  }
+  resultado.autostart = { ...auto, emMs: Date.now() - t1 };
+
+  resultado.ok = Boolean(
+    resultado.menuCedo?.menuVisivel && resultado.menu800?.painel?.dentroViewport
+    && resultado.ultimoMenu?.jogarTexto === 'Continuar'
+    && resultado.ultimoMenu?.menu?.fonteProgresso === 'assinar'
+    && (resultado.ultimoMenu?.missaoRecorde ?? '').includes('etapa 3/4')
+    && (resultado.ultimoMenu?.missaoRecorde ?? '').includes('310 pts')
+    && (resultado.ultimoMenu?.missaoNota ?? '').includes('posição salvas')
+    && resultado.aposJogar?.objetivo?.etapa?.id === 'sinal'
+    && resultado.aposJogar?.objetivo?.missao?.pontos === 60
+    && resultado.semeaduraSave?.ok === true
+    && Array.isArray(resultado.aposJogar?.posicao)
+    && Math.hypot(resultado.aposJogar.posicao[0] - resultado.semeaduraSave.posicao[0],
+      resultado.aposJogar.posicao[2] - resultado.semeaduraSave.posicao[2]) < 3
+    && resultado.aposJogar?.menu?.estado === 'jogando' && resultado.aposJogar?.menuOculto === true
+    && resultado.aposJogar?.grounded === true && resultado.aposJogar?.falls === 0
+    && resultado.autostart?.menu?.autostart === true && resultado.autostart?.menuOculto === true
+    && resultado.excecoes.length === 0);
+  gravar();
+  console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, aposJogar: resultado.aposJogar, autostart: resultado.autostart, console: resultado.console, excecoes: resultado.excecoes }, null, 2));
+  ws.close();
+}
+
+main()
+  .catch((e) => { resultado.erro = String(e?.stack ?? e); gravar(); console.error(resultado.erro); process.exitCode = 1; })
+  .finally(async () => {
+    await dormir(500);
+    for (const f of filhos) { try { f.kill(); } catch {} }
+  });

@@ -1,0 +1,249 @@
+// Teste da tela de inicio (lane 7): logica pura + fiacao com DOM falso.
+// Uso: node scripts/test-tela-inicio.mjs
+import assert from 'node:assert/strict';
+import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, DICAS_MENU,
+  lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU } from '../src/telaInicio.js';
+import { SAVE_MISSAO_KEY, montarSaveMissao } from '../src/saveMissao.js';
+
+let passou = 0;
+const t = (nome, fn) => { fn(); passou++; console.log('ok', nome); };
+
+t('autostart: parametro, menu=0, webdriver, menu forcado, padrao', () => {
+  assert.deepEqual(decidirAutostart({ search: '?autostart=1' }), { autostart: true, motivo: 'parametro-autostart' });
+  assert.deepEqual(decidirAutostart({ search: '?menu=0' }), { autostart: true, motivo: 'parametro-autostart' });
+  assert.deepEqual(decidirAutostart({ search: '?ruas=1', webdriver: true }), { autostart: true, motivo: 'automacao-webdriver' });
+  assert.deepEqual(decidirAutostart({ search: '?menu=1', webdriver: true }), { autostart: false, motivo: 'menu-forcado' });
+  assert.deepEqual(decidirAutostart({ search: '?ruas=1&vehicle=1' }), { autostart: false, motivo: 'menu' });
+});
+
+t('estadoMenu: carregando, aguardando, pronto, erro, autostart', () => {
+  assert.equal(estadoMenu('carregando', false, false), 'menu-carregando');
+  assert.equal(estadoMenu('carregando', true, false), 'aguardando');
+  assert.equal(estadoMenu('pronto', false, false), 'menu-pronto');
+  assert.equal(estadoMenu('pronto', true, false), 'jogando');
+  assert.equal(estadoMenu('erro', true, false), 'erro');
+  assert.equal(estadoMenu('carregando', false, true), 'jogando');
+});
+
+t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
+  assert.equal(dicaPara(0), DICAS_MENU[0]);
+  assert.equal(dicaPara(7), DICAS_MENU[1]);
+  assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
+  const html = markupMenu();
+  for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'role="progressbar"']) {
+    assert.ok(html.includes(trecho), trecho);
+  }
+});
+
+function elementoFalso() {
+  const filhos = new Map();
+  const mk = () => ({
+    hidden: false, disabled: false, textContent: '', title: '', style: {},
+    attrs: {}, listeners: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    focus() { this.focou = true; },
+  });
+  for (const sel of ['[data-menu-jogar]', '[data-menu-controles]', '[data-menu-controles-painel]',
+    '[data-menu-opcoes]', '[data-menu-etapa]', '[data-menu-barra]', '[data-menu-barra-fill]',
+    '[data-menu-meta]', '[data-menu-dica]', '[data-menu-erro]', '[data-menu-erro-titulo]',
+    '[data-menu-erro-dica]', '[data-menu-retry]', '[data-menu-estado]', '[data-menu-progresso]',
+    '[data-menu-missao-objetivo]', '[data-menu-missao-recorde]', '[data-menu-missao-nota]', '[data-menu-recomecar]']) {
+    filhos.set(sel, mk());
+  }
+  filhos.get('[data-menu-controles-painel]').hidden = true;
+  filhos.get('[data-menu-erro]').hidden = true;
+  return {
+    hidden: false, innerHTML: '', filhos,
+    classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+    querySelector(sel) { return filhos.get(sel) ?? null; },
+  };
+}
+
+t('fluxo: menu carrega, clicar antes aguarda e entra ao ficar pronto', () => {
+  let bootSnap = { status: 'carregando', etapa: 'cidade', rotulo: 'Cidade oficial (setores)', detalhe: '10/25 setores', progresso: 0.5 };
+  let entrou = 0;
+  const el = elementoFalso();
+  const menu = createStartScreen(el, {
+    search: '?ruas=1', timer: false, boot: { snapshot: () => bootSnap },
+    onJogar: () => { entrou++; },
+  });
+  assert.equal(menu.snapshot().estado, 'menu-carregando');
+  assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Jogar · 50%');
+  el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(menu.snapshot().estado, 'aguardando');
+  assert.equal(entrou, 0);
+  bootSnap = { status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 };
+  menu.atualizar();
+  assert.equal(menu.snapshot().estado, 'jogando');
+  assert.equal(entrou, 1);
+  assert.equal(el.hidden, true);
+  menu.atualizar();
+  assert.equal(entrou, 1, 'nao entra duas vezes');
+});
+
+t('fluxo: pronto sem clique foca Jogar; opcoes so apos ligar+pronto', () => {
+  let bootSnap = { status: 'carregando', etapa: 'manifest', rotulo: 'Manifesto', progresso: 0.1 };
+  const el = elementoFalso();
+  const menu = createStartScreen(el, { search: '', timer: false, boot: { snapshot: () => bootSnap } });
+  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, true);
+  menu.ligarOpcoes(() => {});
+  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, true, 'ainda carregando');
+  bootSnap = { status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 };
+  menu.atualizar();
+  assert.equal(menu.snapshot().estado, 'menu-pronto');
+  assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Jogar');
+  assert.equal(el.filhos.get('[data-menu-jogar]').focou, true);
+  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, false);
+  el.filhos.get('[data-menu-controles]').listeners.click();
+  assert.equal(el.filhos.get('[data-menu-controles-painel]').hidden, false);
+  assert.equal(el.filhos.get('[data-menu-controles]').attrs['aria-expanded'], 'true');
+});
+
+t('erro do boot vira painel com retry; autostart esconde sem onJogar', () => {
+  const el = elementoFalso();
+  const menu = createStartScreen(el, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'erro', etapa: 'manifest', progresso: 0.05, erro: { titulo: 'Arquivo não encontrado', dica: 'Rode o package.' } }) },
+  });
+  assert.equal(menu.snapshot().estado, 'erro');
+  assert.equal(el.filhos.get('[data-menu-erro]').hidden, false);
+  assert.equal(el.filhos.get('[data-menu-jogar]').disabled, true);
+
+  let entrou = 0;
+  const el2 = elementoFalso();
+  const menu2 = createStartScreen(el2, { search: '?autostart=1', timer: false, onJogar: () => { entrou++; } });
+  assert.equal(menu2.snapshot().estado, 'jogando');
+  assert.equal(menu2.snapshot().motivoAutostart, 'parametro-autostart');
+  assert.equal(el2.hidden, true);
+  assert.equal(entrou, 0);
+});
+
+t('recorde real: parse, invalido vira null, tempo formatado', () => {
+  const mem = new Map([[RECORDE_KEY_MENU, JSON.stringify({ pontos: 310, duracaoMs: 245000 })],
+    ['bay-camera-v1', JSON.stringify({ modo: 'top-down', alturaTopDown: 44 })]]);
+  const storage = { getItem: (k) => mem.get(k) ?? null };
+  assert.deepEqual(lerRecordeMenu(storage), { pontos: 310, duracaoMs: 245000 });
+  assert.deepEqual(lerCameraSalvaMenu(storage), { modo: 'top-down', alturaTopDown: 44 });
+  assert.equal(formatarTempoMs(245000), '4:05');
+  assert.equal(formatarTempoMs(null), null);
+  const ruim = { getItem: () => '{quebrado' };
+  assert.equal(lerRecordeMenu(ruim), null);
+  assert.equal(lerRecordeMenu({ getItem: () => JSON.stringify({ pontos: 0 }) }), null);
+  assert.equal(lerRecordeMenu(null), null);
+});
+
+t('resumo missao: com recorde e Continuar honesto; sem recorde declara', () => {
+  const com = resumoMissaoMenu({ recorde: { pontos: 310, duracaoMs: 245000 }, camera: { modo: 'top-down', alturaTopDown: 44 } });
+  assert.equal(com.continuar, true);
+  assert.ok(com.recordeTexto.includes('310 pts em 4:05'));
+  assert.ok(com.nota.includes('Sem missão em andamento salva'));
+  assert.ok(com.cameraTexto.includes('top-down a 44 m'));
+  const sem = resumoMissaoMenu({});
+  assert.equal(sem.continuar, false);
+  assert.ok(sem.recordeTexto.includes('Sem recorde ainda'));
+});
+
+t('fluxo: com recorde o botao vira Continuar e o cartao mostra o recorde', () => {
+  const mem = new Map([[RECORDE_KEY_MENU, JSON.stringify({ pontos: 310, duracaoMs: 245000 })]]);
+  const el = elementoFalso();
+  const menu = createStartScreen(el, {
+    search: '', timer: false, storage: { getItem: (k) => mem.get(k) ?? null },
+    boot: { snapshot: () => ({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 }) },
+  });
+  assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Continuar');
+  assert.ok(el.filhos.get('[data-menu-missao-recorde]').textContent.includes('310 pts'));
+  assert.ok(el.filhos.get('[data-menu-missao-nota]').textContent.includes('Sem missão em andamento salva'));
+  assert.equal(menu.snapshot().missao.continuar, true);
+  assert.equal(menu.snapshot().missao.fundoCaptura, null);
+});
+
+t('assinar (rodada 3): progresso por evento, sem polling, cancela ao entrar', () => {
+  let assinante = null;
+  let cancelou = 0;
+  let leiturasSnapshot = 0;
+  const boot = {
+    snapshot: () => { leiturasSnapshot++; return { status: 'carregando', etapa: 'manifest', rotulo: 'Manifesto', progresso: 0.1 }; },
+    assinar: (fn) => { assinante = fn; return () => { cancelou++; }; },
+  };
+  const el = elementoFalso();
+  let entrou = 0;
+  const menu = createStartScreen(el, { search: '', timer: false, boot, onJogar: () => { entrou++; } });
+  assert.equal(menu.snapshot().fonteProgresso, 'assinar');
+  assert.equal(typeof assinante, 'function');
+  const leiturasAposAssinar = leiturasSnapshot;
+  assinante({ status: 'carregando', etapa: 'cidade', rotulo: 'Cidade oficial (setores)', detalhe: '20/25 setores', progresso: 0.8 });
+  assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Jogar · 80%');
+  assert.equal(leiturasSnapshot, leiturasAposAssinar, 'evento nao relê snapshot (sem polling)');
+  el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(menu.snapshot().estado, 'aguardando');
+  assinante({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 });
+  assert.equal(menu.snapshot().estado, 'jogando');
+  assert.equal(entrou, 1);
+  assert.equal(cancelou, 1, 'assinatura cancelada ao entrar');
+});
+
+t('assinar ausente/quebrado: fallback polling declarado, menu segue', () => {
+  const el = elementoFalso();
+  const menu = createStartScreen(el, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'carregando', etapa: 'manifest', progresso: 0.2 }) },
+  });
+  assert.equal(menu.snapshot().fonteProgresso, 'polling');
+  assert.equal(menu.snapshot().estado, 'menu-carregando');
+  const el2 = elementoFalso();
+  const menu2 = createStartScreen(el2, {
+    search: '', timer: false,
+    boot: {
+      snapshot: () => ({ status: 'carregando', etapa: 'manifest', progresso: 0.2 }),
+      assinar: () => { throw new Error('sem assinatura'); },
+    },
+  });
+  assert.equal(menu2.snapshot().fonteProgresso, 'polling');
+  assert.equal(menu2.snapshot().estado, 'menu-carregando');
+});
+
+
+t('save de missao (rodada 3): Continuar retoma, Recomecar apaga', () => {
+  const save = montarSaveMissao({ concluidas: ['olhar', 'juncao'], pontos: 60, posicao: [10, 68, -20], duracaoMs: 90000 });
+  const mem = new Map([[SAVE_MISSAO_KEY, JSON.stringify(save)]]);
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const el = elementoFalso();
+  let entrada = null;
+  const menu = createStartScreen(el, {
+    search: '', timer: false, storage,
+    boot: { snapshot: () => ({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 }) },
+    onJogar: (e) => { entrada = e; },
+  });
+  assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Continuar');
+  assert.equal(el.filhos.get('[data-menu-recomecar]').hidden, false);
+  assert.ok(el.filhos.get('[data-menu-missao-recorde]').textContent.includes('etapa 3/4'));
+  assert.ok(el.filhos.get('[data-menu-missao-nota]').textContent.includes('posição salvas'));
+  assert.equal(menu.snapshot().missao.modoEntrada, 'continuar');
+  assert.equal(menu.snapshot().missao.save.etapaId, 'sinal');
+  el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(entrada.modo, 'continuar');
+  assert.deepEqual(entrada.save.posicao, [10, 68, -20]);
+
+  // Recomecar: apaga o save, volta a Jogar/novo, sem apagar recorde.
+  const mem2 = new Map([[SAVE_MISSAO_KEY, JSON.stringify(save)],
+    [RECORDE_KEY_MENU, JSON.stringify({ pontos: 310, duracaoMs: 245000 })]]);
+  const storage2 = { getItem: (k) => mem2.get(k) ?? null, setItem: (k, v) => mem2.set(k, v), removeItem: (k) => mem2.delete(k) };
+  const el2 = elementoFalso();
+  let entrada2 = null;
+  const menu2 = createStartScreen(el2, {
+    search: '', timer: false, storage: storage2,
+    boot: { snapshot: () => ({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 }) },
+    onJogar: (e) => { entrada2 = e; },
+  });
+  el2.filhos.get('[data-menu-recomecar]').listeners.click();
+  assert.equal(mem2.has(SAVE_MISSAO_KEY), false, 'save apagado');
+  assert.equal(mem2.has(RECORDE_KEY_MENU), true, 'recorde preservado');
+  assert.equal(el2.filhos.get('[data-menu-recomecar]').hidden, true);
+  assert.equal(menu2.snapshot().missao.modoEntrada, 'novo');
+  el2.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(entrada2.modo, 'novo');
+  assert.equal(entrada2.save, null);
+});
+
+console.log(`test-tela-inicio: ${passou}/${passou} ok`);

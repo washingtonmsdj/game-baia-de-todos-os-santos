@@ -222,5 +222,27 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,st
     setVisible(v){visivel=Boolean(v);return update(ultimaEntrada);},
     toggle(){return this.setVisible(!visivel);},
     reset(){estado=criarEstadoObjetivo(dados);novoRecorde=false;recordeGravado=false;return update(ultimaEntrada);},
+    // Save de missao (lane 7 rodada 3): restaura etapa/pontos/tempo de
+    // um save validado (saveMissao.js). Concluidas precisam ser prefixo
+    // das etapas DESTE dado (marco omitido muda a sequencia); pontos
+    // sao recalculados da tabela, nao confiados do disco. Sem jogador
+    // no update: a posicao antiga (spawn) nao conclui etapa nenhuma.
+    restaurar(save,agoraMs=Date.now()){
+      const ids=estado.etapas.map(e=>e.id);
+      const concluidas=Array.isArray(save?.concluidas)?save.concluidas:null;
+      if(!concluidas||concluidas.length>=ids.length
+        ||!concluidas.every((id,i)=>ids[i]===id))return null;
+      estado=criarEstadoObjetivo(dados);
+      estado.indice=concluidas.length;
+      estado.concluidas=concluidas.map(id=>({id,como:'save',emMs:null,
+        pontos:PONTOS_ETAPA[id]??25}));
+      estado.pontos=estado.concluidas.reduce((s,c)=>s+c.pontos,0);
+      const duracao=finito(save.duracaoMs)&&save.duracaoMs>0?save.duracaoMs:0;
+      estado.comecouEm=agoraMs-duracao;
+      novoRecorde=false;recordeGravado=false;
+      ultimo=avancarObjetivo(estado,{visivel,agoraMs});
+      ultimo={...ultimo,missao:{...ultimo.missao,recorde,novoRecorde}};
+      return ultimo;
+    },
     snapshot:()=>ultimo};
 }

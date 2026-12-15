@@ -1,21 +1,133 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Bay of All Saints · teste urbano</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2318333e%27/%3E%3Ccircle cx=%278%27 cy=%276%27 r=%273%27 fill=%27%23e8b34b%27/%3E%3Cpath d=%27M2 12c2-1.5 4-1.5 6 0s4 1.5 6 0v2H2z%27 fill=%27%233a7ca5%27/%3E%3C/svg%3E"></head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Bay of All Saints</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%2318333e%27/%3E%3Ccircle cx=%278%27 cy=%276%27 r=%273%27 fill=%27%23e8b34b%27/%3E%3Cpath d=%27M2 12c2-1.5 4-1.5 6 0s4 1.5 6 0v2H2z%27 fill=%27%233a7ca5%27/%3E%3C/svg%3E"><style id="menu-css-critico">
+/* Tela de inicio: CSS critico inline p/ o menu pintar antes do grafo
+   de modulos (three/rapier) e do styles.css. O refinamento vive no
+   styles.css (lane 7); sem JS o menu ja aparece com estado honesto. */
+#tela-inicio{position:fixed;inset:0;z-index:15;overflow:hidden;background:#123a52;color:#e8f2f5;font:14px system-ui,sans-serif}
+#tela-inicio.menu-oculto,#tela-inicio[hidden]{display:none}
+.menu-arte{position:absolute;inset:0}.menu-arte svg{width:100%;height:100%;display:block}
+.menu-painel{position:absolute;left:clamp(16px,6vw,84px);top:50%;transform:translateY(-50%);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:26px 28px;background:#0d2735e8;border:1px solid #d1e5e355;border-radius:14px;box-shadow:0 24px 70px #000a}
+.menu-kicker{margin:0 0 8px;color:#e5be57;font-size:11px;font-weight:750;letter-spacing:.14em;text-transform:uppercase}
+.menu-titulo{margin:0;font-size:clamp(40px,7vw,64px);line-height:.98;letter-spacing:.01em}
+.menu-tagline{margin:12px 0 0;color:#f2e3c9;font-size:16px;font-style:italic}
+.menu-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.menu-acoes button{border:1px solid #d1e5e377;background:#133641df;color:#fff;padding:11px 16px;border-radius:7px;cursor:pointer;font:inherit}
+.menu-acoes button:disabled{opacity:.45;cursor:default}
+.menu-acoes button:focus-visible,.menu-erro button:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+.menu-jogar{background:#e5be57!important;color:#172f36!important;font-weight:800;font-size:17px;padding:12px 30px!important}
+.menu-missao{margin-top:18px;border:1px solid #e5be5755;border-radius:10px;padding:12px 14px;background:#0a1f2a99}
+.menu-missao p{margin:0;line-height:1.5;font-size:13px;color:#dae8ed}
+.menu-missao-recorde{margin-top:6px!important;color:#e5be57!important;font-weight:700}
+.menu-missao-nota{margin-top:6px!important;color:#9db8c2!important;font-size:12px!important}
+.menu-progresso{margin-top:20px}.menu-etapa{font-size:13px;color:#dae8ed}
+.menu-barra{height:9px;margin-top:9px;background:#ffffff22;border-radius:99px;overflow:hidden}
+.menu-barra span{display:block;height:100%;background:#e5be57;border-radius:99px;transition:width .25s ease}
+.menu-meta{margin-top:8px;color:#bdd5dc;font-size:12px}
+.menu-dica{margin:12px 0 0;color:#f2e3c9;font-size:13px;line-height:1.5;min-height:40px}
+.menu-erro{margin-top:18px;border:1px solid #e4572eaa;border-radius:8px;padding:12px 14px;background:#3a1710cc}
+.menu-erro p{line-height:1.5;color:#ffd9cf}
+.menu-erro button{background:#e5be57;color:#172f36;font-weight:700;border:0;padding:9px 14px;border-radius:6px;cursor:pointer}
+.menu-controles{margin-top:18px;border-top:1px solid #ffffff22;padding-top:12px}
+.menu-controles h2{margin:0 0 8px;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:#e5be57}
+.menu-controles ul{margin:0;padding-left:18px;line-height:1.9;font-size:13px}
+.menu-controles kbd{font:12px ui-monospace,Consolas,monospace;color:#172f36;background:#dae8ed;border-radius:4px;padding:1px 6px}
+.menu-controles p{line-height:1.5;color:#dae8ed;font-size:13px}
+.menu-rodape{margin:18px 0 0;color:#9db8c2;font-size:11px}
+@media(max-width:700px){.menu-painel{left:16px;right:16px;width:auto;padding:20px}.menu-dica{min-height:0}}
+</style></head>
 <body>
+  <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-label="Tela de início do Bay of All Saints">
+  <div class="menu-arte" aria-hidden="true">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <defs>
+        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
+          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
+        </linearGradient>
+        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
+        </linearGradient>
+      </defs>
+      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
+      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
+      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
+      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
+      <g fill="#18333e">
+        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
+        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
+        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
+        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
+        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
+        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
+      </g>
+      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
+        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
+        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
+      </g>
+    </svg>
+  </div>
+  <div class="menu-painel">
+    <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
+    <h1 class="menu-titulo">Bay of<br>All Saints</h1>
+    <p class="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
+    <div class="menu-acoes">
+      <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
+      <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
+      <button type="button" data-menu-controles aria-expanded="false" aria-controls="menu-controles">Controles</button>
+      <button type="button" data-menu-opcoes disabled title="Disponível quando o mundo terminar de carregar">Qualidade e opções</button>
+    </div>
+    <div class="menu-missao" data-menu-missao>
+      <p class="menu-missao-objetivo" data-menu-missao-objetivo>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.</p>
+      <p class="menu-missao-recorde" data-menu-missao-recorde>Recorde da missão: conferindo neste navegador…</p>
+      <p class="menu-missao-nota" data-menu-missao-nota></p>
+    </div>
+    <div class="menu-progresso" data-menu-progresso>
+      <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
+      <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
+      <div class="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
+      <p class="menu-dica" data-menu-dica></p>
+    </div>
+    <div class="menu-erro" data-menu-erro hidden>
+      <strong data-menu-erro-titulo>Falha ao carregar</strong>
+      <p data-menu-erro-dica></p>
+      <button type="button" data-menu-retry>Tentar de novo</button>
+    </div>
+    <div class="menu-controles" id="menu-controles" data-menu-controles-painel hidden>
+      <h2>Como jogar</h2>
+      <ul>
+        <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
+        <li><kbd>C</kbd> câmera top-down / terceira / primeira pessoa · roda do mouse: zoom</li>
+        <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
+        <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
+        <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
+      </ul>
+      <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
+    </div>
+    <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
+  </div></div>
+<script>
+/* Menu visivel antes do grafo de modulos; automacao/smoke pula sem flash. */
+window.__ALL_SAINTS_MENU_T0__ = performance.now();
+(function(){var p=new URLSearchParams(location.search);
+  var auto=p.get('menu')!=='1'&&(p.get('autostart')==='1'||p.get('menu')==='0'||navigator.webdriver);
+  if(auto){var m=document.querySelector('#tela-inicio');m.classList.add('menu-oculto');m.hidden=true;}
+})();
+</script>
   <div id="app"></div><div id="loading" role="status" aria-live="polite">Carregando a cidade oficial…</div>
   <div class="hud">
     <div class="brand">BAY OF ALL SAINTS <span>Rua Chile · teste urbano</span></div>
     <div id="status">Inicializando</div>
     <div class="actions"><button id="play">Jogar</button><button id="reset">Reiniciar · R</button><button id="overview">Ver circuito</button><button id="help-btn" aria-expanded="false" aria-controls="help-screen">Ajuda · H</button><button id="pause-btn" aria-expanded="false" aria-controls="pause-menu">Pausa · Esc</button></div>
-    <details id="details"><summary>Controles e objetivo · H</summary><p>Caminhe pelo passeio, espere o sinal de pedestres e atravesse a faixa. Observe os carros formando fila e saindo no verde.</p><p>WASD: caminhar · mouse: olhar · setas: olhar sem mouse · Shift: correr · Espaço: pular · R: voltar ao início · Esc: soltar mouse.</p><p>O teste abrange Rua Chile, Ladeira da Praça, Rua da Ajuda e Rua das Vassouras. Sinais e travessia são adaptações provisórias de gameplay. Os limites da circulação acompanham as superfícies implementadas.</p><div id="world-stats"></div><div id="fps"></div></details>
+    <details id="details"><summary>Controles e objetivo · H</summary><p>Caminhe pelo passeio, espere o sinal de pedestres e atravesse a faixa. Observe os carros formando fila e saindo no verde.</p><p>C: câmera top-down/terceira/primeira pessoa · WASD: caminhar · mouse: olhar · setas: olhar sem mouse · Shift: correr · Espaço: pular · R: voltar ao início · Esc: soltar mouse.</p><p>O teste abrange Rua Chile, Ladeira da Praça, Rua da Ajuda e Rua das Vassouras. Sinais e travessia são adaptações provisórias de gameplay. Os limites da circulação acompanham as superfícies implementadas.</p><div id="world-stats"></div><div id="fps"></div></details>
     <div id="runtime-hud" data-testid="runtime-hud" data-nivel="atencao" aria-live="polite">Estado do runtime
 carregando…</div>
     <div id="objetivo-tutorial" data-testid="objetivo-tutorial" role="region" aria-label="Objetivo do corredor"><div data-objetivo-titulo>Objetivo · O liga/desliga</div><div data-objetivo-texto>carregando…</div><div class="objetivo-trilho"><span data-objetivo-barra></span></div><div data-objetivo-dica></div></div>
     <div id="bussola-marcos" data-testid="bussola-marcos" role="img" aria-label="Bússola de marcos do corredor"><canvas width="360" height="48"></canvas><div data-bussola-rotulo>carregando…</div></div>
-    <div id="minimapa-corredor" data-testid="minimapa-corredor" role="img" aria-label="Minimapa do corredor"><div class="minimapa-titulo">Corredor Chile · Ajuda · Vassouras <span>M liga/desliga</span></div><canvas width="180" height="180"></canvas><div data-minimapa-rotulo>carregando…</div></div>
+    <div id="minimapa-corredor" data-testid="minimapa-corredor" role="img" aria-label="Minimapa da área do jogo"><div class="minimapa-titulo">Mapa · área do jogo <span>M liga/desliga</span></div><canvas width="180" height="180"></canvas><div data-minimapa-rotulo>carregando…</div></div>
     <div id="help-screen" data-testid="help-screen" data-open="false" hidden></div>
     <div id="pause-menu" data-testid="pause-menu" data-open="false" hidden></div>
-    <div class="help">Clique em Jogar · WASD mover · mouse olhar · R reiniciar · H ajuda · Esc pausa</div>
+    <div class="help">C câmera top-down/3ª/1ª pessoa · WASD mover · roda zoom · arrastar gira · R reiniciar · H ajuda · Esc pausa</div>
     <details style="position:absolute;bottom:55px;left:20px;max-width:500px;background:#18333edb;font-size:11px"><summary>Diagnóstico da revisão</summary><pre id="diagnostics" data-testid="diagnostics" style="white-space:pre-wrap;max-height:180px;overflow:auto"></pre></details>
   </div><script type="module" src="/src/main.js"></script>
 </body></html>

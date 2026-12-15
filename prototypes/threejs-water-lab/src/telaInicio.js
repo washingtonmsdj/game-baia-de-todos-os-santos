@@ -1,0 +1,439 @@
+// Tela de inicio do Bay of All Saints (lane 7, 2026-12-15).
+//
+// Antes: abrir o jogo caia direto numa caixa tecnica de carregamento
+// (#loading do bootScreen) e depois no mundo, sem menu. Agora o
+// index.html traz o esqueleto do menu inline (HTML+CSS critico), que
+// pinta antes do grafo de modulos (rapier/three) baixar; este modulo
+// liga os botoes e espelha o progresso REAL do bootScreen enquanto o
+// mundo pre-carrega em segundo plano. Clicar Jogar antes de pronto
+// entra sozinho quando o boot fecha; clicar depois entra na hora
+// (o main captura o mouse se o modo de camera pedir).
+//
+// Automacao nao quebra: ?autostart=1 (ou ?menu=0) pula o menu e
+// navigator.webdriver (smokes headless existentes) tambem, com o
+// motivo declarado no snapshot. ?menu=1 forca o menu mesmo em
+// automacao (smoke/screenshot desta tela).
+import { lerSaveMissao, limparSaveMissao, resumoSaveMissao } from './saveMissao.js';
+
+export const DICAS_MENU = [
+  'A camera comeca de cima (top-down): a roda do mouse da zoom e a tecla C alterna para terceira e primeira pessoa.',
+  'Desca da Cidade Alta pelo Elevador Lacerda ate a Praca Cairu e o Mercado Modelo — e volte a pe.',
+  'Atravesse na faixa e espere o sinal de pedestres; os carros cedem a quem ja esta atravessando.',
+  'Com ?vehicle=1, chegue perto do carro e aperte E parado para dirigir; E de novo para sair.',
+  'M abre o minimapa da rede inteira, B a bussola de marcos e O o objetivo.',
+  'H mostra todos os controles; Esc abre a pausa com qualidade, FOV e sensibilidade.',
+  'A rede de ruas segue o tracado real da area do jogo (candidata, em prova) — chao sem queda e o gate.',
+];
+
+export function decidirAutostart({ search = '', webdriver = false } = {}) {
+  const params = new URLSearchParams(search || '');
+  if (params.get('menu') === '1') return { autostart: false, motivo: 'menu-forcado' };
+  if (params.get('autostart') === '1' || params.get('menu') === '0') {
+    return { autostart: true, motivo: 'parametro-autostart' };
+  }
+  if (webdriver) return { autostart: true, motivo: 'automacao-webdriver' };
+  return { autostart: false, motivo: 'menu' };
+}
+
+export function estadoMenu(bootStatus, clicouJogar, autostart) {
+  if (autostart) return 'jogando';
+  if (bootStatus === 'erro') return 'erro';
+  if (bootStatus === 'pronto') return clicouJogar ? 'jogando' : 'menu-pronto';
+  return clicouJogar ? 'aguardando' : 'menu-carregando';
+}
+
+export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
+  if (!dicas.length) return '';
+  const indice = Math.floor(Math.max(0, segundosDecorridos) / 7) % dicas.length;
+  return dicas[indice];
+}
+
+// Rodada 2: "Continuar"/recorde/objetivo a partir do loop real.
+// O que existe de save neste jogo: o recorde da missao do corredor
+// (objetivoTutorial.js grava {pontos, duracaoMs} nesta chave ao
+// concluir a ida e volta) e a camera (bay-camera-v1, lane 1). NAO
+// existe save de posicao/missao em andamento: "Continuar" entra pelo
+// spawn com a missao reiniciada, preservando recorde e camera. O
+// menu declara isso em vez de fingir um continue de RPG.
+// Rodada 3: o save de verdade existe (saveMissao.js, gravado pelo
+// main ao jogar): com save valido, Continuar retoma etapa/pontos/
+// posicao e "Recomecar" apaga o save; sem save, vale o texto acima.
+export const RECORDE_KEY_MENU = 'boas-missao-corredor-recorde-v1';
+export const CAMERA_KEY_MENU = 'bay-camera-v1';
+// Fundo com captura real: so entra com captura aprovada pelo dono e
+// leve (webp/jpg em public/). Sem aprovacao, null = ilustracao SVG.
+export const FUNDO_CAPTURA_MENU = null;
+
+export function lerRecordeMenu(storage) {
+  try {
+    const r = JSON.parse(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null');
+    if (!r || !Number.isFinite(r.pontos) || r.pontos <= 0) return null;
+    return {
+      pontos: Math.round(r.pontos),
+      duracaoMs: Number.isFinite(r.duracaoMs) && r.duracaoMs > 0 ? Math.round(r.duracaoMs) : null,
+    };
+  } catch { return null; }
+}
+
+export function lerCameraSalvaMenu(storage) {
+  try {
+    const c = JSON.parse(storage?.getItem?.(CAMERA_KEY_MENU) ?? 'null');
+    if (!c || !['top-down', 'terceira', 'primeira'].includes(c.modo)) return null;
+    return { modo: c.modo, alturaTopDown: Number.isFinite(c.alturaTopDown) ? Math.round(c.alturaTopDown) : null };
+  } catch { return null; }
+}
+
+export function formatarTempoMs(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function resumoMissaoMenu({ recorde = null, camera = null, save = null } = {}) {
+  const tempo = recorde ? formatarTempoMs(recorde.duracaoMs) : null;
+  const saveResumo = resumoSaveMissao(save);
+  return {
+    continuar: Boolean(saveResumo || recorde),
+    save: saveResumo,
+    objetivo: 'Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.',
+    recordeTexto: saveResumo
+      ? saveResumo.texto + (recorde ? ` Recorde: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''}.` : '')
+      : recorde
+        ? `Recorde da missão: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''} (salvo neste navegador).`
+        : 'Sem recorde ainda neste navegador — complete a ida e volta para gravar o primeiro.',
+    nota: saveResumo
+      ? 'Continuar retoma a missão na etapa e na posição salvas. Recomeçar apaga o save e entra pelo início do corredor.'
+      : recorde
+        ? 'Sem missão em andamento salva: Continuar entra pelo início do corredor; recorde e câmera ficam salvos, e a missão passa a salvar sozinha ao jogar.'
+        : 'A missão salva sozinha neste navegador (etapa, pontos e posição); recorde e câmera também ficam salvos.',
+    cameraTexto: camera
+      ? `Câmera salva: ${camera.modo}${camera.modo === 'top-down' && camera.alturaTopDown ? ` a ${camera.alturaTopDown} m` : ''} (tecla C alterna).`
+      : null,
+  };
+}
+
+export function markupMenu() {
+  return `
+  <div class="menu-arte" aria-hidden="true">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <defs>
+        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
+          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
+        </linearGradient>
+        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
+        </linearGradient>
+      </defs>
+      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
+      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
+      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
+      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
+      <g fill="#18333e">
+        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
+        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
+        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
+        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
+        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
+        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
+      </g>
+      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
+        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
+        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
+      </g>
+    </svg>
+  </div>
+  <div class="menu-painel">
+    <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
+    <h1 class="menu-titulo">Bay of<br>All Saints</h1>
+    <p class="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
+    <div class="menu-acoes">
+      <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
+      <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
+      <button type="button" data-menu-controles aria-expanded="false" aria-controls="menu-controles">Controles</button>
+      <button type="button" data-menu-opcoes disabled title="Disponível quando o mundo terminar de carregar">Qualidade e opções</button>
+    </div>
+    <div class="menu-missao" data-menu-missao>
+      <p class="menu-missao-objetivo" data-menu-missao-objetivo>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.</p>
+      <p class="menu-missao-recorde" data-menu-missao-recorde>Recorde da missão: conferindo neste navegador…</p>
+      <p class="menu-missao-nota" data-menu-missao-nota></p>
+    </div>
+    <div class="menu-progresso" data-menu-progresso>
+      <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
+      <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
+      <div class="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
+      <p class="menu-dica" data-menu-dica></p>
+    </div>
+    <div class="menu-erro" data-menu-erro hidden>
+      <strong data-menu-erro-titulo>Falha ao carregar</strong>
+      <p data-menu-erro-dica></p>
+      <button type="button" data-menu-retry>Tentar de novo</button>
+    </div>
+    <div class="menu-controles" id="menu-controles" data-menu-controles-painel hidden>
+      <h2>Como jogar</h2>
+      <ul>
+        <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
+        <li><kbd>C</kbd> câmera top-down / terceira / primeira pessoa · roda do mouse: zoom</li>
+        <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
+        <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
+        <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
+      </ul>
+      <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
+    </div>
+    <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
+  </div>`;
+}
+
+export function createStartScreen(elemento, opcoes = {}) {
+  const agora = opcoes.agora ?? (() => Date.now());
+  const boot = opcoes.boot ?? null;
+  const decisao = decidirAutostart({
+    search: opcoes.search ?? globalThis.location?.search ?? '',
+    webdriver: opcoes.webdriver ?? Boolean(globalThis.navigator?.webdriver),
+  });
+  const estado = {
+    estado: decisao.autostart ? 'jogando' : 'menu-carregando',
+    autostart: decisao.autostart,
+    motivoAutostart: decisao.motivo,
+    clicouJogar: false,
+    bootStatus: null,
+    etapa: null,
+    progresso: 0,
+    iniciadoEm: agora(),
+    entrouEm: null,
+    menuVisivelEmMs: globalThis.__ALL_SAINTS_MENU_T0__ ?? null,
+    // Rodada 3: progresso via boot.assinar (lane 2) quando existe;
+    // polling de 200 ms so como fallback de boot antigo/sem assinar.
+    fonteProgresso: 'polling',
+  };
+  const storage = opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
+  let saveMissao = lerSaveMissao(storage);
+  let missao = resumoMissaoMenu({
+    recorde: lerRecordeMenu(storage),
+    camera: lerCameraSalvaMenu(storage),
+    save: saveMissao,
+  });
+  estado.modoEntrada = saveMissao ? 'continuar' : 'novo';
+  let timer = null;
+  let cancelarAssinatura = null;
+  let ultimoBootSnap = null;
+  let focouJogar = false;
+  let aoEntrar = typeof opcoes.onJogar === 'function' ? opcoes.onJogar : null;
+  let abrirOpcoes = null;
+  let abrirAjuda = null;
+
+  const q = (sel) => elemento?.querySelector?.(sel) ?? null;
+  if (elemento && !q('[data-menu-jogar]')) elemento.innerHTML = markupMenu();
+  const el = {
+    jogar: q('[data-menu-jogar]'),
+    recomecar: q('[data-menu-recomecar]'),
+    controles: q('[data-menu-controles]'),
+    controlesPainel: q('[data-menu-controles-painel]'),
+    opcoes: q('[data-menu-opcoes]'),
+    etapa: q('[data-menu-etapa]'),
+    barra: q('[data-menu-barra]'),
+    barraFill: q('[data-menu-barra-fill]'),
+    meta: q('[data-menu-meta]'),
+    dica: q('[data-menu-dica]'),
+    erro: q('[data-menu-erro]'),
+    erroTitulo: q('[data-menu-erro-titulo]'),
+    erroDica: q('[data-menu-erro-dica]'),
+    retry: q('[data-menu-retry]'),
+    estadoRotulo: q('[data-menu-estado]'),
+    progressoBox: q('[data-menu-progresso]'),
+    missaoObjetivo: q('[data-menu-missao-objetivo]'),
+    missaoRecorde: q('[data-menu-missao-recorde]'),
+    missaoNota: q('[data-menu-missao-nota]'),
+  };
+  function renderCartaoMissao() {
+    if (el.missaoObjetivo) el.missaoObjetivo.textContent = missao.objetivo;
+    if (el.missaoRecorde) el.missaoRecorde.textContent = missao.recordeTexto;
+    if (el.missaoNota) {
+      el.missaoNota.textContent = [missao.nota, missao.cameraTexto].filter(Boolean).join(' ');
+    }
+    if (el.recomecar) el.recomecar.hidden = !saveMissao;
+  }
+  renderCartaoMissao();
+
+  function snapshot() {
+    return {
+      estado: estado.estado,
+      autostart: estado.autostart,
+      motivoAutostart: estado.motivoAutostart,
+      clicouJogar: estado.clicouJogar,
+      bootStatus: estado.bootStatus,
+      etapa: estado.etapa,
+      progresso: estado.progresso,
+      menuVisivelEmMs: estado.menuVisivelEmMs,
+      fonteProgresso: estado.fonteProgresso,
+      tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
+      missao: {
+        continuar: missao.continuar,
+        modoEntrada: estado.modoEntrada,
+        save: missao.save,
+        recordeTexto: missao.recordeTexto,
+        cameraTexto: missao.cameraTexto,
+        fundoCaptura: FUNDO_CAPTURA_MENU,
+      },
+    };
+  }
+
+  function pararTimer() {
+    if (timer != null && typeof clearInterval === 'function') clearInterval(timer);
+    timer = null;
+    if (cancelarAssinatura) { try { cancelarAssinatura(); } catch { /* ja cancelada */ } }
+    cancelarAssinatura = null;
+  }
+
+  function entrar() {
+    if (estado.estado === 'jogando' && estado.entrouEm != null) return snapshot();
+    estado.estado = 'jogando';
+    estado.entrouEm = agora();
+    pararTimer();
+    elemento?.classList?.add?.('menu-oculto');
+    if (elemento) elemento.hidden = true;
+    aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null });
+    return snapshot();
+  }
+
+  function render(bootSnap) {
+    const pct = Math.round((estado.progresso ?? 0) * 100);
+    const segundos = Math.max(0, Math.round((agora() - estado.iniciadoEm) / 1000));
+    if (el.barraFill) el.barraFill.style.width = `${pct}%`;
+    el.barra?.setAttribute?.('aria-valuenow', String(pct));
+    if (el.estadoRotulo) el.estadoRotulo.textContent = estado.estado;
+    if (estado.estado === 'erro') {
+      if (el.erro) el.erro.hidden = false;
+      if (el.progressoBox) el.progressoBox.hidden = true;
+      if (el.erroTitulo) el.erroTitulo.textContent = bootSnap?.erro?.titulo ?? 'Falha ao carregar';
+      if (el.erroDica) el.erroDica.textContent = bootSnap?.erro?.dica ?? 'Veja o console do navegador e tente de novo.';
+      if (el.jogar) { el.jogar.disabled = true; el.jogar.textContent = 'Não foi possível carregar'; }
+      return;
+    }
+    if (el.erro) el.erro.hidden = true;
+    if (el.progressoBox) el.progressoBox.hidden = false;
+    if (el.etapa) {
+      el.etapa.textContent = estado.estado === 'menu-pronto'
+        ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
+        : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`;
+    }
+    if (el.meta) {
+      el.meta.textContent = estado.estado === 'menu-pronto'
+        ? `Carregado em ${segundos}s · o mundo já está de pé atrás do menu.`
+        : `${pct}% · ${segundos}s${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
+    }
+    if (el.dica) el.dica.textContent = dicaPara(segundos);
+    if (el.jogar) {
+      el.jogar.disabled = false;
+      const verbo = missao.continuar ? 'Continuar' : 'Jogar';
+      el.jogar.textContent = estado.estado === 'menu-pronto'
+        ? verbo
+        : estado.estado === 'aguardando'
+          ? `Preparando a cidade… ${pct}%`
+          : `${verbo} · ${pct}%`;
+      el.jogar.title = saveMissao
+        ? 'Retoma a missão na etapa e na posição salvas'
+        : missao.continuar
+          ? 'Entra pelo início do corredor; recorde e câmera salvos'
+          : 'Entrar no jogo';
+    }
+    if (el.opcoes) {
+      const pode = Boolean(abrirOpcoes) && estado.bootStatus === 'pronto';
+      el.opcoes.disabled = !pode;
+      el.opcoes.title = pode ? 'Qualidade, FOV, sensibilidade e som' : 'Disponível quando o mundo terminar de carregar';
+    }
+    if (estado.estado === 'menu-pronto' && !focouJogar && !estado.clicouJogar) {
+      focouJogar = true;
+      try { el.jogar?.focus?.({ preventScroll: true }); } catch { el.jogar?.focus?.(); }
+    }
+  }
+
+  function atualizar(bootSnap = boot?.snapshot?.() ?? null) {
+    if (estado.estado === 'jogando') return snapshot();
+    if (bootSnap) ultimoBootSnap = bootSnap;
+    if (bootSnap) {
+      estado.bootStatus = bootSnap.status ?? estado.bootStatus;
+      estado.etapa = bootSnap.etapa ?? estado.etapa;
+      if (Number.isFinite(bootSnap.progresso)) {
+        estado.progresso = Math.max(estado.progresso, Math.min(1, bootSnap.progresso));
+      }
+      if (bootSnap.status === 'pronto') estado.progresso = 1;
+    }
+    estado.estado = estadoMenu(estado.bootStatus, estado.clicouJogar, estado.autostart);
+    if (estado.estado === 'jogando') return entrar();
+    if (estado.estado === 'erro') pararTimer();
+    render(bootSnap);
+    return snapshot();
+  }
+
+  el.jogar?.addEventListener?.('click', () => {
+    estado.clicouJogar = true;
+    atualizar();
+  });
+  el.recomecar?.addEventListener?.('click', () => {
+    limparSaveMissao(storage);
+    saveMissao = null;
+    estado.modoEntrada = 'novo';
+    missao = resumoMissaoMenu({
+      recorde: lerRecordeMenu(storage),
+      camera: lerCameraSalvaMenu(storage),
+      save: null,
+    });
+    renderCartaoMissao();
+    render(ultimoBootSnap);
+  });
+  el.controles?.addEventListener?.('click', () => {
+    if (!el.controlesPainel) return;
+    const abrir = el.controlesPainel.hidden;
+    el.controlesPainel.hidden = !abrir;
+    el.controles.setAttribute?.('aria-expanded', String(abrir));
+  });
+  el.opcoes?.addEventListener?.('click', () => { if (abrirOpcoes && estado.bootStatus === 'pronto') abrirOpcoes(); });
+  el.retry?.addEventListener?.('click', () => {
+    (opcoes.onRetry ?? (() => globalThis.location?.reload?.()))();
+  });
+
+  if (estado.autostart) {
+    estado.entrouEm = agora();
+    elemento?.classList?.add?.('menu-oculto');
+    if (elemento) elemento.hidden = true;
+  } else {
+    elemento?.classList?.remove?.('menu-oculto');
+    if (elemento) elemento.hidden = false;
+    atualizar();
+    // Rodada 3: assina as mudancas reais do boot (etapa/progresso/
+    // atraso/erro/pronto) em vez de reler snapshot a cada 200 ms.
+    // O timer que sobra e de 1 s e so redesenha relogio/dica a partir
+    // do ultimo snapshot recebido — nao consulta o boot. Sem assinar
+    // (boot antigo), mantem o polling de 200 ms declarado.
+    if (typeof boot?.assinar === 'function') {
+      try {
+        const cancelar = boot.assinar((snap) => atualizar(snap ?? boot.snapshot?.() ?? null));
+        if (typeof cancelar === 'function') {
+          cancelarAssinatura = cancelar;
+          estado.fonteProgresso = 'assinar';
+        }
+      } catch { cancelarAssinatura = null; }
+    }
+    if (estado.estado !== 'jogando' && estado.estado !== 'erro'
+      && opcoes.timer !== false && typeof setInterval === 'function') {
+      timer = estado.fonteProgresso === 'assinar'
+        ? setInterval(() => { if (estado.estado !== 'jogando') render(ultimoBootSnap); }, opcoes.relogioMs ?? 1000)
+        : setInterval(() => atualizar(), opcoes.timerMs ?? 200);
+      timer?.unref?.();
+    }
+  }
+
+  return {
+    elemento,
+    atualizar,
+    marcarPronto() {
+      estado.bootStatus = 'pronto';
+      estado.progresso = 1;
+      return atualizar({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 });
+    },
+    ligarOpcoes(fn) { abrirOpcoes = typeof fn === 'function' ? fn : null; render(ultimoBootSnap ?? boot?.snapshot?.() ?? null); },
+    ligarAjuda(fn) { abrirAjuda = typeof fn === 'function' ? fn : null; },
+    snapshot,
+  };
+}
