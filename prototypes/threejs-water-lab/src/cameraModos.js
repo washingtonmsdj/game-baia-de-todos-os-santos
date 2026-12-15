@@ -3,6 +3,7 @@ import { criarEstadoChaseAuto, passoChaseAuto, reiniciarChaseAuto } from './came
 import { criarEstadoFovPitch, passoFovPitch } from './cameraFovPitchCore.js';
 import { criarEstadoBob, passoBob, reiniciarBob } from './cameraBobCore.js';
 import { criarEstadoLean, passoLean, reiniciarLean } from './cameraLeanCore.js';
+import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from './cameraImpactoCore.js';
 
 // Modos de câmera do jogo: top-down (padrão atual), terceira pessoa (estilo
 // GTA, o modo final) e primeira pessoa. Este módulo não substitui o
@@ -43,6 +44,8 @@ export const PARAMETROS_TP = Object.freeze({
   dipPouso: true,        // mergulho leve da câmera ao pousar de pulo/queda
   leanStrafe: true,      // inclina para o lado do strafe em 1ª/3ª pessoa (cameraLeanCore)
   dipVeiculo: true,      // mergulho leve ao entrar/sair do veículo
+  shakeColisao: true,    // shake proporcional ao impacto do veículo (cameraImpactoCore)
+  fovFreio: true,        // FOV fecha leve ao frear forte dirigindo
   fovMaxTotal: 92,       // teto do FOV base do usuário + kick
 });
 
@@ -114,6 +117,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     fovPitch: criarEstadoFovPitch(), fovSnap: null, fovBase: null, fovAplicado: null, pitchExtraAplicado: 0,
     bob: criarEstadoBob(), bobSnap: null,
     lean: criarEstadoLean(), leanSnap: null, veiculoOcupado: false,
+    impacto: criarEstadoImpacto(), impactoSnap: null,
   };
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -155,14 +159,28 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // mudança externa é adotada como novo base) e o kick é extra temporário
   // com teto total. No top-down o contexto é neutro: o kick fecha e o
   // enquadramento volta ao base.
+  // Shake de colisão + FOV de freio (cameraImpactoCore): só dispara
+  // dirigindo em 1ª/3ª; a pé e no top-down o contexto é neutro (decai
+  // sem disparar, igual ao dip de veículo). O deslocamento do shake
+  // entra no deslocamentoBobMundo e roll/pitch no aplicarShakeVeiculo,
+  // que o main chama após o lookAt do veiculoDirigivel.
+  function atualizarImpacto(dt, alvo, contexto) {
+    st.impactoSnap = passoImpacto(st.impacto, { alvo, dt, contexto,
+      shakeAtivo: P.shakeColisao, freioAtivo: P.fovFreio });
+    return st.impactoSnap;
+  }
+
   function atualizarFovPitch(dt, alvo, contexto) {
     const snap = passoFovPitch(st.fovPitch, { alvo, dt, contexto });
     if (st.fovBase == null || Math.abs(camera.fov - st.fovAplicado) > 0.05) st.fovBase = camera.fov;
-    const extraEfetivo = P.fovKick ? Math.min(snap.fovExtra, Math.max(0, P.fovMaxTotal - st.fovBase)) : 0;
+    const kick = P.fovKick ? Math.min(snap.fovExtra, Math.max(0, P.fovMaxTotal - st.fovBase)) : 0;
+    // frear forte fecha o FOV sobre o kick (líquido), com piso base-4,5
+    const freio = P.fovFreio && contexto === 'veiculo' ? (st.impactoSnap?.fovFreio ?? 0) : 0;
+    const extraEfetivo = Math.max(-4.5, kick + freio);
     const fovAlvo = st.fovBase + extraEfetivo;
     if (Math.abs(fovAlvo - camera.fov) > 0.01) { camera.fov = fovAlvo; camera.updateProjectionMatrix(); }
     st.fovAplicado = camera.fov;
-    st.fovSnap = { ...snap, fovBase: st.fovBase, fovExtraEfetivo: extraEfetivo };
+    st.fovSnap = { ...snap, fovBase: st.fovBase, fovExtraEfetivo: extraEfetivo, fovFreio: freio };
     return st.fovSnap;
   }
 
@@ -179,6 +197,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     st.modo = novo; st.trocas++; reiniciarChaseAuto(st.chaseAuto); st.chase = null; st.pitchExtraAplicado = 0;
     reiniciarBob(st.bob); st.bobSnap = null;
     reiniciarLean(st.lean); st.leanSnap = null;
+    reiniciarImpacto(st.impacto); st.impactoSnap = null;
     if (novo === 'top-down') { st.blend = null; }
     else {
       // saindo do top-down mantém o rumo que o jogador estava vendo
@@ -219,12 +238,14 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   function update(dt, alvo, { veiculoOcupado = false, posAvatar = null } = {}) {
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
     if (st.modo === 'top-down') {
+      atualizarImpacto(dt, a, 'neutro');
       atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro');
       atualizarLean(dt, a, topDown.snapshot().yaw, 'neutro', veiculoOcupado);
       st.pitchExtraAplicado = 0;
       topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
+      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'neutro');
       const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
       const snapBob = atualizarBob(dt, a,
         veiculoOcupado || st.modo !== 'primeira-pessoa' ? 'neutro' : 'pe');
@@ -252,6 +273,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // o efetivo soma a antecipação e pode passar um fio dos limites
     const pitchBase = st.blend ? ori.pitch : ori.pitch - st.pitchExtraAplicado;
     const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
+    atualizarImpacto(dt, a, 'neutro');
     const snapFov = atualizarFovPitch(dt, a, 'pe');
     atualizarBob(dt, a, 'neutro');
     const snapLean = atualizarLean(dt, a, ori.yaw, 'terceira', false);
@@ -306,7 +328,15 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // é exposto, sem somar de novo. Top-down: zero.
     deslocamentoBobMundo() {
       if (st.modo === 'top-down' || !st.leanSnap) return [0, 0, 0];
-      if (st.veiculoOcupado || st.modo !== 'primeira-pessoa') {
+      if (st.veiculoOcupado) {
+        // dip de entrar/sair + deslocamento do shake de colisão
+        const { yaw } = orientacaoDaCamera();
+        const lateral = st.impactoSnap?.deslocLateral ?? 0;
+        return [Math.cos(yaw) * lateral,
+          st.leanSnap.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
+          -Math.sin(yaw) * lateral];
+      }
+      if (st.modo !== 'primeira-pessoa') {
         return [0, st.leanSnap.dipVeiculo, 0];
       }
       const { yaw } = orientacaoDaCamera();
@@ -314,6 +344,16 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       return [Math.cos(yaw) * lateral,
         (st.bobSnap?.deslocamentoY ?? 0) + st.leanSnap.dipVeiculo,
         -Math.sin(yaw) * lateral];
+    },
+    // Roll/pitch do shake de colisão sobre a orientação que o
+    // veiculoDirigivel acabou de aplicar (lookAt da chase): o main
+    // chama logo após vehicle.syncCamera(dt). Sem trauma é no-op
+    // exato; no top-down o contexto neutro nunca gera trauma.
+    aplicarShakeVeiculo() {
+      const snap = st.impactoSnap;
+      if (!snap || (snap.roll === 0 && snap.pitch === 0)) return;
+      camera.rotateX(snap.pitch);
+      camera.rotateZ(snap.roll);
     },
     zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
     setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
@@ -328,7 +368,16 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         atual: Math.round(camera.fov * 100) / 100,
         pitchExtraGraus: Math.round(st.fovSnap.pitchExtra * 57.2958 * 100) / 100,
         inclinacao: Math.round(st.fovSnap.inclinacao * 1000) / 1000,
-        velocidade: Math.round(st.fovSnap.velocidade * 100) / 100 } : null,
+        velocidade: Math.round(st.fovSnap.velocidade * 100) / 100,
+        freio: Math.round((st.fovSnap.fovFreio ?? 0) * 100) / 100 } : null,
+      impacto: st.impactoSnap ? { trauma: Math.round(st.impactoSnap.trauma * 1000) / 1000,
+        rollGraus: Math.round(st.impactoSnap.roll * 57.2958 * 100) / 100,
+        pitchGraus: Math.round(st.impactoSnap.pitch * 57.2958 * 100) / 100,
+        deslocY: Math.round(st.impactoSnap.deslocY * 1000) / 1000,
+        fovFreio: Math.round(st.impactoSnap.fovFreio * 100) / 100,
+        desaceleracao: Math.round(st.impactoSnap.desaceleracao * 100) / 100,
+        impactos: st.impactoSnap.impactos,
+        ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100 } : null,
       bob: st.bobSnap ? { envelope: Math.round(st.bobSnap.envelope * 1000) / 1000,
         deslocamentoY: Math.round(st.bobSnap.deslocamentoY * 1000) / 1000,
         lateral: Math.round(st.bobSnap.lateral * 1000) / 1000,
