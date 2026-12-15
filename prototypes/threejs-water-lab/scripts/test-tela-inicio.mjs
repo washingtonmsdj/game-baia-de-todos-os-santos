@@ -34,7 +34,7 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
   assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
   const html = markupMenu();
   for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"',
-    'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel']) {
+    'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel', 'id="menu-titulo"', 'id="menu-tagline"', 'navegam entre as ações']) {
     assert.ok(html.includes(trecho), trecho);
   }
 });
@@ -372,6 +372,60 @@ t('acessibilidade/teclado + visivel vs interativo (rodada 6)', () => {
   menu.atualizar();
   assert.equal(menu.snapshot().estado, 'menu-pronto');
   assert.notEqual(el.filhos.get('[data-menu-jogar]').focou, true, 'foco fica nas opcoes');
+});
+
+t('pre-interativo + setas (rodada 7): fila adotada, painel nao fecha, seta navega', () => {
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const el = elementoFalso();
+  // jogador abriu opcoes, mexeu qualidade/bob e clicou Jogar ANTES do modulo
+  const preMenu = { emMs: 120, fila: ['jogar'], opcoes: { qualidade: 'baixa', bobCorrida: false }, painelAberto: 'opcoes' };
+  let bootSnap = { status: 'carregando', etapa: 'cidade', progresso: 0.5 };
+  let entrou = 0;
+  const menu = createStartScreen(el, {
+    search: '', timer: false, storage, preMenu, agoraPerf: () => 5000,
+    boot: { snapshot: () => bootSnap }, onJogar: () => { entrou++; },
+  });
+  const snap = menu.snapshot();
+  assert.equal(snap.menuPreInterativoEmMs, 120);
+  assert.deepEqual(snap.filaPreMenuAplicada, ['opcao:qualidade', 'opcao:bobCorrida', 'jogar']);
+  assert.equal(snap.estado, 'aguardando', 'jogar da fila vira aguardando');
+  assert.equal(snap.acessibilidade.painelAberto, 'opcoes', 'painel aberto no pre nao fecha');
+  assert.equal(el.filhos.get('[data-menu-opcoes-painel]').hidden, false);
+  assert.equal(JSON.parse(mem.get(SETTINGS_KEY)).qualidade, 'baixa', 'opcao da fila persistiu');
+  assert.equal(JSON.parse(mem.get(SETTINGS_KEY)).bobCorrida, false);
+  bootSnap = { status: 'pronto', etapa: 'pronto', progresso: 1 };
+  menu.atualizar();
+  assert.equal(menu.snapshot().estado, 'jogando', 'entra sozinho ao ficar pronto');
+  assert.equal(entrou, 1);
+
+  // setas entre acoes, sem sequestrar controle de opcao
+  const el2 = elementoFalso();
+  const menu2 = createStartScreen(el2, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'pronto', etapa: 'pronto', progresso: 1 }) },
+  });
+  const jogar = el2.filhos.get('[data-menu-jogar]');
+  const controles = el2.filhos.get('[data-menu-controles]');
+  const opcoesBtn = el2.filhos.get('[data-menu-opcoes]');
+  el2.ownerDocument = { activeElement: jogar, body: {} };
+  let preveniu = false;
+  el2.listeners.keydown({ key: 'ArrowDown', target: jogar, preventDefault: () => { preveniu = true; } });
+  assert.equal(preveniu, true);
+  assert.equal(controles.focou, true, 'seta baixo: jogar -> controles (recomecar oculto fora)');
+  assert.equal(menu2.snapshot().acessibilidade.focoAtual, 'controles');
+  el2.ownerDocument.activeElement = opcoesBtn;
+  el2.listeners.keydown({ key: 'ArrowDown', target: opcoesBtn, preventDefault: () => {} });
+  assert.equal(menu2.snapshot().acessibilidade.focoAtual, 'jogar', 'seta baixo da volta (wrap)');
+  el2.ownerDocument.activeElement = jogar;
+  el2.listeners.keydown({ key: 'End', target: jogar, preventDefault: () => {} });
+  assert.equal(menu2.snapshot().acessibilidade.focoAtual, 'opcoes', 'End vai a ultima acao');
+  // seta com foco num select de opcao nao e sequestrada
+  const select = el2.filhos.get('[data-menu-opcao-qualidade]');
+  el2.ownerDocument.activeElement = select;
+  preveniu = false;
+  el2.listeners.keydown({ key: 'ArrowDown', target: select, preventDefault: () => { preveniu = true; } });
+  assert.equal(preveniu, false, 'seta no select ajusta o select');
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

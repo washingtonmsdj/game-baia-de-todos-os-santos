@@ -221,6 +221,25 @@ async function main() {
   resultado.fotoMenuTeclado = await foto('menu-teclado-1280x720.png');
   gravar();
 
+  // Rodada 7: setas entre acoes (tecla real) + pre-interativo.
+  // Foco esta no botao Opcoes (pos-Esc): ArrowDown da a volta p/ Jogar,
+  // ArrowUp volta p/ Opcoes. Snapshot declara o delta pre-interativo.
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 });
+  await dormir(300);
+  resultado.setaBaixo = JSON.parse(await avaliar(`JSON.stringify((()=>{
+    const a=document.activeElement;
+    return {focoJogar:Boolean(a?.hasAttribute?.('data-menu-jogar')),
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null};})())`));
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+  await dormir(300);
+  resultado.setaCima = JSON.parse(await avaliar(`JSON.stringify((()=>{
+    const a=document.activeElement;
+    return {focoOpcoes:Boolean(a?.hasAttribute?.('data-menu-opcoes')),
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null};})())`));
+  gravar();
+
   // Clica Jogar de verdade (mouse CDP no centro do botao).
   const caixa = JSON.parse(await avaliar(`JSON.stringify((()=>{const r=document.querySelector('[data-menu-jogar]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())`));
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: caixa.x, y: caixa.y, button: 'left', clickCount: 1 });
@@ -275,6 +294,12 @@ async function main() {
     && resultado.tecladoAposEsc?.focoNoBotaoOpcoes === true
     && resultado.tecladoAposEsc?.ariaExpanded === 'false'
     && resultado.tecladoAposEsc?.menu?.acessibilidade?.painelAberto === null
+    && resultado.setaBaixo?.focoJogar === true
+    && resultado.setaCima?.focoOpcoes === true
+    && Number.isFinite(resultado.setaBaixo?.menu?.menuPreInterativoEmMs)
+    && Number.isFinite(resultado.setaBaixo?.menu?.tempoVisivelAtePreInterativoMs)
+    && resultado.setaBaixo.menu.tempoVisivelAtePreInterativoMs <= resultado.setaBaixo.menu.tempoVisivelAteInterativoMs
+    && Array.isArray(resultado.setaBaixo?.menu?.filaPreMenuAplicada)
     && resultado.opcoes?.menu?.settings?.qualidade === 'baixa'
     && resultado.opcoes?.menu?.settings?.bobCorrida === false
     && resultado.opcoes?.menu?.settings?.shakeColisao === false

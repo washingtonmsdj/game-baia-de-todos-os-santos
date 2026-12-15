@@ -51,7 +51,7 @@
 @media(max-width:700px){.menu-painel{left:16px;right:16px;width:auto;padding:20px}.menu-dica{min-height:0}}
 </style></head>
 <body>
-  <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-label="Tela de início do Bay of All Saints">
+  <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-labelledby="menu-titulo" aria-describedby="menu-tagline menu-meta">
   <div class="menu-arte" aria-hidden="true">
     <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
       <defs>
@@ -83,8 +83,8 @@
   </div>
   <div class="menu-painel">
     <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
-    <h1 class="menu-titulo">Bay of<br>All Saints</h1>
-    <p class="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
+    <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
+    <p class="menu-tagline" id="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
     <div class="menu-acoes">
       <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
       <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
@@ -99,7 +99,7 @@
     <div class="menu-progresso" data-menu-progresso>
       <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
       <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
-      <div class="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
+      <div class="menu-meta" id="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
       <p class="menu-dica" data-menu-dica></p>
     </div>
     <div class="menu-erro" data-menu-erro hidden>
@@ -115,6 +115,7 @@
         <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
         <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
         <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
+        <li>No menu: <kbd>↑</kbd><kbd>↓</kbd> navegam entre as ações · <kbd>Enter</kbd> confirma · <kbd>Esc</kbd> fecha o painel aberto</li>
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
     </div>
@@ -155,11 +156,83 @@
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
   </div></div>
 <script>
-/* Menu visivel antes do grafo de modulos; automacao/smoke pula sem flash. */
+/* Menu visivel antes do grafo de modulos; automacao/smoke pula sem flash.
+   Rodada 7: PRE-INTERATIVO. O markup pinta cedo, mas os listeners de
+   verdade (telaInicio.js) so ligam depois do grafo pesado (three/
+   rapier) — sob saturacao, segundos de botoes mortos. Este shim inline
+   responde NA HORA pelo essencial e enfileira o resto p/ o modulo
+   adotar sem perder nada: paineis abrem/fecham (Esc/setas idem), o
+   clique em Jogar vira pedido registrado, e opcao mexida entra na
+   fila. Quando o modulo liga, ele marca __ALL_SAINTS_MENU_INTERATIVO__
+   e o shim vira no-op. */
 window.__ALL_SAINTS_MENU_T0__ = performance.now();
-(function(){var p=new URLSearchParams(location.search);
+(function(){
+  var p=new URLSearchParams(location.search);
   var auto=p.get('menu')!=='1'&&(p.get('autostart')==='1'||p.get('menu')==='0'||navigator.webdriver);
-  if(auto){var m=document.querySelector('#tela-inicio');m.classList.add('menu-oculto');m.hidden=true;}
+  var m=document.querySelector('#tela-inicio');
+  if(auto){m.classList.add('menu-oculto');m.hidden=true;return;}
+  var pre={emMs:performance.now(),fila:[],opcoes:{},painelAberto:null};
+  window.__ALL_SAINTS_MENU_PRE__=pre;
+  var q=function(s){return m.querySelector(s);};
+  function fechar(){pre.painelAberto=null;
+    var pc=q('[data-menu-controles-painel]'),po=q('[data-menu-opcoes-painel]');
+    if(pc)pc.hidden=true; if(po)po.hidden=true;
+    var bc=q('[data-menu-controles]'),bo=q('[data-menu-opcoes]');
+    if(bc)bc.setAttribute('aria-expanded','false');
+    if(bo)bo.setAttribute('aria-expanded','false');}
+  function abrir(qual){var estava=pre.painelAberto;fechar();
+    if(estava===qual)return qual;
+    pre.painelAberto=qual;
+    if(qual==='controles'){q('[data-menu-controles-painel]').hidden=false;
+      q('[data-menu-controles]').setAttribute('aria-expanded','true');
+      q('[data-menu-controles-painel]').focus({preventScroll:true});}
+    else{q('[data-menu-opcoes-painel]').hidden=false;
+      q('[data-menu-opcoes]').setAttribute('aria-expanded','true');
+      var f=q('[data-menu-opcao-qualidade]'); if(f)f.focus({preventScroll:true});}
+    return null;}
+  m.addEventListener('click',function(e){
+    if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
+    var t=e.target;
+    if(t.closest('[data-menu-controles]')){var f=abrir('controles');if(f)q('[data-menu-controles]').focus({preventScroll:true});}
+    else if(t.closest('[data-menu-opcoes]')){var f2=abrir('opcoes');if(f2)q('[data-menu-opcoes]').focus({preventScroll:true});}
+    else if(t.closest('[data-menu-jogar]')){
+      if(pre.fila.indexOf('jogar')<0)pre.fila.push('jogar');
+      var b=q('[data-menu-jogar]'); b.textContent='Preparando a cidade…';
+      b.setAttribute('aria-describedby','menu-etapa-pre');
+      var et=q('[data-menu-etapa]'); if(et){et.id='menu-etapa-pre';
+        et.textContent='Pedido registrado — entra sozinho quando a cidade ficar pronta.';}
+    }
+  });
+  m.addEventListener('change',function(e){
+    if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
+    var t=e.target,map={'data-menu-opcao-qualidade':'qualidade','data-menu-opcao-camera':'cameraModo',
+      'data-menu-opcao-clima':'clima','data-menu-opcao-bobCorrida':'bobCorrida',
+      'data-menu-opcao-leanStrafe':'leanStrafe','data-menu-opcao-shakeColisao':'shakeColisao',
+      'data-menu-opcao-fovDinamico':'fovDinamico'};
+    for(var k in map){if(t.hasAttribute&&t.hasAttribute(k)){
+      pre.opcoes[map[k]]=t.type==='checkbox'?Boolean(t.checked):t.value;return;}}
+  });
+  m.addEventListener('input',function(e){
+    if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
+    if(e.target.hasAttribute&&e.target.hasAttribute('data-menu-opcao-fov'))
+      pre.opcoes.fov=e.target.value;
+  });
+  m.addEventListener('keydown',function(e){
+    if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
+    if(e.key==='Escape'&&pre.painelAberto){e.preventDefault();
+      var volta=pre.painelAberto;fechar();
+      q(volta==='opcoes'?'[data-menu-opcoes]':'[data-menu-controles]').focus({preventScroll:true});return;}
+    var nav={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];
+    var home=e.key==='Home',end=e.key==='End';
+    if(!nav&&!home&&!end)return;
+    var acoes=['[data-menu-jogar]','[data-menu-recomecar]','[data-menu-controles]','[data-menu-opcoes]']
+      .map(q).filter(function(b){return b&&!b.hidden&&!b.disabled;});
+    var i=acoes.indexOf(document.activeElement);
+    if(i<0)return; /* seta fora das acoes e do controle focado */
+    e.preventDefault();
+    var n=home?0:end?acoes.length-1:(i+nav+acoes.length)%acoes.length;
+    acoes[n].focus({preventScroll:true});
+  });
 })();
 </script>
   <div id="app"></div><div id="loading" role="status" aria-live="polite">Carregando a cidade oficial…</div>

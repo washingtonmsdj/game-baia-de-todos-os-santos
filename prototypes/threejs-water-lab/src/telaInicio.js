@@ -206,8 +206,8 @@ export function markupMenu() {
   </div>
   <div class="menu-painel">
     <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
-    <h1 class="menu-titulo">Bay of<br>All Saints</h1>
-    <p class="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
+    <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
+    <p class="menu-tagline" id="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
     <div class="menu-acoes">
       <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
       <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
@@ -222,7 +222,7 @@ export function markupMenu() {
     <div class="menu-progresso" data-menu-progresso>
       <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
       <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
-      <div class="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
+      <div class="menu-meta" id="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
       <p class="menu-dica" data-menu-dica></p>
     </div>
     <div class="menu-erro" data-menu-erro hidden>
@@ -238,6 +238,7 @@ export function markupMenu() {
         <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
         <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
         <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
+        <li>No menu: <kbd>↑</kbd><kbd>↓</kbd> navegam entre as ações · <kbd>Enter</kbd> confirma · <kbd>Esc</kbd> fecha o painel aberto</li>
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
     </div>
@@ -302,6 +303,11 @@ export function createStartScreen(elemento, opcoes = {}) {
     // respondem quando este modulo liga os listeners — sob saturacao
     // isso pode levar segundos. Snapshot separa os dois tempos.
     menuInterativoEmMs: null,
+    // Rodada 7: pre-interativo (shim inline do index). O jogador ja
+    // podia abrir painel/mexer opcao/clicar Jogar antes deste modulo;
+    // a fila e adotada abaixo, nada se perde nem se duplica.
+    menuPreInterativoEmMs: null,
+    filaPreMenuAplicada: [],
     painelAberto: null, // 'opcoes' | 'controles' | null
     focoAtual: null,
     // Rodada 3: progresso via boot.assinar (lane 2) quando existe;
@@ -374,6 +380,22 @@ export function createStartScreen(elemento, opcoes = {}) {
   }
   renderCartaoMissao();
 
+  // Rodada 7: adota o estado do shim pre-interativo (se houve). Painel
+  // que o jogador abriu antes do modulo continua aberto (renderOpcoes
+  // nao fecha na cara dele); fila/opcoes sao aplicadas mais abaixo,
+  // depois de mudarOpcao existir.
+  const preMenu = opcoes.preMenu ?? globalThis.__ALL_SAINTS_MENU_PRE__ ?? null;
+  if (preMenu && !decisao.autostart) {
+    estado.menuPreInterativoEmMs = Number.isFinite(preMenu.emMs) ? preMenu.emMs : null;
+    if (preMenu.painelAberto === 'opcoes' || preMenu.painelAberto === 'controles') {
+      opcoesAbertas = preMenu.painelAberto === 'opcoes';
+      controlesAbertos = preMenu.painelAberto === 'controles';
+      estado.painelAberto = preMenu.painelAberto;
+      if (el.controlesPainel) el.controlesPainel.hidden = !controlesAbertos;
+      el.controles?.setAttribute?.('aria-expanded', String(controlesAbertos));
+    }
+  }
+
   function renderOpcoes() {
     if (el.opcoesPainel) el.opcoesPainel.hidden = !opcoesAbertas;
     el.opcoes?.setAttribute?.('aria-expanded', String(opcoesAbertas));
@@ -412,6 +434,19 @@ export function createStartScreen(elemento, opcoes = {}) {
     avisarOpcoes();
   }
   renderOpcoes();
+  // Rodada 7: aplica a fila do pre-interativo na ordem em que o
+  // jogador agiu: opcoes mexidas persistem/valem, Jogar clicado vira
+  // clicouJogar (aguardando -> entra sozinho ao ficar pronto).
+  if (preMenu && !decisao.autostart) {
+    for (const [chave, valor] of Object.entries(preMenu.opcoes ?? {})) {
+      mudarOpcao(chave, valor);
+      estado.filaPreMenuAplicada.push(`opcao:${chave}`);
+    }
+    if ((preMenu.fila ?? []).includes('jogar')) {
+      estado.clicouJogar = true;
+      estado.filaPreMenuAplicada.push('jogar');
+    }
+  }
 
   function snapshot() {
     return {
@@ -427,6 +462,10 @@ export function createStartScreen(elemento, opcoes = {}) {
       interativo: estado.menuInterativoEmMs != null,
       tempoVisivelAteInterativoMs: (estado.menuVisivelEmMs != null && estado.menuInterativoEmMs != null)
         ? Math.max(0, Math.round(estado.menuInterativoEmMs - estado.menuVisivelEmMs)) : null,
+      menuPreInterativoEmMs: estado.menuPreInterativoEmMs,
+      tempoVisivelAtePreInterativoMs: (estado.menuVisivelEmMs != null && estado.menuPreInterativoEmMs != null)
+        ? Math.max(0, Math.round(estado.menuPreInterativoEmMs - estado.menuVisivelEmMs)) : null,
+      filaPreMenuAplicada: [...estado.filaPreMenuAplicada],
       acessibilidade: { painelAberto: estado.painelAberto, focoAtual: estado.focoAtual },
       fonteProgresso: estado.fonteProgresso,
       eta: estado.eta,
@@ -611,11 +650,29 @@ export function createStartScreen(elemento, opcoes = {}) {
     focar(el.opcaoQualidade, 'opcao-qualidade');
   });
   elemento?.addEventListener?.('keydown', (e) => {
-    if (e?.key !== 'Escape' && e?.code !== 'Escape') return;
-    if (!estado.painelAberto) return; // sem painel, Esc e do jogo/pausa
+    if (e?.key === 'Escape' || e?.code === 'Escape') {
+      if (!estado.painelAberto) return; // sem painel, Esc e do jogo/pausa
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      fecharPaineis(true);
+      return;
+    }
+    // Rodada 7: setas/Home/End entre as acoes do menu (padrao de menu
+    // de jogo; Enter/Espaco ja sao nativos do botao). So quando o
+    // foco esta numa acao — seta dentro de select/range/checkbox
+    // continua ajustando o controle, sem sequestro.
+    const passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e?.key];
+    const home = e?.key === 'Home'; const end = e?.key === 'End';
+    if (!passo && !home && !end) return;
+    const acoes = [[el.jogar, 'jogar'], [el.recomecar, 'recomecar'],
+      [el.controles, 'controles'], [el.opcoes, 'opcoes']]
+      .filter(([b]) => b && !b.hidden && !b.disabled);
+    const atual = elemento?.ownerDocument?.activeElement ?? e?.target ?? null;
+    const i = acoes.findIndex(([b]) => b === atual);
+    if (i < 0) return;
     e.preventDefault?.();
-    e.stopPropagation?.();
-    fecharPaineis(true);
+    const n = home ? 0 : end ? acoes.length - 1 : (i + passo + acoes.length) % acoes.length;
+    focar(acoes[n][0], acoes[n][1]);
   });
   el.opcaoQualidade?.addEventListener?.('change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
   el.opcaoCamera?.addEventListener?.('change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
@@ -662,6 +719,8 @@ export function createStartScreen(elemento, opcoes = {}) {
 
   // Listeners ligados: a partir daqui o menu responde de verdade.
   estado.menuInterativoEmMs = (opcoes.agoraPerf ?? (() => globalThis.performance?.now?.() ?? null))();
+  // Rodada 7: shim pre-interativo vira no-op a partir daqui.
+  if (preMenu) { try { globalThis.__ALL_SAINTS_MENU_INTERATIVO__ = true; } catch { /* sem global */ } }
   if (estado.autostart) estado.menuInterativoEmMs = estado.menuInterativoEmMs ?? null;
 
   return {
