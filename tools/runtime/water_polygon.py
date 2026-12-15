@@ -174,7 +174,11 @@ def build(foundation, foundation_sha, shore_doc=None, anchor=PIER, runtime_doc=N
             if pts and len(pts) >= 2:
                 shore_lines.append([[float(p[0]), float(p[1])] for p in pts])
     shore_segs = segments_of(shore_lines)
-    spawn = find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds)
+    ocean_spawn = find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds)
+    channel, mooring = build_channel(poly, coast_segs, shore_segs, anchor, ocean_bounds)
+    # Amarração junto ao píer vira o spawn vigente (embarque com F a partir
+    # da âncora); o spawn de oceano aberto fica registrado p/ referência.
+    spawn = mooring if mooring else ocean_spawn
     doc = {
         "schema": SCHEMA, "approved": False,
         "status": "candidate",
@@ -193,8 +197,93 @@ def build(foundation, foundation_sha, shore_doc=None, anchor=PIER, runtime_doc=N
                       "holes": [], "area_m2": round(area, 1)}],
         "bottom_grid": None,
         "boat_spawn": spawn,
+        "ocean_spawn": ocean_spawn,
+        "channel": channel,
+        "mooring": mooring,
     }
     return doc
+
+CHANNEL_WIDTH_M = 28.0
+EMBARK_RADIUS_M = 8.0
+MOORING_OFFSET_X_M = -7.57  # a oeste da âncora do píer, dentro do raio do F
+
+def build_channel(poly, coast_segs, shore_segs, anchor, ocean_bounds):
+    """Canal candidato píer->oceano + amarração embarcável.
+
+    A malha visual do oceano termina em ocean_bounds.maxX; entre ela e a
+    ponta do píer não há superfície de água do runtime. O canal é a faixa
+    declarada que fecha esse vão (candidate, approved=False, fundo de
+    contrato não medido). Sem ocean_bounds ou com qualquer check
+    reprovando: (None, None), fail-closed, spawn segue o de oceano.
+    """
+    if not ocean_bounds or not all(isinstance(ocean_bounds.get(k), (int, float))
+                                   for k in ("minX", "maxX", "minZ", "maxZ")):
+        return None, None
+    ax, az = anchor
+    ocean_edge = float(ocean_bounds["maxX"])
+    east = round(ax - 1.57, 3)          # logo a oeste da ponta do píer
+    west = round(ocean_edge - 2.0, 3)   # sobreposição de 2 m c/ o oceano
+    half = CHANNEL_WIDTH_M / 2.0
+    bounds = {"minX": west, "maxX": east,
+              "minZ": round(az - half, 3), "maxZ": round(az + half, 3)}
+    mx, mz = round(ax + MOORING_OFFSET_X_M, 3), az
+    # Checks fail-closed.
+    corners = [(bounds["minX"], bounds["minZ"]), (bounds["minX"], bounds["maxZ"]),
+               (bounds["maxX"], bounds["minZ"]), (bounds["maxX"], bounds["maxZ"])]
+    if not all(point_in_polygon(x, z, poly) for x, z in corners):
+        return None, None
+    centerline = [(x, az) for x in range(int(west), int(east) + 1, 4)]
+    if not all(point_in_polygon(x, z, poly) for x, z in centerline):
+        return None, None
+    if not all(point_in_polygon(mx + ox, mz + oz, poly)
+               for ox in (-3.2, 3.2) for oz in (-1.4, 1.4)):
+        return None, None
+    d_anchor = math.hypot(mx - ax, mz - az)
+    if d_anchor > EMBARK_RADIUS_M:
+        return None, None
+    d_coast = dist_to_segments(mx, mz, coast_segs)
+    d_shore = dist_to_segments(mx, mz, shore_segs) if shore_segs else None
+    if d_coast < 6 or (d_shore is not None and d_shore < 8):
+        return None, None
+    # Saída: amarração -> borda do oceano -> 30 m em oceano aberto.
+    exit_end = ocean_edge - 30.0
+    xs = [mx - 2.0 * i for i in range(int((mx - exit_end) / 2) + 1)] + [exit_end]
+    if not all(point_in_polygon(x, mz, poly) for x in xs):
+        return None, None
+    channel = {
+        "id": "canal-pier-cairu-oceano", "approved": False, "status": "candidate",
+        "kind": "faixa de agua declarada entre a ponta do pier e a malha do oceano",
+        "bounds": bounds, "width_m": CHANNEL_WIDTH_M,
+        "length_m": round(east - west, 2),
+        "level_m": LEVEL_M, "floor_m": FLOOR_CONTRACT_M,
+        "floor_source": "contrato de volume, nao medido",
+        "ocean_edge_x": ocean_edge, "overlap_ocean_m": 2.0,
+        "anchor": "pier Cairu runtime (-267.43,-303.80)",
+        "checks": ["cantos e linha de centro dentro do poligono de agua",
+                   "sobreposicao de 2 m com a malha do oceano (sem costura)",
+                   "saida da amarracao ate 30 m alem da borda do oceano em agua"],
+    }
+    mooring = {
+        "x": mx, "z": mz, "y": LEVEL_M,
+        "heading": round(-math.pi / 2, 6),
+        "exit_direction": [-1, 0],
+        "heading_note": "proa p/ oeste (-X): heading=-pi/2 (dx=sin, dz=cos)",
+        "approved": False, "status": "candidate",
+        "anchor": "pier Cairu runtime (-267.43,-303.80)",
+        "distance_to_anchor_m": round(d_anchor, 2),
+        "embark_radius_m": EMBARK_RADIUS_M,
+        "distance_to_coastline_m": round(d_coast, 2),
+        "distance_to_shore_edge_m": None if d_shore is None else round(d_shore, 2),
+        "exit_lane_m": round(mx - exit_end, 2),
+        "depth_m": round(LEVEL_M - FLOOR_CONTRACT_M, 2),
+        "depth_source": "contrato de volume, nao medido",
+        "checks": ["dentro do poligono de agua e do canal",
+                   "footprint 6,4x2,8 em agua",
+                   "distancia a ancora <= raio de embarque F (8 m)",
+                   ">=6 m da coastline", ">=8 m da borda do cais (se houver dado)",
+                   "saida pelo canal ate o oceano em agua"],
+    }
+    return channel, mooring
 
 def find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds=None):
     """Grade perto do pier: dentro do poligono, longe da costa/borda,
@@ -268,7 +357,8 @@ def main(argv=None):
     summary = {"ok": True, "area_m2": doc["polygons"][0]["area_m2"],
                "points": len(doc["polygons"][0]["outer"]),
                "coastline": doc["coastline"], "bounds": doc["bounds"],
-               "boat_spawn": doc["boat_spawn"], "bytes": len(text.encode())}
+               "boat_spawn": doc["boat_spawn"], "channel": doc["channel"],
+               "mooring": doc["mooring"], "bytes": len(text.encode())}
     if a.check or not a.out:
         print(json.dumps(summary, ensure_ascii=False)); return 0
     d = os.path.dirname(os.path.abspath(a.out))

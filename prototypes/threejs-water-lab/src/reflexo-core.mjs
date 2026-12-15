@@ -158,17 +158,40 @@ export function distortReflectionUv(uv, normalXZ = [0, 0], distortion = 0) {
   return out[0] >= 0 && out[0] <= 1 && out[1] >= 0 && out[1] <= 1 ? out : null;
 }
 
+// Quanto o reflexo planar importa conforme o ângulo da câmera.
+// viewCos = |forward.y|: 0 = olhando na horizontal (3ª/1ª pessoa,
+// rasante, Fresnel alto, espelho importa), 1 = olhando reto para
+// baixo (top-down, o padrão do jogo). De cima o Fresnel do shader é
+// ~0,025 e o reflexo entra com fresnel*0,80 ~= 2% da cor — o passe
+// planar, que re-renderiza a cena inteira e dobra os draw calls
+// (medido lane 5 r4: 589 calls com water=1, teto 600), compra ~2%
+// de cor. Fator 1 até 0,60, fade suave até 0 em 0,80; sem dado
+// (null) = 1, comportamento anterior. O fade na força evita pop ao
+// alternar de modo com a tecla C.
+export const REFLECTION_VIEW_FADE = Object.freeze({ full: 0.60, off: 0.80 });
+export function reflectionViewFactor(viewCos) {
+  if (!finite(viewCos)) return 1;
+  const c = clamp01(Math.abs(viewCos));
+  const { full, off } = REFLECTION_VIEW_FADE;
+  if (c <= full) return 1;
+  if (c >= off) return 0;
+  return 1 - smooth((c - full) / (off - full));
+}
+
 // Re-renderizar a cena espelhada neste frame? Custo controlado por
-// qualidade; câmera no nível/abaixo da água não tem reflexo planar.
+// qualidade; câmera no nível/abaixo da água não tem reflexo planar;
+// câmera olhando reto para baixo (top-down) também não — ver
+// reflectionViewFactor.
 export function shouldRenderReflection({
   frame = 0, quality = 'medium', cameraY = null, waterLevel = 0.35,
-  underwaterBlend = 0,
+  underwaterBlend = 0, viewCos = null,
 } = {}) {
   const preset = qualityPreset(quality);
   if (!preset?.planar) return false;
   if (!finite(frame) || frame < 0) return false;
   if (clamp01(underwaterBlend) > 0.02) return false;
   if (finite(cameraY) && finite(waterLevel) && cameraY <= waterLevel + 0.05) return false;
+  if (reflectionViewFactor(viewCos) <= 0) return false;
   return Math.floor(frame) % preset.updateEvery === 0;
 }
 

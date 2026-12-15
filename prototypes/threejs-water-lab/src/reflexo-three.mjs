@@ -7,8 +7,8 @@
 // qualidade off: controlador desligado declarado, céu analítico do
 // shader segue sozinho — nada de reflexo fingido.
 import {
-  CANDIDATE_WATER_REFLECTION, qualityPreset, shouldRenderReflection,
-  validateWaterReflection,
+  CANDIDATE_WATER_REFLECTION, qualityPreset, reflectionViewFactor,
+  shouldRenderReflection, validateWaterReflection,
 } from './reflexo-core.mjs';
 
 const FRAGMENT_ANCHOR = 'uniform vec3 uSunColor;';
@@ -79,7 +79,7 @@ export function createPlanarReflection({
     return {
       enabled: false, uniforms: null,
       update: () => false, dispose: () => {},
-      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0 },
+      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, viewFactor: 1 },
     };
   }
 
@@ -98,11 +98,25 @@ export function createPlanarReflection({
   const applied = applyPlanarReflection(waterMesh.material, uniforms);
   let renders = 0;
   let skipped = 0;
+  let skippedTopDown = 0;
+  let viewFactor = 1;
   let disposed = false;
 
-  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0 } = {}) {
+  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null } = {}) {
+    // Top-down: reflexo vale ~2% da cor (Fresnel de cima) e o passe
+    // dobra os draw calls — pula o passe e zera a força (textura
+    // velha com matriz velha não pode ser amostrada). No fade entre
+    // modos a força acompanha o fator, sem pop.
+    viewFactor = reflectionViewFactor(viewCos);
+    if (viewFactor <= 0) {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      skippedTopDown++;
+      return false;
+    }
+    if (renders > 0) uniforms.uReflectionStrength.value = config.strength * viewFactor;
     if (disposed || !applied
-        || !shouldRenderReflection({ frame, quality, cameraY, waterLevel, underwaterBlend })) {
+        || !shouldRenderReflection({ frame, quality, cameraY, waterLevel, underwaterBlend, viewCos })) {
       skipped++;
       return false;
     }
@@ -163,7 +177,7 @@ export function createPlanarReflection({
       renderer.setRenderTarget(previousTarget);
       hidden.forEach((o, i) => { o.visible = visibility[i]; });
     }
-    uniforms.uReflectionStrength.value = config.strength;
+    uniforms.uReflectionStrength.value = config.strength * viewFactor;
     renders++;
     return true;
   }
@@ -180,8 +194,8 @@ export function createPlanarReflection({
     get snapshot() {
       return {
         enabled: applied && !disposed, quality, resolution: size,
-        updateEvery: preset.updateEvery, renders, skipped,
-        strength: uniforms.uReflectionStrength.value,
+        updateEvery: preset.updateEvery, renders, skipped, skippedTopDown,
+        viewFactor, strength: uniforms.uReflectionStrength.value,
       };
     },
   };

@@ -12,3 +12,19 @@ t('legado fora dos bounds reprova', () => { const d2 = structuredClone(doc); d2.
 t('sem dado nao afirma', () => { assert.equal(parseWaterPolygon(null), null); assert.equal(isWaterAtPolygon(null, 0, 0), null); });
 t('schema errado reprova', () => assert.equal(parseWaterPolygon({ schema: 'x' }), null));
 console.log(`${n}/6`);
+// canal + embarque
+import { validateChannel, embarkCheck } from '../src/waterPolygonCore.mjs';
+const doc2 = structuredClone(doc);
+doc2.channel = { id:'canal-pier-cairu-oceano', approved:false, status:'candidate',
+  bounds:{minX:-367,maxX:-269,minZ:-317.8,maxZ:-289.8}, width_m:28, length_m:98,
+  level_m:0.35, ocean_edge_x:-365 };
+doc2.mooring = { x:-275, z:-303.8, heading:-Math.PI/2, exit_direction:[-1,0], approved:false };
+doc2.boat_spawn = doc2.mooring;
+doc2.polygons = [{ outer:[[-260,-340],[-260,-260],[-460,-260],[-460,-340]] }];
+t('canal valida', () => assert.equal(validateChannel(parseWaterPolygon(doc2)).ok, true));
+t('canal fora do poligono reprova', () => { const d=structuredClone(doc2); d.channel.bounds.maxX=-200;
+  assert.equal(validateChannel(parseWaterPolygon(d)).ok, false); });
+t('embarque da ancora do pier', () => { const e=embarkCheck(-267.43,-303.8,{x:-275,z:-303.8});
+  assert.equal(e.canEmbark,true); assert.ok(Math.abs(e.distanceM-7.57)<0.01); });
+t('embarque longe reprova', () => assert.equal(embarkCheck(-267,-304,{x:-371,z:-304}).canEmbark,false));
+console.log(`canal ${n} checks`);

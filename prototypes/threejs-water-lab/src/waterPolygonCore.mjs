@@ -14,6 +14,8 @@ export function parseWaterPolygon(doc) {
     bounds: doc.bounds || null,
     approved: doc.approved === true,
     boatSpawn: parseBoatSpawn(doc.boat_spawn),
+    channel: parseChannel(doc.channel),
+    mooring: parseBoatSpawn(doc.mooring),
   };
 }
 
@@ -56,4 +58,47 @@ export function validateBoatSpawnPolygon(parsed) {
   if (Number.isFinite(parsed.floor) && Number.isFinite(parsed.level) && parsed.level - parsed.floor < 0.8)
     problems.push('profundidade de contrato insuficiente p/ calado');
   return { ok: problems.length === 0, problems };
+}
+
+export function parseChannel(raw) {
+  if (!raw || !raw.bounds) return null;
+  const b = raw.bounds;
+  if (![b.minX, b.maxX, b.minZ, b.maxZ].every(Number.isFinite)) return null;
+  if (!(b.maxX > b.minX && b.maxZ > b.minZ)) return null;
+  return {
+    id: raw.id ?? 'canal', approved: raw.approved === true,
+    status: raw.status ?? 'candidate', bounds: { ...b },
+    widthM: raw.width_m ?? (b.maxZ - b.minZ),
+    lengthM: raw.length_m ?? (b.maxX - b.minX),
+    level: Number.isFinite(raw.level_m) ? raw.level_m : null,
+    oceanEdgeX: Number.isFinite(raw.ocean_edge_x) ? raw.ocean_edge_x : null,
+  };
+}
+
+export function validateChannel(parsed) {
+  const problems = [];
+  if (!parsed) return { ok: false, problems: ['sem poligono de agua'] };
+  const c = parsed.channel, m = parsed.mooring;
+  if (!c) return { ok: false, problems: ['sem canal no dado'] };
+  if (!m) problems.push('sem amarracao no dado');
+  const b = c.bounds;
+  for (const [x, z] of [[b.minX, b.minZ], [b.minX, b.maxZ], [b.maxX, b.minZ], [b.maxX, b.maxZ],
+                        [(b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2]])
+    if (!isWaterAtPolygon(parsed, x, z)) problems.push('canal fora do poligono de agua');
+  if (m) {
+    if (!(m.x >= b.minX && m.x <= b.maxX && m.z >= b.minZ && m.z <= b.maxZ))
+      problems.push('amarracao fora do canal');
+    if (!isWaterAtPolygon(parsed, m.x, m.z)) problems.push('amarracao fora do poligono');
+    if (c.oceanEdgeX !== null && !(b.minX < c.oceanEdgeX && m.x > c.oceanEdgeX))
+      problems.push('canal nao liga amarracao ao oceano');
+  }
+  return { ok: problems.length === 0, problems };
+}
+
+export const EMBARK_RADIUS_M = 8;
+export function embarkCheck(playerX, playerZ, boat, radiusM = EMBARK_RADIUS_M) {
+  if (![playerX, playerZ, boat?.x, boat?.z].every(Number.isFinite))
+    return { ok: false, distanceM: null, radiusM, canEmbark: false };
+  const distanceM = Math.hypot(playerX - boat.x, playerZ - boat.z);
+  return { ok: true, distanceM, radiusM, canEmbark: distanceM < radiusM };
 }

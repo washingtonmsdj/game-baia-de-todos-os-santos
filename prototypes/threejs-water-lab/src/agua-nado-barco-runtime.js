@@ -1,12 +1,12 @@
 // Adaptador Three.js — copiar para prototypes/threejs-water-lab/src/
 // Não substitui UrbanPlayer: sobrepõe água/nado/barco ao corpo físico existente.
 import * as THREE from 'three';
-import {createWaterMesh,sampleWaterHeight} from './water.js';
+import {createWaterMesh,sampleWaterHeight,setHaloFoamYield} from './water.js';
 import {classifyPlayer,swimTargetY,stepBoat} from './agua-nado-barco-core.mjs';
 import {sampleGameplayGround,isWaterAt,configureTerrain} from './terrain.js';
 import {stepUnderwater,underwaterBlend,fogForBlend} from './camera-submersa-core.mjs';
 import {sampleCurrent,driftForMode,validateCurrents} from './correntes-core.mjs';
-import {CANDIDATE_CAUSTICS,validateCaustics} from './causticas-core.mjs';
+import {CANDIDATE_CAUSTICS,validateCaustics,createShoreDistanceField} from './causticas-core.mjs';
 import {createCausticsController} from './causticas-three.mjs';
 import {collectBottomMaterials} from './causticas-fundo.mjs';
 import {CANDIDATE_SHORE_FOAM,validateShoreFoam} from './espuma-core.mjs';
@@ -17,9 +17,9 @@ import {CANDIDATE_WATER_AMBIENT_AUDIO,validateWaterAmbientAudio,ambientWaterMix}
 import {createWaterAmbientAudio} from './som-agua-webaudio.mjs';
 import {CANDIDATE_COASTLINE_DISTANCE,validateCoastlineDistance} from './distancia-coastline-core.mjs';
 import {CANDIDATE_SHORE_EDGE,validateShoreEdge,createShoreMargin} from './borda-cais-core.mjs';
-import {parseWaterPolygon,validateBoatSpawnPolygon} from './waterPolygonCore.mjs';
+import {parseWaterPolygon,validateBoatSpawnPolygon,validateChannel,embarkCheck,EMBARK_RADIUS_M} from './waterPolygonCore.mjs';
 
-export async function createWaterRuntime(scene,{player,world,camera,renderer,boatSpawn={x:-390,z:120,heading:0},causticsMaterials=[],audioEnabled=false,audioVolume=1,waterDistanceAt=null}={}) {
+export async function createWaterRuntime(scene,{player,world,camera,renderer,boatSpawn={x:-390,z:120,heading:0},causticsMaterials=[],audioEnabled=false,audioVolume=1,waterDistanceAt=null,boatResolve=null}={}) {
   // Coastline é dado, não retângulo: sem ela isWaterAt() é sempre falso.
   // O mesmo documento alimenta o campo de distância da margem (som a pé):
   // city.coastline em blender_world_meters -> segmentos runtime + BVH.
@@ -32,7 +32,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   // shore-edge.json é gerado da geometria exportada (tools/runtime/
   // shore_edge.py); ausente/404 = só coastline, como antes.
   let shoreEdgeDoc=null;
-  try { const r=await fetch('/data/shore-edge.json');
+  try { const r=await fetch(world?.shore_edge_url??'/data/shore-edge.json');
     if(r.ok) shoreEdgeDoc=await r.json(); } catch {}
   const coastlineConfig=world?.coastline_distance&&validateCoastlineDistance(world.coastline_distance).ok
     ?world.coastline_distance:CANDIDATE_COASTLINE_DISTANCE;
@@ -44,7 +44,12 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     shoreEdgeDoc,config:shoreMarginConfig});
   const coastline=margin.coastline;
   const cameraForwardVec=new THREE.Vector3();
-  const mesh=createWaterMesh(world); const waterLevel=mesh.userData.waterLevel; scene.add(mesh);
+  // Mesmos segmentos do som alimentam a margem visual: faixa rasa e
+  // espuma seguem a coastline/borda do cais do dado, não a reta do
+  // retângulo do oceano (que termina ~80 m antes da costa).
+  const shoreSegments=[...(margin.coastline.segments??[]),
+    ...(margin.shoreEdge.segments??[])];
+  const mesh=createWaterMesh({...world,shoreSegments}); const waterLevel=mesh.userData.waterLevel; scene.add(mesh);
   const boatMesh=new THREE.Group();
   const hull=new THREE.Mesh(new THREE.BoxGeometry(2.2,.7,6),new THREE.MeshStandardMaterial({color:0x8a4b2a}));
   hull.position.y=.1; boatMesh.add(hull); scene.add(boatMesh);
@@ -56,7 +61,24 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const spawnCheck=validateBoatSpawnPolygon(waterPolygon);
   if(spawnCheck.ok) boatSpawnInfo={...waterPolygon.boatSpawn};
   else console.warn('[agua] boat_spawn sem dado valido, fallback legado',spawnCheck.problems);
+  // Canal píer->oceano: faixa visual declarada (candidate) fechando o vão
+  // entre a ponta do píer e a malha do oceano; sem canal válido no dado,
+  // nenhuma faixa é inventada e o snapshot declara o motivo.
+  const channelCheck=validateChannel(waterPolygon);
+  let channelMesh=null;
+  // Com a costa autoral o oceano já chega na coastline: canal seria camada dupla.
+  if(channelCheck.ok&&!world?.ocean_reaches_coast){
+    channelMesh=createWaterMesh({oceanBounds:waterPolygon.channel.bounds,
+      shoreSegments,
+      waterLevel:(waterPolygon.channel.level??waterLevel)+0.02});
+    channelMesh.name='Bay of All Saints · canal píer-oceano candidato';
+    scene.add(channelMesh);
+  } else if(waterPolygon&&!world?.ocean_reaches_coast) console.warn('[agua] canal sem dado valido',channelCheck.problems);
+  const channelSnapshot=()=>waterPolygon?.channel?{...waterPolygon.channel,
+    ok:channelCheck.ok,problems:channelCheck.problems,mesh:!!channelMesh}:null;
   let boat={x:boatSpawnInfo.x,z:boatSpawnInfo.z,heading:boatSpawnInfo.heading||0,speed:0,y:.53,pitch:0,roll:0}, aboard=false, time=0, mode='A PÉ';
+  const embarkSnapshot=()=>player?{...embarkCheck(player.feet[0],player.feet[2],boat),aboard}
+    :{ok:false,distanceM:null,radiusM:EMBARK_RADIUS_M,canEmbark:false,aboard};
   let underwater=false, fogBlend=0; let heightAtPlayer=player?sampleWaterHeight(player.feet[0],player.feet[2],0,waterLevel):null;
   // Correntes: dado engine-neutro world.water_currents; ausente/inválido = sem corrente.
   const currentsDoc=world?.water_currents&&validateCurrents(world.water_currents).ok?world.water_currents:null;
@@ -66,8 +88,24 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   // explícitos do fundo/cais + casco: nunca a cidade inteira (custo/falso).
   const causticsConfig=world?.water_caustics&&validateCaustics(world.water_caustics).ok
     ?world.water_caustics:CANDIDATE_CAUSTICS;
+  // Banda da margem das caústicas: campo de distância aos mesmos
+  // segmentos do dado (coastline + borda do cais) que alimentam a
+  // shoreDist da água, pré-calculado uma vez e amostrado no GLSL do
+  // fundo. Sem segmentos, campo null e o fade segue só por
+  // profundidade (snapshot caustics.shore.enabled=false).
+  const shoreFieldData=createShoreDistanceField(shoreSegments,
+    {capM:causticsConfig.shoreFieldCapM??CANDIDATE_CAUSTICS.shoreFieldCapM});
+  let shoreField=null;
+  if(shoreFieldData){
+    const shoreTex=new THREE.DataTexture(shoreFieldData.data,
+      shoreFieldData.width,shoreFieldData.height,THREE.RedFormat);
+    shoreTex.minFilter=THREE.LinearFilter; shoreTex.magFilter=THREE.LinearFilter;
+    shoreTex.wrapS=THREE.ClampToEdgeWrapping; shoreTex.wrapT=THREE.ClampToEdgeWrapping;
+    shoreTex.needsUpdate=true;
+    shoreField={...shoreFieldData,texture:shoreTex};
+  }
   const caustics=createCausticsController({config:causticsConfig,waterLevel,
-    quality:world?.caustics_quality??'medium'});
+    quality:world?.caustics_quality??'medium',shoreField});
   caustics.register(hull.material);
   for(const m of causticsMaterials) caustics.register(m);
   // Fundo real: materiais dos setores do loader (ground-core terreno/
@@ -79,8 +117,9 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   // approved:false, porque ?water=1 já é opt-in visual.
   const foamConfig=world?.shore_foam&&validateShoreFoam(world.shore_foam).ok
     ?world.shore_foam:CANDIDATE_SHORE_FOAM;
+  const foamQuality=world?.foam_quality??world?.caustics_quality??'medium';
   const foam=createShoreFoamController({config:foamConfig,waterLevel,
-    quality:world?.foam_quality??world?.caustics_quality??'medium'});
+    quality:foamQuality});
   // Reflexo planar: cena espelhada (Lacerda/cais/barco) sobre o céu
   // analítico do shader. Dado world.water_reflection; ausente =
   // candidato approved:false (?water=1 já é opt-in). Sem renderer,
@@ -91,6 +130,16 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     waterMesh:mesh,waterLevel,config:reflectionConfig,
     quality:world?.reflection_quality??world?.caustics_quality??'medium'});
   let reflectionFrame=0;
+  // |forward.y| da câmera: 1 = top-down reto p/ baixo (reflexo planar
+  // vale ~2% da cor e dobra draw calls — controlador pula o passe),
+  // 0 = horizontal. Sem câmera/direção, null = comportamento anterior.
+  const reflectionViewCos=()=>{
+    try{
+      if(!camera?.getWorldDirection) return null;
+      camera.getWorldDirection(cameraForwardVec);
+      return Math.abs(cameraForwardVec.y);
+    }catch{return null;}
+  };
   // Som ambiente da água: opt-in (?water=1&audio=1), procedural sem
   // asset. Dado world.water_audio; ausente = candidato approved:false.
   // Sem gesto do usuário o AudioContext nem nasce (autoplay policy);
@@ -135,6 +184,18 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     margin:margin.snapshot,coastline:coastline.snapshot});
   const bottomSectors=new Map(); // sectorId -> {materials,meshes,role}
   const foamSectors=new Map(); // sectorId -> {materials,meshes,role}
+  // Espuma sem duplicar: halo oficial carregado cobre a faixa interna
+  // da margem; a água cede essa faixa (uHaloFoam) e mantém o anel de
+  // lavagem fora dela. Sem mesh de halo ou quality off, cessão
+  // desligada e a espuma da água segue como antes (fallback).
+  let haloYieldActive=false;
+  const syncHaloYield=()=>{
+    const meshes=[...foamSectors.values()].reduce((n,f)=>n+f.meshes,0);
+    haloYieldActive=foamQuality!=='off'&&meshes>0;
+    setHaloFoamYield(mesh,haloYieldActive,foamConfig.widthM);
+    if(channelMesh) setHaloFoamYield(channelMesh,haloYieldActive,foamConfig.widthM);
+    return haloYieldActive;
+  };
   function registerSector(entry,sectorScene) {
     if(!entry?.id || bottomSectors.has(entry.id) || foamSectors.has(entry.id)) return null;
     const found=collectBottomMaterials(sectorScene,entry,
@@ -144,6 +205,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     const foamFound=collectFoamMaterials(sectorScene,entry);
     for(const m of foamFound.materials) foam.register(m);
     foamSectors.set(entry.id,foamFound);
+    syncHaloYield();
     return found;
   }
   function unregisterSector(entry) {
@@ -153,9 +215,10 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     if(found) for(const m of found.materials) caustics.unregister(m);
     if(foamFound) for(const m of foamFound.materials) foam.unregister(m);
     bottomSectors.delete(entry.id); foamSectors.delete(entry.id);
+    syncHaloYield();
     return found;
   }
-  const foamSnapshot=()=>({...foam.snapshot,
+  const foamSnapshot=()=>({...foam.snapshot,waterYield:haloYieldActive,
     foamSectors:[...foamSectors.values()].filter(f=>f.meshes>0).length,
     foamMaterials:[...foamSectors.values()].reduce((s,f)=>s+f.materials.length,0),
     foamMeshes:[...foamSectors.values()].reduce((s,f)=>s+f.meshes,0)});
@@ -167,17 +230,20 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   addEventListener('keydown',e=>{keys.add(e.code);
     if(e.code==='KeyF'&&player){const [x,,z]=player.feet;
       if(aboard){aboard=false;player.physics.body.setTranslation({x:boat.x+3,y:boat.y+1,z:boat.z},true);}
-      else if(Math.hypot(x-boat.x,z-boat.z)<8) aboard=true;}
+      else if(embarkCheck(x,z,boat).canEmbark) aboard=true;}
   });
   addEventListener('keyup',e=>keys.delete(e.code));
   function update(dt) {
     time+=dt; mesh.material.uniforms.uTime.value=time;
-    boat=stepBoat(boat,aboard?{throttle:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),rudder:(keys.has('KeyA')?1:0)-(keys.has('KeyD')?1:0)}:{},dt,(x,z,t)=>sampleWaterHeight(x,z,t,waterLevel),time);
+    if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
+    {const prevBoat=boat;boat=stepBoat(boat,aboard?{throttle:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),rudder:(keys.has('KeyA')?1:0)-(keys.has('KeyD')?1:0)}:{},dt,(x,z,t)=>sampleWaterHeight(x,z,t,waterLevel),time);
+    // Costa autoral: casco contra terra/estruturas do dado (encosta, não atravessa).
+    if(boatResolve)boat=boatResolve(prevBoat,boat).state;}
     if(currentsDoc){const bc=sampleCurrent(currentsDoc,boat.x,boat.z,time);const bd=driftForMode('boat',bc,dt);boat.x+=bd.dx;boat.z+=bd.dz;}
     boatMesh.position.set(boat.x,boat.y,boat.z); boatMesh.rotation.set(boat.pitch,boat.heading,boat.roll);
     if(!player){caustics.update({time,sunElevationDeg:57});foam.update({time,sunElevationDeg:57});
-      reflection.update(reflectionFrame++,{cameraY:camera?.position?.y,underwaterBlend:fogBlend});
-      return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio()};}
+      reflection.update(reflectionFrame++,{cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
+      return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio()};}
     const [x,feetY,z]=player.feet, surfaceY=sampleWaterHeight(x,z,time,waterLevel); heightAtPlayer=surfaceY;
     const overWater=isWaterAt(x,z);
     // Câmera submersa: olho cruzou a superfície sobre água -> fog/background
@@ -193,7 +259,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     // Sol fixo do water.js ~= 57°; com ciclo dia/noite, passar elevação real.
     caustics.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
     foam.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
-    reflection.update(reflectionFrame++,{cameraY:eyeY,underwaterBlend:fogBlend});
+    reflection.update(reflectionFrame++,{cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
     mode=aboard?'BARCO':classifyPlayer({feetY,groundY:sampleGameplayGround(x,z),surfaceY,overWater,diveKey:keys.has('KeyQ')});
     player.mode=mode;
     current=currentsDoc?sampleCurrent(currentsDoc,aboard?boat.x:x,aboard?boat.z:z,time):{vx:0,vz:0,speed:0};
@@ -202,12 +268,14 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     else if(mode!=='A PÉ'){
       // Nado/mergulho: corpo cinemático segue alvo de flutuação; UrbanPlayer
       // continua dono de WASD/câmera. Q desce, E/Espaço sobe.
-      const p=player.physics.body.translation();
+      // nextTranslation = movimento WASD já resolvido pelo controller neste passo;
+      // translation() descartava o deslocamento horizontal do nado (teste da costa).
+      const p=player.physics.body.nextTranslation?.()??player.physics.body.translation();
       const target=swimTargetY(surfaceY,mode)+.82+(keys.has('KeyQ')?-1.2:0)+((keys.has('KeyE')||keys.has('Space'))?.8:0);
       player.physics.body.setNextKinematicTranslation({x:p.x+drift.dx,y:p.y+(target-p.y)*Math.min(1,dt*4),z:p.z+drift.dz});
       player.velocityY=0;
     }
-    return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio({x,z,eyeY})};
+    return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio({x,z,eyeY})};
   }
-  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return reflection.snapshot},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck}:null},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
+  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return reflection.snapshot},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
 }

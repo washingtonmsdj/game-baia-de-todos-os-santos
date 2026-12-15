@@ -130,10 +130,13 @@ export function applyShoreFoam(material, {
       + '  diffuseColor.a *= boasFoam;',
     );
     if (fragment.includes('#include <emissivemap_fragment>')) {
+      // Emissivo contido (0,18): com 0,35 o pico do halo sobre o
+      // corpo raso passava de 1,0 linear mesmo após a água ceder a
+      // faixa interna (uHaloFoam) — branco estourado no ACES.
       fragment = fragment.replace(
         '#include <emissivemap_fragment>',
         '#include <emissivemap_fragment>\n'
-        + '  totalEmissiveRadiance += uFoamColor * boasFoam * 0.35;',
+        + '  totalEmissiveRadiance += uFoamColor * boasFoam * 0.18;',
       );
     }
     shader.fragmentShader = fragment;

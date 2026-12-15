@@ -485,6 +485,35 @@
  ],
  "bottom_grid": null,
  "boat_spawn": {
+  "x": -275.0,
+  "z": -303.8,
+  "y": 0.35,
+  "heading": -1.570796,
+  "exit_direction": [
+   -1,
+   0
+  ],
+  "heading_note": "proa p/ oeste (-X): heading=-pi/2 (dx=sin, dz=cos)",
+  "approved": false,
+  "status": "candidate",
+  "anchor": "pier Cairu runtime (-267.43,-303.80)",
+  "distance_to_anchor_m": 7.57,
+  "embark_radius_m": 8.0,
+  "distance_to_coastline_m": 7.15,
+  "distance_to_shore_edge_m": 15.51,
+  "exit_lane_m": 120.0,
+  "depth_m": 16.35,
+  "depth_source": "contrato de volume, nao medido",
+  "checks": [
+   "dentro do poligono de agua e do canal",
+   "footprint 6,4x2,8 em agua",
+   "distancia a ancora <= raio de embarque F (8 m)",
+   ">=6 m da coastline",
+   ">=8 m da borda do cais (se houver dado)",
+   "saida pelo canal ate o oceano em agua"
+  ]
+ },
+ "ocean_spawn": {
   "x": -371.43,
   "z": -303.8,
   "y": 0.35,
@@ -509,6 +538,60 @@
    ">=8 m da borda do cais (se houver dado)",
    "footprint 6,4x2,8 em agua",
    "saida 30 m p/ oeste em agua"
+  ]
+ },
+ "channel": {
+  "id": "canal-pier-cairu-oceano",
+  "approved": false,
+  "status": "candidate",
+  "kind": "faixa de agua declarada entre a ponta do pier e a malha do oceano",
+  "bounds": {
+   "minX": -367.0,
+   "maxX": -269.0,
+   "minZ": -317.8,
+   "maxZ": -289.8
+  },
+  "width_m": 28.0,
+  "length_m": 98.0,
+  "level_m": 0.35,
+  "floor_m": -16.0,
+  "floor_source": "contrato de volume, nao medido",
+  "ocean_edge_x": -365.0,
+  "overlap_ocean_m": 2.0,
+  "anchor": "pier Cairu runtime (-267.43,-303.80)",
+  "checks": [
+   "cantos e linha de centro dentro do poligono de agua",
+   "sobreposicao de 2 m com a malha do oceano (sem costura)",
+   "saida da amarracao ate 30 m alem da borda do oceano em agua"
+  ]
+ },
+ "mooring": {
+  "x": -275.0,
+  "z": -303.8,
+  "y": 0.35,
+  "heading": -1.570796,
+  "exit_direction": [
+   -1,
+   0
+  ],
+  "heading_note": "proa p/ oeste (-X): heading=-pi/2 (dx=sin, dz=cos)",
+  "approved": false,
+  "status": "candidate",
+  "anchor": "pier Cairu runtime (-267.43,-303.80)",
+  "distance_to_anchor_m": 7.57,
+  "embark_radius_m": 8.0,
+  "distance_to_coastline_m": 7.15,
+  "distance_to_shore_edge_m": 15.51,
+  "exit_lane_m": 120.0,
+  "depth_m": 16.35,
+  "depth_source": "contrato de volume, nao medido",
+  "checks": [
+   "dentro do poligono de agua e do canal",
+   "footprint 6,4x2,8 em agua",
+   "distancia a ancora <= raio de embarque F (8 m)",
+   ">=6 m da coastline",
+   ">=8 m da borda do cais (se houver dado)",
+   "saida pelo canal ate o oceano em agua"
   ]
  }
 }

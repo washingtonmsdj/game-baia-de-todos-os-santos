@@ -17,6 +17,16 @@ uniform float uCausticsWaterLevel;
 uniform float uCausticsMaxDepth;
 uniform float uCausticsTurbidity;
 uniform vec3 uCausticsColor;
+// Banda da margem: campo de distância à costa/cais pré-calculado
+// (createShoreDistanceField do núcleo, mesmos segmentos do dado que
+// alimentam a shoreDist da água). Enabled=0 (sem dado/textura) =
+// comportamento anterior, só fade por profundidade.
+uniform sampler2D uCausticsShoreMap;
+uniform vec4 uCausticsShoreBounds; // minX, minZ, 1/largura, 1/profundidade
+uniform vec2 uCausticsShoreBand;   // interno, externo (m)
+uniform float uCausticsShoreBoost;
+uniform float uCausticsShoreCap;
+uniform float uCausticsShoreEnabled;
 varying vec3 vBoasWorldPos;
 
 float boasCausticLayer(vec2 xz, float s, float t) {
@@ -33,17 +43,34 @@ float boasCausticLayer(vec2 xz, float s, float t) {
 float boasCaustics(vec3 worldPos) {
   float depth = uCausticsWaterLevel - worldPos.y;
   if (depth <= 0.0 || depth > uCausticsMaxDepth || uCausticsStrength <= 0.0) return 0.0;
+  float shoreFactor = 1.0;
+  if (uCausticsShoreEnabled > 0.5) {
+    vec2 shoreUv = (worldPos.xz - uCausticsShoreBounds.xy) * uCausticsShoreBounds.zw;
+    float shoreDist = uCausticsShoreCap;
+    if (all(greaterThanEqual(shoreUv, vec2(0.0))) && all(lessThanEqual(shoreUv, vec2(1.0)))) {
+      shoreDist = texture2D(uCausticsShoreMap, shoreUv).r * uCausticsShoreCap;
+    }
+    // Longe da margem nem calcula o padrão (2 oitavas de senos):
+    // fundo longe é fundo, a atenuação por profundidade já apagava.
+    if (shoreDist >= uCausticsShoreBand.y) return 0.0;
+    shoreFactor = uCausticsShoreBoost
+      * (1.0 - smoothstep(uCausticsShoreBand.x, uCausticsShoreBand.y, shoreDist));
+  }
   float shoreFade = smoothstep(0.0, 0.15, depth);
   float attenuation = exp(-depth * (0.22 + uCausticsTurbidity));
   float p = boasCausticLayer(worldPos.xz, uCausticsScale, uCausticsTime) * 0.75;
   #if BOAS_CAUSTICS_OCTAVES > 1
     p += boasCausticLayer(worldPos.xz, uCausticsScale * 2.3, uCausticsTime * 1.3 + 1.7) * 0.45;
   #endif
-  return clamp(p, 0.0, 1.0) * shoreFade * attenuation * uCausticsStrength;
+  return clamp(p, 0.0, 1.0) * shoreFade * attenuation * uCausticsStrength * shoreFactor;
 }
 `;
 
-function makeUniforms(config, waterLevel) {
+function makeUniforms(config, waterLevel, shoreField = null) {
+  const band = Array.isArray(config.shoreBandM) && config.shoreBandM.length === 2
+    ? config.shoreBandM : CANDIDATE_CAUSTICS.shoreBandM;
+  const bounds = shoreField?.bounds;
+  const shoreEnabled = Boolean(shoreField?.texture && bounds);
   return {
     uCausticsTime: { value: 0 },
     uCausticsStrength: { value: 0 },
@@ -53,17 +80,42 @@ function makeUniforms(config, waterLevel) {
     uCausticsTurbidity: { value: config.turbidity },
     // vec3 singular: {x,y,z} é o que o WebGLUniforms do Three lê.
     uCausticsColor: { value: { x: config.color[0], y: config.color[1], z: config.color[2] } },
+    uCausticsShoreMap: { value: shoreEnabled ? shoreField.texture : null },
+    uCausticsShoreBounds: {
+      value: bounds
+        ? {
+          x: bounds.minX, y: bounds.minZ,
+          z: 1 / (bounds.maxX - bounds.minX), w: 1 / (bounds.maxZ - bounds.minZ),
+        }
+        : { x: 0, y: 0, z: 0, w: 0 },
+    },
+    uCausticsShoreBand: { value: { x: band[0], y: band[1] } },
+    uCausticsShoreBoost: {
+      value: Number.isFinite(config.shoreBoost)
+        ? config.shoreBoost : CANDIDATE_CAUSTICS.shoreBoost,
+    },
+    uCausticsShoreCap: { value: shoreField?.capM ?? CANDIDATE_CAUSTICS.shoreFieldCapM },
+    uCausticsShoreEnabled: { value: shoreEnabled ? 1 : 0 },
   };
 }
 
 // Aplica num material. Idempotente; preserva onBeforeCompile anterior.
 // quality 'off' não injeta nada (zero custo, zero recompilação).
-export function applyCaustics(material, { config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium' } = {}) {
+export function applyCaustics(material, { config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium', shoreField = null } = {}) {
   if (!material || quality === 'off' || material.userData?.boasCaustics) return material;
   if (!validateCaustics(config).ok) return material; // dado inválido = sem caústica, sem inventar
   material.userData = material.userData ?? {};
-  const uniforms = makeUniforms(config, waterLevel);
-  material.userData.boasCaustics = { config, quality, uniforms };
+  const uniforms = makeUniforms(config, waterLevel, shoreField);
+  material.userData.boasCaustics = {
+    config, quality, uniforms,
+    shore: shoreField
+      ? {
+        enabled: uniforms.uCausticsShoreEnabled.value === 1,
+        segments: shoreField.segmentCount ?? 0,
+        width: shoreField.width ?? 0, height: shoreField.height ?? 0,
+      }
+      : { enabled: false, segments: 0, width: 0, height: 0 },
+  };
   material.defines = { ...(material.defines ?? {}), BOAS_CAUSTICS_OCTAVES: quality === 'low' ? 1 : 2 };
   const previous = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
@@ -80,7 +132,8 @@ export function applyCaustics(material, { config = CANDIDATE_CAUSTICS, waterLeve
   };
   // Programa próprio por qualidade: sem isto o Three reusa shader sem a injeção.
   const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey?.() ?? ''}|boas-caustics-${quality}`;
+  const shoreKey = uniforms.uCausticsShoreEnabled.value === 1 ? '-shore' : '';
+  material.customProgramCacheKey = () => `${prevKey?.() ?? ''}|boas-caustics-${quality}${shoreKey}`;
   material.needsUpdate = true;
   return material;
 }
@@ -90,12 +143,24 @@ export function applyCaustics(material, { config = CANDIDATE_CAUSTICS, waterLeve
 // Refcount por material: setor que descarrega (streaming) desregistra sem
 // apagar material compartilhado com outro setor ainda carregado; no zero
 // a força é zerada p/ não congelar cintilação num material reutilizado.
-export function createCausticsController({ config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium' } = {}) {
+export function createCausticsController({ config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium', shoreField = null } = {}) {
   const materials = new Map(); // material -> refcount
   let state = { enabled: quality !== 'off', quality, intensity: 0, time: 0 };
+  const band = Array.isArray(config.shoreBandM) && config.shoreBandM.length === 2
+    ? config.shoreBandM : CANDIDATE_CAUSTICS.shoreBandM;
+  const shore = shoreField
+    ? {
+      enabled: Boolean(shoreField.texture && shoreField.bounds),
+      segments: shoreField.segmentCount ?? 0,
+      width: shoreField.width ?? 0, height: shoreField.height ?? 0,
+      texelM: shoreField.texelM ?? null, bandM: [...band],
+      boost: Number.isFinite(config.shoreBoost)
+        ? config.shoreBoost : CANDIDATE_CAUSTICS.shoreBoost,
+    }
+    : { enabled: false, segments: 0, width: 0, height: 0, texelM: null, bandM: [...band], boost: 1 };
   return {
     register(material) {
-      if (applyCaustics(material, { config, waterLevel, quality })?.userData?.boasCaustics) {
+      if (applyCaustics(material, { config, waterLevel, quality, shoreField })?.userData?.boasCaustics) {
         materials.set(material, (materials.get(material) ?? 0) + 1);
       }
       return material;
@@ -128,6 +193,6 @@ export function createCausticsController({ config = CANDIDATE_CAUSTICS, waterLev
       state = { enabled: quality !== 'off' && intensity > 0, quality, intensity, time };
       return { ...state };
     },
-    get snapshot() { return { ...state, materials: materials.size }; },
+    get snapshot() { return { ...state, materials: materials.size, shore: { ...shore } }; },
   };
 }
