@@ -117,7 +117,7 @@ function propPlacements(config, roadNetwork, sampleGround) {
 // amostrador de calcada confirmar chao ali, longe da pista (>=1,1 m),
 // fora de rampa de travessia, fora de pegada de predio candidata e sem
 // degrau forte ao redor. Sem calcada no dado = sem prop (nada inventado).
-export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
+export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = null } = {}) {
   const meshes = doc?.meshes || [];
   const calcadas = meshes.filter((m) => m.layer === 'visual' && m.role === 'sidewalk');
   if (!calcadas.length) return null;
@@ -412,9 +412,11 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
   // no dado — o afastamento lateral e BUSCA por calcada confirmada
   // (1,0-2,8 m), nunca largura inventada. Boca duplicada (<=8 m de
   // outra ja vista) e travessia ja com zebra perto (<=14 m do centro)
-  // nao ganham par novo. TETO PROPRIO de 24 bocas (48 balizadores)
-  // com stride sobre as candidatas confirmadas p/ espalhar pela rede
-  // sem inundar de laranja; fora do teto fica declarado nas stats.
+  // nao ganham par novo. TETO PROPRIO de 24 bocas (48 balizadores).
+  // Com foco do corredor (spawn/rotas do config, dado do jogo):
+  // metade do teto vai p/ as bocas mais perto do corredor e metade
+  // segue espalhada (stride) pelo resto da rede; sem foco, stride
+  // puro como na rodada 7. Fora do teto fica declarado nas stats.
   // Mesmo mesh laranja: nenhum draw call novo.
   const TETO_BOCAS_SEM_ZEBRA=24;
   stats.arestasSemZebra=0;stats.bocasSemZebra=0;
@@ -459,7 +461,7 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
             if(existente){
               if(existente.bocaZebra||existentesReivindicados.has(existente))continue;
               achado={existente};break;}
-            if(paresSemZebra.some(par=>par.some(l=>!l.existente
+            if(paresSemZebra.some(par=>par.lados.some(l=>!l.existente
               &&Math.hypot(l.x-x,l.z-z)<=1.1)))continue;
             const y=amostraCalcada(x,z);
             if(!Number.isFinite(y)||y<2||y>95){stats.bocasSemZebraMotivos.semCalcada++;continue;}
@@ -478,18 +480,37 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
       }
       if(lados.every(Boolean)){
         for(const l of lados)if(l.existente)existentesReivindicados.add(l.existente);
-        paresSemZebra.push(lados);
+        paresSemZebra.push({lados,boca:[boca[0],boca[2]]});
       }else stats.bocasSemZebraSemPar++;
     }
   }
   stats.bocasSemZebraCandidatas=paresSemZebra.length;
-  const paresSemZebraSel=paresSemZebra.length<=TETO_BOCAS_SEM_ZEBRA
-    ?paresSemZebra
-    :Array.from({length:TETO_BOCAS_SEM_ZEBRA},(_,i)=>
+  const foco=(Array.isArray(focoPontos)?focoPontos:[])
+    .filter(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[2]));
+  stats.focoCorredorPontos=foco.length;
+  stats.bocasSemZebraPertoCorredor=0;
+  stats.bocasSemZebraDistFocoMax=null;
+  let paresSemZebraSel;
+  if(paresSemZebra.length<=TETO_BOCAS_SEM_ZEBRA)paresSemZebraSel=paresSemZebra;
+  else if(foco.length){
+    for(const par of paresSemZebra)par.distFoco=Math.min(
+      ...foco.map(q=>Math.hypot(par.boca[0]-q[0],par.boca[1]-q[2])));
+    const metadePerto=Math.ceil(TETO_BOCAS_SEM_ZEBRA/2);
+    const perto=[...paresSemZebra].sort((a,b)=>a.distFoco-b.distFoco)
+      .slice(0,metadePerto);
+    const resto=paresSemZebra.filter(par=>!perto.includes(par));
+    const espalhadas=Array.from(
+      {length:TETO_BOCAS_SEM_ZEBRA-perto.length},(_,i)=>
+        resto[Math.floor(i*resto.length/(TETO_BOCAS_SEM_ZEBRA-perto.length))]);
+    paresSemZebraSel=[...perto,...espalhadas];
+    stats.bocasSemZebraPertoCorredor=perto.length;
+    stats.bocasSemZebraDistFocoMax=Math.round(
+      Math.max(...perto.map(par=>par.distFoco))*10)/10;
+  }else paresSemZebraSel=Array.from({length:TETO_BOCAS_SEM_ZEBRA},(_,i)=>
       paresSemZebra[Math.floor(i*paresSemZebra.length/TETO_BOCAS_SEM_ZEBRA)]);
   stats.bocasSemZebraConfirmadas=paresSemZebraSel.length;
   stats.bocasSemZebraForaDoTeto=paresSemZebra.length-paresSemZebraSel.length;
-  for(const par of paresSemZebraSel)for(const l of par){
+  for(const par of paresSemZebraSel)for(const l of par.lados){
     if(l.existente){l.existente.travessia=true;l.existente.bocaSemZebra=true;}
     else placements.bollards.push(l);
     stats.balizadoresBocaSemZebra++;
@@ -535,21 +556,25 @@ function instanced(geometry, material, items, place) {
   return mesh;
 }
 
-export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0 } = {}) {
+export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false } = {}) {
+  // Crepusculo e passe visual OPT-IN declarado (?crepusculo=1 no main):
+  // nao ha sistema de hora no dado, entao o padrao segue o dia das
+  // rodadas anteriores e nada aqui finge horario real de Salvador.
+  const dusk = crepusculo === true;
   const group = new THREE.Group();
   group.name = 'vida-visual';
   const random = seeded(731);
   let tintedMaterials = tintFacadeMaterials(cityObject);
 
-  scene.background = new THREE.Color(0x9fd3e8);
-  scene.fog = new THREE.Fog(0xc7e3ee, 220, 900);
+  scene.background = new THREE.Color(dusk ? 0x5b6fa6 : 0x9fd3e8);
+  scene.fog = new THREE.Fog(dusk ? 0xd9a37e : 0xc7e3ee, 220, 900);
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(980, 24, 12),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(0x3f8fd2) },
-        horizon: { value: new THREE.Color(0xd9f0f7) },
-        warm: { value: new THREE.Color(0xffd9a0) } },
+      uniforms: { top: { value: new THREE.Color(dusk ? 0x2e4370 : 0x3f8fd2) },
+        horizon: { value: new THREE.Color(dusk ? 0xf2b27d : 0xd9f0f7) },
+        warm: { value: new THREE.Color(dusk ? 0xff9a4d : 0xffd9a0) } },
       vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
       // Includes de tonemapping/colorspace: sem eles o ShaderMaterial
       // escreve linear cru no framebuffer sRGB/ACES e o ceu fica mais
@@ -565,9 +590,9 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   sky.frustumCulled = false;
   group.add(sky);
 
-  const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 28),
-    new THREE.MeshBasicMaterial({ color: 0xffe9a8, fog: false, transparent: true, opacity: 0.95 }));
-  sun.position.set(-520, 330, -620);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(dusk ? 46 : 34, 28),
+    new THREE.MeshBasicMaterial({ color: dusk ? 0xffb35c : 0xffe9a8, fog: false, transparent: true, opacity: 0.95 }));
+  sun.position.set(-520, dusk ? 95 : 330, -620);
   sun.lookAt(0, 70, 0);
   group.add(sun);
   // Luz: o main ja tem hemi 2.5 + sol 2.8; somar hemi 0.55 + sol 1.15 aqui
@@ -585,7 +610,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   for (let i = 0; i < 42; i++) clouds.push({ x: -650 + random() * 1300, y: 190 + random() * 130,
     z: -650 + random() * 1300, scale: 18 + random() * 34, rotation: random() * Math.PI });
   const cloudMesh = instanced(new THREE.SphereGeometry(1, 10, 7),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.82 }),
+    new THREE.MeshStandardMaterial({ color: dusk ? 0xf6c9a8 : 0xffffff, roughness: 1, transparent: true, opacity: dusk ? 0.7 : 0.82 }),
     clouds, (item, position, euler, scale) => {
       position.set(item.x, item.y, item.z); euler.set(0, item.rotation, 0);
       scale.set(item.scale, item.scale * 0.24, item.scale * 0.55);
@@ -593,14 +618,15 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   if (cloudMesh) { cloudMesh.name = 'nuvens-instanciadas'; group.add(cloudMesh); }
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(620, 1050, 1, 1),
-    new THREE.MeshStandardMaterial({ color: 0x147d9e, roughness: 0.28, metalness: 0.05,
-      emissive: 0x06394d, emissiveIntensity: 0.55, transparent: true, opacity: 0.96 }));
+    new THREE.MeshStandardMaterial({ color: dusk ? 0x1a5f7d : 0x147d9e, roughness: 0.28, metalness: 0.05,
+      emissive: dusk ? 0x8a4a1d : 0x06394d, emissiveIntensity: dusk ? 0.35 : 0.55, transparent: true, opacity: 0.96 }));
   sea.rotation.x = -Math.PI / 2;
   sea.position.set(-575, 0.3, -90);
   sea.name = 'mar-baia-visivel';
   group.add(sea);
 
-  const autoral = authoredDoc ? authoredSidewalkPlacements(authoredDoc) : null;
+  const autoral = authoredDoc ? authoredSidewalkPlacements(authoredDoc,
+    { focoPontos: routePoints(config, null) }) : null;
   const usaAutoral = Boolean(autoral && autoral.stats.aceitos >= 20);
   const placements = usaAutoral ? autoral.placements
     : propPlacements(config, roadNetwork, sampleGround);
@@ -631,7 +657,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     (item, position, euler, scale) => { position.set(item.x, item.y + 4.58, item.z);
       euler.set(0, item.rotation, 0); scale.setScalar(1); });
   const lampHead = instanced(new THREE.SphereGeometry(0.24, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffc95c, emissiveIntensity: 1.5 }),
+    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffc95c, emissiveIntensity: dusk ? 2.6 : 1.5 }),
     placements.lamps,
     (item, position, euler, scale) => {
       const dx = item.braco ? Math.cos(item.rotation) * 1.65 : 0;
@@ -653,7 +679,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   // houver travessia real perto de balizador no dado).
   const bollardTravessia = instanced(new THREE.CylinderGeometry(0.16, 0.16, 1.05, 9),
     new THREE.MeshStandardMaterial({ color: 0xff8c1a, roughness: 0.45,
-      emissive: 0xcc5500, emissiveIntensity: 0.55 }), bollardsTravessia,
+      emissive: 0xcc5500, emissiveIntensity: dusk ? 1.1 : 0.55 }), bollardsTravessia,
     (item, position, euler, scale) => { position.set(item.x, item.y + 0.53, item.z);
       euler.set(0, item.rotation, 0); scale.setScalar(1); });
   for (const [mesh, name] of [[trunk, 'arvores-troncos'], [canopy, 'arvores-copas'],
@@ -711,7 +737,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       }
       birdGeometry.attributes.position.needsUpdate = true;
     },
-    snapshot: () => ({ enabled: true, tintedMaterials, propsSource,
+    snapshot: () => ({ enabled: true, crepusculo: dusk, tintedMaterials, propsSource,
       propsStats: usaAutoral ? autoral.stats : null,
       lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,
       trees: placements.trees.length, lamps: placements.lamps.length,
@@ -729,6 +755,9 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       bocasSemZebraSemPar: usaAutoral ? (autoral.stats.bocasSemZebraSemPar ?? 0) : 0,
       bocasSemZebraForaDoTeto: usaAutoral ? (autoral.stats.bocasSemZebraForaDoTeto ?? 0) : 0,
       bocasSemZebraMotivos: usaAutoral ? (autoral.stats.bocasSemZebraMotivos ?? null) : null,
+      bocasSemZebraPertoCorredor: usaAutoral ? (autoral.stats.bocasSemZebraPertoCorredor ?? 0) : 0,
+      bocasSemZebraDistFocoMax: usaAutoral ? (autoral.stats.bocasSemZebraDistFocoMax ?? null) : null,
+      focoCorredorPontos: usaAutoral ? (autoral.stats.focoCorredorPontos ?? 0) : 0,
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
       windows: windowCount, litWindows,
