@@ -15,7 +15,7 @@ const args = process.argv.slice(2);
 const opt = (nome, padrao) => { const i = args.indexOf(nome); return i >= 0 ? args[i + 1] : padrao; };
 const PORTA = Number(opt('--porta', 5279));
 const CDP = Number(opt('--cdp', 9379));
-const TIMEOUT = Number(opt('--timeout-ms', 300000));
+const TIMEOUT = Number(opt('--timeout-ms', 180000));
 const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SAIDA_DIR = join(LAB, 'artifacts', 'agua-reflexo-gate-r9');
 const URL_JOGO = `http://127.0.0.1:${PORTA}/?ruas=1&traffic=1&npc=calcada&vehicle=1&water=1&autostart=1&camera=td`;
@@ -113,10 +113,10 @@ async function main() {
   resultado.bootMs = Date.now() - t0;
   resultado.boot = boot;
   if (!boot?.temJogo || boot.bootStatus !== 'pronto') throw new Error(`boot nao fechou: ${JSON.stringify(boot)}`);
-  resultado.fases.topDown = { estado: await estado(), medida: await medir(6000) };
+  resultado.fases.topDown = { estado: await estado(), medida: await medir(4000) };
   gravar();
   await teclaC(); // top-down -> terceira pessoa
-  resultado.fases.terceira = { estado: await estado(), medida: await medir(12000) };
+  resultado.fases.terceira = { estado: await estado(), medida: await medir(8000) };
   const foto = await cdp('Page.captureScreenshot', { format: 'png' });
   mkdirSync(SAIDA_DIR, { recursive: true });
   const caminhoFoto = join(SAIDA_DIR, 'terceira-pessoa.png');
@@ -124,7 +124,7 @@ async function main() {
   resultado.foto = { caminho: caminhoFoto, bytes: statSync(caminhoFoto).size };
   gravar();
   await teclaC(); await teclaC(); // terceira -> primeira -> top-down
-  resultado.fases.voltaTopDown = { estado: await estado(), medida: await medir(6000) };
+  resultado.fases.voltaTopDown = { estado: await estado(), medida: await medir(4000) };
   const td = resultado.fases.topDown.medida;
   const tp = resultado.fases.terceira.medida;
   const volta = resultado.fases.voltaTopDown.medida;

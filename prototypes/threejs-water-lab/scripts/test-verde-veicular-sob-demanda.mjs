@@ -24,7 +24,7 @@ let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
 
 function rodar(modo,extra={}){
   const config={signals:rede.signals,junction:rede.junction,
-    crossing:{points:rede.crossings[0].points},phases:fases,routes:fixture.routes,...extra};
+    crossing:{points:rede.crossings[0].points},phases:fases,routes:fixture.routes,veiculoSkipSemDemanda:false,...extra};
   if(modo==='viagens'){
     config.viagens=gerarViagensIa(rede,{quantidade:8}).viagens;
     config.planejarProximaViagem=({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia});
