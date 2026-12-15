@@ -172,7 +172,10 @@ async function main() {
   resultado.ok = Boolean(resultado.boot?.fonte === 'rede' && resultado.excecoes.length === 0
     && (resultado.resumo16.pedestreTras ?? 0) >= 1
     && (resultado.resumo16.pedestreLado ?? 0) >= 2
-    && (resultado.resumo16.pedestrePrimeira ?? 0) >= 3
+    // contador do nucleo zera na troca de modo (ir reinicia impacto):
+    // na 1a pessoa conta 1 de novo; o total e do detector (eventos)
+    && (resultado.resumo16.pedestrePrimeira ?? 0) >= 1
+    && (resultado.resumo16.batidaPedestreFinal?.eventos ?? 0) >= 3
     && (resultado.resumo16.traumaMaxTras ?? 0) > 0.15
     && (resultado.resumo16.deslocamentoPePrimeiraM ?? 99) < 0.5);
   gravar();
