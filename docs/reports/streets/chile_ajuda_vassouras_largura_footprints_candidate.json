@@ -1,0 +1,4622 @@
+{
+ "schema": "boas/street-width-footprint-audit-candidate-v1",
+ "status": "candidate",
+ "approved": false,
+ "id": "chile-ajuda-vassouras-largura-footprints",
+ "head": "677673b",
+ "method": "Estacoes a cada 1 m no eixo autoral (topologia do gerador, entre recuos de cruzamento); raio transversal ate footprint: obstacles hull (urban_slice, 35) vs foundation_osm (poligonos OSM, 1050). Largura declarada vs pavimento cena B39 por aresta (3 estacoes/aresta) vs fita B30 before_after. Sem Blender, sem alterar malha.",
+ "sources": {
+  "authored": "world/areas/mvp-centro-lacerda/authored-streets/chile-ajuda-vassouras.json",
+  "transport": "world/areas/mvp-centro-lacerda/transport-network.json (scene_width_summary por way; width_tagged_m=null; real_widths_verified=0/187)",
+  "b39": "docs/reports/blender/road_width_scene_b39.json (pavimento autoral B39, preservado B39->B41)",
+  "b30_before_after": "docs/reports/streets/chile_ajuda_vassouras_before_after.json",
+  "obstacles": "urban_slice.obstacles visual-footprint candidate (hull; area identica ao GLB hull nos casos conferidos)",
+  "foundation": "prototypes/threejs-water-lab/public/data/foundation_runtime.json city.buildings (OSM/georef candidate)",
+  "osm_tags": "transport-network source_tags: lanes/highway/oneway; sem width em nenhuma via do corredor"
+ },
+ "input_sha256": {
+  "world/areas/mvp-centro-lacerda/authored-streets/chile-ajuda-vassouras.json": "7461196b8f00e7dcd4dc1f7375839be16e8fb2bcb13213c1ac0416991d381c1d",
+  "world/areas/mvp-centro-lacerda/transport-network.json": "55a922246657661de577f549ab11b5ac3f4756e8cbb32cb75b6f76c8188c6127",
+  "docs/reports/blender/road_width_scene_b39.json": "6bb6965b18a3f9011d9da6e65c0c3dd04926e6148aca933d04eb144288715e73",
+  "docs/reports/streets/chile_ajuda_vassouras_before_after.json": "062703267c1f03abe9b7a22e47350969460ad9d6274af3c6c0a811656c9cdf5c",
+  "prototypes/threejs-water-lab/public/data/urban_slice.json": "2024ef7868246fa6b4c54b8713318274cb4d0460acc10ffce65e5d458c180212",
+  "prototypes/threejs-water-lab/public/data/foundation_runtime.json": "f7a5222ca3f58f47064975612867b6f8f227c3adbf221b171ac71efdff317343"
+ },
+ "chains": [
+  {
+   "chain": "chain:way-158089951-seg-0..way-158089951-seg-1",
+   "name": "Rua da Ajuda",
+   "osm_way_id": 158089951,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 60.4,
+   "measured_s_range_m": [
+    10.5,
+    52.8
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 7.78125,
+    "median": 8.0,
+    "maximum": 15.953125,
+    "stations": 17
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "chain:way-158089951-seg-0..way-158089951-seg-1",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": -3.64,
+    "footprint_clear_p10_right_m": 24.22,
+    "gutter_m": 0.3,
+    "s_end_m": 52.806,
+    "s_start_m": 10.5,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-158089951-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 7.78,
+      "p10": 7.83,
+      "median": 8.0,
+      "p90": 12.9,
+      "max": 14.12
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 14.125,
+       "left_from_osm_axis_m": 9.9,
+       "right_from_osm_axis_m": 4.23
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 7.78125,
+       "left_from_osm_axis_m": 4.51,
+       "right_from_osm_axis_m": 3.27
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.98,
+       "right_from_osm_axis_m": 4.02
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 14.4,
+      "median": 10.3,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 13.4,
+      "median": 12.2,
+      "min": 10.3
+     }
+    },
+    {
+     "edge": "way-158089951-seg-1",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 7.91,
+      "p10": 7.92,
+      "median": 8.0,
+      "p90": 8.0,
+      "max": 8.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 7.90625,
+       "left_from_osm_axis_m": 3.84,
+       "right_from_osm_axis_m": 4.07
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.8,
+       "right_from_osm_axis_m": 4.2
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.77,
+       "right_from_osm_axis_m": 4.23
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.4,
+      "median": 8.0,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 12.4,
+      "median": 8.0,
+      "min": 7.9
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 43,
+      "min": 0.28,
+      "p10": 0.36,
+      "median": 1.14,
+      "p90": 2.23,
+      "max": 2.41
+     },
+     "axis_to_footprint_right_m": {
+      "n": 7,
+      "min": 27.65,
+      "p10": 27.75,
+      "median": 28.15,
+      "p90": 28.38,
+      "max": 28.48
+     },
+     "facade_to_facade_m": {
+      "n": 7,
+      "min": 29.32,
+      "p10": 29.39,
+      "median": 29.63,
+      "p90": 29.87,
+      "max": 29.94
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 7,
+      "min": 12.99,
+      "p10": 13.06,
+      "median": 13.23,
+      "p90": 13.5,
+      "max": 13.56
+     },
+     "clear_left_m": {
+      "n": 43,
+      "min": -3.72,
+      "p10": -3.64,
+      "median": -2.86,
+      "p90": -1.77,
+      "max": -1.59
+     },
+     "clear_right_m": {
+      "n": 43,
+      "min": 23.65,
+      "p10": 24.22,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 10.5,
+       "s_end_m": 52.5,
+       "stations_1m": 43,
+       "worst_clear_m": -3.72,
+       "worst_s_m": 52.5,
+       "footprint": "OSM | 402383204"
+      }
+     ],
+     "footprints_left": [
+      [
+       "OSM | 402383208",
+       13
+      ],
+      [
+       "OSM | 402383209",
+       13
+      ],
+      [
+       "OSM | 402383204",
+       12
+      ],
+      [
+       "OSM | 402383207",
+       5
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1262390603",
+       7
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 43,
+      "min": 1.02,
+      "p10": 1.08,
+      "median": 1.81,
+      "p90": 2.86,
+      "max": 3.04
+     },
+     "axis_to_footprint_right_m": {
+      "n": 43,
+      "min": 6.37,
+      "p10": 6.61,
+      "median": 7.41,
+      "p90": 8.21,
+      "max": 8.41
+     },
+     "facade_to_facade_m": {
+      "n": 43,
+      "min": 9.05,
+      "p10": 9.1,
+      "median": 9.3,
+      "p90": 9.44,
+      "max": 9.47
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 43,
+      "min": 1.67,
+      "p10": 1.88,
+      "median": 2.8,
+      "p90": 3.56,
+      "max": 3.7
+     },
+     "clear_left_m": {
+      "n": 43,
+      "min": -2.98,
+      "p10": -2.92,
+      "median": -2.19,
+      "p90": -1.14,
+      "max": -0.96
+     },
+     "clear_right_m": {
+      "n": 43,
+      "min": 2.37,
+      "p10": 2.61,
+      "median": 3.41,
+      "p90": 4.21,
+      "max": 4.41
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 10.5,
+       "s_end_m": 52.5,
+       "stations_1m": 43,
+       "worst_clear_m": -2.98,
+       "worst_s_m": 52.5,
+       "footprint": "way:402383204"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:402383208",
+       14
+      ],
+      [
+       "way:402383204",
+       13
+      ],
+      [
+       "way:402383209",
+       12
+      ],
+      [
+       "way:402383207",
+       4
+      ]
+     ],
+     "footprints_right": [
+      [
+       "relation:933560",
+       43
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 6.9,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-158089951-seg-2..way-158089951-seg-2",
+   "name": "Rua da Ajuda",
+   "osm_way_id": 158089951,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 55.9,
+   "measured_s_range_m": [
+    7.0,
+    49.6
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 7.78125,
+    "median": 8.0,
+    "maximum": 15.953125,
+    "stations": 17
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "chain:way-158089951-seg-2..way-158089951-seg-2",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": -3.61,
+    "footprint_clear_p10_right_m": -0.33,
+    "gutter_m": 0.3,
+    "s_end_m": 49.595,
+    "s_start_m": 7.0,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 1.2,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-158089951-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 8.0,
+      "p10": 8.0,
+      "median": 8.0,
+      "p90": 8.0,
+      "max": 8.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.66,
+       "right_from_osm_axis_m": 4.34
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.62,
+       "right_from_osm_axis_m": 4.38
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.59,
+       "right_from_osm_axis_m": 4.41
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 13.9,
+      "median": 8.0,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 14.4,
+      "median": 8.0,
+      "min": 7.9
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 43,
+      "min": 0.29,
+      "p10": 0.38,
+      "median": 0.86,
+      "p90": 0.96,
+      "max": 1.0
+     },
+     "axis_to_footprint_right_m": {
+      "n": 43,
+      "min": 3.63,
+      "p10": 3.66,
+      "median": 3.82,
+      "p90": 4.3,
+      "max": 4.36
+     },
+     "facade_to_facade_m": {
+      "n": 43,
+      "min": 4.48,
+      "p10": 4.57,
+      "median": 4.67,
+      "p90": 4.81,
+      "max": 4.9
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 43,
+      "min": 1.34,
+      "p10": 1.36,
+      "median": 1.48,
+      "p90": 1.94,
+      "max": 1.95
+     },
+     "clear_left_m": {
+      "n": 43,
+      "min": -3.71,
+      "p10": -3.62,
+      "median": -3.14,
+      "p90": -3.04,
+      "max": -3.0
+     },
+     "clear_right_m": {
+      "n": 43,
+      "min": -0.37,
+      "p10": -0.34,
+      "median": -0.18,
+      "p90": 0.3,
+      "max": 0.36
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 7.0,
+       "s_end_m": 49.0,
+       "stations_1m": 43,
+       "worst_clear_m": -3.71,
+       "worst_s_m": 49.0,
+       "footprint": "OSM | 1219409278"
+      },
+      {
+       "side": "right",
+       "s_start_m": 7.0,
+       "s_end_m": 34.0,
+       "stations_1m": 28,
+       "worst_clear_m": -0.37,
+       "worst_s_m": 24.0,
+       "footprint": "OSM | Palacete Tira-Chapéu"
+      }
+     ],
+     "footprints_left": [
+      [
+       "OSM | 1219409716",
+       14
+      ],
+      [
+       "OSM | 1219409278",
+       11
+      ],
+      [
+       "OSM | 1219409656",
+       9
+      ],
+      [
+       "OSM | 1219409506",
+       9
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | Palacete Tira-Chapéu",
+       18
+      ],
+      [
+       "OSM | 1219361753",
+       12
+      ],
+      [
+       "OSM | 1219363182",
+       8
+      ],
+      [
+       "OSM | 1219363248",
+       5
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 43,
+      "min": 1.17,
+      "p10": 1.24,
+      "median": 1.64,
+      "p90": 1.78,
+      "max": 1.83
+     },
+     "axis_to_footprint_right_m": {
+      "n": 43,
+      "min": 2.81,
+      "p10": 2.85,
+      "median": 3.02,
+      "p90": 3.44,
+      "max": 3.5
+     },
+     "facade_to_facade_m": {
+      "n": 43,
+      "min": 4.47,
+      "p10": 4.57,
+      "median": 4.66,
+      "p90": 4.8,
+      "max": 4.88
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 43,
+      "min": 0.52,
+      "p10": 0.54,
+      "median": 0.69,
+      "p90": 1.06,
+      "max": 1.06
+     },
+     "clear_left_m": {
+      "n": 43,
+      "min": -2.83,
+      "p10": -2.76,
+      "median": -2.36,
+      "p90": -2.22,
+      "max": -2.17
+     },
+     "clear_right_m": {
+      "n": 43,
+      "min": -1.19,
+      "p10": -1.15,
+      "median": -0.98,
+      "p90": -0.56,
+      "max": -0.5
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 7.0,
+       "s_end_m": 49.0,
+       "stations_1m": 43,
+       "worst_clear_m": -2.83,
+       "worst_s_m": 49.0,
+       "footprint": "way:1219409278"
+      },
+      {
+       "side": "right",
+       "s_start_m": 7.0,
+       "s_end_m": 49.0,
+       "stations_1m": 43,
+       "worst_clear_m": -1.19,
+       "worst_s_m": 24.0,
+       "footprint": "way:1098105037"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:1219409716",
+       14
+      ],
+      [
+       "way:1219409278",
+       12
+      ],
+      [
+       "way:1219409656",
+       9
+      ],
+      [
+       "way:1219409506",
+       8
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1098105037",
+       18
+      ],
+      [
+       "way:1219361753",
+       12
+      ],
+      [
+       "way:1219363182",
+       8
+      ],
+      [
+       "way:1219363248",
+       5
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 2.26,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-158089951-seg-3..way-158089951-seg-3",
+   "name": "Rua da Ajuda",
+   "osm_way_id": 158089951,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 12.7,
+   "measured_s_range_m": [
+    8.1,
+    10.2
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 7.78125,
+    "median": 8.0,
+    "maximum": 15.953125,
+    "stations": 17
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "chain:way-158089951-seg-3..way-158089951-seg-3",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": -1.36,
+    "footprint_clear_p10_right_m": 26.0,
+    "gutter_m": 0.3,
+    "s_end_m": 10.244,
+    "s_start_m": 8.1,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-158089951-seg-3",
+     "scene_pavement_b39_width_m": {
+      "n": 2,
+      "min": 8.0,
+      "p10": 8.0,
+      "median": 8.02,
+      "p90": 8.03,
+      "max": 8.03
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": null,
+       "left_from_osm_axis_m": 3.3,
+       "right_from_osm_axis_m": null
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.29,
+       "right_from_osm_axis_m": 4.71
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.03125,
+       "left_from_osm_axis_m": 3.29,
+       "right_from_osm_axis_m": 4.74
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.2,
+      "median": 8.15,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 12.4,
+      "median": 8.75,
+      "min": 8.0
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 2.6,
+      "p10": 2.64,
+      "median": 2.8,
+      "p90": 2.96,
+      "max": 3.0
+     },
+     "axis_to_footprint_right_m": null,
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 3,
+      "min": -1.4,
+      "p10": -1.36,
+      "median": -1.2,
+      "p90": -1.04,
+      "max": -1.0
+     },
+     "clear_right_m": {
+      "n": 3,
+      "min": 26.0,
+      "p10": 26.0,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 8.1,
+       "s_end_m": 10.1,
+       "stations_1m": 3,
+       "worst_clear_m": -1.4,
+       "worst_s_m": 8.1,
+       "footprint": "OSM | Igreja Nossa Senhora da Ajuda"
+      }
+     ],
+     "footprints_left": [
+      [
+       "OSM | Igreja Nossa Senhora da Ajuda",
+       3
+      ]
+     ],
+     "footprints_right": []
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 3.52,
+      "p10": 3.56,
+      "median": 3.73,
+      "p90": 3.89,
+      "max": 3.93
+     },
+     "axis_to_footprint_right_m": null,
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 3,
+      "min": -0.48,
+      "p10": -0.44,
+      "median": -0.27,
+      "p90": -0.11,
+      "max": -0.07
+     },
+     "clear_right_m": {
+      "n": 3,
+      "min": 26.0,
+      "p10": 26.0,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 8.1,
+       "s_end_m": 10.1,
+       "stations_1m": 3,
+       "worst_clear_m": -0.48,
+       "worst_s_m": 8.1,
+       "footprint": "way:456477309"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:456477309",
+       3
+      ]
+     ],
+     "footprints_right": []
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": null,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-231091558-seg-0..way-231091558-seg-0",
+   "name": "Rua das Vassouras",
+   "osm_way_id": 231091558,
+   "is_stub": false,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 47.9,
+   "measured_s_range_m": [
+    8.9,
+    40.7
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.0,
+    "median": 6.0,
+    "maximum": 6.0,
+    "stations": 3
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "chain:way-231091558-seg-0..way-231091558-seg-0",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 27.0,
+    "footprint_clear_p10_right_m": 1.37,
+    "gutter_m": 0.3,
+    "s_end_m": 40.723,
+    "s_start_m": 8.9,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 1.3,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091558-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 6.0,
+      "p10": 6.0,
+      "median": 6.0,
+      "p90": 6.0,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.96,
+       "right_from_osm_axis_m": 4.04
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 2.02,
+       "right_from_osm_axis_m": 3.98
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 2.07,
+       "right_from_osm_axis_m": 3.93
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.5,
+      "median": 6.0,
+      "min": 6.0
+     },
+     "authored_after_width_m": {
+      "max": 11.7,
+      "median": 6.0,
+      "min": 5.9
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": null,
+     "axis_to_footprint_right_m": {
+      "n": 32,
+      "min": 4.35,
+      "p10": 4.37,
+      "median": 4.46,
+      "p90": 4.5,
+      "max": 4.51
+     },
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 32,
+      "min": 27.0,
+      "p10": 27.0,
+      "median": 27.0,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "clear_right_m": {
+      "n": 32,
+      "min": 1.35,
+      "p10": 1.37,
+      "median": 1.46,
+      "p90": 1.5,
+      "max": 1.51
+     },
+     "invasion_runs": [],
+     "footprints_left": [],
+     "footprints_right": [
+      [
+       "OSM | 1219361753",
+       23
+      ],
+      [
+       "OSM | 1219361851",
+       9
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": null,
+     "axis_to_footprint_right_m": {
+      "n": 32,
+      "min": 4.71,
+      "p10": 4.75,
+      "median": 4.89,
+      "p90": 4.97,
+      "max": 4.98
+     },
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 32,
+      "min": 27.0,
+      "p10": 27.0,
+      "median": 27.0,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "clear_right_m": {
+      "n": 32,
+      "min": 1.71,
+      "p10": 1.75,
+      "median": 1.9,
+      "p90": 1.97,
+      "max": 1.98
+     },
+     "invasion_runs": [],
+     "footprints_left": [],
+     "footprints_right": [
+      [
+       "way:1219361753",
+       22
+      ],
+      [
+       "way:1219361851",
+       10
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": null,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-231091547-seg-4..way-231091547-seg-6",
+   "name": "Rua Chile",
+   "osm_way_id": 231091547,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 65.6,
+   "measured_s_range_m": [
+    6.2,
+    57.6
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.359375,
+    "median": 8.0,
+    "maximum": 8.875,
+    "stations": 19
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "chain:way-231091547-seg-4..way-231091547-seg-6",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 0.78,
+    "footprint_clear_p10_right_m": 0.74,
+    "gutter_m": 0.3,
+    "s_end_m": 57.606,
+    "s_start_m": 6.2,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 1.2,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091547-seg-4",
+     "scene_pavement_b39_width_m": {
+      "n": 1,
+      "min": 8.88,
+      "p10": 8.88,
+      "median": 8.88,
+      "p90": 8.88,
+      "max": 8.88
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": null,
+       "left_from_osm_axis_m": 12.55,
+       "right_from_osm_axis_m": null
+      },
+      {
+       "fraction": 0.5,
+       "width_m": null,
+       "left_from_osm_axis_m": 12.63,
+       "right_from_osm_axis_m": null
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.875,
+       "left_from_osm_axis_m": 4.84,
+       "right_from_osm_axis_m": 4.04
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": {
+      "max": 13.7,
+      "median": 13.7,
+      "min": 13.7
+     }
+    },
+    {
+     "edge": "way-231091547-seg-5",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 7.23,
+      "p10": 7.28,
+      "median": 7.47,
+      "p90": 7.62,
+      "max": 7.66
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 7.65625,
+       "left_from_osm_axis_m": 4.1,
+       "right_from_osm_axis_m": 3.55
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 7.234375,
+       "left_from_osm_axis_m": 3.65,
+       "right_from_osm_axis_m": 3.59
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 7.46875,
+       "left_from_osm_axis_m": 4.07,
+       "right_from_osm_axis_m": 3.4
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 8.0,
+      "median": 8.0,
+      "min": 7.1
+     },
+     "authored_after_width_m": {
+      "max": 8.1,
+      "median": 8.0,
+      "min": 7.9
+     }
+    },
+    {
+     "edge": "way-231091547-seg-6",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 6.36,
+      "p10": 6.66,
+      "median": 7.86,
+      "p90": 7.86,
+      "max": 7.86
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 7.859375,
+       "left_from_osm_axis_m": 4.13,
+       "right_from_osm_axis_m": 3.73
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 7.859375,
+       "left_from_osm_axis_m": 3.82,
+       "right_from_osm_axis_m": 4.04
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.359375,
+       "left_from_osm_axis_m": 3.48,
+       "right_from_osm_axis_m": 2.88
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.3,
+      "median": 8.0,
+      "min": 7.9
+     },
+     "authored_after_width_m": {
+      "max": 12.0,
+      "median": 12.0,
+      "min": 8.4
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 27,
+      "min": 4.65,
+      "p10": 4.72,
+      "median": 4.97,
+      "p90": 15.39,
+      "max": 27.5
+     },
+     "axis_to_footprint_right_m": {
+      "n": 51,
+      "min": 4.64,
+      "p10": 4.74,
+      "median": 5.22,
+      "p90": 5.34,
+      "max": 5.35
+     },
+     "facade_to_facade_m": {
+      "n": 27,
+      "min": 9.58,
+      "p10": 9.61,
+      "median": 9.67,
+      "p90": 20.52,
+      "max": 32.78
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 27,
+      "min": -11.11,
+      "p10": -5.13,
+      "median": -0.13,
+      "p90": 0.1,
+      "max": 0.18
+     },
+     "clear_left_m": {
+      "n": 52,
+      "min": 0.65,
+      "p10": 0.78,
+      "median": 20.9,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "clear_right_m": {
+      "n": 52,
+      "min": 0.64,
+      "p10": 0.74,
+      "median": 1.25,
+      "p90": 1.34,
+      "max": 26.0
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM relação | Secretaria da Cultura",
+       27
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | Palacete Tira-Chapéu",
+       23
+      ],
+      [
+       "OSM | 1219361851",
+       13
+      ],
+      [
+       "OSM | 1219362258",
+       8
+      ],
+      [
+       "OSM | 1219362113",
+       7
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 52,
+      "min": 2.89,
+      "p10": 3.04,
+      "median": 3.62,
+      "p90": 4.03,
+      "max": 14.13
+     },
+     "axis_to_footprint_right_m": {
+      "n": 51,
+      "min": 5.56,
+      "p10": 5.64,
+      "median": 6.07,
+      "p90": 6.19,
+      "max": 6.22
+     },
+     "facade_to_facade_m": {
+      "n": 51,
+      "min": 8.66,
+      "p10": 9.06,
+      "median": 9.61,
+      "p90": 9.83,
+      "max": 19.86
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 51,
+      "min": -4.2,
+      "p10": 0.79,
+      "median": 1.27,
+      "p90": 1.5,
+      "max": 1.53
+     },
+     "clear_left_m": {
+      "n": 52,
+      "min": -1.11,
+      "p10": -0.96,
+      "median": -0.38,
+      "p90": 0.03,
+      "max": 10.13
+     },
+     "clear_right_m": {
+      "n": 52,
+      "min": 1.56,
+      "p10": 1.64,
+      "median": 2.1,
+      "p90": 2.2,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 6.2,
+       "s_end_m": 17.2,
+       "stations_1m": 12,
+       "worst_clear_m": -0.32,
+       "worst_s_m": 6.2,
+       "footprint": "relation:18073835"
+      },
+      {
+       "side": "left",
+       "s_start_m": 25.2,
+       "s_end_m": 57.2,
+       "stations_1m": 33,
+       "worst_clear_m": -1.11,
+       "worst_s_m": 25.2,
+       "footprint": "way:402383814"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:402383814",
+       33
+      ],
+      [
+       "relation:18073835",
+       19
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1098105037",
+       23
+      ],
+      [
+       "way:1219361851",
+       13
+      ],
+      [
+       "way:1219362113",
+       8
+      ],
+      [
+       "way:1219362258",
+       7
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 7.21,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-30968017-seg-0..way-30968017-seg-2",
+   "name": "Rua Chile",
+   "osm_way_id": 30968017,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 61.4,
+   "measured_s_range_m": [
+    4.5,
+    51.0
+   ],
+   "declared_carriageway_m": 7.4,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 5.34375,
+    "median": 7.390625,
+    "maximum": 7.921875,
+    "stations": 9
+   },
+   "section_authored": {
+    "carriageway_m": 7.4,
+    "chain": "chain:way-30968017-seg-0..way-30968017-seg-2",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 26.3,
+    "footprint_clear_p10_right_m": 9.35,
+    "gutter_m": 0.3,
+    "s_end_m": 51.043,
+    "s_start_m": 4.5,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-30968017-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 5.34,
+      "p10": 5.38,
+      "median": 5.52,
+      "p90": 5.92,
+      "max": 6.02
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 5.34375,
+       "left_from_osm_axis_m": 4.04,
+       "right_from_osm_axis_m": 1.3
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 5.515625,
+       "left_from_osm_axis_m": 4.13,
+       "right_from_osm_axis_m": 1.38
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.015625,
+       "left_from_osm_axis_m": 4.1,
+       "right_from_osm_axis_m": 1.91
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 11.4,
+      "median": 7.9,
+      "min": 7.4
+     },
+     "authored_after_width_m": {
+      "max": 11.9,
+      "median": 7.45,
+      "min": 7.3
+     }
+    },
+    {
+     "edge": "way-30968017-seg-1",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 7.34,
+      "p10": 7.36,
+      "median": 7.41,
+      "p90": 7.47,
+      "max": 7.48
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 7.34375,
+       "left_from_osm_axis_m": 4.21,
+       "right_from_osm_axis_m": 3.13
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 7.40625,
+       "left_from_osm_axis_m": 3.74,
+       "right_from_osm_axis_m": 3.66
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 7.484375,
+       "left_from_osm_axis_m": 3.68,
+       "right_from_osm_axis_m": 3.8
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 8.2,
+      "median": 8.0,
+      "min": 7.2
+     },
+     "authored_after_width_m": {
+      "max": 7.5,
+      "median": 7.4,
+      "min": 7.3
+     }
+    },
+    {
+     "edge": "way-30968017-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 7.39,
+      "p10": 7.42,
+      "median": 7.52,
+      "p90": 7.84,
+      "max": 7.92
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 7.921875,
+       "left_from_osm_axis_m": 4.1,
+       "right_from_osm_axis_m": 3.82
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 7.515625,
+       "left_from_osm_axis_m": 3.68,
+       "right_from_osm_axis_m": 3.84
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 7.390625,
+       "left_from_osm_axis_m": 3.54,
+       "right_from_osm_axis_m": 3.85
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.2,
+      "median": 7.8,
+      "min": 7.4
+     },
+     "authored_after_width_m": {
+      "max": 11.5,
+      "median": 7.5,
+      "min": 7.3
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": null,
+     "axis_to_footprint_right_m": {
+      "n": 9,
+      "min": 11.92,
+      "p10": 12.11,
+      "median": 12.9,
+      "p90": 15.41,
+      "max": 18.54
+     },
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 47,
+      "min": 26.3,
+      "p10": 26.3,
+      "median": 26.3,
+      "p90": 26.3,
+      "max": 26.3
+     },
+     "clear_right_m": {
+      "n": 47,
+      "min": 8.22,
+      "p10": 9.35,
+      "median": 26.3,
+      "p90": 26.3,
+      "max": 26.3
+     },
+     "invasion_runs": [],
+     "footprints_left": [],
+     "footprints_right": [
+      [
+       "OSM | 1262390603",
+       9
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": null,
+     "axis_to_footprint_right_m": {
+      "n": 45,
+      "min": 8.24,
+      "p10": 9.29,
+      "median": 13.55,
+      "p90": 17.52,
+      "max": 18.51
+     },
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 47,
+      "min": 26.3,
+      "p10": 26.3,
+      "median": 26.3,
+      "p90": 26.3,
+      "max": 26.3
+     },
+     "clear_right_m": {
+      "n": 47,
+      "min": 4.54,
+      "p10": 5.64,
+      "median": 10.09,
+      "p90": 14.22,
+      "max": 26.3
+     },
+     "invasion_runs": [],
+     "footprints_left": [],
+     "footprints_right": [
+      [
+       "relation:933560",
+       44
+      ],
+      [
+       "way:1262390603",
+       1
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": null,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-231091547-seg-3..way-231091547-seg-3",
+   "name": "Rua Chile",
+   "osm_way_id": 231091547,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 12.9,
+   "measured_s_range_m": [
+    4.1,
+    6.8
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.359375,
+    "median": 8.0,
+    "maximum": 8.875,
+    "stations": 19
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "chain:way-231091547-seg-3..way-231091547-seg-3",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 4.78,
+    "footprint_clear_p10_right_m": 26.0,
+    "gutter_m": 0.3,
+    "s_end_m": 6.839,
+    "s_start_m": 4.1,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091547-seg-3",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 8.0,
+      "p10": 8.07,
+      "median": 8.38,
+      "p90": 8.51,
+      "max": 8.55
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 8.546875,
+       "left_from_osm_axis_m": 4.51,
+       "right_from_osm_axis_m": 4.04
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 4.49,
+       "right_from_osm_axis_m": 3.51
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.375,
+       "left_from_osm_axis_m": 4.66,
+       "right_from_osm_axis_m": 3.71
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 12.6,
+      "median": 8.0,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 12.1,
+      "median": 8.3,
+      "min": 8.1
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 8.78,
+      "p10": 8.78,
+      "median": 8.78,
+      "p90": 8.78,
+      "max": 8.78
+     },
+     "axis_to_footprint_right_m": null,
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 3,
+      "min": 4.78,
+      "p10": 4.78,
+      "median": 4.78,
+      "p90": 4.78,
+      "max": 4.78
+     },
+     "clear_right_m": {
+      "n": 3,
+      "min": 26.0,
+      "p10": 26.0,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 1219360065",
+       3
+      ]
+     ],
+     "footprints_right": []
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 7.76,
+      "p10": 7.76,
+      "median": 7.76,
+      "p90": 7.77,
+      "max": 7.77
+     },
+     "axis_to_footprint_right_m": null,
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 3,
+      "min": 3.76,
+      "p10": 3.76,
+      "median": 3.76,
+      "p90": 3.77,
+      "max": 3.77
+     },
+     "clear_right_m": {
+      "n": 3,
+      "min": 26.0,
+      "p10": 26.0,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1219360065",
+       3
+      ]
+     ],
+     "footprints_right": []
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": null,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-231091546-seg-0..way-231091546-seg-1",
+   "name": "Ladeira da Praça",
+   "osm_way_id": 231091546,
+   "is_stub": false,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 51.7,
+   "measured_s_range_m": [
+    10.1,
+    43.6
+   ],
+   "declared_carriageway_m": 8.2,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 8.0,
+    "median": 8.171875,
+    "maximum": 12.09375,
+    "stations": 11
+   },
+   "section_authored": {
+    "carriageway_m": 8.2,
+    "chain": "chain:way-231091546-seg-0..way-231091546-seg-1",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 3.4,
+    "footprint_clear_p10_right_m": 23.76,
+    "gutter_m": 0.3,
+    "s_end_m": 43.613,
+    "s_start_m": 10.1,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091546-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 2,
+      "min": 8.0,
+      "p10": 8.0,
+      "median": 8.0,
+      "p90": 8.0,
+      "max": 8.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": null,
+       "left_from_osm_axis_m": null,
+       "right_from_osm_axis_m": null
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 4.96,
+       "right_from_osm_axis_m": 3.04
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 5.01,
+       "right_from_osm_axis_m": 2.99
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 13.0,
+      "median": 8.0,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 12.6,
+      "median": 8.3,
+      "min": 8.1
+     }
+    },
+    {
+     "edge": "way-231091546-seg-1",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 8.17,
+      "p10": 8.76,
+      "median": 11.11,
+      "p90": 11.16,
+      "max": 11.17
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 8.171875,
+       "left_from_osm_axis_m": 5.24,
+       "right_from_osm_axis_m": 2.93
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 11.171875,
+       "left_from_osm_axis_m": 8.09,
+       "right_from_osm_axis_m": 3.09
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 11.109375,
+       "left_from_osm_axis_m": 7.54,
+       "right_from_osm_axis_m": 3.57
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 13.6,
+      "median": 11.0,
+      "min": 8.0
+     },
+     "authored_after_width_m": {
+      "max": 14.1,
+      "median": 12.4,
+      "min": 8.8
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 27,
+      "min": 7.37,
+      "p10": 7.47,
+      "median": 8.01,
+      "p90": 8.59,
+      "max": 8.75
+     },
+     "axis_to_footprint_right_m": {
+      "n": 9,
+      "min": 27.82,
+      "p10": 27.84,
+      "median": 27.87,
+      "p90": 27.91,
+      "max": 27.92
+     },
+     "facade_to_facade_m": {
+      "n": 8,
+      "min": 35.77,
+      "p10": 35.87,
+      "median": 36.02,
+      "p90": 36.14,
+      "max": 36.17
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 8,
+      "min": 9.73,
+      "p10": 9.76,
+      "median": 9.86,
+      "p90": 9.97,
+      "max": 10.04
+     },
+     "clear_left_m": {
+      "n": 34,
+      "min": 3.27,
+      "p10": 3.4,
+      "median": 4.11,
+      "p90": 25.9,
+      "max": 25.9
+     },
+     "clear_right_m": {
+      "n": 34,
+      "min": 23.72,
+      "p10": 23.76,
+      "median": 25.9,
+      "p90": 25.9,
+      "max": 25.9
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 402381038",
+       14
+      ],
+      [
+       "OSM | 402381040",
+       13
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1262390603",
+       9
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 28,
+      "min": 7.91,
+      "p10": 8.0,
+      "median": 8.54,
+      "p90": 9.12,
+      "max": 14.63
+     },
+     "axis_to_footprint_right_m": {
+      "n": 22,
+      "min": 6.61,
+      "p10": 6.7,
+      "median": 7.07,
+      "p90": 7.46,
+      "max": 7.55
+     },
+     "facade_to_facade_m": {
+      "n": 16,
+      "min": 15.88,
+      "p10": 15.94,
+      "median": 15.98,
+      "p90": 16.02,
+      "max": 22.09
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 16,
+      "min": -3.59,
+      "p10": -1.16,
+      "median": -0.87,
+      "p90": -0.58,
+      "max": -0.39
+     },
+     "clear_left_m": {
+      "n": 34,
+      "min": 3.81,
+      "p10": 3.92,
+      "median": 4.61,
+      "p90": 25.9,
+      "max": 25.9
+     },
+     "clear_right_m": {
+      "n": 34,
+      "min": 2.51,
+      "p10": 2.66,
+      "median": 3.25,
+      "p90": 25.9,
+      "max": 25.9
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:402381038",
+       15
+      ],
+      [
+       "way:402381040",
+       13
+      ]
+     ],
+     "footprints_right": [
+      [
+       "relation:933560",
+       22
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 13.58,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "chain:way-741297294-seg-0..way-741297294-seg-0",
+   "name": null,
+   "osm_way_id": 741297294,
+   "is_stub": false,
+   "highway": "service",
+   "lanes_tagged": null,
+   "length_m": 44.5,
+   "measured_s_range_m": [
+    6.4,
+    38.4
+   ],
+   "declared_carriageway_m": 4.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 4.0,
+    "median": 4.0,
+    "maximum": 4.0,
+    "stations": 3
+   },
+   "section_authored": {
+    "carriageway_m": 4.0,
+    "chain": "chain:way-741297294-seg-0..way-741297294-seg-0",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 15.78,
+    "footprint_clear_p10_right_m": 14.82,
+    "gutter_m": 0.3,
+    "s_end_m": 38.375,
+    "s_start_m": 6.4,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-741297294-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 4.0,
+      "p10": 4.0,
+      "median": 4.0,
+      "p90": 4.0,
+      "max": 4.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 4.0,
+       "left_from_osm_axis_m": 0.98,
+       "right_from_osm_axis_m": 3.02
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 4.0,
+       "left_from_osm_axis_m": 1.02,
+       "right_from_osm_axis_m": 2.98
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 4.0,
+       "left_from_osm_axis_m": 1.07,
+       "right_from_osm_axis_m": 2.93
+      }
+     ],
+     "b30_slice_road_before_width_m": {
+      "max": 14.7,
+      "median": 4.0,
+      "min": 4.0
+     },
+     "authored_after_width_m": {
+      "max": 12.1,
+      "median": 4.1,
+      "min": 3.9
+     }
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 32,
+      "min": 17.7,
+      "p10": 17.77,
+      "median": 18.07,
+      "p90": 18.37,
+      "max": 18.44
+     },
+     "axis_to_footprint_right_m": {
+      "n": 32,
+      "min": 16.76,
+      "p10": 16.82,
+      "median": 17.09,
+      "p90": 17.29,
+      "max": 17.32
+     },
+     "facade_to_facade_m": {
+      "n": 32,
+      "min": 35.02,
+      "p10": 35.06,
+      "median": 35.15,
+      "p90": 35.19,
+      "max": 35.2
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 32,
+      "min": -0.84,
+      "p10": -0.77,
+      "median": -0.49,
+      "p90": -0.24,
+      "max": -0.19
+     },
+     "clear_left_m": {
+      "n": 32,
+      "min": 15.7,
+      "p10": 15.77,
+      "median": 16.07,
+      "p90": 16.37,
+      "max": 16.44
+     },
+     "clear_right_m": {
+      "n": 32,
+      "min": 14.76,
+      "p10": 14.82,
+      "median": 15.09,
+      "p90": 15.29,
+      "max": 15.32
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 1219360857",
+       32
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1219361753",
+       22
+      ],
+      [
+       "OSM | 1219361851",
+       10
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 32,
+      "min": 17.18,
+      "p10": 17.26,
+      "median": 17.62,
+      "p90": 17.96,
+      "max": 18.05
+     },
+     "axis_to_footprint_right_m": {
+      "n": 32,
+      "min": 17.13,
+      "p10": 17.2,
+      "median": 17.52,
+      "p90": 17.77,
+      "max": 17.82
+     },
+     "facade_to_facade_m": {
+      "n": 32,
+      "min": 35.0,
+      "p10": 35.03,
+      "median": 35.14,
+      "p90": 35.17,
+      "max": 35.18
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 32,
+      "min": -0.46,
+      "p10": -0.38,
+      "median": -0.04,
+      "p90": 0.25,
+      "max": 0.32
+     },
+     "clear_left_m": {
+      "n": 32,
+      "min": 15.18,
+      "p10": 15.26,
+      "median": 15.62,
+      "p90": 15.96,
+      "max": 16.05
+     },
+     "clear_right_m": {
+      "n": 32,
+      "min": 15.13,
+      "p10": 15.2,
+      "median": 15.53,
+      "p90": 15.77,
+      "max": 15.82
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1219360857",
+       32
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1219361753",
+       21
+      ],
+      [
+       "way:1219361851",
+       11
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 32.74,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091556-seg-1@1703474642",
+   "name": "Rua do Tira Chapéu",
+   "osm_way_id": 231091556,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    7.9,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 5.1875,
+    "median": 6.0,
+    "maximum": 6.0,
+    "stations": 9
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091556-seg-1@1703474642",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 1.07,
+    "footprint_clear_p10_right_m": 1.67,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 7.9,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 1.6,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091556-seg-1",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 6.0,
+      "p10": 6.0,
+      "median": 6.0,
+      "p90": 6.0,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.85,
+       "right_from_osm_axis_m": 4.15
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.88,
+       "right_from_osm_axis_m": 4.12
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.91,
+       "right_from_osm_axis_m": 4.09
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 4.01,
+      "p10": 4.07,
+      "median": 4.27,
+      "p90": 4.36,
+      "max": 4.39
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 4.62,
+      "p10": 4.66,
+      "median": 4.79,
+      "p90": 4.92,
+      "max": 4.98
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 8.91,
+      "p10": 8.91,
+      "median": 8.97,
+      "p90": 9.18,
+      "max": 9.22
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": 0.14,
+      "p10": 0.15,
+      "median": 0.28,
+      "p90": 0.39,
+      "max": 0.45
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 1.01,
+      "p10": 1.07,
+      "median": 1.27,
+      "p90": 1.36,
+      "max": 1.39
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 1.62,
+      "p10": 1.66,
+      "median": 1.79,
+      "p90": 1.92,
+      "max": 1.98
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | Secretaria de Reparação",
+       7
+      ],
+      [
+       "OSM | 402383205",
+       6
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1219409716",
+       7
+      ],
+      [
+       "OSM | 1219409656",
+       6
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 4.36,
+      "p10": 4.43,
+      "median": 4.61,
+      "p90": 4.71,
+      "max": 4.73
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 4.28,
+      "p10": 4.31,
+      "median": 4.43,
+      "p90": 4.58,
+      "max": 4.65
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 8.9,
+      "p10": 8.9,
+      "median": 9.03,
+      "p90": 9.19,
+      "max": 9.23
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": -0.22,
+      "p10": -0.19,
+      "median": -0.08,
+      "p90": 0.03,
+      "max": 0.09
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 1.36,
+      "p10": 1.43,
+      "median": 1.61,
+      "p90": 1.71,
+      "max": 1.73
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 1.28,
+      "p10": 1.31,
+      "median": 1.43,
+      "p90": 1.58,
+      "max": 1.65
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:402383203",
+       7
+      ],
+      [
+       "way:402383205",
+       6
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1219409656",
+       7
+      ],
+      [
+       "way:1219409716",
+       6
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 6.63,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091556-seg-2@1703474642",
+   "name": "Rua do Tira Chapéu",
+   "osm_way_id": 231091556,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    8.4,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 5.1875,
+    "median": 6.0,
+    "maximum": 6.0,
+    "stations": 9
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091556-seg-2@1703474642",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 3.32,
+    "footprint_clear_p10_right_m": 27.0,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 8.4,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091556-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 5.19,
+      "p10": 5.34,
+      "median": 5.95,
+      "p90": 5.99,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 2.01,
+       "right_from_osm_axis_m": 3.99
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 5.1875,
+       "left_from_osm_axis_m": 2.05,
+       "right_from_osm_axis_m": 3.13
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 5.953125,
+       "left_from_osm_axis_m": 2.12,
+       "right_from_osm_axis_m": 3.84
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 12,
+      "min": 6.28,
+      "p10": 6.32,
+      "median": 6.46,
+      "p90": 6.62,
+      "max": 6.65
+     },
+     "axis_to_footprint_right_m": null,
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 12,
+      "min": 3.28,
+      "p10": 3.32,
+      "median": 3.47,
+      "p90": 3.62,
+      "max": 3.65
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 27.0,
+      "p10": 27.0,
+      "median": 27.0,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | Palacete Tira-Chapéu",
+       12
+      ]
+     ],
+     "footprints_right": []
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 12,
+      "min": 5.83,
+      "p10": 5.86,
+      "median": 5.98,
+      "p90": 6.12,
+      "max": 6.14
+     },
+     "axis_to_footprint_right_m": {
+      "n": 10,
+      "min": 4.12,
+      "p10": 4.13,
+      "median": 4.17,
+      "p90": 4.2,
+      "max": 4.21
+     },
+     "facade_to_facade_m": {
+      "n": 10,
+      "min": 10.09,
+      "p10": 10.11,
+      "median": 10.18,
+      "p90": 10.25,
+      "max": 10.26
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 10,
+      "min": -1.01,
+      "p10": -1.0,
+      "median": -0.93,
+      "p90": -0.85,
+      "max": -0.83
+     },
+     "clear_left_m": {
+      "n": 12,
+      "min": 2.83,
+      "p10": 2.86,
+      "median": 2.98,
+      "p90": 3.12,
+      "max": 3.14
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 1.12,
+      "p10": 1.13,
+      "median": 1.17,
+      "p90": 24.42,
+      "max": 27.0
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1098105037",
+       12
+      ]
+     ],
+     "footprints_right": [
+      [
+       "relation:933560",
+       10
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 7.78,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091554-seg-3@1703474645",
+   "name": "Rua das Vassouras",
+   "osm_way_id": 231091554,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    7.2,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.0,
+    "median": 6.0,
+    "maximum": 7.78125,
+    "stations": 12
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091554-seg-3@1703474645",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 0.64,
+    "footprint_clear_p10_right_m": 2.41,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 7.2,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091554-seg-3",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 6.0,
+      "p10": 6.0,
+      "median": 6.0,
+      "p90": 6.0,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.76,
+       "right_from_osm_axis_m": 4.24
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.8,
+       "right_from_osm_axis_m": 4.2
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 1.87,
+       "right_from_osm_axis_m": 4.13
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 3.58,
+      "p10": 3.64,
+      "median": 3.85,
+      "p90": 4.06,
+      "max": 4.19
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 5.36,
+      "p10": 5.41,
+      "median": 5.59,
+      "p90": 5.78,
+      "max": 5.83
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 9.41,
+      "p10": 9.42,
+      "median": 9.44,
+      "p90": 9.47,
+      "max": 9.55
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": 0.58,
+      "p10": 0.67,
+      "median": 0.87,
+      "p90": 1.07,
+      "max": 1.12
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 0.58,
+      "p10": 0.64,
+      "median": 0.85,
+      "p90": 1.06,
+      "max": 1.19
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 2.36,
+      "p10": 2.41,
+      "median": 2.59,
+      "p90": 2.78,
+      "max": 2.83
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 1219409234",
+       12
+      ],
+      [
+       "OSM | 1219409278",
+       1
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | Igreja Nossa Senhora da Ajuda",
+       13
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 3.85,
+      "p10": 3.91,
+      "median": 4.15,
+      "p90": 4.44,
+      "max": 4.59
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 5.03,
+      "p10": 5.09,
+      "median": 5.29,
+      "p90": 5.5,
+      "max": 5.56
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 9.41,
+      "p10": 9.41,
+      "median": 9.44,
+      "p90": 9.52,
+      "max": 9.62
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": 0.22,
+      "p10": 0.33,
+      "median": 0.57,
+      "p90": 0.8,
+      "max": 0.85
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 0.85,
+      "p10": 0.91,
+      "median": 1.15,
+      "p90": 1.44,
+      "max": 1.59
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 2.03,
+      "p10": 2.09,
+      "median": 2.29,
+      "p90": 2.5,
+      "max": 2.56
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1219409234",
+       11
+      ],
+      [
+       "way:1219409278",
+       2
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:456477309",
+       13
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 7.04,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091556-seg-2@34592712",
+   "name": "Rua do Tira Chapéu",
+   "osm_way_id": 231091556,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    8.8,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 5.1875,
+    "median": 6.0,
+    "maximum": 6.0,
+    "stations": 9
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091556-seg-2@34592712",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 21.52,
+    "footprint_clear_p10_right_m": 4.04,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 8.8,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091556-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 5.19,
+      "p10": 5.34,
+      "median": 5.95,
+      "p90": 5.99,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 2.01,
+       "right_from_osm_axis_m": 3.99
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 5.1875,
+       "left_from_osm_axis_m": 2.05,
+       "right_from_osm_axis_m": 3.13
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 5.953125,
+       "left_from_osm_axis_m": 2.12,
+       "right_from_osm_axis_m": 3.84
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 7,
+      "min": 24.51,
+      "p10": 24.52,
+      "median": 24.53,
+      "p90": 24.54,
+      "max": 24.54
+     },
+     "axis_to_footprint_right_m": {
+      "n": 12,
+      "min": 7.01,
+      "p10": 7.04,
+      "median": 7.19,
+      "p90": 7.34,
+      "max": 7.37
+     },
+     "facade_to_facade_m": {
+      "n": 7,
+      "min": 31.71,
+      "p10": 31.73,
+      "median": 31.8,
+      "p90": 31.87,
+      "max": 31.88
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 7,
+      "min": -8.68,
+      "p10": -8.67,
+      "median": -8.63,
+      "p90": -8.58,
+      "max": -8.57
+     },
+     "clear_left_m": {
+      "n": 12,
+      "min": 21.51,
+      "p10": 21.52,
+      "median": 21.54,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 4.01,
+      "p10": 4.04,
+      "median": 4.19,
+      "p90": 4.34,
+      "max": 4.37
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 1262390603",
+       7
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | Palacete Tira-Chapéu",
+       12
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 12,
+      "min": 3.93,
+      "p10": 3.93,
+      "median": 3.98,
+      "p90": 4.02,
+      "max": 4.03
+     },
+     "axis_to_footprint_right_m": {
+      "n": 12,
+      "min": 6.46,
+      "p10": 6.48,
+      "median": 6.62,
+      "p90": 6.75,
+      "max": 6.77
+     },
+     "facade_to_facade_m": {
+      "n": 12,
+      "min": 10.49,
+      "p10": 10.5,
+      "median": 10.59,
+      "p90": 10.68,
+      "max": 10.7
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 12,
+      "min": 1.21,
+      "p10": 1.23,
+      "median": 1.32,
+      "p90": 1.41,
+      "max": 1.42
+     },
+     "clear_left_m": {
+      "n": 12,
+      "min": 0.93,
+      "p10": 0.93,
+      "median": 0.98,
+      "p90": 1.02,
+      "max": 1.03
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 3.46,
+      "p10": 3.48,
+      "median": 3.61,
+      "p90": 3.75,
+      "max": 3.77
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "relation:933560",
+       12
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1098105037",
+       12
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 8.19,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091555-seg-0@34592721",
+   "name": "Rua do Pau da Bandeira",
+   "osm_way_id": 231091555,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    7.1,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 4.46875,
+    "median": 6.0,
+    "maximum": 6.78125,
+    "stations": 15
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091555-seg-0@34592721",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 3.18,
+    "footprint_clear_p10_right_m": 0.95,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 7.1,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 1.2,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091555-seg-0",
+     "scene_pavement_b39_width_m": null,
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": null,
+       "left_from_osm_axis_m": null,
+       "right_from_osm_axis_m": 11.2
+      },
+      {
+       "fraction": 0.5,
+       "width_m": null,
+       "left_from_osm_axis_m": null,
+       "right_from_osm_axis_m": 10.87
+      },
+      {
+       "fraction": 0.75,
+       "width_m": null,
+       "left_from_osm_axis_m": null,
+       "right_from_osm_axis_m": 9.27
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 6.18,
+      "p10": 6.18,
+      "median": 6.18,
+      "p90": 23.45,
+      "max": 27.8
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 3.95,
+      "p10": 3.95,
+      "median": 3.98,
+      "p90": 4.01,
+      "max": 4.01
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 10.14,
+      "p10": 10.14,
+      "median": 10.17,
+      "p90": 27.42,
+      "max": 31.75
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": -11.93,
+      "p10": -9.75,
+      "median": -1.1,
+      "p90": -1.09,
+      "max": -1.09
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 3.18,
+      "p10": 3.18,
+      "median": 3.18,
+      "p90": 20.45,
+      "max": 24.8
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 0.95,
+      "p10": 0.95,
+      "median": 0.98,
+      "p90": 1.01,
+      "max": 1.01
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 1219360065",
+       11
+      ],
+      [
+       "OSM relação | 18073836",
+       2
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM relação | Secretaria da Cultura",
+       13
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 13,
+      "min": 5.59,
+      "p10": 5.59,
+      "median": 5.61,
+      "p90": 5.63,
+      "max": 27.22
+     },
+     "axis_to_footprint_right_m": {
+      "n": 13,
+      "min": 4.49,
+      "p10": 4.5,
+      "median": 4.55,
+      "p90": 4.6,
+      "max": 4.61
+     },
+     "facade_to_facade_m": {
+      "n": 13,
+      "min": 10.13,
+      "p10": 10.14,
+      "median": 10.17,
+      "p90": 10.2,
+      "max": 31.71
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 13,
+      "min": -11.36,
+      "p10": -0.56,
+      "median": -0.53,
+      "p90": -0.5,
+      "max": -0.49
+     },
+     "clear_left_m": {
+      "n": 13,
+      "min": 2.59,
+      "p10": 2.59,
+      "median": 2.61,
+      "p90": 2.63,
+      "max": 24.22
+     },
+     "clear_right_m": {
+      "n": 13,
+      "min": 1.49,
+      "p10": 1.5,
+      "median": 1.55,
+      "p90": 1.6,
+      "max": 1.61
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1219360065",
+       12
+      ],
+      [
+       "relation:18073836",
+       1
+      ]
+     ],
+     "footprints_right": [
+      [
+       "relation:18073835",
+       13
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 7.77,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-803899198-seg-0@4007759713",
+   "name": "Rua da Misericórdia",
+   "osm_way_id": 803899198,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    6.0,
+    20.0
+   ],
+   "declared_carriageway_m": 6.1,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 5.25,
+    "median": 6.125,
+    "maximum": 6.265625,
+    "stations": 5
+   },
+   "section_authored": {
+    "carriageway_m": 6.1,
+    "chain": "stub:way-803899198-seg-0@4007759713",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 26.95,
+    "footprint_clear_p10_right_m": -2.21,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 6.0,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 1.2,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-803899198-seg-0",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 5.25,
+      "p10": 5.45,
+      "median": 6.23,
+      "p90": 6.26,
+      "max": 6.27
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.265625,
+       "left_from_osm_axis_m": 3.38,
+       "right_from_osm_axis_m": 2.88
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 6.234375,
+       "left_from_osm_axis_m": 3.3,
+       "right_from_osm_axis_m": 2.93
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 5.25,
+       "left_from_osm_axis_m": 2.27,
+       "right_from_osm_axis_m": 2.98
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": null,
+     "axis_to_footprint_right_m": {
+      "n": 15,
+      "min": 0.57,
+      "p10": 0.85,
+      "median": 1.34,
+      "p90": 2.64,
+      "max": 5.92
+     },
+     "facade_to_facade_m": null,
+     "axis_offset_from_facade_center_m": null,
+     "clear_left_m": {
+      "n": 15,
+      "min": 26.95,
+      "p10": 26.95,
+      "median": 26.95,
+      "p90": 26.95,
+      "max": 26.95
+     },
+     "clear_right_m": {
+      "n": 15,
+      "min": -2.48,
+      "p10": -2.2,
+      "median": -1.71,
+      "p90": -0.41,
+      "max": 2.87
+     },
+     "invasion_runs": [
+      {
+       "side": "right",
+       "s_start_m": 7.0,
+       "s_end_m": 20.0,
+       "stations_1m": 14,
+       "worst_clear_m": -2.48,
+       "worst_s_m": 7.0,
+       "footprint": "OSM | 402381040"
+      }
+     ],
+     "footprints_left": [],
+     "footprints_right": [
+      [
+       "OSM | 402381040",
+       10
+      ],
+      [
+       "OSM | 402381041",
+       5
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 9,
+      "min": 13.76,
+      "p10": 13.77,
+      "median": 13.8,
+      "p90": 13.82,
+      "max": 13.83
+     },
+     "axis_to_footprint_right_m": {
+      "n": 15,
+      "min": 1.31,
+      "p10": 1.56,
+      "median": 1.96,
+      "p90": 6.33,
+      "max": 8.94
+     },
+     "facade_to_facade_m": {
+      "n": 9,
+      "min": 15.46,
+      "p10": 15.55,
+      "median": 15.82,
+      "p90": 17.51,
+      "max": 21.93
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 9,
+      "min": -6.07,
+      "p10": -6.03,
+      "median": -5.85,
+      "p90": -5.03,
+      "max": -2.83
+     },
+     "clear_left_m": {
+      "n": 15,
+      "min": 10.71,
+      "p10": 10.72,
+      "median": 10.77,
+      "p90": 26.95,
+      "max": 26.95
+     },
+     "clear_right_m": {
+      "n": 15,
+      "min": -1.74,
+      "p10": -1.49,
+      "median": -1.09,
+      "p90": 3.28,
+      "max": 5.89
+     },
+     "invasion_runs": [
+      {
+       "side": "right",
+       "s_start_m": 8.0,
+       "s_end_m": 15.0,
+       "stations_1m": 8,
+       "worst_clear_m": -1.74,
+       "worst_s_m": 8.0,
+       "footprint": "way:402381040"
+      },
+      {
+       "side": "right",
+       "s_start_m": 17.0,
+       "s_end_m": 20.0,
+       "stations_1m": 4,
+       "worst_clear_m": -1.39,
+       "worst_s_m": 17.0,
+       "footprint": "way:402381041"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:1317127245",
+       9
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:402381040",
+       10
+      ],
+      [
+       "way:402381041",
+       5
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 13.42,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091546-seg-2@4007759718",
+   "name": "Ladeira da Praça",
+   "osm_way_id": 231091546,
+   "is_stub": true,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    10.5,
+    20.0
+   ],
+   "declared_carriageway_m": 8.2,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 8.0,
+    "median": 8.171875,
+    "maximum": 12.09375,
+    "stations": 11
+   },
+   "section_authored": {
+    "carriageway_m": 8.2,
+    "chain": "stub:way-231091546-seg-2@4007759718",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 2.62,
+    "footprint_clear_p10_right_m": 1.26,
+    "gutter_m": 0.3,
+    "s_end_m": 19.998,
+    "s_start_m": 10.5,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 1.2,
+    "sidewalk_right_status": "footprint_limited_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091546-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 10.2,
+      "p10": 10.42,
+      "median": 11.28,
+      "p90": 11.93,
+      "max": 12.09
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 11.28125,
+       "left_from_osm_axis_m": 5.65,
+       "right_from_osm_axis_m": 5.63
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 12.09375,
+       "left_from_osm_axis_m": 5.68,
+       "right_from_osm_axis_m": 6.41
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 10.203125,
+       "left_from_osm_axis_m": 7.34,
+       "right_from_osm_axis_m": 2.87
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 10,
+      "min": 6.61,
+      "p10": 6.72,
+      "median": 7.08,
+      "p90": 16.53,
+      "max": 26.32
+     },
+     "axis_to_footprint_right_m": {
+      "n": 10,
+      "min": 5.35,
+      "p10": 5.36,
+      "median": 5.41,
+      "p90": 5.44,
+      "max": 5.45
+     },
+     "facade_to_facade_m": {
+      "n": 10,
+      "min": 12.03,
+      "p10": 12.13,
+      "median": 12.49,
+      "p90": 21.98,
+      "max": 31.75
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 10,
+      "min": -10.45,
+      "p10": -5.54,
+      "median": -0.84,
+      "p90": -0.65,
+      "max": -0.6
+     },
+     "clear_left_m": {
+      "n": 10,
+      "min": 2.51,
+      "p10": 2.62,
+      "median": 2.98,
+      "p90": 12.43,
+      "max": 22.22
+     },
+     "clear_right_m": {
+      "n": 10,
+      "min": 1.25,
+      "p10": 1.26,
+      "median": 1.31,
+      "p90": 1.34,
+      "max": 1.35
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 402382339",
+       9
+      ],
+      [
+       "OSM | 402382340",
+       1
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 402383207",
+       10
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 9,
+      "min": 6.86,
+      "p10": 6.96,
+      "median": 7.33,
+      "p90": 12.5,
+      "max": 19.44
+     },
+     "axis_to_footprint_right_m": {
+      "n": 10,
+      "min": 5.04,
+      "p10": 5.05,
+      "median": 5.08,
+      "p90": 5.1,
+      "max": 5.11
+     },
+     "facade_to_facade_m": {
+      "n": 9,
+      "min": 11.95,
+      "p10": 12.04,
+      "median": 12.39,
+      "p90": 17.61,
+      "max": 24.55
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 9,
+      "min": -7.17,
+      "p10": -3.7,
+      "median": -1.14,
+      "p90": -0.94,
+      "max": -0.89
+     },
+     "clear_left_m": {
+      "n": 10,
+      "min": 2.76,
+      "p10": 2.87,
+      "median": 3.29,
+      "p90": 16.4,
+      "max": 25.9
+     },
+     "clear_right_m": {
+      "n": 10,
+      "min": 0.94,
+      "p10": 0.95,
+      "median": 0.98,
+      "p90": 1.0,
+      "max": 1.01
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:402382339",
+       9
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:402383207",
+       10
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 9.99,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091551-seg-1@4007759718",
+   "name": "Rua José Gonçalves",
+   "osm_way_id": 231091551,
+   "is_stub": true,
+   "highway": "residential",
+   "lanes_tagged": null,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    9.0,
+    20.0
+   ],
+   "declared_carriageway_m": 6.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.0,
+    "median": 6.0,
+    "maximum": 16.21875,
+    "stations": 4
+   },
+   "section_authored": {
+    "carriageway_m": 6.0,
+    "chain": "stub:way-231091551-seg-1@4007759718",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": 6.88,
+    "footprint_clear_p10_right_m": 11.56,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 9.0,
+    "sidewalk_left_m": 2.0,
+    "sidewalk_left_status": "design_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091551-seg-1",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 6.0,
+      "p10": 6.0,
+      "median": 6.0,
+      "p90": 6.0,
+      "max": 6.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 3.16,
+       "right_from_osm_axis_m": 2.84
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 3.09,
+       "right_from_osm_axis_m": 2.91
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 6.0,
+       "left_from_osm_axis_m": 3.01,
+       "right_from_osm_axis_m": 2.99
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 8,
+      "min": 9.65,
+      "p10": 9.79,
+      "median": 10.38,
+      "p90": 10.96,
+      "max": 11.11
+     },
+     "axis_to_footprint_right_m": {
+      "n": 12,
+      "min": 14.45,
+      "p10": 14.56,
+      "median": 15.0,
+      "p90": 15.45,
+      "max": 15.56
+     },
+     "facade_to_facade_m": {
+      "n": 8,
+      "min": 25.21,
+      "p10": 25.28,
+      "median": 25.58,
+      "p90": 25.88,
+      "max": 25.96
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 8,
+      "min": 1.87,
+      "p10": 1.98,
+      "median": 2.41,
+      "p90": 2.85,
+      "max": 2.96
+     },
+     "clear_left_m": {
+      "n": 12,
+      "min": 6.65,
+      "p10": 6.87,
+      "median": 7.79,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 11.45,
+      "p10": 11.56,
+      "median": 12.0,
+      "p90": 12.45,
+      "max": 12.56
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "OSM | 402381038",
+       8
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 402382339",
+       12
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 8,
+      "min": 9.12,
+      "p10": 9.27,
+      "median": 9.84,
+      "p90": 10.42,
+      "max": 10.57
+     },
+     "axis_to_footprint_right_m": {
+      "n": 12,
+      "min": 15.0,
+      "p10": 15.11,
+      "median": 15.54,
+      "p90": 15.97,
+      "max": 16.08
+     },
+     "facade_to_facade_m": {
+      "n": 8,
+      "min": 25.2,
+      "p10": 25.28,
+      "median": 25.59,
+      "p90": 25.88,
+      "max": 25.96
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 8,
+      "min": 2.41,
+      "p10": 2.52,
+      "median": 2.95,
+      "p90": 3.37,
+      "max": 3.48
+     },
+     "clear_left_m": {
+      "n": 12,
+      "min": 6.12,
+      "p10": 6.35,
+      "median": 7.25,
+      "p90": 27.0,
+      "max": 27.0
+     },
+     "clear_right_m": {
+      "n": 12,
+      "min": 12.0,
+      "p10": 12.11,
+      "median": 12.54,
+      "p90": 12.97,
+      "max": 13.08
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:402381038",
+       8
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:402382339",
+       12
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 23.19,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-158089951-seg-4@6939750290",
+   "name": "Rua da Ajuda",
+   "osm_way_id": 158089951,
+   "is_stub": true,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    4.5,
+    20.0
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 7.78125,
+    "median": 8.0,
+    "maximum": 15.953125,
+    "stations": 17
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "stub:way-158089951-seg-4@6939750290",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": -0.58,
+    "footprint_clear_p10_right_m": 26.0,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 4.5,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-158089951-seg-4",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 8.0,
+      "p10": 8.0,
+      "median": 8.0,
+      "p90": 8.0,
+      "max": 8.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.46,
+       "right_from_osm_axis_m": 4.54
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.43,
+       "right_from_osm_axis_m": 4.57
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 3.41,
+       "right_from_osm_axis_m": 4.59
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 16,
+      "min": 3.41,
+      "p10": 3.42,
+      "median": 3.44,
+      "p90": 3.45,
+      "max": 3.46
+     },
+     "axis_to_footprint_right_m": {
+      "n": 1,
+      "min": 4.19,
+      "p10": 4.19,
+      "median": 4.19,
+      "p90": 4.19,
+      "max": 4.19
+     },
+     "facade_to_facade_m": {
+      "n": 1,
+      "min": 7.6,
+      "p10": 7.6,
+      "median": 7.6,
+      "p90": 7.6,
+      "max": 7.6
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 1,
+      "min": 0.39,
+      "p10": 0.39,
+      "median": 0.39,
+      "p90": 0.39,
+      "max": 0.39
+     },
+     "clear_left_m": {
+      "n": 16,
+      "min": -0.59,
+      "p10": -0.58,
+      "median": -0.56,
+      "p90": -0.55,
+      "max": -0.54
+     },
+     "clear_right_m": {
+      "n": 16,
+      "min": 0.19,
+      "p10": 26.0,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 4.5,
+       "s_end_m": 19.5,
+       "stations_1m": 16,
+       "worst_clear_m": -0.59,
+       "worst_s_m": 19.5,
+       "footprint": "OSM | Igreja Nossa Senhora da Ajuda"
+      }
+     ],
+     "footprints_left": [
+      [
+       "OSM | Igreja Nossa Senhora da Ajuda",
+       16
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1219360857",
+       1
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 16,
+      "min": 4.38,
+      "p10": 4.38,
+      "median": 4.38,
+      "p90": 4.39,
+      "max": 4.39
+     },
+     "axis_to_footprint_right_m": {
+      "n": 2,
+      "min": 3.2,
+      "p10": 3.2,
+      "median": 3.22,
+      "p90": 3.24,
+      "max": 3.24
+     },
+     "facade_to_facade_m": {
+      "n": 2,
+      "min": 7.58,
+      "p10": 7.58,
+      "median": 7.6,
+      "p90": 7.62,
+      "max": 7.62
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 2,
+      "min": -0.59,
+      "p10": -0.59,
+      "median": -0.58,
+      "p90": -0.57,
+      "max": -0.57
+     },
+     "clear_left_m": {
+      "n": 16,
+      "min": 0.38,
+      "p10": 0.38,
+      "median": 0.38,
+      "p90": 0.39,
+      "max": 0.39
+     },
+     "clear_right_m": {
+      "n": 16,
+      "min": -0.8,
+      "p10": 12.62,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "invasion_runs": [
+      {
+       "side": "right",
+       "s_start_m": 18.5,
+       "s_end_m": 19.5,
+       "stations_1m": 2,
+       "worst_clear_m": -0.8,
+       "worst_s_m": 19.5,
+       "footprint": "way:1219360857"
+      }
+     ],
+     "footprints_left": [
+      [
+       "way:456477309",
+       16
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1219360857",
+       2
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 5.2,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  },
+  {
+   "chain": "stub:way-231091547-seg-2@6939750291",
+   "name": "Rua Chile",
+   "osm_way_id": 231091547,
+   "is_stub": true,
+   "highway": "secondary",
+   "lanes_tagged": 2,
+   "length_m": 20.0,
+   "measured_s_range_m": [
+    3.9,
+    20.0
+   ],
+   "declared_carriageway_m": 8.0,
+   "width_status": "scene_width_candidate",
+   "real_width_verified_m": null,
+   "osm_width_tag_m": null,
+   "scene_width_summary_way_level_m": {
+    "minimum": 6.359375,
+    "median": 8.0,
+    "maximum": 8.875,
+    "stations": 19
+   },
+   "section_authored": {
+    "carriageway_m": 8.0,
+    "chain": "stub:way-231091547-seg-2@6939750291",
+    "classification": "ADAPT_LOCAL",
+    "crown_crossfall": 0.02,
+    "curb_m": 0.15,
+    "footprint_clear_p10_left_m": -0.75,
+    "footprint_clear_p10_right_m": 2.23,
+    "gutter_m": 0.3,
+    "s_end_m": 20.0,
+    "s_start_m": 3.9,
+    "sidewalk_left_m": 1.2,
+    "sidewalk_left_status": "footprint_limited_candidate",
+    "sidewalk_right_m": 2.0,
+    "sidewalk_right_status": "design_candidate",
+    "width_status": "scene_width_candidate"
+   },
+   "edges": [
+    {
+     "edge": "way-231091547-seg-2",
+     "scene_pavement_b39_width_m": {
+      "n": 3,
+      "min": 8.0,
+      "p10": 8.0,
+      "median": 8.0,
+      "p90": 8.0,
+      "max": 8.0
+     },
+     "scene_pavement_b39_stations": [
+      {
+       "fraction": 0.25,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 4.6,
+       "right_from_osm_axis_m": 3.4
+      },
+      {
+       "fraction": 0.5,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 4.57,
+       "right_from_osm_axis_m": 3.43
+      },
+      {
+       "fraction": 0.75,
+       "width_m": 8.0,
+       "left_from_osm_axis_m": 4.55,
+       "right_from_osm_axis_m": 3.45
+      }
+     ],
+     "b30_slice_road_before_width_m": null,
+     "authored_after_width_m": null
+    }
+   ],
+   "footprint_measurement": {
+    "obstacles_hull": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 3.23,
+      "p10": 3.23,
+      "median": 3.25,
+      "p90": 3.26,
+      "max": 3.26
+     },
+     "axis_to_footprint_right_m": {
+      "n": 17,
+      "min": 6.22,
+      "p10": 6.23,
+      "median": 8.59,
+      "p90": 8.65,
+      "max": 8.67
+     },
+     "facade_to_facade_m": {
+      "n": 3,
+      "min": 9.47,
+      "p10": 9.47,
+      "median": 9.49,
+      "p90": 9.49,
+      "max": 9.49
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 3,
+      "min": 1.49,
+      "p10": 1.49,
+      "median": 1.5,
+      "p90": 1.5,
+      "max": 1.51
+     },
+     "clear_left_m": {
+      "n": 17,
+      "min": -0.77,
+      "p10": -0.74,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "clear_right_m": {
+      "n": 17,
+      "min": 2.22,
+      "p10": 2.23,
+      "median": 4.59,
+      "p90": 4.65,
+      "max": 4.67
+     },
+     "invasion_runs": [
+      {
+       "side": "left",
+       "s_start_m": 17.9,
+       "s_end_m": 19.9,
+       "stations_1m": 3,
+       "worst_clear_m": -0.77,
+       "worst_s_m": 19.9,
+       "footprint": "OSM | 1219360857"
+      }
+     ],
+     "footprints_left": [
+      [
+       "OSM | 1219360857",
+       3
+      ]
+     ],
+     "footprints_right": [
+      [
+       "OSM | 1219359987",
+       12
+      ],
+      [
+       "OSM relação | 18073836",
+       5
+      ]
+     ]
+    },
+    "foundation_osm": {
+     "axis_to_footprint_left_m": {
+      "n": 3,
+      "min": 4.27,
+      "p10": 4.27,
+      "median": 4.28,
+      "p90": 4.3,
+      "max": 4.3
+     },
+     "axis_to_footprint_right_m": {
+      "n": 17,
+      "min": 5.17,
+      "p10": 5.18,
+      "median": 7.54,
+      "p90": 7.62,
+      "max": 7.64
+     },
+     "facade_to_facade_m": {
+      "n": 3,
+      "min": 9.45,
+      "p10": 9.45,
+      "median": 9.46,
+      "p90": 9.48,
+      "max": 9.48
+     },
+     "axis_offset_from_facade_center_m": {
+      "n": 3,
+      "min": 0.44,
+      "p10": 0.44,
+      "median": 0.45,
+      "p90": 0.45,
+      "max": 0.46
+     },
+     "clear_left_m": {
+      "n": 17,
+      "min": 0.27,
+      "p10": 0.29,
+      "median": 26.0,
+      "p90": 26.0,
+      "max": 26.0
+     },
+     "clear_right_m": {
+      "n": 17,
+      "min": 1.17,
+      "p10": 1.18,
+      "median": 3.54,
+      "p90": 3.62,
+      "max": 3.64
+     },
+     "invasion_runs": [],
+     "footprints_left": [
+      [
+       "way:1219360857",
+       3
+      ]
+     ],
+     "footprints_right": [
+      [
+       "way:1219359987",
+       11
+      ],
+      [
+       "relation:18073836",
+       6
+      ]
+     ]
+    }
+   },
+   "implied_max_carriageway_if_centered_sidewalks_1_2_each_m": 7.06,
+   "confidence": {
+    "real_width": "baixa - sem fonte real; width_tag OSM null",
+    "scene_pavement_width": "media como pavimento da cena B39/B30; baixa como largura real",
+    "facade_corridor": "media-baixa - poligonos OSM candidate, mesmo fit do eixo"
+   }
+  }
+ ],
+ "junctions": [
+  {
+   "node_id": "1703474642",
+   "real_degree": 4,
+   "arms": [
+    {
+     "chain": "stub:way-231091556-seg-2@1703474642",
+     "end": "start",
+     "setback_m": 8.4,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-158089951-seg-0..way-158089951-seg-1",
+     "end": "end",
+     "setback_m": 7.6,
+     "width_m": 8.0
+    },
+    {
+     "chain": "stub:way-231091556-seg-1@1703474642",
+     "end": "start",
+     "setback_m": 7.9,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-158089951-seg-2..way-158089951-seg-2",
+     "end": "start",
+     "setback_m": 7.0,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "1703474645",
+   "real_degree": 4,
+   "arms": [
+    {
+     "chain": "chain:way-231091558-seg-0..way-231091558-seg-0",
+     "end": "start",
+     "setback_m": 8.9,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-158089951-seg-2..way-158089951-seg-2",
+     "end": "end",
+     "setback_m": 6.3,
+     "width_m": 8.0
+    },
+    {
+     "chain": "stub:way-231091554-seg-3@1703474645",
+     "end": "start",
+     "setback_m": 7.2,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-158089951-seg-3..way-158089951-seg-3",
+     "end": "start",
+     "setback_m": 8.1,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "34592712",
+   "real_degree": 3,
+   "arms": [
+    {
+     "chain": "chain:way-30968017-seg-0..way-30968017-seg-2",
+     "end": "start",
+     "setback_m": 4.5,
+     "width_m": 7.4
+    },
+    {
+     "chain": "stub:way-231091556-seg-2@34592712",
+     "end": "start",
+     "setback_m": 8.8,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-231091547-seg-4..way-231091547-seg-6",
+     "end": "end",
+     "setback_m": 8.0,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "34592721",
+   "real_degree": 4,
+   "arms": [
+    {
+     "chain": "stub:way-231091555-seg-0@34592721",
+     "end": "start",
+     "setback_m": 7.1,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-231091547-seg-4..way-231091547-seg-6",
+     "end": "start",
+     "setback_m": 6.2,
+     "width_m": 8.0
+    },
+    {
+     "chain": "chain:way-231091558-seg-0..way-231091558-seg-0",
+     "end": "end",
+     "setback_m": 7.2,
+     "width_m": 6.0
+    },
+    {
+     "chain": "chain:way-231091547-seg-3..way-231091547-seg-3",
+     "end": "end",
+     "setback_m": 6.1,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "4007759713",
+   "real_degree": 3,
+   "arms": [
+    {
+     "chain": "stub:way-803899198-seg-0@4007759713",
+     "end": "start",
+     "setback_m": 6.0,
+     "width_m": 6.1
+    },
+    {
+     "chain": "chain:way-231091546-seg-0..way-231091546-seg-1",
+     "end": "start",
+     "setback_m": 10.1,
+     "width_m": 8.2
+    },
+    {
+     "chain": "chain:way-30968017-seg-0..way-30968017-seg-2",
+     "end": "end",
+     "setback_m": 10.4,
+     "width_m": 7.4
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "4007759718",
+   "real_degree": 4,
+   "arms": [
+    {
+     "chain": "chain:way-231091546-seg-0..way-231091546-seg-1",
+     "end": "end",
+     "setback_m": 8.1,
+     "width_m": 8.2
+    },
+    {
+     "chain": "stub:way-231091551-seg-1@4007759718",
+     "end": "start",
+     "setback_m": 9.0,
+     "width_m": 6.0
+    },
+    {
+     "chain": "stub:way-231091546-seg-2@4007759718",
+     "end": "start",
+     "setback_m": 10.5,
+     "width_m": 8.2
+    },
+    {
+     "chain": "chain:way-158089951-seg-0..way-158089951-seg-1",
+     "end": "start",
+     "setback_m": 10.5,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "6939750290",
+   "real_degree": 3,
+   "arms": [
+    {
+     "chain": "chain:way-741297294-seg-0..way-741297294-seg-0",
+     "end": "start",
+     "setback_m": 6.4,
+     "width_m": 4.0
+    },
+    {
+     "chain": "chain:way-158089951-seg-3..way-158089951-seg-3",
+     "end": "end",
+     "setback_m": 2.5,
+     "width_m": 8.0
+    },
+    {
+     "chain": "stub:way-158089951-seg-4@6939750290",
+     "end": "start",
+     "setback_m": 4.5,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  },
+  {
+   "node_id": "6939750291",
+   "real_degree": 3,
+   "arms": [
+    {
+     "chain": "chain:way-231091547-seg-3..way-231091547-seg-3",
+     "end": "start",
+     "setback_m": 4.1,
+     "width_m": 8.0
+    },
+    {
+     "chain": "chain:way-741297294-seg-0..way-741297294-seg-0",
+     "end": "end",
+     "setback_m": 6.1,
+     "width_m": 4.0
+    },
+    {
+     "chain": "stub:way-231091547-seg-2@6939750291",
+     "end": "start",
+     "setback_m": 3.9,
+     "width_m": 8.0
+    }
+   ],
+   "note": "largura do braco herda a cadeia; sem fonte independente de largura de cruzamento; raio de esquina e parametro de projeto (4/3/2 m)"
+  }
+ ],
+ "findings": [
+  "Nenhuma largura real verificada: OSM sem tag width nas vias do corredor; real_width_verified_m=null em tudo. Largura declarada = mediana do pavimento da cena por WAY (nao por trecho), candidate.",
+  "Ajuda seg-2: corredor entre fachadas mediano 4,66 m nas duas derivacoes de footprint; pista declarada 8,0 m nao cabe nem centrada (maximo com calcadas 1,2+1,2 = 2,26 m). Conflito de fonte, nao ajuste fino.",
+  "Ajuda seg-0..1: fachada-fachada foundation mediano 9,30 m, mas eixo deslocado 2,80 m do centro; invasao esquerda sistematica (43 estacoes), nao so esquina.",
+  "Hull visual agrava a invasao esquerda da Ajuda em ~0,7-0,9 m vs poligono OSM foundation (pior -3,72 hull vs -2,98 foundation), mas nao explica o restante.",
+  "Chile seg-4..6: fachada-fachada ~9,6 m compativel com pista 8,0 + folgas ~0,8/lado; foundation revela predio way:402383814 ausente dos obstacles, folga esquerda pior -1,11 m (hull dizia +0,65).",
+  "Vassouras: pista 6,0 compativel; stub fachada-fachada 9,44 m, folga minima +0,58 hull / +0,85 foundation.",
+  "Mediana por way mascara trecho: Chile way-30968017 seg-0 pavimento cena ~5,34-6,02 m vs cadeia 7,4 m; Chile seg-5 ~7,23-7,66 vs 8,0."
+ ],
+ "recommendation": {
+  "do_not": "Nao encolher Ajuda para 2,26 m, nao mover eixo/fachada sem fonte externa, nao promover largura a real.",
+  "next_source": "Ortofoto oficial/levantamento ou largura oficial da via (separando pista/calcada/estacionamento) para Ajuda seg-0..3 e Chile seg-4..6; ate la candidate/SOURCE_LIMITATION.",
+  "patch_specified_not_applied": "No gerador (lane do dono do gerador): (1) trocar/complementar footprints obstacles-hull por poligonos foundation_osm com proveniencia, mantendo hull como comparacao; (2) largura por aresta/trecho a partir das estacoes B39 em vez de mediana por way, ainda scene_width_candidate; (3) gate novo: clear foundation p10 <0 gera SOURCE_LIMITATION por cadeia. Exige regenerar JSON autoral + copia runtime, rerodar audit before/after, testes e smoke.",
+  "mesh_impact_if_applied": "Regeneracao necessaria. Trechos que mudam: Ajuda seg-0..3 e stub seg-4 (calcada/conflito), Chile seg-4..6 lado esquerdo (calcada 1,2 ja no minimo, conflito novo), Chile 30968017 seg-0 (pista 7,4 -> ~5,5 candidate se largura por trecho), stubs com clear p10 foundation diferente. Sem aplicar, malha atual nao muda."
+ }
+}

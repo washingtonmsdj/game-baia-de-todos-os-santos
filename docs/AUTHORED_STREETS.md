@@ -216,3 +216,295 @@ As conversões que falham são "sem chão": a curva sai do pavimento em esquinas
 3. **2 pontos de vias encostadas em cotas diferentes sem nó comum no OSM:** (68,5; −75,4) com 46 cm e (−55,5; 77,0) com 14 cm. O desnível é real e não foi soldado.
 4. **Navegação pedonal em 87%:** o resto fica nos bloqueios e nos trechos sem calçada por desenho (lados abertos, convergências emendadas), que precisam de travessias.
 5. Travessias OSM da Cidade Baixa, restrições de conversão e setorização da malha (456 mil triângulos) nas células `city-cell-*` antes do runtime.
+
+
+---
+
+# Rede inteira, rev. 4 — terreno inteiro e teste real (14/12/2026)
+
+**Estado: `rejected` (gates duros ainda reprovam; ver abaixo).** A candidata gerada fica fora do caminho de produção:
+- malha em `artifacts/authored-streets/mvp-network.rev4.json`;
+- gates em `docs/reports/streets/mvp_network_rev4_gates.json`.
+
+O par gravado da rev. 3 (`mvp-network.json` + `mvp-network.report.json`, `candidate_partial`) não foi substituído, porque o gerador só grava sem erro duro.
+
+## O que mudou no gerador
+
+### Terreno inteiro
+Nova camada de colisão `collision: "terrain"`. É a superfície visível da cidade ("MVP | terreno corrigido", com os passeios) mais o proxy R30A5 fora dela, recortada de forma **exata** (por célula, offline, com sha256) sob todo o chão autoral e a faixa das faces de meio-fio.
+- Sem exceção de viaduto: a área não tem ponte, túnel nem camada declarada no OSM. Rua acima do terreno é aterro.
+- No runtime, `aplicarAuthoredStreets` usa essa camada no lugar do terreno do recorte urbano. Ela não entra na cobertura que recorta a cidade visual.
+
+### Concordância de ponta
+Rua que termina sem junção (segue além da área exportada) encontra o terreno por uma faixa na largura da seção, com rampa de até 50%. Acima disso vira contenção com muro.
+
+### Contenção de emenda
+Toda emenda de piso com desnível acima do autostep (0,24 m), confirmado em 1/4, 1/2 e 3/4 da aresta e além de 15 cm, ganha muro visual e parede de colisão:
+- até 2,5 m: muro do nível baixo ao alto + guarda-corpo de 1 m;
+- outro lado 2,5 m ou mais abaixo: só guarda-corpo, sem fechar a passagem;
+- outro lado 2,5 m ou mais acima: muro até o topo + guarda-corpo.
+
+Tudo é declarado em `gates.seam_retaining` (`ADAPT_LOCAL`), com a medição anterior à contenção.
+
+### Navegação
+- A esquina segue o arco **no meio da calçada**, um nó por metro, e não mais a corda.
+- Esquina não construída (cruzamento em fallback) não entra na navegação.
+
+### Conversões
+Cada conversão é reajustada para o carro do jogo, com raio mínimo de 4,4 m (`veiculoCore`: entre-eixos 2,7 m, esterço 0,55 rad) e o centro do carro ±0,5 m sobre a pista.
+- A curva pode sair até 8 m antes do fim da faixa (`depart_before_end_m`) e entrar até 8 m depois do início (`join_after_start_m`).
+- Inviáveis saem do grafo como `NEEDS_REVIEW` (22 de 655: retornos e curvas acima de 150° em espaço curto).
+
+### Correções de causa
+- A concordância nunca recebe a exceção de "níveis distintos" e é sempre recortada sob piso.
+- Concordância contra concordância é recortada, não descartada.
+- Fachada só encerra a calçada se o terreno além está na cota dela.
+- A face de meio-fio rebaixado é chão.
+- Topo e base do meio-fio acompanham juntos os deslocamentos de solda e concordância.
+- A solda de emendas vale também para calçada, topo de meio-fio e rampa.
+- A ponta livre da rua fica amarrada ao terreno.
+- O registro de níveis empilhados ganhou a caixa XZ do conflito (`at_bbox_xz`).
+
+### Gates novos (fail-closed)
+- `ground_seam`: buraco (não há chão e o terreno de referência existe) e degrau acima do autostep sem parede, no chão inteiro.
+- `nav_ground`: cada aresta de navegação amostrada a cada 25 cm sobre a **colisão real**. Reprova com falta de chão num raio de 10 cm, salto entre amostras acima do autostep ou parede que corta a altura do corpo (0 a 1,8 m).
+- `connectors_fit`: conversões viáveis e descartadas, com o critério.
+
+Problemas dentro de zonas já declaradas (cruzamento bloqueado, caixa de níveis empilhados + 8 m) são contados à parte, não somem.
+
+## Runtime (`authoredStreets.js`)
+Base: a versão do Muse no PC (commit `677673b` + trabalho não commitado). Mudanças:
+- O caminho denso aproximado de `recortarPorCelulas` (subdivisão de 0,5 m + máscara) foi trocado pelo recorte **exato** por célula de 2 m. Medido em 20 mil pontos: 0 pontos cobertos com terreno (contra 34), 6 buracos menores que 2 cm² (contra 21), 17 mil fragmentos (contra 155 mil), 0,7 s.
+- `camadasFisicas` passou a devolver a camada `terrain`.
+- `validarAuthoredStreets(doc, {aceitarParcial})` aceita uma candidata parcial só quando pedido (laboratório). O `?ruas=1` continua fail-closed.
+
+## Teste real (Three.js)
+Arquivos: `authored-network-lab.html` + `src/authoredNetworkLab.js` + `scripts/smoke-authored-network-live.mjs`. O teste usa Chrome por CDP, Vite, a cidade GLB inteira, o recorte da cidade sob a malha, Rapier, `UrbanPlayer` (limite de queda do mundo, `677673b`) e `veiculoCore` com `amostradorPista`.
+- Caminhadas entre pares aleatórios do maior componente da navegação, com tempo proporcional à rota.
+- Voltas de carro com um motorista de teste *pure pursuit* sobre faixas e conversões do dado.
+- `GATE=relatorio` carrega uma candidata reprovada **só no laboratório** e registra o status real no relatório.
+
+```bash
+cd prototypes/threejs-water-lab
+npx vite --port 5173 &
+google-chrome --headless=new --remote-debugging-port=9223 --use-angle=swiftshader about:blank &
+GATE=relatorio WALKS=12 DRIVES=12 node scripts/smoke-authored-network-live.mjs
+```
+
+## Resultado da rev. 4 (rodada final, gerador mesclado com o trabalho do Muse)
+
+| gate | valor |
+|---|---|
+| status | **`rejected`** |
+| buraco no chão | 0.4 m de borda (fios numéricos de 4 cm em narizes de convergência) |
+| degrau acima do autostep sem parede | 121.2 m (pior: nariz do Taboão, 1,65 m) |
+| contenção declarada | 2701 m (muro + guarda-corpo); 4517 muros removidos por estarem sobre piso |
+| navegação: arestas que o jogador real não percorre | 18 (+2 em zonas declaradas) |
+| conversões viáveis | 623 de 645 (22 `NEEDS_REVIEW`) |
+| sobreposição / suporte | 0 / 0 |
+| cruzamentos bloqueados / níveis empilhados | 7 / 5 |
+| maior componente pedonal | 84.9% |
+
+Teste real no Three.js (`GATE=relatorio`, documento `rejected` carregado só no laboratório):
+
+| | resultado |
+|---|---|
+| voltas de carro | **12/12** (4290 m, maior salto 0.094 m) |
+| caminhadas | **10/12** (8375 m, 0 quedas, maior salto 0.074 m) |
+| presos | nariz da convergência do Taboão (315; −357) e ponta de calçada perto da Praça Castro Alves (1; 144) |
+| carga | JSON 0.4 s, cidade 0.3 s, física 0.2 s, recorte visual da cidade 19.9 s, Rapier 0.5 s |
+| draw calls (antes → depois) | [3795, 678, 1682, 62] → [3809, 692, 1690, 76] |
+
+Erros duros que ainda reprovam:
+- buraco no chão (sem autoral nem terreno): 0.4 m de borda, ex.: [[310.6, -353.0], [169.0, -210.0], [-152.0, 111.5]]
+- degrau intransponível (> autostep, sem parede): 121.2 m de borda, ex.: [([313.3, -357.3], 1.65), ([91.5, -606.2], 0.327), ([165.6, -211.4], 0.739)]
+- navegação: 18 arestas que o jogador real não percorre {'sidewalk:parede': 11, 'sidewalk:degrau': 5, 'corner:parede': 1, 'crossing_unmarked:parede': 1}
+
+
+## Rev. 5 — rede inteira com gates duros zerados (15/12/2026)
+
+Objetivo: zerar os gates duros da rede inteira na causa (geometria/dado), sem
+afrouxar limite de gate, com evidência para cada decisão estrutural.
+
+### Decisões estruturais (com evidência)
+
+- **Conceição × Montanha (os 5 pares "empilhados")**: não há ponte, túnel nem
+  `layer` em nenhuma via do par no `transport-network` (OSM). A Ladeira da
+  Montanha é sustentada por muro de arrimo com 17 arcos voltados para a Ladeira
+  da Conceição da Praia (Prefeitura de Salvador/IPHAN; reportagens de
+  Bahia Notícias e Correio). Decisão: **escarpa**, não viaduto. A sobreposição em
+  planta (larguras candidatas) é recortada pela prioridade normal (pista >
+  calçada) e a borda vira contenção (muro do nível baixo ao alto + guarda-corpo).
+  Registro em `escarpments` (pares, área recortada, evidência). Nenhum nível
+  empilhado declarado restou.
+- **Cruzamentos bloqueados (7)**: a placa ficava 2–4× mais íngreme que o
+  terreno (terreno 0,06–0,12; placa 0,18–0,47) porque cada braço chegava na sua
+  cota com abaulamento próprio. Decisão: **plano de greide do cruzamento**
+  (cruzamento real tem plano único): ajustado às bocas da 1ª passada dos perfis,
+  com a cota do nó fixa e peso de cada braço = 1/folga de greide; bocas pousadas
+  no plano (erro < 2,1 cm em 468 bocas) e seção do braço torcida do plano ao
+  abaulamento normal em 12 m; placa = plano + resíduo harmônico (princípio do
+  máximo). Cunha (`gore`) com recuo até as pistas se separarem (até 24 m).
+  Nenhum cruzamento bloqueado restou; a placa não é mais apagada por ponto de
+  boca imperfeito (o efeito físico é medido pelos gates de buraco/degrau).
+- **Misericórdia (degrau de rodagem 0,46 m)**: não era cruzamento sem nó, era a
+  própria Ladeira da Misericórdia dobrando a seção na quina viva de 62° do eixo
+  OSM. Decisão: arredondamento do eixo nas quinas > 30° (33 vértices, raio meia
+  largura + 2 m, limitado a 45% dos segmentos), registrado em `axis_fillets`.
+- **Pedestre preso em (1; 144) — Igreja da Ajuda**: a colisão do prédio no
+  recorte urbano é a pegada OSM candidata (fit `candidate_only`) e avançava
+  0,6 m sobre a pista e a calçada (parede invisível). Os 35 prédios com colisão
+  invadiam 283 m² de pista e 372 m² de calçada. Decisão: `building_collision` =
+  pegada recortada pela rua autoral (largura de cena = evidência do GLB visível),
+  em prismas convexos; o runtime usa essa camada no lugar dos obstáculos crus.
+- **Pedestre preso no Taboão (315; −357)**: grampo da Rua do Taboão; calçadas e
+  concordâncias dos dois ramos sobrepostas em cotas diferentes viravam lascas e
+  muretas. Decisão: no mesmo papel, a superfície mais alta ocupa a sobreposição
+  e a baixa termina ao pé dela (borda limpa com contenção).
+- **Conversões `NEEDS_REVIEW`**: classificadas com evidência (giro, maior raio
+  testado, larguras e status): `retorno_fechado` (giro ≥ 135°, raio < 4,4 m, que
+  nenhum carro de passeio faz numa manobra) e `raio_insuficiente_largura_candidata`
+  (depende de largura medida). Lista em `gates.connectors_fit.dropped_list`.
+
+### Causas corrigidas no gerador
+
+- Lascas de terreno (1 mm) nas emendas da cobertura viravam "degrau" e muro de
+  contenção no meio da pista; tira fina de terreno só sai se flutua (> autostep)
+  em relação ao piso autoral dos dois lados.
+- `drop_walls_on_floor` decide por trecho de muro (todos os triângulos da mesma
+  projeção), nunca por triângulo (tirava metade do quad e deixava vão na base).
+- Auditoria de emenda mede a folga na própria aresta (plano do vizinho de volta
+  na aresta): penhasco e talude × pista não são mais "degrau"; fresta de cm até
+  chão em outro nível é degrau com fresta (contenção), não buraco; muro só conta
+  se cobre a face inteira do desnível.
+- Borda de queda < 2,5 m (ponta de rua, esquina, cadeia) fecha a face até o
+  terreno; maior que isso, guarda-corpo.
+- Mistura de pistas encostadas: placa não se mistura com os próprios braços;
+  cota com torção usa offset assinado; solda ancora na superfície de maior
+  prioridade; refino conforme (arestas > 1,5 m) onde duas vias se cobrem; e
+  conformação das emendas sem vértice comum.
+- Grafo pedonal = o que a colisão final deixa andar: arestas que atravessam
+  contenção/degrau/vazio saem declaradas (`nav_ground.pruned`); componentes
+  separados só por lado aberto/esquina inexistente são ligados por travessia não
+  marcada sobre pista contínua, aceita pelo mesmo teste físico do gate.
+- `resolve_overlaps` 22% mais rápido com saída idêntica byte a byte (vizinhos
+  de aresta descartados sem SAT; `_clip_halfplane`/`_sat_overlap` sem alocação).
+
+### Resultado (gerador `--write` aprovado; `approved=false` até gate humano)
+
+| gate duro | rev. 4 | rev. 5 |
+|---|---|---|
+| buraco no chão | 0,4 m | 0.0 m* |
+| degrau sem parede | 121,2 m | 0.0 m |
+| navegação (arestas que o jogador não anda) | 18 | 0 |
+| degrau na superfície de rodagem | (zona declarada) | 2.3 m (limite 10 m), pior 0.165 m |
+| cruzamentos bloqueados | 7 | 0 |
+| níveis empilhados a revisar | 5 | 0 (5 escarpas decididas) |
+| maior componente pedonal | 84,9% | 99.6% |
+| sobreposição / suporte | 0 / 0 | 0 / 0 |
+
+\* uma aresta residual de 4,5 cm em (210,0; −515,2) fica abaixo da resolução de 0,1 m do relatório; declarada aqui.
+
+- Contenção: 1903.0 m (+ 28.3 m na 2ª passada); 979 muros sobre piso removidos; 5860 lascas elevadas removidas; 20 vazios fechados preenchidos (0.039 m²).
+- Grafo pedonal: 11 arestas reprovadas pela colisão final saíram declaradas (`nav_ground.pruned`); 16 travessias não marcadas adicionadas (aceitas pelo teste físico). Isolados restantes: [13, 8, 1, 1, 1, 1, 1] nós — ilhas de calçada sem ligação caminhável ≤ 25 m na colisão final (listadas no relatório).
+- Conversões: 647 viáveis; 21 `NEEDS_REVIEW` classificadas: {'raio_insuficiente_largura_candidata': 11, 'retorno_fechado': 10}.
+- Colisão de prédio: 806.2 m² de pegada candidata recortados da rua; 922 prismas.
+
+### Pacote e carregamento (`?ruas=1` com a rede inteira)
+
+- `tools/world/package_authored_network.py --write/--check`: 25 setores de 256 m, 40.1 MB binário (doc JSON 65.8 MB), sha256 por arquivo, gates do gerador no manifesto, fallback declarado (rede → corredor → sem ruas).
+- Recorte da cidade visual preparado offline (`scripts/bake-authored-glb-clip.mjs`, mesmo código do runtime): 6.21 MB; verificação 2659 malhas idênticas ao recorte ao vivo, 0 diferentes.
+- Runtime (`authoredStreets.js`): `carregarRuasAutorais(fetch, {rede: true})` (pacote, hash, gates; cai para o corredor e registra o motivo), `carregarRecortePreparado` + `aplicarRecortePreparado` (malha com assinatura divergente cai no recorte ao vivo, contada), `camadasFisicas` entrega arrays comuns à física do slice (que valida com `Array.isArray`), amostrador de pista do carro com tolerância de 3–5 cm para fresta capilar.
+
+### Teste real (Three.js + Rapier + UrbanPlayer, pelo caminho do jogo: pacote + recorte preparado)
+
+| | resultado |
+|---|---|
+| caminhadas | **12/12** (9966 m, 0 quedas, 0 presos, maior salto 0.073 m) |
+| voltas de carro | **12/12** (7605 m, maior salto 0.067 m) |
+| carga | pacote 339 ms (sha256 verificado), recorte preparado 31+508 ms (antes ~20–24 s ao vivo), física 892 ms, Rapier 608 ms |
+| draw calls (antes → depois) | [3795, 680, 1682, 62] → [3809, 694, 1690, 76] |
+
+FPS medido em Chrome headless com SwiftShader (CPU), sem valor para GPU real.
+
+### Para o `main.js` apontar para a rede (não editado aqui; arquivo do Muse)
+
+Trocar `carregarAuthoredStreets(fetch.bind(window))` por `carregarRuasAutorais(fetch.bind(window), {rede: params.get('rede') !== '0'})`
+e, em `recortarSetorRuas`/recorte inicial, usar `aplicarRecortePreparado(cena, ruasDoc, pacote)` com
+`pacote` de `carregarRecortePreparado(fetch, '/data/authored-streets/network/glb-clip.json')`.
+Sem pacote válido o comportamento é o atual (corredor, recorte ao vivo), com o motivo no resumo.
+
+### O que ainda falta
+
+- FPS em GPU real (o teste roda em CPU/SwiftShader).
+- Colisão de prédios fora do recorte urbano (hoje só os 35 do corredor têm colisão; a pegada OSM é candidata e precisa de fonte alinhada ao GLB).
+- Larguras: todas `scene_width_candidate`/`class_default_candidate`; 11 conversões dependem de largura medida.
+- Streaming por setor (o pacote é setorizado, mas o runtime carrega todos os setores no boot).
+- Revisão humana: escarpas, arredondamentos de eixo, pontos de boca em `mouth_seam_review`, aresta residual de 4,5 cm.
+
+
+## Rev. 6 — ribanceiras: recorte sensível a altura (15/12/2026)
+
+Relato do usuário: o terreno não estava 100% na ribanceira da Ladeira da Montanha
+e do Elevador Lacerda. Diagnóstico por isolamento (esconder camada a camada no
+laboratório): os "dentes" bege eram o topo de **muros de contenção visuais que o
+gerador subia até a crista do terreno (até 41 m)**, tapando um buraco que o
+próprio recorte abria.
+
+**Causa.** O recorte da cidade visual sob a rede (`recortarTrianguloExato`)
+apagava o terreno do GLB só pela **planta (XZ)**. Onde a pista passa ao pé de
+uma ribanceira, a face íngreme (~75°, ~590 m²) que cai na planta da cobertura
+sumia, e o céu aparecia por trás. O gerador compensava com muro até a crista, de
+topo serrilhado (amostra por estação sobre uma face irregular).
+
+Medido (terreno visual × cobertura autoral, `audit_terrain_coast.py --network`):
+91% da área coberta está a ±0,5 m da superfície autoral; a cauda fora da faixa
+é majoritariamente face íngreme.
+
+**Correção (na causa, sem camada por cima).**
+- `authoredStreets.js` — `RECORTE = {declive_max_graus: 55, abaixo_m: 2, acima_m: 5}`:
+  face de escarpa (declive ≥ 55°) nunca é recortada pela planta; terreno mais de
+  2 m abaixo (aterro/nível inferior) ou mais de 5 m acima da superfície autoral
+  também fica. A faixa é exata (recorte do triângulo de cobertura por semi-planos
+  de cota, d = y_terreno − y_cobertura é linear) e vale também para o filtro de
+  lascas. Teste: `scripts/test-recorte-altura.mjs` (8 casos).
+- `authored_streets.py` — `retaining_visual_max_m = 1.2`: o muro **visual** da
+  contenção que sobe é limitado; acima dele a face natural do terreno é a
+  contenção. A parede de **colisão** (`lateral`) segue até o terreno, e a borda
+  de queda (muro que desce) não muda. Testes: `ContencaoVisualTest` (3 casos).
+- O recorte preparado (`glb-clip.{json,bin}`) foi refeito (4,95 MB; antes 6,21 MB:
+  menos geometria apagada); a remontagem pelo pacote bate 100% com o recorte ao vivo.
+
+**Resultado.** Gates do gerador: zerados (iguais). Teste real (UrbanPlayer + Rapier,
+carro com `veiculoCore`): caminhadas 16/16 (14.211 m, 0 quedas, 0 presos), carros
+16/16 (9.261 m). Visual: a face branca da ribanceira desce até a pista sem dentes
+e sem céu por trás (antes × depois em `docs/reports/terrain/`).
+
+### Terreno, orla e água — o que a auditoria mostra (e o que falta)
+
+`tools/world/audit_terrain_coast.py` (só leitura) → `docs/reports/terrain/`:
+
+- O terreno exportado termina num **corte reto da exportação**, não na linha de
+  costa. Perímetro aberto: 3,5 km (1,6 km de orla em cota 4–9 m; 1,9 km de corte
+  em cota alta).
+- A água do GLB (cota 0,35 m) tem contorno próprio. Dos 1.621 m de orla do
+  terreno, só ~103 m ficam a ≤ 20 m do contorno da água; 770 m ficam a > 60 m.
+  Desnível orla → água ≈ 6,4 m. O muro do cais (`CAIS | contenção costeira`)
+  não toca a orla do terreno (0 m a ≤ 10 m).
+- **Não há praia nos dados.** Fechar a orla (cais/muro, trecho de praia, linha de
+  costa contínua) exige a linha de costa real (cena Blender ou OSM
+  `natural=coastline`); não se inventa terra. Pendente.
+
+### Ainda aberto
+
+- Muros que descem (borda de queda, p. ex. arrimo da Montanha) seguem até o
+  terreno; falta revisão visual de baixo para cima.
+- Orla/praia/oceano (acima). Largura medida das ruas (candidata). FPS em GPU real.
+
+## Rev. 7 — rampa de orla procedural (candidata)
+
+- Classificação: `SOURCE_LIMITATION` (os dados não têm linha de costa) tratada como `ADAPT_LOCAL`, rotulada `candidate`.
+- `tools/world/build_shore_skirt.py` fecha só a borda de cota baixa do terreno (1.618 m, y < 10): rampa de 12% até a água (0,35 m) e mais 18 m até −3 m. Só desce, nunca cria terra acima da cota existente nem preenche mar como terra. A borda de cota alta (corte da exportação) não é tocada.
+- Saída: `public/data/shore-skirt.json` e `docs/reports/terrain/shore_skirt_report.json` (1.216 triângulos, 0 degenerados, 0 sobreposição com o terreno).
+- Runtime (`main.js`): visual e colisão vêm da mesma malha (política `terrain-gameplay-policy`): entra em `configColisao.surfaces` com role `terrain`. Teste de raios Rapier: 305/305 acertam a rampa. `?orla=0` desliga.
+- Não aprovada: trocar pela linha de costa real (Blender ou OSM `natural=coastline`) quando houver fonte.

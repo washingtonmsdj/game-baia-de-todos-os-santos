@@ -212,6 +212,41 @@ class AuthoredStreetsTest(unittest.TestCase):
         self.assertEqual(over, 0)
 
 
+
+class ContencaoVisualTest(unittest.TestCase):
+    """Muro visual que sobe até a encosta é limitado; a colisão não é tocada."""
+
+    def _linha(self, z_end_a, z_end_b, kind):
+        def row(x, z_end):
+            sides = {"left": {"transition": {"kind": kind, "tw": 0.3, "z_end": z_end}},
+                     "right": {"transition": {"kind": kind, "tw": 0.3, "z_end": z_end}}}
+            cols = {"left": {"o4": (-3.0, 10.0)}, "right": {"o4": (3.0, 10.0)}}
+            return {"sides": sides, "cols": cols, "miter": 1.0, "r": (0.0, 1.0),
+                    "P": lambda o, y, x=x: (x, y, o)}
+        return row(0.0, z_end_a), row(4.0, z_end_b)
+
+    def _topos(self, kind, z_end):
+        A, B = self._linha(z_end, z_end, kind)
+        wall, tr = st.Mesh("retaining", "visual"), st.Mesh("transition", "visual")
+        st._add_transition_quad(tr, A, B, "right", 1.0, wall=wall)
+        return max(p[1] for p in wall.pos), len(tr.pos)
+
+    def test_contencao_que_sobe_e_limitada(self):
+        topo, _ = self._topos("contencao", 10.0 + 38.0)          # crista 38 m acima da pista
+        self.assertAlmostEqual(topo, 10.0 + st.PARAMS["retaining_visual_max_m"], places=2)
+
+    def test_contencao_baixa_nao_e_alterada(self):
+        topo, _ = self._topos("contencao", 10.0 + 0.5)           # só 0,5 m: abaixo do limite
+        self.assertAlmostEqual(topo, 10.5, places=2)
+
+    def test_borda_de_queda_segue_ate_o_terreno(self):
+        # queda de 20 m: a parede visual continua descendo até o terreno
+        A, B = self._linha(10.0 - 20.0, 10.0 - 20.0, "borda_queda")
+        wall = st.Mesh("retaining", "visual")
+        st._add_transition_quad(st.Mesh("transition", "visual"), A, B, "right", 1.0, wall=wall)
+        self.assertAlmostEqual(min(p[1] for p in wall.pos), -10.0, places=2)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -353,3 +388,284 @@ class SharedRoadTest(unittest.TestCase):
         y1 = [p[1] for p in m1.pos if p[0] == 20 and p[2] == 2.4][0]
         y2 = [p[1] for p in m2.pos if p[0] == 20 and p[2] == 2.4][0]
         self.assertAlmostEqual(y1, y2, places=3)
+
+
+class WholeGroundTest(unittest.TestCase):
+    """Terreno inteiro, emenda do chão, conversões viáveis."""
+
+    @staticmethod
+    def _quad(role, x0, x1, z0, z1, y):
+        m = st.Mesh(role, "collision"); st.Mesh.current_tag = role
+        m.quad((x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1))
+        return m.to_json()
+
+    def test_terreno_recortado_exato_sem_fresta(self):
+        terr = self._quad("terrain", -10, 10, -10, 10, 5.0)
+        road = self._quad("ground", -3, 3, -10, 10, 5.0)
+        out, stats = st.terrain_fill([terr], [road], cell=4.0)
+        S = st.SurfaceSampler([out.to_json()])
+        self.assertFalse(S.heights(0.0, 0.0))                  # sob a rua: sem terreno
+        self.assertFalse(S.heights(2.99, 3.0))
+        self.assertTrue(S.heights(3.01, 3.0))                  # rente à borda: terreno (sem fresta)
+        self.assertTrue(S.heights(-3.01, -7.0))
+        area = sum(abs((t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0])) / 2
+                   for t in st.mesh_triangles(out.to_json()))
+        self.assertAlmostEqual(area, 400 - 120, delta=0.05)
+
+    def test_terreno_sob_viaduto_fica(self):
+        terr = self._quad("terrain", -10, 10, -10, 10, 5.0)
+        bridge = self._quad("ground", -3, 3, -10, 10, 12.0)    # 7 m acima
+        out, _ = st.terrain_fill([terr], [bridge], cell=4.0)
+        self.assertTrue(st.SurfaceSampler([out.to_json()]).heights(0.0, 0.0))
+
+    def test_emenda_acusa_buraco_e_degrau_sem_parede(self):
+        a = self._quad("ground", 0, 4, 0, 4, 5.0)
+        b = self._quad("terrain", 4.3, 8, 0, 4, 5.0)            # vão de 30 cm (a cápsula não passa)
+        c = self._quad("terrain", -4, 0, 0, 4, 5.6)             # degrau de 0,6 m
+        ref = self._quad("terrain", -10, 10, -10, 10, 5.0)
+        lat = st.Mesh("lateral", "collision").to_json()
+        r = st.ground_seam_audit([a, b, c], lat, [ref])
+        self.assertGreater(r["holes"]["length_m"], 3.0)
+        self.assertGreater(r["steps"]["length_m"], 3.0)
+        # com parede de colisão ao longo do degrau, não é degrau sem parede
+        w = st.Mesh("lateral", "collision"); st.Mesh.current_tag = "w"
+        w.quad((0, 5.0, 0), (0, 5.0, 4), (0, 5.6, 4), (0, 5.6, 0))
+        r2 = st.ground_seam_audit([a, c], w.to_json(), [ref])
+        self.assertEqual(r2["steps"]["length_m"], 0.0)
+
+    def test_conversao_respeita_raio_minimo_do_carro(self):
+        road = st.SurfaceSampler([self._quad("carriageway", -30, 30, -30, 30, 0.0)])
+        rmin = st.PARAMS["vehicle_wheelbase_m"] / math.tan(st.PARAMS["vehicle_max_steer_rad"])
+        # 90° com espaço: viável e com raio >= rmin
+        pts = st.fit_connector([0, 0, 0], (0, 1), [10, 0, 10], (1, 0), road, rmin, 0.5)
+        self.assertIsNotNone(pts)
+        self.assertGreaterEqual(st._min_radius(pts), rmin - 1e-6)
+        # retorno em 1,5 m: impossível numa manobra
+        self.assertIsNone(st.fit_connector([0, 0, 0], (0, 1), [1.5, 0, 0], (0, -1), road, rmin, 0.5))
+
+
+class GatesRedeTest(unittest.TestCase):
+    """Rev. 4: rampa de cruzamento, esquina pedonal, nível empilhado."""
+
+    def test_patch_respeita_limite_de_rampa_sem_mover_boca(self):
+        # contorno quadrado 12x12: bocas fixas em cotas opostas (+-0,5),
+        # cantos livres com cota inicial absurda (interpolação ruim)
+        boundary, fixed = [], []
+        for i in range(24):
+            t = i / 24 * 2 * math.pi
+            x, z = 6 * math.cos(t), 6 * math.sin(t)
+            mouth = i % 6 == 0
+            y = (0.5 if i % 12 == 0 else -0.5) if mouth else 2.0
+            boundary.append((x, y, z)); fixed.append(mouth)
+        tris, bz = st.harmonic_polar_patch((0, 0, 0), boundary, 4,
+                                           fixed=fixed, slope_limit=0.15)
+        for i in range(24):
+            if fixed[i]:
+                self.assertAlmostEqual(bz[i], boundary[i][1], places=9)
+        pos, idx = [], []
+        for t in tris:
+            base = len(pos) // 3
+            for v in t:
+                pos += list(v)
+            idx += [base, base + 1, base + 2]
+        slope, _ = st.surface_grade_grid({"positions": pos, "indices": idx})
+        self.assertLessEqual(slope, 0.15)
+
+    def test_aresta_pedonal_em_nivel_empilhado_sai_declarada(self):
+        ground = [{"role": "sidewalk",
+                   "positions": [-10, 0, -2, 10, 0, -2, 10, 0, 2, -10, 0, 2],
+                   "indices": [0, 1, 2, 0, 2, 3]},
+                  {"role": "carriageway",   # via 1,2 m acima cruzando no meio
+                   "positions": [-1, 1.2, -2, 1, 1.2, -2, 1, 1.2, 2, -1, 1.2, 2],
+                   "indices": [0, 1, 2, 0, 2, 3]}]
+        # chão inferior recortado sob a via superior (como no resolve)
+        ground[0] = {"role": "sidewalk",
+                     "positions": [-10, 0, -2, -1, 0, -2, -1, 0, 2, -10, 0, 2,
+                                   1, 0, -2, 10, 0, -2, 10, 0, 2, 1, 0, 2],
+                     "indices": [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]}
+        nodes = {"a": {"id": "a", "position": [-8, 0, 0]},
+                 "b": {"id": "b", "position": [8, 0, 0]},
+                 "c": {"id": "c", "position": [-8, 0, 1]}}
+        edges = [{"from": "a", "to": "b", "kind": "sidewalk"},
+                 {"from": "a", "to": "c", "kind": "sidewalk"}]
+        good, blocked = st._nav_edge_blockers(nodes, edges, ground)
+        self.assertEqual([e["to"] for e in good], ["c"])
+        self.assertEqual(len(blocked), 1)
+        self.assertGreater(blocked[0]["sem_chao_na_cota_m"], 1.0)
+
+    def test_ponto_de_faixa_fora_do_pavimento_e_projetado(self):
+        road = [{"role": "carriageway",
+                 "positions": [0, 7, 0, 20, 7, 0, 20, 7, 6, 0, 7, 6],
+                 "indices": [0, 1, 2, 0, 2, 3]}]
+        items = [{"points": [[10, 7, 3], [10, 7, 8.5], [10, 7, 30]]}]
+        stats = st._project_points_to_road(items, road)
+        self.assertEqual(items[0]["points"][1][2], 6.0)
+        self.assertEqual(stats["points_projected"], 1)
+        self.assertEqual(stats["points_unsupported"], 1)   # longe demais: gate vê
+
+
+class Rev5Test(unittest.TestCase):
+    """Rev. 5: lascas de terreno, muro por trecho, plano de cruzamento,
+    escarpa sem estrutura, colisão de prédio recortada, pacote setorizado."""
+
+    _quad = staticmethod(WholeGroundTest._quad)
+
+    def test_lasca_de_emenda_entre_triangulos_da_cobertura_sai(self):
+        terr = self._quad("terrain", -10, 10, -10, 10, 5.3)
+        # pista em dois triângulos com a diagonal ligeiramente desencontrada
+        # (arredondamento de mm): sobra lasca fina de terreno na diagonal
+        m = st.Mesh("ground", "collision"); st.Mesh.current_tag = "g"
+        m.tri((-3, 5.0, -10), (3, 5.0, -10), (3.002, 5.0, 10))
+        m.tri((-3, 5.0, -10), (2.998, 5.0, 10), (-3, 5.0, 10))
+        out, stats = st.terrain_fill([terr], [m.to_json()], cell=4.0)
+        S = st.SurfaceSampler([out.to_json()])
+        for z in (-8.0, -2.0, 0.0, 4.0, 9.0):
+            x = -3 + 6 * (z + 10) / 20.0             # sobre a diagonal
+            self.assertFalse(S.heights(x, z), "lasca de terreno sobre a pista em z=%s" % z)
+        self.assertGreater(stats.get("dropped_seam_slivers", 0) + stats["dropped_slivers"], 0)
+
+    def test_muro_sai_inteiro_ou_fica_inteiro(self):
+        floor = self._quad("ground", -5, 5, -5, 5, 0.0)          # piso dos dois lados
+        w = st.Mesh("lateral", "collision"); st.Mesh.current_tag = "w"
+        w.quad((0, 0.0, -2), (0, 0.0, 2), (0, 1.0, 2), (0, 1.0, -2))
+        wj = w.to_json()
+        n = st.drop_walls_on_floor([wj], [floor])
+        self.assertEqual(n, 2)
+        self.assertEqual(wj["indices"], [])                      # nunca metade do quad
+        # contenção legítima (piso só de um lado na base): fica inteira
+        half = self._quad("ground", -5, 0, -5, 5, 0.0)
+        top = self._quad("ground", 0, 5, -5, 5, 1.0)
+        w2 = st.Mesh("lateral", "collision"); st.Mesh.current_tag = "w"
+        w2.quad((0, 0.0, -2), (0, 0.0, 2), (0, 2.0, 2), (0, 2.0, -2))
+        wj2 = w2.to_json()
+        self.assertEqual(st.drop_walls_on_floor([wj2], [half, top]), 0)
+        self.assertEqual(len(wj2["indices"]), 6)
+
+    def test_plano_harmonico_reproduz_plano_e_limita_residuo(self):
+        pl = {"J": (0.0, 0.0), "z0": 10.0, "g": (0.1, -0.05), "grade": math.hypot(0.1, 0.05)}
+        f = lambda x, z: st.plane_at(pl, x, z)
+        ring = [(8 * math.cos(a), 0, 8 * math.sin(a)) for a in (i * 2 * math.pi / 24 for i in range(24))]
+        res = [0.0 if i % 6 else -0.12 for i in range(24)]       # abaulamento/sarjeta nas bocas
+        bnd = [(p[0], f(p[0], p[2]) + r, p[2]) for p, r in zip(ring, res)]
+        tris, _ = st.harmonic_polar_patch((0.0, f(0, 0), 0.0), bnd, 4, fixed=[True] * 24, base=f)
+        dev = [v[1] - f(v[0], v[2]) for t in tris for v in t]
+        self.assertGreaterEqual(min(dev), -0.12 - 1e-6)          # princípio do máximo
+        self.assertLessEqual(max(dev), 1e-6)
+
+    def test_torcao_da_secao_vai_a_zero(self):
+        c = {"_warp": [(5.0, 0.08, 12.0, "start")]}
+        self.assertAlmostEqual(st.warp_dz(c, 3.0, 2.0), 0.16)     # na boca: declividade do plano
+        self.assertAlmostEqual(st.warp_dz(c, 17.0, 2.0), 0.0)     # 12 m depois: seção normal
+        self.assertAlmostEqual(st.warp_dz(c, 11.0, 0.0), 0.0)     # eixo não torce
+
+    def test_escarpa_sem_estrutura_recorta_e_com_estrutura_mantem(self):
+        def mk():
+            hi = st.Mesh("carriageway", "visual"); st.Mesh.current_tag = "chain:way-1-seg-0..way-1-seg-0"
+            hi.quad((0, 20.0, 0), (6, 20.0, 0), (6, 20.0, 10), (0, 20.0, 10))
+            lo = st.Mesh("sidewalk", "visual"); st.Mesh.current_tag = "chain:way-2-seg-0..way-2-seg-0"
+            lo.quad((4, 12.0, 0), (9, 12.0, 0), (9, 12.0, 10), (4, 12.0, 10))
+            return {"carriageway": hi, "sidewalk": lo}
+        ms = mk(); out = []
+        st.resolve_overlaps(ms, stack_clearance=2.5, stacked_out=out, escarpment=False)
+        a_keep = sum(st._area2([ms["sidewalk"].pos[i] for i in ms["sidewalk"].idx[k:k + 3]])
+                     for k in range(0, len(ms["sidewalk"].idx), 3))
+        self.assertAlmostEqual(a_keep, 50.0, delta=0.01)          # viaduto declarado: os dois ficam
+        ms = mk(); out = []
+        st.resolve_overlaps(ms, stack_clearance=2.5, stacked_out=out,
+                            escarpment=lambda a, b: True)
+        a_cut = sum(st._area2([ms["sidewalk"].pos[i] for i in ms["sidewalk"].idx[k:k + 3]])
+                    for k in range(0, len(ms["sidewalk"].idx), 3))
+        self.assertAlmostEqual(a_cut, 30.0, delta=0.01)           # escarpa: calçada baixa recortada
+
+    def test_colisao_de_predio_nao_invade_a_rua(self):
+        street = self._quad("sidewalk", 0, 10, 0, 10, 0.0)
+        obs = {"name": "OSM | x", "source": "t", "vertices": [8, 0, 2, 14, 0, 2, 14, 0, 8, 8, 0, 8,
+                                                             8, 9, 2, 14, 9, 2, 14, 9, 8, 8, 9, 8]}
+        out, rep = st.building_collision([obs], [street])
+        area = sum(st._area2([(o["vertices"][3 * i], 0, o["vertices"][3 * i + 2])
+                              for i in range(len(o["vertices"]) // 6)]) for o in out)
+        self.assertAlmostEqual(area, 24.0, delta=1e-3)            # 36 - 12 m² sobre a calçada
+        self.assertAlmostEqual(rep[0]["removed_m2"], 12.0, delta=0.05)
+        for o in out:
+            for i in range(len(o["vertices"]) // 3):
+                self.assertGreaterEqual(o["vertices"][3 * i] + 1e-6, 10.0)
+
+    def test_conversao_inviavel_tem_evidencia(self):
+        road = st.SurfaceSampler([self._quad("carriageway", -30, 30, -30, 30, 0.0)])
+        r, ok = st.connector_diag([0, 0, 0], (0, 1), [1.5, 0, 0], (0, -1), road, 0.5)
+        rmin = st.PARAMS["vehicle_wheelbase_m"] / math.tan(st.PARAMS["vehicle_max_steer_rad"])
+        self.assertLess(r, rmin)
+
+    def test_pacote_setorizado_deterministico_e_completo(self):
+        import package_authored_network as pk
+        doc = {"id": "t", "status": "candidate", "approved": False, "schema": st.SCHEMA,
+               "gates": {"passed": True, "hard_errors": []},
+               "meshes": [self._quad("ground", -300, 300, -10, 10, 1.0) | {"layer": "collision", "collision": "ground"}],
+               "navigation": {"nodes": [], "edges": []}, "road_network": {}, "decals": {"items": []}}
+        b = json.dumps(doc).encode()
+        f1, m1 = pk.build(doc, b, 256.0)
+        f2, _ = pk.build(doc, b, 256.0)
+        self.assertEqual(f1, f2)
+        self.assertGreater(len(m1["sectors"]), 1)
+        self.assertEqual(sum(s["triangles"] for s in m1["sectors"]), 2)
+        bad = dict(doc, gates={"passed": False, "hard_errors": ["x"]})
+        with self.assertRaises(SystemExit):
+            pk.build(bad, b, 256.0)
+
+    def test_refino_conforme_nas_pistas_encostadas(self):
+        class Idx:                                   # tudo coberto por 2 vias em x < 4
+            def covers(self, x, z, margin=0.0):
+                return {"a": (0, 0), "b": (0, 0)} if x < 4 else {"a": (0, 0)}
+        cw = st.Mesh("carriageway", "visual"); st.Mesh.current_tag = "a"
+        cw.quad((0, 0.0, 0), (8, 0.4, 0), (8, 0.4, 6), (0, 0.0, 6))
+        gu = st.Mesh("gutter", "visual"); st.Mesh.current_tag = "b"
+        gu.quad((8, 0.4, 0), (12, 0.6, 0), (12, 0.6, 6), (8, 0.4, 6))
+        ms = {"carriageway": cw, "gutter": gu}
+        n = st.refine_shared_road(ms, Idx(), lmax=1.5)
+        self.assertGreater(n, 0)
+        area = sum(st._area2([ms[r].pos[i] for i in ms[r].idx[k:k + 3]])
+                   for r in ms for k in range(0, len(ms[r].idx), 3))
+        self.assertAlmostEqual(area, 72.0, delta=1e-6)
+        # conforme: toda aresta interna aparece 2 vezes (sem junção em T)
+        cnt = {}
+        for r in ms:
+            m = ms[r]
+            for k in range(0, len(m.idx), 3):
+                P3 = [m.pos[i] for i in m.idx[k:k + 3]]
+                for a in range(3):
+                    e = tuple(sorted((P3[a], P3[(a + 1) % 3])))
+                    cnt[e] = cnt.get(e, 0) + 1
+        bnd = [e for e, c in cnt.items() if c == 1]
+        perim = sum(math.hypot(e[1][0] - e[0][0], e[1][2] - e[0][2]) for e in bnd)
+        self.assertAlmostEqual(perim, 36.0, delta=1e-6)       # só o contorno externo
+        # forma inalterada: pontos novos no plano original
+        for k in range(0, len(ms["carriageway"].idx), 3):
+            for i in ms["carriageway"].idx[k:k + 3]:
+                q = ms["carriageway"].pos[i]
+                self.assertAlmostEqual(q[1], 0.05 * q[0], delta=2e-3)
+
+    def test_muro_inclinado_lido_por_trecho(self):
+        # aresta que desce 2 m em 3 m: a ponta alta de um lado fica abaixo da
+        # base do outro; leitura por triângulo errava a base
+        w = st.Mesh("lateral", "collision"); st.Mesh.current_tag = "w"
+        w.quad((0, 62.9, 0), (3, 61.0, 0), (3, 62.7, 0), (0, 64.5, 0))
+        seg = st._wall_segments(w.to_json())
+        self.assertEqual(len(seg), 1)
+        a, b, ta, tb = seg[0]
+        self.assertAlmostEqual(min(a[1], b[1]), 61.0); self.assertAlmostEqual(max(ta, tb), 64.5)
+
+    def test_vazio_fechado_preenchido_e_aberto_nao(self):
+        g = self._quad("ground", -1, 1, -1, 1, 5.0)
+        # furo de 4x4 cm no meio do piso: recorta o quadrado por subtração
+        m = st.Mesh("ground", "collision"); st.Mesh.current_tag = "g"
+        for (x0, x1, z0, z1) in ((-1, -0.02, -1, 1), (0.02, 1, -1, 1), (-0.02, 0.02, -1, -0.02), (-0.02, 0.02, 0.02, 1)):
+            m.quad((x0, 5.0, z0), (x1, 5.0, z0), (x1, 5.0, z1), (x0, 5.0, z1))
+        gj = m.to_json(); vis = dict(gj, layer="visual", role="sidewalk")
+        vis = {**vis, "positions": list(gj["positions"]), "indices": list(gj["indices"])}
+        n, area = st.fill_enclosed_voids([(0.0, 5.0, 0.0)], [gj], [vis], st.Mesh("ground", "collision"))
+        self.assertEqual(n, 1)
+        self.assertTrue(st.SurfaceSampler([gj]).heights(0.0, 0.0))
+        self.assertAlmostEqual(st.SurfaceSampler([gj]).heights(0.0, 0.0)[0][0], 5.0, delta=1e-3)
+        # ponto fora de qualquer piso (aberto): não preenche
+        n2, _ = st.fill_enclosed_voids([(5.0, 5.0, 5.0)], [gj], [vis], st.Mesh("ground", "collision"))
+        self.assertEqual(n2, 0)

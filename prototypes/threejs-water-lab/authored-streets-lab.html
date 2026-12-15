@@ -11,6 +11,6 @@
   <div id="hud">carregando…</div>
   <!-- Página de laboratório isolada: não altera o boot do jogo (index.html).
        ?mode=before|after  ?view=calcada|aereo  ?run=smoke -->
-  <script type="module" src="/src/authoredStreetsLab.js"></script>
+  <script>/* Pente fino r6: lab com top-level await nao pode morrer mudo. */(function(){function mostra(m){if(!m)return;var generico=(m==='Script error.');function pinta(){var h=document.querySelector('#hud,#log');if(h&&!h.dataset.erroLab){h.dataset.erroLab='1';h.textContent='Erro no laboratorio: '+(generico?'falha ao carregar o laboratorio (fetch/modulo); veja o console':m);}document.title='Erro no laboratorio';}if(generico)setTimeout(pinta,600);else pinta();}window.addEventListener('unhandledrejection',function(e){mostra((e.reason&&e.reason.message)||String(e.reason));});window.addEventListener('error',function(e){if(e.message)mostra(e.message);});})();</script><script type="module" src="/src/authoredStreetsLab.js"></script>
 </body>
 </html>

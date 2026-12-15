@@ -42,6 +42,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 
 SCHEMA = "boas/authored-streets-v1"
@@ -90,6 +91,12 @@ PARAMS = {
     "transition_min_m": 0.5,
     "transition_max_m": 3.0,
     "transition_max_slope": 0.5,    # 1:2 — acima disso: contenção
+    # Altura VISUAL máxima da contenção que sobe até o terreno (encosta/ribanceira
+    # acima da pista). Acima disso a própria face do terreno é a contenção: o
+    # recorte da cidade visual preserva faces de escarpa (authoredStreets.js,
+    # RECORTE), então o muro não precisa (nem deve) subir 25-41 m até a crista.
+    # Só visual: a parede de colisão (lateral) segue até o terreno.
+    "retaining_visual_max_m": 1.2,
     "facade_contact_m": 0.30,       # calçada encosta na fachada
     "station_step_visual_m": 1.0,
     "station_step_collision_m": 1.5,
@@ -112,13 +119,34 @@ PARAMS = {
     "decal_offset_m": 0.01,
     "junction_real_grade_cap": 0.30, "junction_real_grade_margin": 0.03,
     "landing_rise_max_m": 0.25, "landing_grade_min": 0.015,
+    "ground_hole_max_len_m": 0.0, "ground_step_max_len_m": 0.0,
+    "corner_nav_step_m": 1.0,
+    "vehicle_wheelbase_m": 2.7, "vehicle_max_steer_rad": 0.55, "vehicle_body_check_m": 0.5,
+    "autostep_m": 0.24,
+    "terrain_fill_cell_m": 4.0,
+    "terrain_sliver_width_m": 0.05,   # tira de terreno recortado mais fina que isso
+                                      # (fresta entre peças autorais) não é chão: a
+                                      # cápsula (raio 0,32 m) não a usa; flutuava como degrau
+    # plano de greide do cruzamento (rede): ajuste ao terreno de referência
+    # ao longo dos braços até a boca + folga; bocas pousadas no plano e seção
+    # do braço torcida do plano ao abaulamento normal (concordância de projeto)
+    "junction_plane_extra_m": 4.0,
+    "junction_plane_grade_cap": 0.30,
+    "junction_warp_len_m": 12.0,
+    "axis_fillet_extra_m": 2.0,
+    "junction_plane_slack": 0.05,
+    "junction_pin_grade_add": 0.01,   # greide máx. somado ao pousar a boca no plano
     "open_side_margin_m": 0.10, "open_side_level_m": 0.5, "open_side_gap_close_m": 3.0,
     "open_side_min_run_m": 1.0, "road_step_tol_m": 0.05, "road_step_minor_tol_m": 0.03, "road_step_max_len_m": 10.0, "road_step_max_dy_m": 0.5,
     "stub_length_m": 20.0,
     "junction_rings": 4,
+    "nav_sidewalk_step_m": 5.0,   # nós de calçada ( + vértices do eixo)
+    "lane_point_step_m": 1.0,     # resolução da trajetória de faixa
+    "connector_point_step_m": 1.0,
     "gore_angle_deg": 35.0,
     "stack_clearance_m": 2.5,       # acima disso: níveis distintos, não sobreposição
-    "gore_setback_max_m": 12.0,
+    "gore_setback_max_m": 24.0,     # recuo até as pistas se separarem (pavimento
+                                    # comum = placa no plano do cruzamento)
     "junction_merge_margin_m": 2.0,
     "boundary_merge_m": 0.10,
     "landing_grade": 0.04,          # patamar de aproximação junto ao nó
@@ -254,6 +282,22 @@ class SurfaceSampler:
             w2 = 1.0 - w0 - w1
             if w0 >= -1e-9 and w1 >= -1e-9 and w2 >= -1e-9:
                 out.append((w0 * A[1] + w1 * B[1] + w2 * C[1], role))
+        return out
+
+    def heights_at_edge(self, x, z, ex, ez):
+        """Cotas dos triângulos que contêm (x, z), cada uma avaliada no PLANO
+        do próprio triângulo no ponto (ex, ez) (folga real numa aresta,
+        independente da inclinação dos dois lados)."""
+        out = []
+        for k in self.grid.get((int(math.floor(x / self.cell)), int(math.floor(z / self.cell))), ()):
+            A, B, C, area, role = self.tris[k]
+            w0 = ((B[0] - x) * (C[2] - z) - (B[2] - z) * (C[0] - x)) / area
+            w1 = ((C[0] - x) * (A[2] - z) - (C[2] - z) * (A[0] - x)) / area
+            w2 = 1.0 - w0 - w1
+            if w0 >= -1e-9 and w1 >= -1e-9 and w2 >= -1e-9:
+                v0 = ((B[0] - ex) * (C[2] - ez) - (B[2] - ez) * (C[0] - ex)) / area
+                v1 = ((C[0] - ex) * (A[2] - ez) - (C[2] - ez) * (A[0] - ex)) / area
+                out.append(v0 * A[1] + v1 * B[1] + (1.0 - v0 - v1) * C[1])
         return out
 
     def top(self, x, z):
@@ -446,6 +490,48 @@ def load_json(root, rel):
         return json.load(f), sha256_file(path)
 
 
+def fillet_polyline(pts, radius, min_turn_deg=30.0, frac=0.45, step=1.0):
+    """Arredonda vértices agudos do eixo (giro > min_turn_deg) com arco de
+    raio `radius`, limitado para a tangente caber em `frac` de cada segmento
+    vizinho. Eixo com quina viva dobra a seção do lado interno sobre si mesma
+    (camadas sobrepostas em cotas diferentes numa ladeira). Retorna (pontos,
+    registro de cada arredondamento)."""
+    out = [tuple(pts[0])]
+    log = []
+    for k in range(1, len(pts) - 1):
+        a, b, c = pts[k - 1], pts[k], pts[k + 1]
+        l0 = norm(sub(b, a)); l1 = norm(sub(c, b))
+        t0 = unit(sub(b, a)); t1 = unit(sub(c, b))
+        th = math.acos(max(-1.0, min(1.0, dot(t0, t1))))
+        if math.degrees(th) <= min_turn_deg or th >= math.pi - 1e-3:
+            out.append(tuple(b))
+            continue
+        tan_h = math.tan(th / 2)
+        R = min(radius, frac * min(l0, l1) / tan_h)
+        T = R * tan_h
+        p0 = sub(b, mul(t0, T)); p1 = add(b, mul(t1, T))
+        left = cross(t0, t1) > 0
+        nrm = (-t0[1], t0[0]) if left else (t0[1], -t0[0])
+        C = add(p0, mul(nrm, R))
+        a0 = math.atan2(p0[1] - C[1], p0[0] - C[0]); a1 = math.atan2(p1[1] - C[1], p1[0] - C[0])
+        da = a1 - a0
+        while da > math.pi:
+            da -= 2 * math.pi
+        while da < -math.pi:
+            da += 2 * math.pi
+        nseg = max(2, int(math.ceil(abs(da) * R / step)))
+        for i in range(nseg + 1):
+            ang = a0 + da * i / nseg
+            q = (C[0] + R * math.cos(ang), C[1] + R * math.sin(ang))
+            if norm(sub(q, out[-1])) > 1e-3:
+                out.append(q)
+        log.append({"at": [_r(b[0], 2), _r(b[1], 2)], "turn_deg": _r(math.degrees(th), 1),
+                    "radius_m": _r(R, 2), "max_shift_m": _r(R * (1.0 / math.cos(th / 2) - 1.0), 2)})
+    if norm(sub(tuple(pts[-1]), out[-1])) > 1e-3:
+        out.append(tuple(pts[-1]))
+    return out, log
+
+
 def classify_way(transport_road):
     tags = (transport_road or {}).get("source_tags") or {}
     return tags.get("highway") or "default"
@@ -617,6 +703,15 @@ def build_topology(rn, rg, transport, stubs_enabled=True, split_way_changes=Fals
                 "polyline": Polyline([nodes[n] for n in seq_nodes]),
                 "is_stub": False,
             })
+            if split_way_changes:
+                # rede: quina viva do eixo OSM arredondada (seção sem dobra)
+                fp_, flog_ = fillet_polyline([nodes[n] for n in seq_nodes],
+                                             width / 2 + PARAMS["axis_fillet_extra_m"])
+                if flog_:
+                    chains[-1]["polyline"] = Polyline(fp_)
+                    chains[-1]["axis_fillets"] = {"classification": "ADAPT_LOCAL", "items": flog_,
+                                                  "reason": "eixo OSM com quina viva: arco de raio meia largura + "
+                                                            "folga, seção sem dobra do lado interno"}
     # braços (stubs) de vias reais fora do corredor nas junções
     corridor_pairs = {frozenset((e["from"], e["to"])) for e in rn["edges"]}
     gpos = {}
@@ -731,6 +826,87 @@ def junction_elevations(topo, sampler, refs):
     return elev
 
 
+def junction_planes(topo, jgeo, profs0, elev):
+    """Plano de greide de cada cruzamento: mínimos quadrados sobre o nó e os
+    centros das bocas na 1ª passada dos perfis (onde os braços já chegam,
+    com patamar). Cruzamento real tem plano único; bocas que chegam cada uma
+    na sua cota, com abaulamento próprio, torcem a placa nas esquinas
+    (rampa local muito acima do terreno). Ajustar ao terreno bruto falha em
+    escarpa (ladeira íngreme puxa o plano de uma praça plana)."""
+    out = {}
+    chains_ = {c["id"]: c for c in topo["chains"]}
+    for j, jg in jgeo.items():
+        J = jg["J"]
+        if j not in elev:
+            continue
+        # peso de cada boca = quanto o braço NÃO pode absorver: braço curto
+        # (pouco comprimento construído) quase não se move; o resíduo do
+        # ajuste vai para os braços longos (sem estourar greide)
+        pts = [(J[0], J[1], elev[j], 0.1)]
+        for arm in jg["arms"]:
+            c = chains_[arm["chain"]]
+            s0_, s1_ = setbacks_for(c, jgeo)
+            sm = s0_ if arm["end"] == "start" else s1_
+            q = c["polyline"].at(sm)
+            # folga do braço: quanto a boca pode subir/descer sem passar do
+            # limite de greide da via, espalhando a mudança no trecho construído
+            ss0, zz0 = profs0[c["id"]]
+            ds0 = ss0[1] - ss0[0] if len(ss0) > 1 else 1.0
+            gmax0 = max([abs(zz0[i + 1] - zz0[i]) / ds0 for i in range(len(zz0) - 1)] or [0.0])
+            glim0 = (c.get("grade_override") or {}).get("limit") or pick(PARAMS["grade_max"], c["highway"])
+            folga = max(0.02, (glim0 - gmax0) * 0.5 * max(1.0, s1_ - s0_))
+            pts.append((q[0], q[1], profile_at(profs0[c["id"]], sm), 1.0 / folga))
+        if len(pts) < 3:
+            continue
+        # [z0, gx, gz] com ridge mínimo nos gradientes (braços colineares)
+        # cota do nó fixa (mediana do terreno, como sempre): o plano só
+        # escolhe a inclinação; mover o nó mudaria o desnível total das vias
+        z0 = elev[j]
+        a11 = a12 = a22 = b1 = b2 = 0.0; wsum = 0.0
+        for x, z, r_, w_ in pts[1:]:
+            dx_, dz_ = x - J[0], z - J[1]; e_ = r_ - z0
+            a11 += w_ * dx_ * dx_; a12 += w_ * dx_ * dz_; a22 += w_ * dz_ * dz_
+            b1 += w_ * dx_ * e_; b2 += w_ * dz_ * e_; wsum += w_
+        a11 += 1e-3 * wsum; a22 += 1e-3 * wsum
+        det = a11 * a22 - a12 * a12
+        if abs(det) < 1e-12:
+            continue
+        gx = (b1 * a22 - b2 * a12) / det; gz = (a11 * b2 - a12 * b1) / det
+        if gx == gx:                                          # não NaN
+            g = math.hypot(gx, gz)
+            cap = PARAMS["junction_plane_grade_cap"]
+            capped = g > cap
+            if capped:
+                gx, gz = gx * cap / g, gz * cap / g
+            res = max(abs(z0 + gx * (x - J[0]) + gz * (z - J[1]) - r_) for x, z, r_, _w in pts)
+            out[j] = {"J": (J[0], J[1]), "z0": z0, "g": (gx, gz), "grade": math.hypot(gx, gz),
+                      "samples": len(pts), "capped": capped, "max_mouth_move_m": res}
+    return out
+
+
+def plane_at(pl_, x, z):
+    return pl_["z0"] + pl_["g"][0] * (x - pl_["J"][0]) + pl_["g"][1] * (z - pl_["J"][1])
+
+
+def _smoothstep(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def warp_dz(chain, s, o):
+    """Torção da seção junto às bocas (rede): o cruzamento tem plano único;
+    a declividade transversal do plano na boca vai a zero ao longo de
+    junction_warp_len_m. o = offset assinado (direita +)."""
+    w = chain.get("_warp")
+    if not w:
+        return 0.0
+    k = 0.0
+    for sm, kk, L, end in w:
+        t = (s - sm) / L if end == "start" else (sm - s) / L
+        k += kk * (1.0 - _smoothstep(t))
+    return k * o
+
+
 def smooth_profile(chain, refs, elev, landing=None):
     ss, ref = refs[chain["id"]]
     if any(r is None for r in ref):
@@ -758,6 +934,21 @@ def smooth_profile(chain, refs, elev, landing=None):
         ref_f[0] = elev[a]; w[0] = 1e7
     if pin1:
         ref_f[-1] = elev[b]; w[-1] = 1e7
+    land0 = landing or {}
+    for key_ in ("start_pin", "end_pin"):
+        if land0.get(key_):
+            sp_, zp_ = land0[key_]
+            i_ = min(range(len(ss)), key=lambda q: abs(ss[q] - sp_))
+            if 0 < i_ < len(ss) - 1:
+                ref_f[i_] = zp_; w[i_] = 1e7
+    if _RUNTIME.get("steep"):
+        # ponta livre (rua que segue além da área exportada / sem junção):
+        # amarrada à cota do terreno de referência, para encontrar o chão
+        # rente em vez de terminar suspensa ou enterrada
+        if not pin0:
+            w[0] = 1e7
+        if not pin1:
+            w[-1] = 1e7
     gmax = pick(PARAMS["grade_max"], chain["highway"]) * 0.97
     ds = ss[1] - ss[0]
     # patamar de aproximação: greide reduzido junto às junções
@@ -857,6 +1048,41 @@ def smooth_profile(chain, refs, elev, landing=None):
         # rede: suaviza a sequência de greides (curva vertical), preservando
         # cotas das pontas; nunca aumenta o greide máximo
         z = smooth_grades(z, ds, pin1, PARAMS["grade_change_max_per_m"])
+        # boca no plano do cruzamento, exata: a suavização preserva só as
+        # pontas; o erro e na boca entra inteiro entre nó e boca (sob a placa)
+        # e some ao longo do braço numa distância que limita o greide somado
+        L_ = ss[-1]
+        for key_, sgn in (("start_pin", 1), ("end_pin", -1)):
+            if not land0.get(key_):
+                continue
+            sp_, zp_ = land0[key_]
+            e_ = zp_ - profile_at((ss, z), sp_)
+            if abs(e_) < 1e-4:
+                continue
+            inner = (L_ - sp_) if sgn > 0 else sp_          # braço além da boca
+
+            def corrected(D):
+                zz = list(z)
+                for i_, s_ in enumerate(ss):
+                    u = (s_ - sp_) * sgn                     # >0: braço adentro
+                    zz[i_] += e_ * (1.0 if u <= 0 else (1.0 - _smoothstep(u / D)))
+                return zz
+
+            glim_ = (chain.get("grade_override") or {}).get("limit") or pick(PARAMS["grade_max"], chain["highway"])
+
+            def over(zz):
+                # excesso sobre o limite de greide que o gate valida (classe
+                # ou exceção declarada da via); patamar é alvo, não limite
+                return max(abs(zz[i + 1] - zz[i]) / ds for i in range(len(zz) - 1)) - glim_ * 0.995
+            # menor transição que respeita o limite de greide do trecho; se
+            # nenhuma couber, a mais longa possível (o gate de greide acusa)
+            Dmax = max(1.0, inner - 1.0)
+            D = min(max(8.0, abs(e_) * 1.5 / PARAMS["junction_pin_grade_add"]), Dmax)
+            zz = corrected(D)
+            while over(zz) > 1e-9 and D < Dmax:
+                D = min(Dmax, D * 1.4)
+                zz = corrected(D)
+            z = zz
     return ss, z, ref
 
 
@@ -1286,6 +1512,10 @@ def section_columns(chain, s, prof, crossings, sides):
         cols[side] = {"o1": (sg * (W / 2 - G), z1), "o2": (sg * o2, z2),
                       "o2t": (sg * o2t, z2t), "o3": (sg * o3, z3),
                       "o4": (sg * o4, z4), "h": h, "hx": hx}
+        if chain.get("_warp"):
+            for k_ in ("o1", "o2", "o2t", "o3", "o4"):
+                o_, y_ = cols[side][k_]
+                cols[side][k_] = (o_, y_ + warp_dz(chain, s, o_))
     return cols
 
 
@@ -1331,11 +1561,17 @@ def build_chain_meshes(chain, prof, crossings, sides_fn, s0, s1, step, meshes,
             q4 = add(p, mul(r, o4 * miter))
             out_dir = mul(r, sg)
             fp = ray_to_footprints(q4, out_dir, footprints, 6.0)
-            if fp <= PARAMS["facade_contact_m"]:
-                info["transition"] = {"kind": "fachada", "tw": 0.0, "z_end": z4}
-                continue
             probe = add(q4, mul(out_dir, 1.0))
             zt = sampler.top(probe[0], probe[1])
+            # fachada (contorno de prédio candidato) só encerra a calçada se o
+            # terreno além está na cota dela; senão é degrau no vazio (o jogo
+            # não tem colisão de prédio): concordância/contenção normal
+            facade_ok = not _RUNTIME.get("steep") or zt is None or abs(zt - z4) <= PARAMS["autostep_m"]
+            if fp <= PARAMS["facade_contact_m"] and facade_ok:
+                info["transition"] = {"kind": "fachada", "tw": 0.0, "z_end": z4}
+                continue
+            if not facade_ok:
+                fp = 1e9
             if zt is None:
                 info["transition"] = {"kind": "sem_terreno", "tw": 0.0, "z_end": z4}
                 continue
@@ -1375,6 +1611,11 @@ def build_chain_meshes(chain, prof, crossings, sides_fn, s0, s1, step, meshes,
             A, B = rows[i], rows[i + 1]
             for side, sg in (("left", -1.0), ("right", 1.0)):
                 ha, hb = A["cols"][side]["h"], B["cols"][side]["h"]
+                if _RUNTIME.get("steep") and ha <= 0.05 and hb <= 0.05:
+                    # meio-fio rebaixado sem parede: a face é chão (sem fresta)
+                    meshes["sidewalk"].quad(
+                        A["P"](*A["cols"][side]["o2"]), B["P"](*B["cols"][side]["o2"]),
+                        B["P"](*B["cols"][side]["o2t"]), A["P"](*A["cols"][side]["o2t"]))
                 if ha > 0.05 or hb > 0.05:
                     meshes["lateral"].quad(
                         A["P"](*A["cols"][side]["o2"]), B["P"](*B["cols"][side]["o2"]),
@@ -1387,7 +1628,10 @@ def build_chain_meshes(chain, prof, crossings, sides_fn, s0, s1, step, meshes,
                     oa, za = A["cols"][side]["o4"]; ob, zb = B["cols"][side]["o4"]
                     top_a = max(za, ta["z_end"]) + (1.0 if ta["kind"] == "borda_queda" else 0)
                     top_b = max(zb, tb["z_end"]) + (1.0 if tb["kind"] == "borda_queda" else 0)
-                    meshes["lateral"].quad(A["P"](oa, za), B["P"](ob, zb),
+                    # borda de queda < 2,5 m: face fechada até o terreno
+                    la = ta["z_end"] if ta["kind"] == "borda_queda" and za - ta["z_end"] < 2.5 else za
+                    lb = tb["z_end"] if tb["kind"] == "borda_queda" and zb - tb["z_end"] < 2.5 else zb
+                    meshes["lateral"].quad(A["P"](oa, min(la, za)), B["P"](ob, min(lb, zb)),
                                            B["P"](ob, top_b), A["P"](oa, top_a),
                                            face_dir=mul(A["r"], -sg))
         # concordância também é chão de colisão (sem parede invisível)
@@ -1430,13 +1674,19 @@ def _add_transition_quad(mesh, A, B, side, sg, wall=None):
     if ta["tw"] <= 0 or tb["tw"] <= 0:
         return
     oa, za = A["cols"][side]["o4"]; ob, zb = B["cols"][side]["o4"]
-    a5 = A["P"](oa + sg * ta["tw"] / A["miter"], ta["z_end"])
-    b5 = B["P"](ob + sg * tb["tw"] / B["miter"], tb["z_end"])
     a4 = A["P"](oa, za); b4 = B["P"](ob, zb)
     steep = ta["kind"] in ("contencao", "borda_queda") or tb["kind"] in ("contencao", "borda_queda")
     if steep and wall is not None:
+        # muro visual: contenção que sobe é limitada a retaining_visual_max_m
+        # (a face natural do terreno continua acima); borda de queda segue até o terreno
+        def topo(tr, z4):
+            return min(tr["z_end"], z4 + PARAMS["retaining_visual_max_m"]) if tr["kind"] == "contencao" else tr["z_end"]
+        a5 = A["P"](oa + sg * ta["tw"] / A["miter"], topo(ta, za))
+        b5 = B["P"](ob + sg * tb["tw"] / B["miter"], topo(tb, zb))
         wall.quad(a4, b4, b5, a5, face_dir=mul(A["r"], -sg))
     else:
+        a5 = A["P"](oa + sg * ta["tw"] / A["miter"], ta["z_end"])
+        b5 = B["P"](ob + sg * tb["tw"] / B["miter"], tb["z_end"])
         mesh.quad(a4, b4, b5, a5)
 
 
@@ -1501,6 +1751,7 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
         mouths.append({"pts": pts, "row": row, "cols": side_cols, "info": side_info,
                        "ln": ln, "rn": rn_})
     boundary = []          # (x, y, z) CCW
+    boundary_src = []      # ("mouth"|"corner"|"splice", k, índice) por ponto
     corner_paths = []
     mouth_keys = set()
     # convergência aguda em que as bocas vizinhas ainda se cruzam no recuo:
@@ -1537,9 +1788,11 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
         lo = splice[(k - 1) % n][1] + 1 if (k - 1) % n in splice else 0
         hi = splice[k][0] + 1 if k in splice else len(m["pts"])
         boundary += m["pts"][lo:hi]
+        boundary_src += [("mouth", k, i) for i in range(lo, hi)]
         mouth_keys.update((_r(q[0]), _r(q[2])) for q in m["pts"])
         if k in splice:
             boundary.append(splice[k][2])
+            boundary_src.append(("splice", k, 0))
             continue
         corner = jg["corners"][k]
         B = arms[(k + 1) % n]; mb = mouths[(k + 1) % n]
@@ -1585,33 +1838,61 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
         for i, (q, d) in enumerate(path):
             f = cum[i] / Ltot
             gpts.append((q, d, lerp(za, zb, f), f))
-        for (q, d, z, f) in gpts[1:-1]:
+        for gi, (q, d, z, f) in enumerate(gpts[1:-1], start=1):
             boundary.append((q[0], z, q[1]))
+            boundary_src.append(("corner", k, gi))
         corner_paths.append({"k": k, "pts": gpts, "A": m, "B": mb, "corner": corner})
     # pista do cruzamento: leque a partir do nó se estrelado, senão ear-clip
     poly2 = [(p[0], p[2]) for p in boundary]
     # remove duplicados consecutivos
     clean = []
+    clean_src = []
     for i, p in enumerate(boundary):
-        is_mouth = (_r(p[0]), _r(p[2])) in mouth_keys
+        is_mouth = boundary_src[i][0] == "mouth"
         if clean and norm(sub((p[0], p[2]), (clean[-1][0], clean[-1][2]))) < P["boundary_merge_m"]:
-            if is_mouth and (_r(clean[-1][0]), _r(clean[-1][2])) not in mouth_keys:
+            if is_mouth and clean_src[-1][0] != "mouth":
                 clean[-1] = p
+                clean_src[-1] = boundary_src[i]
             continue
         clean.append(p)
+        clean_src.append(boundary_src[i])
     if norm(sub((clean[0][0], clean[0][2]), (clean[-1][0], clean[-1][2]))) < 1e-4:
         clean.pop()
+        clean_src.pop()
     boundary = clean
+    boundary_src = clean_src
     poly2 = [(p[0], p[2]) for p in boundary]
     zJ = elev[j]
     cxz = find_star_center(poly2, J)
     star = cxz is not None
     center = (cxz[0], zJ, cxz[1]) if star else (J[0], zJ, J[1])
+    if jg.get("plane"):
+        center = (center[0], plane_at(jg["plane"], center[0], center[2]), center[2])
+    arm_lim = max([((chains[a["chain"]].get("grade_override") or {}).get("limit") or 0.0)
+                   for a in arms] + [0.0])
+    slope_lim = max(P["intersection_slope_max"], arm_lim + 0.02)
+    if jg.get("plane"):
+        slope_lim = max(slope_lim, jg["plane"]["grade"] + P["junction_plane_slack"])
+    fixed = [src[0] == "mouth" for src in boundary_src]
     if star:
-        tris = harmonic_polar_patch(center, boundary, P["junction_rings"])
+        pln_ = jg.get("plane")
+        tris, bz = harmonic_polar_patch(center, boundary, P["junction_rings"],
+                                        fixed=fixed, slope_limit=slope_lim,
+                                        base=(lambda x_, z_: plane_at(pln_, x_, z_)) if pln_ else None)
+        boundary = [(p[0], bz[i], p[2]) for i, p in enumerate(boundary)]
     else:
         try:
-            tris = [(boundary[a], boundary[b], boundary[c]) for a, b, c in ear_clip(poly2)]
+            idx_tris = ear_clip(poly2)
+            xz = {i: (p[0], p[2]) for i, p in enumerate(boundary)}
+            zz = {i: p[1] for i, p in enumerate(boundary)}
+            nb_ = len(boundary)
+            adj = {i: [((i - 1) % nb_, norm(sub(xz[i], xz[(i - 1) % nb_]))),
+                       ((i + 1) % nb_, norm(sub(xz[i], xz[(i + 1) % nb_])))]
+                   for i in range(nb_)}
+            _slope_limit_relax(xz, zz, adj,
+                               [i for i in range(nb_) if not fixed[i]], slope_lim)
+            boundary = [(p[0], zz[i], p[2]) for i, p in enumerate(boundary)]
+            tris = [(boundary[a], boundary[b], boundary[c]) for a, b, c in idx_tris]
         except StreetError:
             if not allow_fallback:
                 raise
@@ -1635,6 +1916,12 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
     for mesh in (meshes["intersection"], cmeshes["intersection"]):
         for t in tris:
             mesh.tri(*t)
+    # cota ajustada do contorno vale também p/ sarjeta/meio-fio da esquina
+    cp_by_k = {cp["k"]: cp for cp in corner_paths}
+    for (kind, k, gi), p in zip(boundary_src, boundary):
+        if kind == "corner" and k in cp_by_k:
+            q, d, _z, f = cp_by_k[k]["pts"][gi]
+            cp_by_k[k]["pts"][gi] = (q, d, p[1], f)
     # esquinas: meio-fio, calçada, concordância
     h = P["curb_height_m"]
     for cp in corner_paths:
@@ -1660,6 +1947,13 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
             z2t = zb_ + h
             z3 = z2t + P["sidewalk_crossfall"] * P["curb_top_m"]
             z4 = z2t + P["sidewalk_crossfall"] * (sw - P["curb_batter_m"])
+            if jg.get("plane"):
+                # mesma declividade transversal do plano das bocas (torção):
+                # calçada da esquina continua a dos braços, sem salto
+                pg_ = jg["plane"]["g"]
+                z2t += pg_[0] * (o2t[0] - q[0]) + pg_[1] * (o2t[1] - q[1])
+                z3 += pg_[0] * (o3[0] - q[0]) + pg_[1] * (o3[1] - q[1])
+                z4 += pg_[0] * (o4[0] - q[0]) + pg_[1] * (o4[1] - q[1])
             if i == 0:
                 tr = trA; z4 = A["cols"]["right"]["o4"][1]; z3 = A["cols"]["right"]["o3"][1]
                 z2t = A["cols"]["right"]["o2t"][1]
@@ -1669,6 +1963,12 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
             else:
                 tw = lerp(trA["tw"], trB["tw"], f)
                 fp = ray_to_footprints(o4, d, footprints, 6.0)
+                if _RUNTIME.get("steep"):
+                    pr_ = add(o4, mul(d, 1.0))
+                    zt_ = sampler.top(pr_[0], pr_[1])
+                    if zt_ is not None and abs(zt_ - z4) > P["autostep_m"]:
+                        fp = 1e9                      # degrau no vazio: não é fachada
+                        tw = max(tw, P["transition_min_m"])
                 if fp <= P["facade_contact_m"] or tw <= 0:
                     tr = {"kind": "fachada", "tw": 0.0, "z_end": z4}
                 else:
@@ -1693,6 +1993,8 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
                 meshes["curb_face"].quad(a["g"], b["g"], b["t"], a["t"], face_dir=mul(a["d"], -1))
             if ha > 0.05 or hb > 0.05:
                 cmeshes["lateral"].quad(a["g"], b["g"], b["t"], a["t"], face_dir=mul(a["d"], -1))
+            elif _RUNTIME.get("steep"):
+                cmeshes["sidewalk"].quad(a["g"], b["g"], b["t"], a["t"])   # face rebaixada é chão
             lowered = ha < P["curb_height_m"] - 1e-6 or hb < P["curb_height_m"] - 1e-6
             meshes["curb_top"].quad(a["t"], b["t"], b["o3"], a["o3"])
             (meshes["ramp"] if lowered else meshes["sidewalk"]).quad(a["o3"], b["o3"], b["o4"], a["o4"])
@@ -1703,7 +2005,11 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
                 tb = b["tr"]["z_end"] if b["tr"]["kind"] in steep_k else b["o4"][1]
                 top_a = max(a["o4"][1], ta) + (1.0 if a["tr"]["kind"] == "borda_queda" else 0.0)
                 top_b = max(b["o4"][1], tb) + (1.0 if b["tr"]["kind"] == "borda_queda" else 0.0)
-                wq = (a["o4"], b["o4"], (b["o4"][0], top_b, b["o4"][2]), (a["o4"][0], top_a, a["o4"][2]))
+                # borda de queda < 2,5 m: o muro desce até o terreno (face fechada)
+                lo_a = a["tr"]["z_end"] if a["tr"]["kind"] == "borda_queda" and a["o4"][1] - a["tr"]["z_end"] < 2.5 else a["o4"][1]
+                lo_b = b["tr"]["z_end"] if b["tr"]["kind"] == "borda_queda" and b["o4"][1] - b["tr"]["z_end"] < 2.5 else b["o4"][1]
+                wq = ((a["o4"][0], min(lo_a, a["o4"][1]), a["o4"][2]), (b["o4"][0], min(lo_b, b["o4"][1]), b["o4"][2]),
+                      (b["o4"][0], top_b, b["o4"][2]), (a["o4"][0], top_a, a["o4"][2]))
                 meshes["retaining"].quad(*wq, face_dir=mul(a["d"], -1))
                 cmeshes["lateral"].quad(*wq, face_dir=mul(a["d"], -1))
             elif a["tr"]["tw"] > 0 and b["tr"]["tw"] > 0:
@@ -1715,8 +2021,22 @@ def build_junction(j, jg, chains, ends, prof_of, elev, meshes, cmeshes, sampler,
                 cmeshes["transition"].quad(*q)
         mid = ring[len(ring) // 2]
         nav_mid = lerp2((mid["o3"][0], mid["o3"][2]), (mid["o4"][0], mid["o4"][2]), 0.5)
-        nav["corners"].append({"junction": j, "corner": cp["k"],
-                               "position": [_r(nav_mid[0]), _r(mid["o4"][1]), _r(nav_mid[1])],
+        # caminho pedonal segue o anel da calçada da esquina (a corda
+        # reta cortava meio-fio/pista e prendia o pedestre na esquina)
+        path_pts = []
+        for rr in ring:
+            q = lerp2((rr["o3"][0], rr["o3"][2]), (rr["o4"][0], rr["o4"][2]), 0.5)
+            pos = [_r(q[0]), _r((rr["o3"][1] + rr["o4"][1]) / 2), _r(q[1])]
+            if not path_pts or math.hypot(pos[0] - path_pts[-1][0],
+                                          pos[2] - path_pts[-1][2]) >= 0.75:
+                path_pts.append(pos)
+        last = ring[-1]
+        q = lerp2((last["o3"][0], last["o3"][2]), (last["o4"][0], last["o4"][2]), 0.5)
+        pos = [_r(q[0]), _r((last["o3"][1] + last["o4"][1]) / 2), _r(q[1])]
+        if path_pts[-1] != pos:
+            path_pts.append(pos)
+        nav["corners"].append({"junction": j, "corner": cp["k"], "path": path_pts,
+                               "position": [_r(nav_mid[0]), _r((mid["o3"][1] + mid["o4"][1]) / 2), _r(nav_mid[1])],
                                "from_arm": arms[cp["k"]]["chain"] + "|" + arms[cp["k"]]["end"] + "|right",
                                "to_arm": arms[(cp["k"] + 1) % n]["chain"] + "|" + arms[(cp["k"] + 1) % n]["end"] + "|left"})
     return {"boundary_vertices": len(boundary), "star_fan": star,
@@ -1778,12 +2098,53 @@ def find_star_center(poly, J, radius=4.0, step=0.25):
     return None
 
 
-def harmonic_polar_patch(center, boundary, rings):
+def _slope_limit_relax(xz, z, adj, free, slope_limit, passes=800):
+    """Projeção iterativa no cone de rampa: cada nó livre fica a no
+    máximo slope_limit*distância dos vizinhos, o mais perto possível da
+    média harmônica deles. Boca de braço é fixa (costura exata); ponto
+    de esquina do contorno é livre (a cota interpolada entre sarjetas
+    vizinhas concentrava a rampa). Se as bocas fixas forem incompatíveis
+    com o limite, o nó cai no meio do intervalo inviável: a violação
+    restante é a mínima possível e continua visível no gate."""
+    if not slope_limit:
+        return z
+    lim = slope_limit * 0.85   # margem p/ gradiente do triângulo vs aresta
+    for _ in range(passes):
+        delta = 0.0
+        for k in free:
+            lo, hi = -1e18, 1e18
+            num = den = 0.0
+            for q, d in adj[k]:
+                lo = max(lo, z[q] - lim * d)
+                hi = min(hi, z[q] + lim * d)
+                w = 1.0 / max(d, 0.05)
+                num += w * z[q]; den += w
+            v = num / den if den else z[k]
+            v = min(max(v, lo), hi) if lo <= hi else (lo + hi) / 2.0
+            delta = max(delta, abs(v - z[k]))
+            z[k] = v
+        if delta < 1e-6:
+            break
+    return z
+
+
+def harmonic_polar_patch(center, boundary, rings, fixed=None, slope_limit=None, base=None):
     """Superfície única do cruzamento: anéis polares entre o nó e o
-    contorno (bocas dos braços + raios de esquina), cotas internas por
-    relaxação harmônica (pesos 1/d) com o contorno fixo. Concordância de
-    nível sem dobra e sem leque de triângulos íngremes."""
+    contorno (bocas dos braços + raios de esquina), cotas por relaxação
+    harmônica com projeção no limite de rampa. `fixed[i]` marca ponto
+    de boca (cota intocável, costura exata); os demais pontos do
+    contorno ajustam a cota. Retorna (triângulos, cotas do contorno).
+    `base(x, z)`: plano de greide do cruzamento; a relaxação age só sobre o
+    RESÍDUO do contorno em relação a ele (abaulamento, sarjeta: centímetros),
+    então o interior é o plano + resíduo limitado (princípio do máximo), sem
+    dobra local; nesse caso não há projeção de rampa (o plano já é a rampa)."""
     nb = len(boundary)
+    fixed = fixed or [True] * nb
+    if base is not None:
+        res_b = [(b[0], b[1] - base(b[0], b[2]), b[2]) for b in boundary]
+        tris_r, bz_r = harmonic_polar_patch((center[0], 0.0, center[2]), res_b, rings, fixed=fixed)
+        tris_ = [tuple((v[0], v[1] + base(v[0], v[2]), v[2]) for v in t) for t in tris_r]
+        return tris_, [bz_r[i] + base(boundary[i][0], boundary[i][2]) for i in range(nb)]
     cx, cz = center[0], center[2]
     xz = {}
     z = {}
@@ -1799,27 +2160,30 @@ def harmonic_polar_patch(center, boundary, rings):
         if k == "c":
             return [(i, 1) for i in range(nb)]
         i, r = k
-        out = [((i - 1) % nb, r), ((i + 1) % nb, r), (i, r + 1)]
+        out = [((i - 1) % nb, r), ((i + 1) % nb, r)]
+        if r < rings:
+            out.append((i, r + 1))
         out.append("c" if r == 1 else (i, r - 1))
         return out
-    inner = ["c"] + [(i, r) for i in range(nb) for r in range(1, rings)]
-    W = {}
-    for k in inner:
-        ws = []
-        for q in nbrs(k):
-            d = math.hypot(xz[k][0] - xz[q][0], xz[k][1] - xz[q][1])
-            ws.append((q, 1.0 / max(d, 0.05)))
-        W[k] = ws
+    free = ["c"] + [(i, r) for i in range(nb) for r in range(1, rings)] + \
+           [(i, rings) for i in range(nb) if not fixed[i]]
+    adj = {}
+    for k in free:
+        adj[k] = [(q, math.hypot(xz[k][0] - xz[q][0], xz[k][1] - xz[q][1]))
+                  for q in nbrs(k)]
     for _ in range(400):
         delta = 0.0
-        for k in inner:
-            num = sum(w * z[q] for q, w in W[k])
-            den = sum(w for _, w in W[k])
+        for k in free:
+            num = den = 0.0
+            for q, d in adj[k]:
+                w = 1.0 / max(d, 0.05)
+                num += w * z[q]; den += w
             v = num / den
             delta = max(delta, abs(v - z[k]))
             z[k] = v
         if delta < 1e-5:
             break
+    _slope_limit_relax(xz, z, adj, free, slope_limit)
 
     def P3(k):
         return (xz[k][0], z[k], xz[k][1])
@@ -1831,8 +2195,7 @@ def harmonic_polar_patch(center, boundary, rings):
             a, b, c, d = (i, r), (j, r), (j, r + 1), (i, r + 1)
             tris.append((P3(a), P3(b), P3(c)))
             tris.append((P3(a), P3(c), P3(d)))
-    return tris
-
+    return tris, [z[(i, rings)] for i in range(nb)]
 
 def surface_grade_grid(mesh_json, step=0.5, base=1.0):
     """Rampa máxima medida por diferenças finitas (base de 1 m) sobre a
@@ -1953,8 +2316,14 @@ def _decide_blocked(vis, junctions_rep, jgeo, ends, chains, already, raw=None, t
                 ha = [t for t in (ha or []) if abs(t[0] - q[1]) <= win]
                 hb = [t for t in (hb or []) if abs(t[0] - q[1]) <= win]
                 if ha and hb:
-                    # na linha da emenda, todas as superfícies na mesma cota
+                    # na linha da emenda, todas as superfícies na mesma cota;
+                    # ponto exatamente sobre a emenda pode não estar DENTRO de
+                    # triângulo algum (numérico): amostra a 1 cm de cada lado
                     hq = [t[0] for t in road_now.heights(q[0], q[2]) if abs(t[0] - q[1]) <= win]
+                    if not hq:
+                        for ox, oz in ((tq[0], tq[1]), (-tq[0], -tq[1]), (tq[1], -tq[0]), (-tq[1], tq[0])):
+                            hq += [t[0] for t in road_now.heights(q[0] + ox * 0.01, q[2] + oz * 0.01)
+                                   if abs(t[0] - q[1]) <= win]
                     ok = bool(hq) and max(hq) - min(hq) <= 0.03
                 if not ok:
                     seam_bad += 1
@@ -1985,12 +2354,30 @@ def _decide_blocked(vis, junctions_rep, jgeo, ends, chains, already, raw=None, t
                     jr["terrain_grade_at_max"] = _r(tg, 3)
                     jr["slope_limit_basis"] = "KEEP_REAL_REFERENCE"
                     slope_lim = real_lim
+        pln = jgeo[jr["node_id"]].get("plane")
+        if pln is not None:
+            jr["plane_grade"] = _r(pln["grade"], 3)
+            jr["plane_samples"] = pln["samples"]
+            if pln["capped"]:
+                jr["plane_capped"] = True
+            if pln["grade"] + PARAMS["junction_plane_slack"] > slope_lim:
+                # a placa É o plano ajustado ao terreno (KEEP_REAL_REFERENCE);
+                # folga = abaulamento/sarjeta/torção das bocas
+                slope_lim = pln["grade"] + PARAMS["junction_plane_slack"]
+                jr["slope_limit_basis"] = "junction_plane_terrain_fit"
         jr["max_slope"] = _r(slope, 3)
         jr["slope_limit"] = _r(slope_lim, 3)
         jr["mouth_points_unsupported"] = seam_bad
         if (slope > slope_lim or seam_bad) and os.environ.get("BOAS_DIAG"):
             jr["raw_tris"] = [[[_r(v) for v in jm.pos[i]] for i in jm.idx[k:k + 3]] for k in ks]
-        if slope > slope_lim or seam_bad:
+        if seam_bad and slope <= slope_lim:
+            # costura imperfeita num ponto de boca: a placa FICA (removê-la abre
+            # um vazio maior que o defeito); o efeito físico é medido pelos
+            # gates de buraco/degrau/degrau de rodagem; registrado p/ revisão
+            jr["mouth_seam_review"] = {"points": seam_bad, "classification": "NEEDS_REVIEW",
+                                       "reason": "ponto de boca sem as duas superfícies na mesma cota a 5 cm "
+                                                 "(pista encostada na boca); gates físicos medem o efeito"}
+        if slope > slope_lim:
             out.append({"node_id": jr["node_id"], "max_slope": _r(slope, 3), "slope_limit": _r(slope_lim, 3),
                         "max_slope_at": at, "mouth_points_unsupported": seam_bad,
                         "triangulation": jr["triangulation"], "classification": "NEEDS_REVIEW",
@@ -2049,11 +2436,16 @@ class BuiltRoadIndex:
                     out[cid] = (d, ca + t * L)
         return out
 
-    def height(self, cid, s, d):
+    def height(self, cid, s, d, x=None, z=None):
         P = PARAMS
         c = self.chains[cid]
         W = c["width_m"]; G = P["gutter_width_m"]
         z0 = profile_at(self.profs[cid], s)
+        if c.get("_warp") and x is not None:
+            # torção: offset ASSINADO (d é distância sem sinal)
+            fp_, _t_, fr_, _m_ = c["polyline"].frame(min(max(s, 1e-6), c["polyline"].length - 1e-6))
+            o_ = (x - fp_[0]) * fr_[0] + (z - fp_[1]) * fr_[1]
+            z0 += warp_dz(c, s, max(-W / 2, min(W / 2, o_)))
         a = min(abs(d), W / 2)
         if a <= W / 2 - G:
             return z0 - P["crown_crossfall"] * a
@@ -2075,12 +2467,13 @@ def open_side_runs(chain, s0, s1, sg, index, own_prof, step=0.5):
         s = s0 + (s1 - s0) * i / n
         p, t, r, miter = pl.frame(s)
         q = add(p, mul(r, sg * (W / 2) * miter))
-        z_self = profile_at(own_prof, s) - P["crown_crossfall"] * (W / 2 - P["gutter_width_m"]) - P["gutter_drop_m"]
+        z_self = profile_at(own_prof, s) - P["crown_crossfall"] * (W / 2 - P["gutter_width_m"]) - P["gutter_drop_m"] \
+            + warp_dz(chain, s, sg * (W / 2))
         hit = False
         for cid, (d, so) in index.covers(q[0], q[1], margin=P["open_side_margin_m"]).items():
             if cid == chain["id"]:
                 continue
-            if abs(index.height(cid, so, d) - z_self) <= P["open_side_level_m"]:
+            if abs(index.height(cid, so, d, q[0], q[1]) - z_self) <= P["open_side_level_m"]:
                 hit = True
                 break
         flags.append((s, hit))
@@ -2117,7 +2510,67 @@ def open_factor(runs, s):
     return f
 
 
-def blend_shared_road(meshes, index, roles=("intersection", "carriageway", "gutter")):
+def _key3(p):
+    return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
+
+
+def refine_shared_road(meshes, index, roles=("intersection", "carriageway", "gutter"), lmax=1.5, passes=4):
+    """Refino CONFORME da malha de rodagem onde duas ou mais vias se cobrem
+    (pistas encostadas): arestas mais longas que lmax são divididas ao meio
+    em todos os triângulos que as contêm (de qualquer papel), sem fresta.
+    A mistura só move vértices; triângulo de 8 m sobre a emenda de duas
+    pistas não tem vértice onde as seções divergem. Os pontos novos ficam
+    no plano do triângulo original (forma inalterada até a mistura)."""
+    def ekey(a, b):
+        return (a, b) if a <= b else (b, a)
+    total = 0
+    for _ in range(passes):
+        marked = set()
+        for r in roles:
+            m = meshes.get(r)
+            if m is None:
+                continue
+            for k in range(0, len(m.idx), 3):
+                P3 = [m.pos[i] for i in m.idx[k:k + 3]]
+                cx = (P3[0][0] + P3[1][0] + P3[2][0]) / 3; cz = (P3[0][2] + P3[1][2] + P3[2][2]) / 3
+                if len(index.covers(cx, cz)) >= 2 or any(len(index.covers(q[0], q[2])) >= 2 for q in P3):
+                    for a, b in ((0, 1), (1, 2), (2, 0)):
+                        A_, B_ = P3[a], P3[b]
+                        if math.hypot(B_[0] - A_[0], B_[2] - A_[2]) > lmax:
+                            marked.add(ekey(A_, B_))
+        if not marked:
+            break
+        for r in roles:
+            m = meshes.get(r)
+            if m is None:
+                continue
+            new = Mesh(m.role, m.layer, m.material)
+            for k in range(0, len(m.idx), 3):
+                P3 = [m.pos[i] for i in m.idx[k:k + 3]]
+                Mesh.current_tag = m.tags[k // 3]
+                sp = [ekey(P3[a], P3[(a + 1) % 3]) in marked for a in range(3)]
+                if not any(sp):
+                    new.tri(*P3)
+                    continue
+                M = [tuple((P3[a][c] + P3[(a + 1) % 3][c]) / 2 for c in range(3)) for a in range(3)]
+                n_ = sum(sp)
+                if n_ == 3:
+                    new.tri(P3[0], M[0], M[2]); new.tri(M[0], P3[1], M[1])
+                    new.tri(M[2], M[1], P3[2]); new.tri(M[0], M[1], M[2])
+                elif n_ == 1:
+                    a = sp.index(True)
+                    o = (a + 2) % 3
+                    new.tri(P3[a], M[a], P3[o]); new.tri(M[a], P3[(a + 1) % 3], P3[o])
+                else:
+                    a = sp.index(False)                  # aresta inteira: a -> a+1
+                    b_, c_ = (a + 1) % 3, (a + 2) % 3     # divididas: b_->c_ e c_->a
+                    new.tri(P3[a], P3[b_], M[b_]); new.tri(P3[a], M[b_], M[c_]); new.tri(M[b_], P3[c_], M[c_])
+                total += 1
+            meshes[r] = new
+    return total
+
+
+def blend_shared_road(meshes, index, roles=("intersection", "carriageway", "gutter"), moves=None, arms=None):
     """Concordância das pistas encostadas: a cota de todo vértice de pista
     coberto por pistas construídas é a média das cotas de projeto delas,
     pesada pela distância à borda de cada uma. É função só da posição em
@@ -2131,13 +2584,27 @@ def blend_shared_road(meshes, index, roles=("intersection", "carriageway", "gutt
         m = meshes.get(role)
         if m is None:
             continue
+        # placa de cruzamento: os braços dela encontram a placa na boca por
+        # construção; além da boca, a seção do braço extrapolada não é cota
+        # da placa (rede: placa = plano do cruzamento). Só pistas encostadas
+        # que NÃO são braço daquele cruzamento entram na mistura
+        own = {}
+        if arms and role == "intersection":
+            for kk in range(0, len(m.idx), 3):
+                a_ = arms.get(m.tags[kk // 3])
+                if a_:
+                    for i_ in m.idx[kk:kk + 3]:
+                        own.setdefault(i_, set()).update(a_)
         for k, p in enumerate(m.pos):
             cov = index.covers(p[0], p[2])
             if not cov:
                 continue
+            skip = own.get(k, ())
             num = 0.0; den = 0.0; n = 0
             for cid, (d, so) in cov.items():
-                h = index.height(cid, so, d)
+                if cid in skip:
+                    continue
+                h = index.height(cid, so, d, p[0], p[2])
                 if abs(h - p[1]) > lvl:
                     continue
                 w = index.chains[cid]["width_m"] / 2 - d
@@ -2150,17 +2617,20 @@ def blend_shared_road(meshes, index, roles=("intersection", "carriageway", "gutt
             if abs(y - p[1]) > 5e-4:
                 dmax = max(dmax, abs(y - p[1]))
                 m.pos[k] = (p[0], _r(y), p[2])
+                if moves is not None:
+                    moves[_key3(p)] = m.pos[k]
                 moved += 1
     return moved, dmax
 
 
-def weld_road_seams(meshes, roles=("intersection", "carriageway", "gutter"), max_dy=0.30, tol=0.005):
+def weld_road_seams(meshes, roles=("intersection", "carriageway", "gutter"), max_dy=0.30, tol=0.005, moves=None):
     """Solda de emenda entre superfícies de rodagem: (1) remove junções em
     T inserindo, em cada aresta de contorno, os vértices de contorno de
     outras peças que caem sobre ela; (2) iguala a cota dos vértices
     coincidentes em planta (média) quando o desnível é <= max_dy. Acima
     disso o desnível é real (meio-fio/contenção) e fica para o gate."""
     ms = [meshes[r] for r in roles if r in meshes]
+    rank = [PRIORITY.index(r) if r in PRIORITY else len(PRIORITY) for r in roles if r in meshes]
 
     def bkey(p):
         return (round(p[0] / tol), round(p[2] / tol))
@@ -2301,9 +2771,17 @@ def weld_road_seams(meshes, roles=("intersection", "carriageway", "gutter"), max
         if hi - lo > max_dy:
             kept += 1
             continue
-        y = _r(sum(ys) / len(ys))
+        # âncora: superfície de maior prioridade presente (placa de cruzamento
+        # > pista > sarjeta > meio-fio > rampa > calçada); a média só entre
+        # peças do mesmo papel (pistas encostadas). Média entre papéis
+        # entortava a placa projetada em direção à calçada/sarjeta vizinha
+        top = min(rank[mi] for mi, _ in mem)
+        ya = [ms[mi].pos[i][1] for mi, i in mem if rank[mi] == top]
+        y = _r(sum(ya) / len(ya))
         x0, z0 = min(xs)
         for mi, i in mem:
+            if moves is not None:
+                moves[_key3(ms[mi].pos[i])] = (x0, y, z0)
             ms[mi].pos[i] = (x0, y, z0)
         welded += 1; dmax = max(dmax, hi - lo)
     # piso não tem face vertical: lascas criadas pela solda saem
@@ -2311,6 +2789,61 @@ def weld_road_seams(meshes, roles=("intersection", "carriageway", "gutter"), max
         if r in meshes:
             meshes[r] = _drop_slivers(meshes[r])
     return {"welded_vertices": welded, "max_dy_welded_m": _r(dmax, 3), "seams_kept_over_max": kept}
+
+
+def conform_road_seams(meshes, roles=("intersection", "carriageway", "gutter"), max_dy=0.30, probe=0.03,
+                       passes=2, moves=None):
+    """Conformação das emendas NÃO coincidentes de superfícies de rodagem
+    (pista encostada em placa/pista sem vértice comum): cada vértice de borda
+    passa a seguir a superfície vizinha logo além da borda quando o desnível
+    é pequeno (<= max_dy; acima disso é contenção/meio-fio real). Vizinha de
+    prioridade maior manda; mesma prioridade: média. Retorna vértices movidos."""
+    rank = {r: (PRIORITY.index(r) if r in PRIORITY else len(PRIORITY)) for r in roles}
+    moved = 0
+    for _ in range(passes):
+        js = {r: meshes[r].to_json() for r in roles if r in meshes}
+        samp = {r: SurfaceSampler([js[r]]) for r in js}
+        for r in js:
+            m = meshes[r]
+            cnt = {}
+            for k in range(0, len(m.idx), 3):
+                for a, b, c in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+                    ia, ib = m.idx[k + a], m.idx[k + b]
+                    e = (ia, ib) if ia <= ib else (ib, ia)
+                    cnt.setdefault(e, []).append(m.idx[k + c])
+            newy = {}
+            for (ia, ib), opp in cnt.items():
+                if len(opp) != 1:
+                    continue
+                A_, B_, C_ = m.pos[ia], m.pos[ib], m.pos[opp[0]]
+                L = math.hypot(B_[0] - A_[0], B_[2] - A_[2])
+                if L < 1e-4:
+                    continue
+                nx, nz = (B_[2] - A_[2]) / L, -(B_[0] - A_[0]) / L
+                mx, mz = (A_[0] + B_[0]) / 2, (A_[2] + B_[2]) / 2
+                if (C_[0] - mx) * nx + (C_[2] - mz) * nz > 0:
+                    nx, nz = -nx, -nz
+                for vi in (ia, ib):
+                    P_ = m.pos[vi]
+                    best = None
+                    for r2, S2 in samp.items():
+                        if rank[r2] > rank[r]:
+                            continue
+                        for h, _ in S2.heights(P_[0] + nx * probe, P_[2] + nz * probe):
+                            dy = h - P_[1]
+                            if 0.005 < abs(dy) <= max_dy and (best is None or abs(dy) < abs(best[0])):
+                                best = (dy, rank[r2] < rank[r])
+                    if best is not None:
+                        tgt = P_[1] + (best[0] if best[1] else best[0] / 2)
+                        newy.setdefault(vi, []).append(tgt)
+            for vi, ys in newy.items():
+                P_ = m.pos[vi]
+                q = (P_[0], _r(sum(ys) / len(ys)), P_[2])
+                if moves is not None:
+                    moves[_key3(P_)] = q
+                m.pos[vi] = q
+                moved += 1
+    return moved
 
 
 def drop_mid_road_walls(lateral, visual_faces, road_meshes):
@@ -2423,6 +2956,887 @@ def mid_road_wall_audit(lateral, road_meshes):
     return {"walls": n, "length_m": _r(length, 1), "example_at": at}
 
 
+# ------------------------------------------------ terreno inteiro
+def _point_in_tri_xz(t, x, z):
+    (x0, _, z0), (x1, _, z1), (x2, _, z2) = t
+    d = (x1 - x0) * (z2 - z0) - (z1 - z0) * (x2 - x0)
+    if abs(d) < 1e-12:
+        return False
+    w1 = ((x - x0) * (z2 - z0) - (z - z0) * (x2 - x0)) / d
+    w2 = ((x1 - x0) * (z - z0) - (z1 - z0) * (x - x0)) / d
+    return w1 >= -1e-9 and w2 >= -1e-9 and 1 - w1 - w2 >= -1e-9
+
+
+def _plane_y_tri(t, x, z):
+    (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = t
+    d = (x1 - x0) * (z2 - z0) - (z1 - z0) * (x2 - x0)
+    if abs(d) < 1e-12:
+        return (y0 + y1 + y2) / 3
+    w1 = ((x - x0) * (z2 - z0) - (z - z0) * (x2 - x0)) / d
+    w2 = ((x1 - x0) * (z - z0) - (z1 - z0) * (x - x0)) / d
+    return y0 + w1 * (y1 - y0) + w2 * (y2 - y0)
+
+
+def terrain_fill(terrain_meshes, cover_meshes, cell=2.0, stack=2.5):
+    """Terreno de colisão da área inteira: terreno de referência recortado
+    de forma EXATA sob o chão autoral (pista, calçada, concordância...),
+    por célula de 2 m (cada pedaço só enfrenta os candidatos da própria
+    célula). Terreno mais de `stack` m ABAIXO do chão autoral (sob viaduto)
+    fica; terreno acima ou rente sai (a rua em corte tem contenção até o
+    topo). Alturas no plano do triângulo original."""
+    cover = []
+    grid = {}
+    for m in cover_meshes:
+        for t in mesh_triangles(m):
+            k = len(cover)
+            cover.append(t)
+            x0 = int(math.floor(min(v[0] for v in t) / cell)); x1 = int(math.floor(max(v[0] for v in t) / cell))
+            z0 = int(math.floor(min(v[2] for v in t) / cell)); z1 = int(math.floor(max(v[2] for v in t) / cell))
+            for gx in range(x0, x1 + 1):
+                for gz in range(z0, z1 + 1):
+                    grid.setdefault((gx, gz), []).append(k)
+
+    def covered(x, z, y):
+        for k in grid.get((int(math.floor(x / cell)), int(math.floor(z / cell))), ()):
+            t = cover[k]
+            if _point_in_tri_xz(t, x, z) and _plane_y_tri(t, x, z) - stack <= y:
+                return True
+        return False
+
+    def cover_level(x, z):
+        # cotas da cobertura que contém (x, z)
+        out_ = []
+        for k in grid.get((int(math.floor(x / cell)), int(math.floor(z / cell))), ()):
+            t = cover[k]
+            if _point_in_tri_xz(t, x, z):
+                out_.append(_plane_y_tri(t, x, z))
+        return out_
+
+    out = Mesh("terrain", "collision", "terreno")
+    Mesh.current_tag = "terrain_fill"
+    stats = {"input_triangles": 0, "untouched": 0, "clipped": 0, "dropped_slivers": 0}
+    for m in terrain_meshes:
+        for tri in mesh_triangles(m):
+            stats["input_triangles"] += 1
+            xs = [v[0] for v in tri]; zs = [v[2] for v in tri]
+            gx0 = int(math.floor(min(xs) / cell)); gx1 = int(math.floor(max(xs) / cell))
+            gz0 = int(math.floor(min(zs) / cell)); gz1 = int(math.floor(max(zs) / cell))
+            if not any(grid.get((gx, gz)) for gx in range(gx0, gx1 + 1) for gz in range(gz0, gz1 + 1)):
+                out.tri(*tri)
+                stats["untouched"] += 1
+                continue
+            stats["clipped"] += 1
+            for gx in range(gx0, gx1 + 1):
+                for gz in range(gz0, gz1 + 1):
+                    cx0, cz0 = gx * cell, gz * cell
+                    cx1, cz1 = cx0 + cell, cz0 + cell
+                    pc = [tuple(v) for v in tri]
+                    for a, b in (((cx0, cz0), (cx1, cz0)), ((cx1, cz0), (cx1, cz1)),
+                                 ((cx1, cz1), (cx0, cz1)), ((cx0, cz1), (cx0, cz0))):
+                        pc = _clip_halfplane(pc, a, b, keep_left=True)
+                        if len(pc) < 3:
+                            break
+                    if len(pc) < 3:
+                        continue
+                    local = [pc]; touched = False
+                    for k in sorted(grid.get((gx, gz), ())):
+                        o = cover[k]
+                        if max(v[0] for v in o) < cx0 or min(v[0] for v in o) > cx1 or \
+                                max(v[2] for v in o) < cz0 or min(v[2] for v in o) > cz1:
+                            continue
+                        hit = [q for q in local if _sat_overlap(q, o)]
+                        if not hit:
+                            continue
+                        # nível: só sai o que não está bem abaixo (viaduto)
+                        ov = _overlap_poly(tri, o)
+                        if ov and all(_plane_y_tri(tri, q[0], q[2]) < _plane_y_tri(o, q[0], q[2]) - stack for q in ov):
+                            continue
+                        touched = True
+                        nl = []
+                        for q in local:
+                            nl.extend(_subtract(q, o) if _sat_overlap(q, o) else [q])
+                        local = nl
+                        if not local:
+                            break
+                    for q in local:
+                        if touched:
+                            # só lasca degenerada (< 2 cm²) ou pedaço com centróide
+                            # estritamente sob a cobertura; faixas finas junto à
+                            # borda FICAM (senão abrem fresta em volta de tudo)
+                            if _area2(q) < 2e-4:
+                                stats["dropped_slivers"] += 1
+                                continue
+                            # lasca de emenda: sobra de arredondamento (mm) ou
+                            # fresta (cm) entre peças da cobertura. Mais fina que
+                            # terrain_sliver_width_m não é chão (a cápsula de
+                            # 0,32 m não a usa) e a borda dela virava "degrau" e
+                            # muro de contenção no meio da pista/meio-fio
+                            if _piece_width(q) < PARAMS["terrain_sliver_width_m"] and \
+                                    _floating_strip(q, tri, cover_level, PARAMS["autostep_m"]):
+                                stats["dropped_seam_slivers"] = stats.get("dropped_seam_slivers", 0) + 1
+                                continue
+                            cx = sum(v[0] for v in q) / len(q); cz = sum(v[2] for v in q) / len(q)
+                            # sai só se estiver coberto POR INTEIRO (centróide e
+                            # pontos médios até cada vértice): pedaço só em parte
+                            # sob a cobertura preenche vazio entre peças autorais
+                            probes_ = [(cx, cz)] + [((cx + v[0]) / 2, (cz + v[2]) / 2) for v in q]
+                            if all(covered(px_, pz_, _plane_y_tri(tri, px_, pz_)) for px_, pz_ in probes_):
+                                stats["dropped_slivers"] += 1
+                                continue
+                        for i in range(1, len(q) - 1):
+                            out.tri(*[(v[0], _r(_plane_y_tri(tri, v[0], v[2])), v[2]) for v in (q[0], q[i], q[i + 1])])
+    return out, stats
+
+
+def sub3(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def cross3(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _wall_segments(lateral_mesh):
+    """Muros como TRECHOS em planta: triângulos verticais agrupados pela
+    projeção (segmento XZ); em cada ponta, base = menor cota e topo = maior.
+    Ler "os dois vértices mais baixos" do triângulo erra em muro inclinado
+    (ponta alta de um lado mais baixa que a base do outro). Retorna
+    [(a_base, b_base, top_a, top_b)]."""
+    groups = {}
+    for t in mesh_triangles(lateral_mesh):
+        xz = sorted({(round(q[0], 3), round(q[2], 3)) for q in t})
+        if len(xz) != 2:
+            continue
+        g = groups.setdefault(tuple(xz), {xz[0]: [], xz[1]: []})
+        for q in t:
+            g[(round(q[0], 3), round(q[2], 3))].append(q[1])
+    out = []
+    for (p0, p1), g in groups.items():
+        if math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 0.02:
+            continue
+        out.append(((p0[0], min(g[p0]), p0[1]), (p1[0], min(g[p1]), p1[1]), max(g[p0]), max(g[p1])))
+    return out
+
+
+def ground_seam_audit(ground_meshes, lateral_mesh, reference, autostep=0.24, probe=0.03,
+                      declared=None, cell=1.0, return_edges=False):
+    """Emenda do chão inteiro (autoral + terreno): toda borda do chão andável
+    tem, 3 cm para fora, (a) chão na mesma cota (<= autostep) ou (b) uma
+    parede de colisão declarada ao longo dela. Onde o terreno de referência
+    existe e não há chão: BURACO. Chão com desnível > autostep sem parede:
+    DEGRAU intransponível. Fora da referência (mar, borda do mapa) não conta."""
+    S = SurfaceSampler(ground_meshes)
+    R = SurfaceSampler(reference)
+    walls = {}
+    for a, b, ta, tb in _wall_segments(lateral_mesh):
+        for gx in range(int(math.floor(min(a[0], b[0]) / cell)), int(math.floor(max(a[0], b[0]) / cell)) + 1):
+            for gz in range(int(math.floor(min(a[2], b[2]) / cell)), int(math.floor(max(a[2], b[2]) / cell)) + 1):
+                walls.setdefault((gx, gz), []).append((a, b, ta, tb))
+
+    def wall_near(x, z, y, y_hi=None):
+        # parede tem de cobrir a FACE do desnível: base no nível baixo e topo
+        # até o nível alto (meio-fio de 15 cm ao lado de degrau de 50 cm não
+        # fecha a face; o resto seria parede invisível na borda do piso)
+        y_hi = y if y_hi is None else y_hi
+        for a, b, ta, tb in walls.get((int(math.floor(x / cell)), int(math.floor(z / cell))), ()):
+            ex, ez = b[0] - a[0], b[2] - a[2]
+            L2 = ex * ex + ez * ez
+            t = max(0.0, min(1.0, ((x - a[0]) * ex + (z - a[2]) * ez) / L2))
+            base = a[1] + (b[1] - a[1]) * t
+            top = ta + (tb - ta) * t
+            if math.hypot(a[0] + ex * t - x, a[2] + ez * t - z) <= 0.08 and top > max(y + 0.05, y_hi - 0.05) \
+                    and base <= y + 0.30:
+                return True
+        return False
+    cnt = {}; first = {}
+    for m in ground_meshes:
+        for tri in mesh_triangles(m):
+            for i in range(3):
+                A_, B_, C_ = tri[i], tri[(i + 1) % 3], tri[(i + 2) % 3]
+                ka = (round(A_[0], 3), round(A_[2], 3), round(A_[1], 2))
+                kb = (round(B_[0], 3), round(B_[2], 3), round(B_[1], 2))
+                e = (ka, kb) if ka <= kb else (kb, ka)
+                cnt[e] = cnt.get(e, 0) + 1
+                first.setdefault(e, (A_, B_, C_))
+    holes = []; steps = []; step_edges = []; hole_pts = []
+    for e, c in cnt.items():
+        if c != 1:
+            continue
+        A_, B_, C_ = first[e]
+        L = math.hypot(B_[0] - A_[0], B_[2] - A_[2])
+        if L < 0.02:
+            continue
+        mx, my, mz = (A_[0] + B_[0]) / 2, (A_[1] + B_[1]) / 2, (A_[2] + B_[2]) / 2
+        nx, nz = (B_[2] - A_[2]) / L, -(B_[0] - A_[0]) / L
+        if (C_[0] - mx) * nx + (C_[2] - mz) * nz > 0:
+            nx, nz = -nx, -nz
+        qx, qz = mx + nx * probe, mz + nz * probe
+        hs = [h for h, _ in S.heights(qx, qz)]
+        if declared is not None and declared(mx, mz):
+            continue
+        # folga NA ARESTA: o triângulo vizinho achado a 3/8/15 cm é avaliado
+        # no próprio plano de volta no ponto da aresta; comparar a cota do
+        # vizinho no ponto de sonda com a da borda acusava "degrau" em toda
+        # emenda de terreno íngreme (penhasco, encosta) e talude×pista
+        def gaps(px_, pz_, py_, dd):
+            return [h - py_ for h in S.heights_at_edge(px_ + nx * dd, pz_ + nz * dd, px_, pz_)]
+        cont = False
+        for dd in (0.08, 0.15):
+            if any(abs(gp) <= autostep for gp in gaps(mx, mz, my, dd)):
+                cont = True
+                break
+        if cont:
+            continue
+        if not hs:
+            # fresta de cm até chão em OUTRO nível (8-15 cm além): é degrau com
+            # fresta (pede contenção), não vazio; buraco = nenhum chão a 15 cm
+            far = gaps(mx, mz, my, 0.08) or gaps(mx, mz, my, 0.15)
+            if not far:
+                if R.heights(qx, qz) and not wall_near(mx, mz, my):
+                    holes.append((L, mx, my, mz))
+                    hole_pts.append((qx + nx * 0.02, my, qz + nz * 0.02))
+                continue
+            hs = far
+            gq = far
+        else:
+            gq = gaps(mx, mz, my, probe)
+        dy = min(gq, key=abs) if gq else min(hs, key=lambda h: abs(h - my)) - my
+        if abs(dy) > autostep:
+            # o desnível tem de se confirmar ao longo da aresta (1/4 e 3/4),
+            # não só no ponto médio: lasca de emenda não é degrau
+            for f_ in (0.25, 0.75):
+                px_ = A_[0] + (B_[0] - A_[0]) * f_; pz_ = A_[2] + (B_[2] - A_[2]) * f_
+                py_ = A_[1] + (B_[1] - A_[1]) * f_
+                if any(abs(gp) <= autostep for dd in (probe, 0.08, 0.15) for gp in gaps(px_, pz_, py_, dd)):
+                    dy = 0.0
+                    break
+        if abs(dy) > autostep and not (wall_near(mx, mz, min(my, my + dy), max(my, my + dy)) if abs(dy) < 2.5
+                                       else wall_near(mx, mz, my)):
+            steps.append((L, mx, my, mz, dy))
+            step_edges.append((A_, B_, dy, (nx, nz)))
+
+    def summary(items, k):
+        tot = sum(i[0] for i in items)
+        spots = {}
+        for it in items:
+            key = (int(math.floor(it[1] / 10.0)), int(math.floor(it[3] / 10.0)))
+            sp = spots.setdefault(key, {"at": [_r(it[1], 1), _r(it[3], 1)], "length_m": 0.0})
+            sp["length_m"] = _r(sp["length_m"] + it[0], 2)
+            if k == "steps":
+                sp["dy_m"] = _r(max(sp.get("dy_m", 0.0), abs(it[4])), 3)
+        top = sorted(spots.values(), key=lambda s_: -s_["length_m"])[:25]
+        return {"length_m": _r(tot, 1), "edges": len(items), "spots": top}
+    out = {"holes": summary(holes, "holes"), "steps": summary(steps, "steps")}
+    if return_edges:
+        out["_step_edges"] = step_edges
+        out["_hole_points"] = hole_pts
+    return out
+
+
+def _nav_checker(ground_meshes, lateral_mesh, autostep=0.24, step=0.25, cell=1.0, foot=0.10):
+    """Teste de UMA aresta pedonal sobre a colisão real (autoral + terreno +
+    paredes): chão perto da cota, sem salto > autostep entre amostras de
+    25 cm e sem atravessar parede mais alta que o autostep. Retorna None
+    (caminhável) ou o motivo. É o critério do gate e do reparo do grafo."""
+    S = SurfaceSampler(ground_meshes)
+    walls = {}
+    for a, b, ta, tb in _wall_segments(lateral_mesh):
+        for gx in range(int(math.floor(min(a[0], b[0]) / cell)), int(math.floor(max(a[0], b[0]) / cell)) + 1):
+            for gz in range(int(math.floor(min(a[2], b[2]) / cell)), int(math.floor(max(a[2], b[2]) / cell)) + 1):
+                walls.setdefault((gx, gz), []).append((a, b, ta, tb))
+
+    def crosses(p, q):
+        def cr(o, a, b):
+            return (a[0] - o[0]) * (b[2] - o[2]) - (a[2] - o[2]) * (b[0] - o[0])
+        seen = set()
+        for gx in range(int(math.floor(min(p[0], q[0]) / cell)), int(math.floor(max(p[0], q[0]) / cell)) + 1):
+            for gz in range(int(math.floor(min(p[2], q[2]) / cell)), int(math.floor(max(p[2], q[2]) / cell)) + 1):
+                for w in walls.get((gx, gz), ()):
+                    if id(w) in seen:
+                        continue
+                    seen.add(id(w))
+                    a, b, ta, tb = w
+                    if cr(p, q, a) * cr(p, q, b) < 0 and cr(a, b, p) * cr(a, b, q) < 0:
+                        # cota do caminho no cruzamento com a parede
+                        tp = abs(cr(a, b, p)) / max(1e-9, abs(cr(a, b, p)) + abs(cr(a, b, q)))
+                        yp = p[1] + (q[1] - p[1]) * tp
+                        # base/topo do muro NO ponto de cruzamento
+                        ua = abs(cr(p, q, a)) / max(1e-9, abs(cr(p, q, a)) + abs(cr(p, q, b)))
+                        base = a[1] + (b[1] - a[1]) * ua
+                        top = ta + (tb - ta) * ua
+                        # só bloqueia se corta a altura do corpo (0..1,8 m) acima
+                        # do autostep; parede no alto ou abaixo não é obstáculo
+                        if top - base > autostep and base < yp + 1.8 and top > yp + autostep:
+                            return (a, b, top)
+        return None
+
+    def check(A_, B_):
+        L = math.hypot(B_[0] - A_[0], B_[2] - A_[2])
+        n = max(1, int(math.ceil(L / step)))
+        prev = None
+        eps = min(0.45, 0.05 / L) if L > 1e-6 else 0.0
+        for i in range(n + 1):
+            t = eps + (1 - 2 * eps) * i / n
+            x = A_[0] + (B_[0] - A_[0]) * t; z = A_[2] + (B_[2] - A_[2]) * t; y = A_[1] + (B_[1] - A_[1]) * t
+            hs = [h for h, _ in S.heights(x, z) if abs(h - y) <= 0.6]
+            if not hs:
+                # cápsula do jogador (raio 0,32 m): fio de aresta não é buraco;
+                # sem chão num raio de 10 cm é
+                for dx, dz in ((foot, 0), (-foot, 0), (0, foot), (0, -foot)):
+                    hs = [h for h, _ in S.heights(x + dx, z + dz) if abs(h - y) <= 0.6]
+                    if hs:
+                        break
+            if not hs:
+                return ("sem_chao", [_r(x, 2), _r(y, 2), _r(z, 2)])
+            h = min(hs, key=lambda q: abs(q - y))
+            if prev is not None and abs(h - prev) > autostep:
+                return ("degrau", [_r(x, 2), _r(h, 2), _r(z, 2)], _r(h - prev, 3))
+            prev = h
+        # mesmo recuo de 5 cm das pontas (nó sobre a linha de um muro de
+        # ponta não é atravessar o muro)
+        ia = [A_[k] + (B_[k] - A_[k]) * eps for k in range(3)]
+        ib = [A_[k] + (B_[k] - A_[k]) * (1 - eps) for k in range(3)]
+        w = crosses(ia, ib)
+        if w:
+            return ("parede", [_r((w[0][0] + w[1][0]) / 2, 2), _r(w[0][1], 2), _r((w[0][2] + w[1][2]) / 2, 2)],
+                    _r(w[2] - min(w[0][1], w[1][1]), 3))
+        return None
+    return check
+
+
+def nav_ground_audit(nodes, edges, ground_meshes, lateral_mesh, autostep=0.24, step=0.25, cell=1.0,
+                     declared=None, foot=0.10, checker=None):
+    """Cada aresta de navegação, amostrada a cada 25 cm sobre a COLISÃO real
+    (autoral + terreno): chão presente perto da cota da aresta, sem salto
+    entre amostras > autostep e sem atravessar parede mais alta que o
+    autostep. É o que o jogador real (UrbanPlayer + Rapier) consegue andar."""
+    check = checker or _nav_checker(ground_meshes, lateral_mesh, autostep, step, cell, foot)
+    bad = []
+    for e in edges:
+        why = check(nodes[e["from"]]["position"], nodes[e["to"]]["position"])
+        if why:
+            bad.append({"from": e["from"], "to": e["to"], "kind": e["kind"], "problem": why[0], "at": why[1],
+                        **({"dy_m": why[2]} if len(why) > 2 else {})})
+    decl = [b for b in bad if declared is not None and declared(b["at"][0], b["at"][2])]
+    bad = [b for b in bad if not (declared is not None and declared(b["at"][0], b["at"][2]))]
+    by = {}
+    for b in bad:
+        by.setdefault(b["kind"] + ":" + b["problem"], 0)
+        by[b["kind"] + ":" + b["problem"]] += 1
+    return {"edges": len(edges), "bad": len(bad), "by_kind_problem": by, "samples": bad[:400],
+            "declared_zone_bad": len(decl), "declared_samples": decl[:100]}
+
+
+def repair_nav_graph(nodes, edges, check, max_len=25.0, cell=8.0):
+    """Grafo pedonal = o que o jogador real anda. (1) Aresta que a colisão
+    final reprova (muro de contenção, degrau, sem chão) sai, declarada com o
+    motivo. (2) Componentes separados só porque o lado da pista é aberto
+    (pistas encostadas, sem calçada) ou porque a esquina não existe são
+    ligados por travessia não marcada sobre pista contínua de até max_len,
+    aceita só se passa no MESMO teste físico. Retorna (arestas, removidas,
+    adicionadas)."""
+    removed, keep = [], []
+    for e in edges:
+        why = check(nodes[e["from"]]["position"], nodes[e["to"]]["position"])
+        if why:
+            removed.append({"from": e["from"], "to": e["to"], "kind": e["kind"], "problem": why[0], "at": why[1],
+                            **({"dy_m": why[2]} if len(why) > 2 else {}),
+                            "classification": "ADAPT_LOCAL",
+                            "reason": "aresta atravessa contenção/degrau/vazio na colisão final: não é caminho"})
+        else:
+            keep.append(e)
+    parent = {k: k for k in nodes}
+
+    def fnd(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for e in keep:
+        parent[fnd(e["from"])] = fnd(e["to"])
+    grid = {}
+    for k, n in nodes.items():
+        p = n["position"]
+        grid.setdefault((int(math.floor(p[0] / cell)), int(math.floor(p[2] / cell))), []).append(k)
+    added = []
+    R = int(math.ceil(max_len / cell))
+    for _round in range(6):
+        sizes = {}
+        for k in nodes:
+            sizes[fnd(k)] = sizes.get(fnd(k), 0) + 1
+        main = max(sizes, key=lambda r: (sizes[r], r))
+        merged = False
+        for root in sorted(sizes, key=lambda r: (sizes[r], r)):
+            if fnd(root) == fnd(main):
+                continue
+            members = sorted(k for k in nodes if fnd(k) == fnd(root))
+            cands = []
+            for a in members:
+                pa = nodes[a]["position"]
+                gx, gz = int(math.floor(pa[0] / cell)), int(math.floor(pa[2] / cell))
+                for dx in range(-R, R + 1):
+                    for dz in range(-R, R + 1):
+                        for b in grid.get((gx + dx, gz + dz), ()):
+                            if fnd(b) == fnd(a):
+                                continue
+                            pb = nodes[b]["position"]
+                            dd = math.hypot(pa[0] - pb[0], pa[2] - pb[2])
+                            if 0.3 < dd <= max_len and abs(pa[1] - pb[1]) <= 0.6 + 0.15 * dd:
+                                cands.append((dd, a, b))
+            cands.sort()
+            for dd, a, b in cands[:60]:
+                if fnd(a) == fnd(b):
+                    continue
+                if check(nodes[a]["position"], nodes[b]["position"]) is None:
+                    e = {"from": a, "to": b, "kind": "crossing_unmarked", "approved": False,
+                         "note": "travessia não marcada sobre pista contínua (lado aberto/esquina inexistente); "
+                                 "aceita pelo teste físico da colisão final", "length_m": _r(dd, 2)}
+                    keep.append(e); added.append(e)
+                    parent[fnd(a)] = fnd(b)
+                    merged = True
+                    break
+        if not merged:
+            break
+    return keep, removed, added
+
+
+def _bezier(ctrl, n):
+    out = []
+    k = len(ctrl) - 1
+    for i in range(n + 1):
+        t = i / n
+        if k == 2:
+            w = ((1 - t) ** 2, 2 * (1 - t) * t, t * t)
+        else:
+            w = ((1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3)
+        out.append([sum(w[j] * ctrl[j][c] for j in range(k + 1)) for c in range(3)])
+    return out
+
+
+def _min_radius(pts):
+    rmin = float("inf")
+    for i in range(1, len(pts) - 1):
+        a, b, c = pts[i - 1], pts[i], pts[i + 1]
+        ab = math.hypot(b[0] - a[0], b[2] - a[2]); bc = math.hypot(c[0] - b[0], c[2] - b[2])
+        ca = math.hypot(a[0] - c[0], a[2] - c[2])
+        cr_ = abs((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]))
+        if cr_ < 1e-9:
+            continue
+        rmin = min(rmin, ab * bc * ca / (2 * cr_))
+    return rmin
+
+
+def connector_diag(pa, ta, pb, tb, road_s, half_w, n=24, ds=(1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0)):
+    """Evidência de uma conversão inviável: maior raio mínimo entre as
+    curvas testadas e se alguma mantém a carroceria no pavimento."""
+    best_r = 0.0; body_ok = False
+    for d1 in ds:
+        for d2 in ds:
+            ctrl = [pa, [pa[0] + ta[0] * d1, pa[1], pa[2] + ta[1] * d1],
+                    [pb[0] - tb[0] * d2, pb[1], pb[2] - tb[1] * d2], pb]
+            pts = _bezier(ctrl, n)
+            best_r = max(best_r, _min_radius(pts))
+            ok = True
+            for i in range(1, len(pts) - 1):
+                tx, tz = pts[i + 1][0] - pts[i - 1][0], pts[i + 1][2] - pts[i - 1][2]
+                L = math.hypot(tx, tz) or 1.0
+                for off in (0.0, half_w, -half_w):
+                    h = road_s.nearest(pts[i][0] - tz / L * off, pts[i][2] + tx / L * off, pts[i][1])
+                    if h is None or abs(h - pts[i][1]) > 0.5:
+                        ok = False
+                        break
+                if not ok:
+                    break
+            body_ok = body_ok or ok
+    return best_r, body_ok
+
+
+def fit_connector(pa, ta, pb, tb, road_s, rmin, half_w, n=24):
+    """Conversão que o carro do jogo faz numa manobra: raio >= rmin em todo
+    o trecho e a carroceria (±half_w) inteira sobre a pista. Testa a curva
+    atual e cúbicas com alças ao longo das tangentes das faixas; fica com a
+    mais curta viável. None = inviável (sai do grafo dirigível, declarado)."""
+    def ok(pts):
+        if _min_radius(pts) < rmin:
+            return False
+        for i, q in enumerate(pts):
+            if i == 0 or i == len(pts) - 1:
+                continue
+            j = min(i + 1, len(pts) - 1); h_ = max(i - 1, 0)
+            tx, tz = pts[j][0] - pts[h_][0], pts[j][2] - pts[h_][2]
+            L = math.hypot(tx, tz) or 1.0
+            nx, nz = -tz / L, tx / L
+            for off in (0.0, half_w, -half_w):
+                h = road_s.nearest(q[0] + nx * off, q[2] + nz * off, q[1])
+                if h is None or abs(h - q[1]) > 0.5:
+                    return False
+        return True
+
+    def length(pts):
+        return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][2] - pts[i][2]) for i in range(len(pts) - 1))
+    best = None
+    ds = (1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0)
+    for d1 in ds:
+        for d2 in ds:
+            ctrl = [pa, [pa[0] + ta[0] * d1, pa[1], pa[2] + ta[1] * d1],
+                    [pb[0] - tb[0] * d2, pb[1], pb[2] - tb[1] * d2], pb]
+            pts = _bezier(ctrl, n)
+            if ok(pts):
+                Ln = length(pts)
+                if best is None or Ln < best[0] - 1e-9:
+                    best = (Ln, pts)
+    if best is None:
+        return None
+    pts = best[1]
+    for q in pts[1:-1]:
+        h = road_s.nearest(q[0], q[2], q[1])
+        if h is not None:
+            q[1] = h
+    return [[_r(c) for c in q] for q in pts]
+
+
+def end_cap(row, outward, sampler, vis_meshes, col_meshes):
+    """Concordância de PONTA: rua que termina sem junção (segue além da área
+    exportada) encontra o terreno por uma faixa transversal na largura da
+    seção, rampa <= transition_max_slope; acima disso, contenção/borda com
+    muro e parede de colisão (como nas laterais). Sem terreno além: nada."""
+    P = PARAMS
+    cols = row["cols"]
+    keys = [("left", "o4"), ("left", "o3"), ("left", "o2t"), ("left", "o2"), ("left", "o1"), ("crown", None),
+            ("right", "o1"), ("right", "o2"), ("right", "o2t"), ("right", "o3"), ("right", "o4")]
+    pts = []
+    for side, k in keys:
+        o, y = cols["crown"] if side == "crown" else cols[side][k]
+        q = row["P"](o, y)
+        pr = (q[0] + outward[0] * 1.0, q[2] + outward[1] * 1.0)
+        zt = sampler.top(pr[0], pr[1])
+        if zt is None:
+            return 0
+        dz = zt - y
+        tw = max(P["transition_min_m"], min(abs(dz) / P["transition_max_slope"], P["transition_max_m"]))
+        steep = abs(dz) > P["transition_max_slope"] * P["transition_max_m"]
+        if steep:
+            tw = 0.3
+        q5 = (q[0] + outward[0] * tw, q[2] + outward[1] * tw)
+        z5 = sampler.top(q5[0], q5[1])
+        pts.append((q, (q5[0], z5 if z5 is not None else zt, q5[1]), steep, dz))
+    n = 0
+    for (a, a5, sa, da), (b, b5, sb, db) in zip(pts, pts[1:]):
+        if math.hypot(b[0] - a[0], b[2] - a[2]) < 1e-4:
+            continue                                   # face do meio-fio
+        if sa or sb:
+            top_a = max(a[1], a[1] + da) + (1.0 if da < 0 else 0.0)
+            top_b = max(b[1], b[1] + db) + (1.0 if db < 0 else 0.0)
+            # queda < 2,5 m: muro fecha a face até o terreno (sem vão sob o
+            # guarda-corpo); maior que isso fica só o guarda-corpo (borda)
+            lo_a = a[1] + da if -2.5 < da < 0 else a[1]
+            lo_b = b[1] + db if -2.5 < db < 0 else b[1]
+            wq = ((a[0], lo_a, a[2]), (b[0], lo_b, b[2]), (b[0], top_b, b[2]), (a[0], top_a, a[2]))
+            vis_meshes["retaining"].quad(*wq, face_dir=(-outward[0], -outward[1]))
+            col_meshes["lateral"].quad(*wq, face_dir=(-outward[0], -outward[1]))
+        else:
+            vis_meshes["transition"].quad(a, b, b5, a5)
+            col_meshes["transition"].quad(a, b, b5, a5)
+        n += 1
+    return n
+
+
+def seam_retaining(step_edges, parapet=1.0):
+    """Contenção declarada nas emendas de piso com desnível > autostep sem
+    parede: muro do nível baixo ao alto (+ guarda-corpo no lado alto), visual
+    e colisão. É a estrutura física que um desnível exige (corte/aterro),
+    nunca uma parede invisível solta: o muro é visível."""
+    vis_w = Mesh("retaining", "visual", "contencao")
+    col_w = Mesh("lateral", "collision", "none")
+    Mesh.current_tag = "contencao_emenda"
+    length = 0.0
+    for A_, B_, dy, n_ in step_edges:
+        if dy < -2.5:
+            # outro lado bem abaixo (viaduto, borda de escarpa): só guarda-corpo
+            # no lado alto; não fecha a passagem por baixo
+            lo_a, lo_b = A_[1], B_[1]
+            hi_a, hi_b = A_[1] + parapet, B_[1] + parapet
+        else:
+            lo_a, lo_b = A_[1] + min(0.0, dy), B_[1] + min(0.0, dy)
+            hi_a, hi_b = A_[1] + max(0.0, dy) + parapet, B_[1] + max(0.0, dy) + parapet
+        q = ((A_[0], lo_a, A_[2]), (B_[0], lo_b, B_[2]), (B_[0], hi_b, B_[2]), (A_[0], hi_a, A_[2]))
+        vis_w.quad(*q, face_dir=n_)
+        col_w.quad(*q, face_dir=n_)
+        length += math.hypot(B_[0] - A_[0], B_[2] - A_[2])
+    return vis_w, col_w, length
+
+
+def building_collision(obstacles, street_meshes, min_area=1e-3):
+    """Colisão de prédio do recorte (pegada OSM candidata extrudada, fit
+    XY candidate_only) SEM a área da rua autoral (pista, sarjeta, meio-fio,
+    calçada): a rua tem largura de cena (evidência do GLB visível); a pegada
+    candidata que avança sobre ela é parede invisível no asfalto. Retorna
+    prismas convexos (mesmo formato de urban_slice.obstacles) + relatório."""
+    street = []
+    for m in street_meshes:
+        for t in mesh_triangles(m):
+            street.append([(q[0], 0.0, q[2]) for q in t])
+    grid = {}
+    for k, t in enumerate(street):
+        for gx in range(int(math.floor(min(q[0] for q in t) / 4.0)), int(math.floor(max(q[0] for q in t) / 4.0)) + 1):
+            for gz in range(int(math.floor(min(q[2] for q in t) / 4.0)), int(math.floor(max(q[2] for q in t) / 4.0)) + 1):
+                grid.setdefault((gx, gz), []).append(k)
+    out, rep = [], []
+    for o in obstacles:
+        v = o.get("vertices")
+        if not v:
+            out.append(o)
+            continue
+        pts = [(v[i], v[i + 1], v[i + 2]) for i in range(0, len(v), 3)]
+        y0 = min(p_[1] for p_ in pts); y1 = max(p_[1] for p_ in pts)
+        ring = []
+        for p_ in pts:
+            q_ = (p_[0], 0.0, p_[2])
+            if all(abs(q_[0] - r_[0]) > 1e-6 or abs(q_[2] - r_[2]) > 1e-6 for r_ in ring):
+                ring.append(q_)
+        # fecho convexo XZ (o colisor runtime é convexHull dos vértices)
+        ring = sorted(ring)
+        def half(seq):
+            h = []
+            for q_ in seq:
+                while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (q_[2] - h[-2][2]) - (h[-1][2] - h[-2][2]) * (q_[0] - h[-2][0]) <= 0:
+                    h.pop()
+                h.append(q_)
+            return h
+        lo_, hi_ = half(ring), half(list(reversed(ring)))
+        hull = lo_[:-1] + hi_[:-1]
+        if len(hull) < 3 or _area2(hull) < min_area:
+            continue
+        x0 = min(q[0] for q in hull); x1 = max(q[0] for q in hull)
+        z0 = min(q[2] for q in hull); z1 = max(q[2] for q in hull)
+        cand = set()
+        for gx in range(int(math.floor(x0 / 4.0)), int(math.floor(x1 / 4.0)) + 1):
+            for gz in range(int(math.floor(z0 / 4.0)), int(math.floor(z1 / 4.0)) + 1):
+                cand.update(grid.get((gx, gz), ()))
+        pieces = [hull]
+        for k in sorted(cand):
+            t = street[k]
+            nxt = []
+            for pc in pieces:
+                nxt.extend(_subtract(pc, t) if _sat_overlap(pc, t) else [pc])
+            pieces = [pc for pc in nxt if _area2(pc) >= min_area]
+        a0 = _area2(hull); a1 = sum(_area2(pc) for pc in pieces)
+        for i, pc in enumerate(pieces):
+            verts = []
+            for yy in (y0, y1):
+                for q in pc:
+                    verts += [_r(q[0]), _r(yy), _r(q[2])]
+            out.append({"name": o.get("name"), "piece": i, "source": o.get("source"), "vertices": verts,
+                        "bounds": [[_r(min(q[0] for q in pc)), _r(y0), _r(min(q[2] for q in pc))],
+                                   [_r(max(q[0] for q in pc)), _r(y1), _r(max(q[2] for q in pc))]]})
+        if a0 - a1 > 0.01:
+            rep.append({"name": o.get("name"), "area_m2": _r(a0, 1), "removed_m2": _r(a0 - a1, 1), "pieces": len(pieces)})
+    return out, rep
+
+
+def _prism_walls(obstacles):
+    """Faces laterais dos prismas (auditoria de navegação = o que o Rapier
+    vê: convexHull de cada peça)."""
+    w = Mesh("lateral", "collision", "none")
+    Mesh.current_tag = "building"
+    for o in obstacles:
+        v = o["vertices"]; n = len(v) // 6
+        bot = [(v[3 * i], v[3 * i + 1], v[3 * i + 2]) for i in range(n)]
+        top = [(v[3 * (n + i)], v[3 * (n + i) + 1], v[3 * (n + i) + 2]) for i in range(n)]
+        for i in range(n):
+            j = (i + 1) % n
+            w.quad(bot[i], bot[j], top[j], top[i])
+    return w
+
+
+def drop_raised_slivers(ground_json, visual_jsons, wmax=0.10, below_max=0.6):
+    """Lasca de chão autoral (largura < wmax) apoiada sobre OUTRA camada de
+    chão logo abaixo (sobra de recorte em cotas diferentes): sai da colisão e
+    do visual juntas. Embaixo há chão (sem buraco); em cima, ela só criava
+    borda de degrau sem face. Retorna triângulos removidos."""
+    tris = mesh_triangles(ground_json)
+    S = SurfaceSampler([ground_json])
+    drop = set()
+    for t in tris:
+        poly = [tuple(v) for v in t]
+        if _area2(poly) < 1e-9 or _piece_width(poly) >= wmax:
+            continue
+        cx = sum(v[0] for v in t) / 3; cz = sum(v[2] for v in t) / 3
+        yc = _plane_y_tri(t, cx, cz)
+        if any(0.03 < yc - h <= below_max for h, _ in S.heights(cx, cz)):
+            drop.add(tuple(sorted((_r(v[0]), _r(v[1]), _r(v[2])) for v in t)))
+    if not drop:
+        return 0
+    n = 0
+    for m in [ground_json] + list(visual_jsons):
+        P = m["positions"]; I = m["indices"]; keep = []
+        for k in range(0, len(I), 3):
+            key = tuple(sorted((_r(P[3 * i]), _r(P[3 * i + 1]), _r(P[3 * i + 2])) for i in I[k:k + 3]))
+            if key in drop:
+                n += 1
+            else:
+                keep.extend(I[k:k + 3])
+        m["indices"] = keep
+    return n
+
+
+def fill_enclosed_voids(hole_pts, ground_jsons, visual_jsons, col_ground, cell=0.01, win=0.3, max_area=0.05):
+    """Vazio FECHADO no piso autoral (sem chão nem terreno, cercado de piso
+    autoral numa janela de 2·win): sobra de recorte/dobra junto a eixo
+    arredondado. Preenche com piso na cota interpolada do entorno (visual do
+    papel dominante em volta + colisão). Vazio aberto (toca a borda da janela)
+    não é tocado: fica para o gate. Retorna (vazios preenchidos, m²)."""
+    S = SurfaceSampler(ground_jsons)
+    roleS = {m["role"]: SurfaceSampler([m]) for m in visual_jsons}
+    done = set(); filled = 0; area = 0.0
+    n = int(round(2 * win / cell))
+    for hx, hy, hz in hole_pts:
+        key = (int(math.floor(hx / win)), int(math.floor(hz / win)))
+        x0, z0 = hx - win, hz - win
+        occ = {}
+        def at(i, j):
+            if (i, j) not in occ:
+                x = x0 + (i + 0.5) * cell; z = z0 + (j + 0.5) * cell
+                hs = [h for h, _ in S.heights(x, z) if abs(h - hy) <= 1.0]
+                occ[(i, j)] = min(hs, key=lambda h: abs(h - hy)) if hs else None
+            return occ[(i, j)]
+        si, sj = int((hx - x0) / cell), int((hz - z0) / cell)
+        if at(si, sj) is not None:
+            # fresta fina: célula vazia mais próxima do ponto do buraco
+            cand = sorted(((di * di + dj * dj, si + di, sj + dj) for di in range(-4, 5) for dj in range(-4, 5)))
+            cand = [(i_, j_) for _d, i_, j_ in cand if 0 <= i_ < n and 0 <= j_ < n and at(i_, j_) is None]
+            if not cand:
+                continue
+            si, sj = cand[0]
+        if (si, sj, key) in done:
+            continue
+        comp = [(si, sj)]; seen = {(si, sj)}; open_ = False; k = 0
+        while k < len(comp):
+            i, j = comp[k]; k += 1
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                a, b = i + di, j + dj
+                if (a, b) in seen:
+                    continue
+                if a < 0 or b < 0 or a >= n or b >= n:
+                    open_ = True; continue
+                if at(a, b) is None:
+                    seen.add((a, b)); comp.append((a, b))
+            if len(comp) * cell * cell > max_area:
+                open_ = True; break
+        done.add((si, sj, key))
+        if open_:
+            continue
+        cs = set(comp)
+        # cota por relaxação a partir do contorno (piso vizinho)
+        y = {}
+        for (i, j) in comp:
+            nb = [at(i + di, j + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                  if (i + di, j + dj) not in cs]
+            nb = [h for h in nb if h is not None]
+            y[(i, j)] = sum(nb) / len(nb) if nb else hy
+        for _ in range(60):
+            for (i, j) in comp:
+                v = []
+                for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    q = (i + di, j + dj)
+                    v.append(y[q] if q in cs else at(*q))
+                v = [h for h in v if h is not None]
+                if v:
+                    y[(i, j)] = sum(v) / len(v)
+        # papel dominante do entorno
+        votes = {}
+        for (i, j) in comp:
+            for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                q = (i + di, j + dj)
+                if q in cs:
+                    continue
+                x = x0 + (q[0] + 0.5) * cell; z = z0 + (q[1] + 0.5) * cell
+                for r_, Sr in roleS.items():
+                    if Sr.heights(x, z):
+                        votes[r_] = votes.get(r_, 0) + 1
+        role = max(votes, key=lambda r_: (votes[r_], r_)) if votes else None
+        vm = Mesh(role or "transition", "visual"); gm = Mesh("ground", "collision")
+        Mesh.current_tag = "preenche_vazio"
+        for (i, j) in comp:
+            xa, za = x0 + i * cell, z0 + j * cell
+            yy = _r(y[(i, j)])
+            quad = ((xa, yy, za), (xa + cell, yy, za), (xa + cell, yy, za + cell), (xa, yy, za + cell))
+            vm.quad(*quad); gm.quad(*quad); col_ground.quad(*quad)
+        for m_ in ground_jsons[:1]:
+            _append_mesh_json(m_, gm)
+        if role:
+            _append_mesh_json(next(m_ for m_ in visual_jsons if m_["role"] == role), vm)
+        filled += 1; area += len(comp) * cell * cell
+    return filled, area
+
+
+def _append_mesh_json(dst, mesh):
+    """Acrescenta um Mesh a uma malha já serializada (mesma camada/papel)."""
+    j = mesh.to_json()
+    base = len(dst["positions"]) // 3
+    dst["positions"].extend(j["positions"])
+    dst["indices"].extend(i + base for i in j["indices"])
+
+
+def drop_walls_on_floor(wall_jsons, ground_jsons, autostep=0.24, probe=0.10):
+    """Muro mais alto que o autostep com piso andável dos DOIS lados na cota
+    da base não é contenção: é obstáculo no meio do piso (posição errada).
+    Sai do visual e da colisão. Contenção legítima tem piso de um lado só na
+    cota da base; meio-fio (<= autostep) não é afetado."""
+    S = SurfaceSampler(ground_jsons)
+    removed = 0
+    for w in wall_jsons:
+        P = w["positions"]; I = w["indices"]
+        # decisão por TRECHO de muro (todos os triângulos com a mesma projeção
+        # em planta = o mesmo quad e seus vizinhos empilhados), nunca por
+        # triângulo: tirar só o triângulo de baixo deixava o de cima pendurado,
+        # com vão triangular na base (degrau sem parede e obstáculo no ar)
+        groups = {}
+        for k in range(0, len(I), 3):
+            v = [tuple(P[3 * i:3 * i + 3]) for i in I[k:k + 3]]
+            xz = sorted({(round(q[0], 3), round(q[2], 3)) for q in v})
+            groups.setdefault(tuple(xz) if len(xz) == 2 else ("tri", k), []).append((k, v))
+        drop_k = set()
+        for key, items in groups.items():
+            if key[0] == "tri":
+                continue
+            (x0, z0), (x1, z1) = key
+            L = math.hypot(x1 - x0, z1 - z0)
+            if L < 0.02:
+                continue
+            ys0 = [q[1] for _, v in items for q in v if (round(q[0], 3), round(q[2], 3)) == (x0, z0)]
+            ys1 = [q[1] for _, v in items for q in v if (round(q[0], 3), round(q[2], 3)) == (x1, z1)]
+            if not ys0 or not ys1:
+                continue
+            base0, base1 = min(ys0), min(ys1)
+            if max(max(ys0) - base0, max(ys1) - base1) <= autostep:
+                continue
+            nx, nz = (z1 - z0) / L, -(x1 - x0) / L
+            both = True
+            for f in (0.25, 0.5, 0.75):
+                mx, mz = x0 + (x1 - x0) * f, z0 + (z1 - z0) * f
+                base = base0 + (base1 - base0) * f
+                # piso de cada lado = a superfície de CIMA (a que se pisa); uma
+                # camada mais baixa sob outra não faz o muro "estar sobre piso"
+                t1 = S.top(mx + nx * probe, mz + nz * probe)
+                t2 = S.top(mx - nx * probe, mz - nz * probe)
+                s1 = t1 is not None and abs(t1 - base) <= autostep
+                s2 = t2 is not None and abs(t2 - base) <= autostep
+                if not (s1 and s2):
+                    both = False
+                    break
+            if both:
+                drop_k.update(k for k, _ in items)
+        keep = []
+        for k in range(0, len(I), 3):
+            if k in drop_k:
+                removed += 1
+            else:
+                keep.extend(I[k:k + 3])
+        w["indices"] = keep
+    return removed
+
+
 # ----------------------------------------------- resolução de sobreposição
 PRIORITY = ("intersection", "carriageway", "gutter", "curb_top", "ramp",
             "sidewalk", "transition")
@@ -2433,18 +3847,19 @@ def _clip_halfplane(poly, a, b, keep_left):
     a->b no plano XZ."""
     out = []
     n = len(poly)
-    def side(p):
-        return (b[0] - a[0]) * (p[2] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+    ax_, az_ = a[0], a[1]
+    dx_, dz_ = b[0] - ax_, b[1] - az_
+    sides = [dx_ * (p[2] - az_) - dz_ * (p[0] - ax_) for p in poly]
     for i in range(n):
-        P = poly[i]; Q = poly[(i + 1) % n]
-        sp, sq = side(P), side(Q)
+        P = poly[i]; j = i + 1 if i + 1 < n else 0; Q = poly[j]
+        sp, sq = sides[i], sides[j]
         inP = sp >= 0 if keep_left else sp <= 0
         inQ = sq >= 0 if keep_left else sq <= 0
         if inP:
             out.append(P)
         if inP != inQ:
             t = sp / (sp - sq)
-            out.append(tuple(P[k] + (Q[k] - P[k]) * t for k in range(3)))
+            out.append((P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t, P[2] + (Q[2] - P[2]) * t))
     dedup = []
     for v in out:
         if not dedup or abs(v[0] - dedup[-1][0]) > 1e-9 or abs(v[2] - dedup[-1][2]) > 1e-9:
@@ -2472,19 +3887,47 @@ def _subtract(poly, tri):
     return pieces
 
 
+def _edge_neighbors_disjoint(T, O):
+    """Triângulos com uma aresta idêntica em XZ e os terceiros vértices em
+    lados opostos dela só se tocam na aresta (mesmo veredito do SAT, sem o
+    custo): vizinhos de faixa são a maioria dos candidatos."""
+    sh = [(i, j) for i in range(3) for j in range(3) if T[i][0] == O[j][0] and T[i][2] == O[j][2]]
+    if len(sh) != 2 or sh[0][0] == sh[1][0] or sh[0][1] == sh[1][1]:
+        return False
+    a = T[sh[0][0]]; b = T[sh[1][0]]
+    t3 = T[3 - sh[0][0] - sh[1][0]]; o3 = O[3 - sh[0][1] - sh[1][1]]
+    dx, dz = b[0] - a[0], b[2] - a[2]
+    s1 = dx * (t3[2] - a[2]) - dz * (t3[0] - a[0])
+    s2 = dx * (o3[2] - a[2]) - dz * (o3[0] - a[0])
+    return s1 * s2 < 0
+
+
 def _sat_overlap(P, Q, eps=1e-5):
     """Interseção de interior entre polígonos convexos em XZ (SAT)."""
+    hyp = math.hypot
     for poly in (P, Q):
         n = len(poly)
         for i in range(n):
-            a = poly[i]; b = poly[(i + 1) % n]
+            a = poly[i]; b = poly[i + 1 if i + 1 < n else 0]
             ax, az = b[2] - a[2], -(b[0] - a[0])
             if abs(ax) < 1e-9 and abs(az) < 1e-9:
                 continue                      # aresta degenerada: não separa
-            pa = [ax * v[0] + az * v[2] for v in P]
-            qa = [ax * v[0] + az * v[2] for v in Q]
-            L = math.hypot(ax, az) or 1.0
-            if max(pa) <= min(qa) + eps * L or max(qa) <= min(pa) + eps * L:
+            p0 = p1 = ax * P[0][0] + az * P[0][2]
+            for v in P:
+                d = ax * v[0] + az * v[2]
+                if d < p0:
+                    p0 = d
+                elif d > p1:
+                    p1 = d
+            q0 = q1 = ax * Q[0][0] + az * Q[0][2]
+            for v in Q:
+                d = ax * v[0] + az * v[2]
+                if d < q0:
+                    q0 = d
+                elif d > q1:
+                    q1 = d
+            L = hyp(ax, az) or 1.0
+            if p1 <= q0 + eps * L or q1 <= p0 + eps * L:
                 return False
     return True
 
@@ -2526,7 +3969,58 @@ def _area2(poly):
                    for i in range(len(poly)))) / 2
 
 
-def resolve_overlaps(meshes, cell=1.0, drop_roles=(), stack_clearance=0.0, stacked_out=None):
+def _floating_strip(poly, tri, cover_level, autostep):
+    """Tira fina de terreno numa fresta da cobertura é artefato só se fica
+    fora do nível (> autostep) do piso autoral dos DOIS lados; no nível de
+    um dos vizinhos ela preenche a fresta (sem ela, buraco)."""
+    n = len(poly)
+    best = (-1.0, 0)
+    for i in range(n):
+        L = math.hypot(poly[(i + 1) % n][0] - poly[i][0], poly[(i + 1) % n][2] - poly[i][2])
+        if L > best[0]:
+            best = (L, i)
+    a, b = poly[best[1]], poly[(best[1] + 1) % n]
+    L = best[0] or 1.0
+    nx, nz = -(b[2] - a[2]) / L, (b[0] - a[0]) / L
+    cx = sum(v[0] for v in poly) / n; cz = sum(v[2] for v in poly) / n
+    y = _plane_y_tri(tri, cx, cz)
+    w = _piece_width(poly)
+    sides = []
+    for sg in (1.0, -1.0):
+        hs = []
+        for d in (w / 2 + 0.02, w / 2 + 0.06):
+            hs = cover_level(cx + nx * d * sg, cz + nz * d * sg)
+            if hs:
+                break
+        sides.append(hs)
+    if not sides[0] or not sides[1]:
+        return False                      # borda da cobertura: tira fica (sem fresta)
+    return all(min(abs(h - y) for h in hs) > autostep for hs in sides)
+
+
+def _piece_width(poly):
+    """Largura do pedaço em planta: maior distância de um vértice à reta do
+    maior lado (triângulo: altura sobre a base; faixa fina: a espessura)."""
+    n = len(poly)
+    best = (-1.0, 0)
+    for i in range(n):
+        L = math.hypot(poly[(i + 1) % n][0] - poly[i][0], poly[(i + 1) % n][2] - poly[i][2])
+        if L > best[0]:
+            best = (L, i)
+    L, i = best
+    if L < 1e-12:
+        return 0.0
+    a, b = poly[i], poly[(i + 1) % n]
+    ex, ez = (b[0] - a[0]) / L, (b[2] - a[2]) / L
+    return max(abs((q[0] - a[0]) * ez - (q[2] - a[2]) * ex) for q in poly)
+
+
+ESCARP_AREA = {}  # par em escarpa -> área recortada (m²)
+STACK_AT = {}     # par de níveis empilhados -> caixa XZ da interseção (relatório/zonas)
+
+
+def resolve_overlaps(meshes, cell=1.0, drop_roles=(), stack_clearance=0.0, stacked_out=None, escarpment=False,
+                     upper_first_roles=()):
     """Remove sobreposição em planta por prioridade de camada (recorte
     exato, alturas no plano do triângulo original). Retorna conflitos
     (desnível no trecho sobreposto) para relatório."""
@@ -2541,6 +4035,12 @@ def resolve_overlaps(meshes, cell=1.0, drop_roles=(), stack_clearance=0.0, stack
         if m is None:
             continue
         tris = [([m.pos[i] for i in m.idx[k:k + 3]], m.tags[k // 3]) for k in range(0, len(m.idx), 3)]
+        if role in upper_first_roles:
+            # mesmo papel em cotas diferentes (calçadas paralelas num grampo,
+            # concordâncias): a superfície mais alta ocupa a sobreposição e a
+            # baixa termina ao pé dela (borda limpa p/ contenção), em vez de
+            # vencer quem foi posto antes (fronteira em zigue-zague, lascas)
+            tris.sort(key=lambda t_: -(t_[0][0][1] + t_[0][1][1] + t_[0][2][1]))
         new = Mesh(m.role, m.layer, m.material)
         for tri, tag in tris:
             x0 = min(v[0] for v in tri); x1 = max(v[0] for v in tri)
@@ -2550,25 +4050,45 @@ def resolve_overlaps(meshes, cell=1.0, drop_roles=(), stack_clearance=0.0, stack
                 for gz in range(int(math.floor(z0 / cell)), int(math.floor(z1 / cell)) + 1):
                     cand.update(grid.get((gx, gz), ()))
             pieces = [list(tri)]
+            orig_piece = pieces[0]
             for k in sorted(cand):
                 other, orole, otag = placed[k]
                 ob = pbox[k]
                 if ob[0] >= x1 - 1e-3 or ob[2] <= x0 + 1e-3 or ob[1] >= z1 - 1e-3 or ob[3] <= z0 + 1e-3:
                     continue
+                if len(pieces) == 1 and pieces[0] is orig_piece and _edge_neighbors_disjoint(tri, other):
+                    continue
                 if not any(_sat_overlap(pc, other, 1e-3) for pc in pieces):
                     continue
-                if stack_clearance:
-                    # desnível medido dentro da interseção real (nunca por
+                if stack_clearance and role != "transition" and orole != "transition":
+                    # níveis distintos só valem para piso estrutural (viaduto,
+                    # túnel); concordância é avental de terreno e é SEMPRE
+                    # recortada sob pista/calçada, qualquer que seja a cota.
+                    # Desnível medido dentro da interseção real (nunca por
                     # extrapolação do plano: lasca quase vertical explode)
                     ov = _overlap_poly(tri, other)
                     if ov and min(abs(_plane_y(tri, (q[0], q[2])) - _plane_y(other, (q[0], q[2]))) for q in ov) > stack_clearance:
                         # níveis distintos (viaduto/escarpa): não é sobreposição
                         stacked[(role, orole)] = stacked.get((role, orole), 0.0) + 0.0
                         stacked_pairs.add((tag, otag))
-                        continue
-                if role in drop_roles:
-                    # baixa prioridade (concordância): sai inteiro, sem
-                    # fragmentar; o terreno original permanece ali
+                        kk = tuple(sorted((tag, otag)))
+                        bb = STACK_AT.get(kk)
+                        xs_ = [q[0] for q in ov]; zs_ = [q[2] for q in ov]
+                        STACK_AT[kk] = [min(xs_), min(zs_), max(xs_), max(zs_)] if bb is None else \
+                            [min(bb[0], min(xs_)), min(bb[1], min(zs_)), max(bb[2], max(xs_)), max(bb[3], max(zs_))]
+                        if not (escarpment(tag, otag) if callable(escarpment) else escarpment):
+                            continue
+                        # escarpa: sem ponte/túnel/layer na fonte, duas ruas não
+                        # ocupam a mesma planta; recorte pela prioridade normal
+                        # (pista vence calçada) e a borda vira contenção (muro
+                        # do nível baixo ao alto + guarda-corpo)
+                        ESCARP_AREA[kk] = ESCARP_AREA.get(kk, 0.0) + _area2(ov)
+                if role in drop_roles and orole != role:
+                    # baixa prioridade (concordância) sob pista/calçada de outra
+                    # rua: sai inteiro, sem fragmentar. Concordância contra
+                    # concordância (esquina côncava do quarteirão) é RECORTADA:
+                    # descartá-la deixava a calçada encostada no terreno com
+                    # degrau sem parede
                     c = (sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
                     key = (role, orole)
                     cur = conflicts.get(key, [0.0, 0.0])
@@ -2784,12 +4304,161 @@ def validate(doc):
                              g["road_step"]["worst_m"] > P["road_step_max_dy_m"]):
         errs.append("degrau na superfície de rodagem: %.1f m de emenda, pior %.3f m em %s" % (
             g["road_step"]["length_m"], g["road_step"]["worst_m"], g["road_step"]["worst_at"]))
+    if g.get("ground_seam"):
+        gs = g["ground_seam"]
+        if gs["holes"]["length_m"] > P["ground_hole_max_len_m"]:
+            errs.append("buraco no chão (sem autoral nem terreno): %.1f m de borda, ex.: %s" % (
+                gs["holes"]["length_m"], [sp["at"] for sp in gs["holes"]["spots"][:3]]))
+        if gs["steps"]["length_m"] > P["ground_step_max_len_m"]:
+            errs.append("degrau intransponível (> autostep, sem parede): %.1f m de borda, ex.: %s" % (
+                gs["steps"]["length_m"], [(sp["at"], sp.get("dy_m")) for sp in gs["steps"]["spots"][:3]]))
+    if g.get("nav_ground") and g["nav_ground"]["bad"]:
+        errs.append("navegação: %d arestas que o jogador real não percorre %s" % (
+            g["nav_ground"]["bad"], g["nav_ground"]["by_kind_problem"]))
     if "mid_road_walls" in g and g["mid_road_walls"]["walls"]:
         errs.append("parede de colisão no meio da pista: %.1f m (ex.: %s)" % (
             g["mid_road_walls"]["length_m"], g["mid_road_walls"]["example_at"]))
+    if g.get("road_network_points", {}).get("points_unsupported", 0) > 0:
+        errs.append("pontos de faixa/conector sem pista: %d"
+                    % g["road_network_points"]["points_unsupported"])
     if g["mouth_seam_max_m"] > 1e-3:
         errs.append("costura braço×cruzamento aberta: %.4f m" % g["mouth_seam_max_m"])
     return errs
+
+
+def _chaikin(pts, iterations=1):
+    """Corta cantos da trajetória (faixa em curva fechada do eixo OSM
+    vira caminho dirigível dentro da pista larga; a projeção posterior
+    garante que nenhum ponto saia do pavimento). Pontas fixas."""
+    for _ in range(iterations):
+        if len(pts) < 3:
+            break
+        out = [pts[0]]
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            out.append([_r(a[k] * 0.75 + b[k] * 0.25) for k in range(3)])
+            out.append([_r(a[k] * 0.25 + b[k] * 0.75) for k in range(3)])
+        out.append(pts[-1])
+        pts = out
+    return pts
+
+def _nav_edge_blockers(nav_nodes, nav_edges, ground_meshes_json):
+    """Aresta pedonal que atravessa nível empilhado/parede (sem chão na
+    cota da aresta por >1 m, ou degrau >0,35 m entre amostras) não é
+    caminhável: sai da navegação e fica declarada, em vez de prender o
+    pedestre no smoke/runtime. Retorna (arestas boas, bloqueios)."""
+    smp = SurfaceSampler(ground_meshes_json, cell=4.0)
+    good, blocked = [], []
+    for e in nav_edges:
+        a = nav_nodes[e["from"]]["position"]
+        b = nav_nodes[e["to"]]["position"]
+        L = math.hypot(b[0] - a[0], b[2] - a[2])
+        n = max(2, int(math.ceil(L / 0.5)))
+        miss_run = worst_miss = 0.0
+        jump = 0.0
+        prev = None
+        for i in range(n + 1):
+            t = i / n
+            x = a[0] + (b[0] - a[0]) * t
+            z = a[2] + (b[2] - a[2]) * t
+            y = a[1] + (b[1] - a[1]) * t
+            hs = [h for h, _ in smp.heights(x, z) if abs(h - y) <= 0.4]
+            if hs:
+                h = min(hs, key=lambda v: abs(v - y))
+                if prev is not None:
+                    jump = max(jump, abs(h - prev))
+                prev = h
+                miss_run = 0.0
+            else:
+                miss_run += L / n
+                worst_miss = max(worst_miss, miss_run)
+        if worst_miss > 1.0 or jump > 0.35:
+            blocked.append({"from": e["from"], "to": e["to"], "kind": e["kind"],
+                            "sem_chao_na_cota_m": _r(worst_miss, 2),
+                            "degrau_max_m": _r(jump, 3),
+                            "classification": "NEEDS_REVIEW",
+                            "reason": "aresta atravessa nível distinto/parede: "
+                                      "sem passagem pedonal no dado atual"})
+        else:
+            good.append(e)
+    return good, blocked
+
+
+def _project_points_to_road(items, road_meshes_json, max_move_m=6.0):
+    """Ponto de faixa/conector fora do pavimento é projetado no ponto
+    mais próximo da pista construída (mesma cota/nível); o que não tem
+    pista a até max_move_m fica e reprova no gate. Retorna estatísticas."""
+    cell = 4.0
+    grid = {}
+    tris = []
+    for m in road_meshes_json:
+        pos, idx = m["positions"], m["indices"]
+        for k in range(0, len(idx), 3):
+            tri = [(pos[3 * idx[k + j]], pos[3 * idx[k + j] + 1],
+                    pos[3 * idx[k + j] + 2]) for j in range(3)]
+            ti = len(tris)
+            tris.append(tri)
+            for gx in range(int(min(v[0] for v in tri) // cell),
+                            int(max(v[0] for v in tri) // cell) + 1):
+                for gz in range(int(min(v[2] for v in tri) // cell),
+                                int(max(v[2] for v in tri) // cell) + 1):
+                    grid.setdefault((gx, gz), []).append(ti)
+
+    def nearest(x, z, y):
+        best = None
+        R = int(math.ceil(max_move_m / cell))
+        cx, cz = int(x // cell), int(z // cell)
+        seen = set()
+        for gx in range(cx - R, cx + R + 1):
+            for gz in range(cz - R, cz + R + 1):
+                for ti in grid.get((gx, gz), ()):
+                    if ti in seen:
+                        continue
+                    seen.add(ti)
+                    tri = tris[ti]
+                    # ponto mais próximo no triângulo em planta
+                    cand = []
+                    for i in range(3):
+                        a, b = tri[i], tri[(i + 1) % 3]
+                        ab = (b[0] - a[0], b[2] - a[2])
+                        den = ab[0] ** 2 + ab[1] ** 2
+                        t = 0.0 if den < 1e-12 else max(0.0, min(1.0,
+                            ((x - a[0]) * ab[0] + (z - a[2]) * ab[1]) / den))
+                        cand.append((a[0] + ab[0] * t, a[1] + (b[1] - a[1]) * t,
+                                     a[2] + ab[1] * t))
+                    # dentro do triângulo: o próprio ponto, cota baricêntrica
+                    (ax, ay, az), (bx, by, bz), (cx2, cy, cz2) = tri
+                    den = (bz - cz2) * (ax - cx2) + (cx2 - bx) * (az - cz2)
+                    if abs(den) > 1e-12:
+                        wa = ((bz - cz2) * (x - cx2) + (cx2 - bx) * (z - cz2)) / den
+                        wb = ((cz2 - az) * (x - cx2) + (ax - cx2) * (z - cz2)) / den
+                        wc = 1.0 - wa - wb
+                        if wa >= -1e-9 and wb >= -1e-9 and wc >= -1e-9:
+                            cand.append((x, wa * ay + wb * by + wc * cy, z))
+                    for q in cand:
+                        if abs(q[1] - y) > 1.0:
+                            continue
+                        d = math.hypot(q[0] - x, q[2] - z)
+                        if best is None or d < best[0]:
+                            best = (d, q)
+        return best
+
+    moved = unsupported = 0
+    max_move = 0.0
+    for it in items:
+        for v in it["points"]:
+            hit = nearest(v[0], v[2], v[1])
+            if hit is None or hit[0] > max_move_m:
+                unsupported += 1
+                continue
+            d, q = hit
+            if d > 0.01:
+                moved += 1
+                max_move = max(max_move, d)
+                v[0], v[2] = _r(q[0]), _r(q[2])
+            v[1] = _r(q[1])
+    return {"points_projected": moved, "points_unsupported": unsupported,
+            "max_move_m": _r(max_move, 3)}
 
 
 # --------------------------------------------------------------- gerador
@@ -2821,6 +4490,8 @@ def _t(label, _state={"t": None}):
 
 def generate(root, profile="corridor"):
     _t("inicio")
+    STACK_AT.clear()
+    ESCARP_AREA.clear()
     data = {}
     shas = {}
     inputs = INPUTS if profile == "corridor" else NETWORK_INPUTS
@@ -2892,7 +4563,14 @@ def generate(root, profile="corridor"):
     profs = {}
     profile_rep = []
     jgeo = junction_geometry(topo)
-    for c in topo["chains"]:
+    planes = {}
+    for _pass in ((0, 1) if profile == "network" else (1,)):
+      if _pass == 1 and profile == "network":
+        planes = junction_planes(topo, jgeo, profs, elev)
+        for j_, pl_ in planes.items():
+            elev[j_] = pl_["z0"]
+            jgeo[j_]["plane"] = pl_
+      for c in topo["chains"]:
         s0, s1 = setbacks_for(c, jgeo)
         landing = {"start": s0 + PARAMS["landing_extra_m"] if s0 > 0 else 0.0,
                    "end": (c["polyline"].length - s1) + PARAMS["landing_extra_m"] if s1 < c["polyline"].length else 0.0}
@@ -2905,6 +4583,22 @@ def generate(root, profile="corridor"):
                 landing["start_grade"] = max(PARAMS["landing_grade_min"], min(PARAMS["landing_grade"], rise / s0))
             if sb_end > 0:
                 landing["end_grade"] = max(PARAMS["landing_grade_min"], min(PARAMS["landing_grade"], rise / sb_end))
+            # boca pousada no plano do cruzamento + torção da seção até lá
+            warp = []
+            Lw = min(PARAMS["junction_warp_len_m"], max(1.0, (s1 - s0) / 2))
+            for node_, sm_, end_, dist_ in ((c["nodes"][0], s0, "start", s0),
+                                            (c["nodes"][-1], s1, "end", sb_end)):
+                if dist_ <= 0 or node_ not in planes:
+                    continue
+                pq_, _t_, pr_, _m_ = c["polyline"].frame(sm_)
+                zp_ = plane_at(planes[node_], pq_[0], pq_[1])
+                landing[end_ + "_pin"] = (sm_, zp_)
+                need_ = abs(zp_ - planes[node_]["z0"]) / dist_
+                landing[end_ + "_grade"] = max(landing.get(end_ + "_grade", PARAMS["landing_grade"]), need_ * 1.15 + 0.005)
+                kk_ = planes[node_]["g"][0] * pr_[0] + planes[node_]["g"][1] * pr_[1]
+                warp.append((sm_, kk_, Lw, end_))
+            if warp:
+                c["_warp"] = warp
         ss, z, ref = smooth_profile(c, refs, elev, landing)
         profs[c["id"]] = (ss, z)
     _t("perfis")
@@ -2979,6 +4673,7 @@ def generate(root, profile="corridor"):
     ends = {}
     trans_rep = {}
     sections = []
+    end_caps = 0
     for c in topo["chains"]:
         s0, s1 = setbacks_for(c, jgeo)
         if s1 - s0 < 1.0:
@@ -2987,11 +4682,20 @@ def generate(root, profile="corridor"):
         rows = build_chain_meshes(c, profs[c["id"]], crossings, sides_fn_for(c["id"]),
                                   s0, s1, PARAMS["station_step_visual_m"], vis,
                                   sampler, footprints, report=trans_rep)
-        build_chain_meshes(c, profs[c["id"]], crossings, sides_fn_for(c["id"]),
-                           s0, s1, PARAMS["station_step_collision_m"], col,
-                           sampler, footprints, collision=True)
+        crows = build_chain_meshes(c, profs[c["id"]], crossings, sides_fn_for(c["id"]),
+                                   s0, s1, PARAMS["station_step_collision_m"], col,
+                                   sampler, footprints, collision=True)
         ends[(c["id"], "start")] = rows
         ends[(c["id"], "end")] = rows
+        if profile == "network" and not c["is_stub"]:
+            # pontas sem junção: concordância de ponta com o terreno
+            for node, row, sgn in ((c["nodes"][0], rows[0], -1.0), (c["nodes"][-1], rows[-1], 1.0)):
+                if node in jgeo:
+                    continue
+                _, t_, _, _ = c["polyline"].frame(row["s"])
+                out_ = (t_[0] * sgn, t_[1] * sgn)
+                if end_cap(row, out_, sampler, vis, col):
+                    end_caps += 1
         sections.append({
             "chain": c["id"], "s_start_m": _r(s0), "s_end_m": _r(s1),
             "carriageway_m": c["width_m"], "width_status": c["width_status"],
@@ -3105,7 +4809,7 @@ def generate(root, profile="corridor"):
                              (o + PARAMS["zebra_stripe_m"], half_len), (o, half_len)):
                 s = x["s"] + ds
                 p, t, r, _ = pl.frame(s)
-                y = profile_at(prof, s) - PARAMS["crown_crossfall"] * abs(oo)
+                y = profile_at(prof, s) - PARAMS["crown_crossfall"] * abs(oo) + warp_dz(ch, s, oo)
                 q = add(p, mul(r, oo))
                 quad.append([_r(q[0]), _r(y), _r(q[1])])
             stripes.append(quad)
@@ -3129,7 +4833,8 @@ def generate(root, profile="corridor"):
         for side, sg in (("left", -1.0), ("right", 1.0)):
             sw = side_params[(ch["id"], side)]["sw"]
             cpos = add(p, mul(r, sg * (W / 2 + sw / 2)))
-            zc = profile_at(prof, x["s"]) - PARAMS["crown_crossfall"] * (W / 2 - PARAMS["gutter_width_m"]) - PARAMS["gutter_drop_m"]
+            zc = profile_at(prof, x["s"]) - PARAMS["crown_crossfall"] * (W / 2 - PARAMS["gutter_width_m"]) - PARAMS["gutter_drop_m"] \
+                + warp_dz(ch, x["s"], sg * W / 2)
             ramp_pts[side] = [_r(cpos[0]), _r(zc + PARAMS["sidewalk_crossfall"] * sw / 2), _r(cpos[1])]
         cross_rep.append({**x, "chain_s_m": x["s"],
                           "width_m": PARAMS["crossing_width_m"], "width_status": "design_candidate",
@@ -3157,7 +4862,7 @@ def generate(root, profile="corridor"):
                                   (o + PARAMS["lane_line_m"] / 2, s + PARAMS["lane_dash_m"]),
                                   (o - PARAMS["lane_line_m"] / 2, s + PARAMS["lane_dash_m"])):
                     p, t, r, _ = pl.frame(ss_)
-                    y = profile_at(prof, ss_) - PARAMS["crown_crossfall"] * abs(oo)
+                    y = profile_at(prof, ss_) - PARAMS["crown_crossfall"] * abs(oo) + warp_dz(c, ss_, oo)
                     q = add(p, mul(r, oo))
                     quad.append([_r(q[0]), _r(y), _r(q[1])])
                 decals.append({"kind": "lane_dash", "chain": c["id"], "quad": quad})
@@ -3175,12 +4880,16 @@ def generate(root, profile="corridor"):
         pl = c["polyline"]; prof = profs[c["id"]]
         for side, sg in (("left", -1.0), ("right", 1.0)):
             sw = side_params[(c["id"], side)]["sw"]
+            step_ = PARAMS["nav_sidewalk_step_m"] if profile == "network" else 10.0
             marks = sorted(set([s0, s1] + [x["s"] for x in crossings if x["chain"] == c["id"]] +
-                               [s0 + k * 10.0 for k in range(1, int((s1 - s0) / 10.0) + 1) if s0 + k * 10.0 < s1]))
+                               [s0 + k * step_ for k in range(1, int((s1 - s0) / step_) + 1) if s0 + k * step_ < s1] +
+                               ([v for v in pl.cum if s0 < v < s1]
+                                if profile == "network" else [])))
             prev = None
             runs_ = open_runs.get((c["id"], side))
             for s in marks:
-                if runs_ and open_factor(runs_, s) > 0.0:
+                open_here = bool(runs_ and open_factor(runs_, s) > 0.0)
+                if open_here and s not in (s0, s1):
                     prev = None      # lado encostado em outra pista: não há calçada
                     continue
                 p, t, r, miter = pl.frame(s)
@@ -3190,10 +4899,13 @@ def generate(root, profile="corridor"):
                 y = (cols[side]["o3"][1] + cols[side]["o4"][1]) / 2
                 q = add(p, mul(r, o * miter))
                 nid = "sw:%s|%s|%.2f" % (c["id"], side, s)
-                nnode(nid, [_r(q[0]), _r(y), _r(q[1])], "sidewalk")
-                if prev:
+                # ponta em lado aberto: nó de boca sobre o pavimento
+                # encostado, só p/ travessia/esquina (sem calçada fingida)
+                nnode(nid, [_r(q[0]), _r(y), _r(q[1])],
+                      "mouth_open" if open_here else "sidewalk")
+                if prev and not open_here:
                     nav_edges.append({"from": prev, "to": nid, "kind": "sidewalk"})
-                prev = nid
+                prev = None if open_here else nid
             for s_, e_ in ((s0, "start"), (s1, "end")):
                 nid_ = "sw:%s|%s|%.2f" % (c["id"], side, s_)
                 if nid_ in nav_nodes:
@@ -3202,10 +4914,21 @@ def generate(root, profile="corridor"):
     for nid, n in nav_nodes.items():
         if "end" in n:
             end_lookup[n.pop("end")] = nid
+    unbuilt_corners = 0
     for k, cn in enumerate(nav["corners"]):
-        cid = "corner:%s:%d" % (cn["junction"], cn["corner"])
-        nnode(cid, cn["position"], "corner")
-        for key, armside in ((cn["from_arm"], "right"), (cn["to_arm"], "left")):
+        if profile == "network" and cn.get("unbuilt"):
+            unbuilt_corners += 1
+            continue          # esquina não construída (fallback): sem calçada, sem navegação
+        path = cn.get("path") or [cn["position"]]
+        cids = []
+        for i, pos in enumerate(path):
+            cid = "corner:%s:%d:%d" % (cn["junction"], cn["corner"], i)
+            nnode(cid, pos, "corner")
+            if cids:
+                nav_edges.append({"from": cids[-1], "to": cid, "kind": "corner"})
+            cids.append(cid)
+        for key, armside, cid in ((cn["from_arm"], "right", cids[0]),
+                                  (cn["to_arm"], "left", cids[-1])):
             chain_id, end, _ = key.split("|")
             chs = arm_side(chains[chain_id], cn["junction"], armside)
             if (chain_id, end, chs) in end_lookup:
@@ -3225,7 +4948,7 @@ def generate(root, profile="corridor"):
         for c in topo["chains"]:
             s0, s1 = setbacks_for(c, jgeo)
             for end, node, s_ in (("start", c["nodes"][0], s0), ("end", c["nodes"][-1], s1)):
-                if node not in built:
+                if node in jgeo and node not in built:
                     continue
                 if any(x["chain"] == c["id"] and abs(x["s"] - s_) < 15.0 for x in cross_rep):
                     continue
@@ -3279,13 +5002,24 @@ def generate(root, profile="corridor"):
             s = s0
             while True:
                 p, t, r, miter = pl.frame(min(s, s1))
-                y = profile_at(prof, min(s, s1)) - PARAMS["crown_crossfall"] * abs(o)
+                y = profile_at(prof, min(s, s1)) - PARAMS["crown_crossfall"] * abs(o) + warp_dz(c, min(s, s1), o)
                 q = add(p, mul(r, o * miter))
                 pts.append([_r(q[0]), _r(y), _r(q[1])])
                 if s >= s1:
                     break
-                s = min(s + 2.0, s1)
+                s = min(s + (PARAMS["lane_point_step_m"] if profile == "network" else 2.0), s1)
             lid = "lane:%s:%d" % (c["id"], li)
+            # passo de 1 m + arredondamento a mm: último passo < 1 mm do fim
+            # duplica o ponto (tangente degenerada)
+            dd_ = [pts[0]]
+            for q_ in pts[1:]:
+                if math.hypot(q_[0] - dd_[-1][0], q_[2] - dd_[-1][2]) > 0.01:
+                    dd_.append(q_)
+                else:
+                    dd_[-1] = q_
+            pts = dd_
+            if profile == "network":
+                pts = _chaikin(pts)
             if backward:
                 pts.reverse()
             direction = ("backward" if backward else "forward") if profile == "network" else \
@@ -3324,37 +5058,119 @@ def generate(root, profile="corridor"):
                         u = cross(d0, tb) / cross(ta, tb)
                         if 0.5 < u < 40:
                             ctrl = (pa[0] + ta[0] * u, (pa[1] + pb[1]) / 2, pa[2] + ta[1] * u)
+                    # controle longe do nó joga a curva para fora do asfalto
+                    rj = max(norm(sub((pa[0], pa[2]), J)), norm(sub((pb[0], pb[2]), J))) + 2.0
+                    dc = norm(sub((ctrl[0], ctrl[2]), J))
+                    if dc > rj:
+                        f = rj / dc
+                        ctrl = (J[0] + (ctrl[0] - J[0]) * f, ctrl[1],
+                                J[1] + (ctrl[2] - J[1]) * f)
+                rough = [[(1 - t) ** 2 * pa[k] + 2 * (1 - t) * t * ctrl[k] + t * t * pb[k]
+                          for k in range(3)] for t in (i / 16 for i in range(17))]
+                clen = sum(math.hypot(rough[i + 1][0] - rough[i][0],
+                                      rough[i + 1][2] - rough[i][2]) for i in range(16))
+                nseg = max(8, int(math.ceil(clen / PARAMS["connector_point_step_m"])))
                 pts = []
-                for i in range(9):
-                    t = i / 8
+                for i in range(nseg + 1):
+                    t = i / nseg
                     pts.append([_r((1 - t) ** 2 * pa[k] + 2 * (1 - t) * t * ctrl[k] + t * t * pb[k]) for k in range(3)])
                 connectors.append({"id": "conn:%s:%s:%d>%s:%d" % (j, a[2], a[3], b[2], b[3]),
                                    "junction": j, "from_lane": "lane:%s:%d" % (a[2], a[3]),
                                    "to_lane": "lane:%s:%d" % (b[2], b[3]), "points": pts,
-                                   "turn_restrictions": "nao_aplicadas_pendente", "approved": False})
+                                   "turn_restrictions": "nao_aplicadas_pendente", "approved": False,
+                                   **({"_fit": (pa, lane_tan.get(a), pb, lane_tan.get(b))} if profile == "network" else {})})
 
     _t("nav_e_faixas")
     blocked_junctions = []
     stacked_pairs = []
+    nav_blockers = []
+    # evidência estrutural da fonte (OSM): vias com ponte/túnel/camada
+    structural = {}
+    for r_ in transport.get("roads", []):
+        tg_ = r_.get("source_tags", {})
+        if any(k_ in tg_ for k_ in ("bridge", "tunnel", "layer")):
+            structural[str(r_["osm_way_id"])] = {k_: tg_[k_] for k_ in ("bridge", "tunnel", "layer") if k_ in tg_}
+
+    def _way_ids(tag_):
+        return set(re.findall(r"way-(\d+)", tag_ or ""))
+
+    def _is_escarpment(tag_a, tag_b):
+        # par sem ponte/túnel/camada declarados: mesma planta = escarpa
+        # (rua alta sobre contenção, rua baixa ao pé do muro)
+        return not ((_way_ids(tag_a) | _way_ids(tag_b)) & set(structural))
     if profile == "network":
         raw = {r: _clone_mesh(m) for r, m in vis.items()}
+        raw_lateral = _clone_mesh(col["lateral"])
         blocked_ids = set()
         for _it in range(4):
             work = {r: _clone_mesh(m) for r, m in raw.items()}
+            lateral_work = _clone_mesh(raw_lateral)
             if blocked_ids:
                 work["intersection"] = _drop_tags(work["intersection"], {"junction:" + b for b in blocked_ids})
             stacked_pairs = []
-            overlap_conflicts = resolve_overlaps(work, drop_roles=("transition",),
+            ESCARP_AREA.clear()
+            overlap_conflicts = resolve_overlaps(work, drop_roles=(),
                                                  stack_clearance=PARAMS["stack_clearance_m"],
-                                                 stacked_out=stacked_pairs)
-            blend_stats = blend_shared_road(work, road_index)
-            weld_stats = weld_road_seams(work)
+                                                 stacked_out=stacked_pairs, escarpment=_is_escarpment,
+                                                 upper_first_roles=("curb_top", "sidewalk", "transition"))
+            stacked_pairs = [pq for pq in stacked_pairs if not _is_escarpment(*pq)]
+            moves = {}
+            refined = refine_shared_road(work, road_index)
+            blend_stats = blend_shared_road(work, road_index, moves=moves,
+                                            arms={"junction:" + j_: {a_["chain"] for a_ in jg_["arms"]}
+                                                  for j_, jg_ in jgeo.items()})
+            # solda de emendas em todo piso andável na mesma cota (pista,
+            # sarjeta, cruzamento, topo de meio-fio, rampa, calçada)
+            weld_stats = weld_road_seams(work, roles=("intersection", "carriageway", "gutter",
+                                                      "curb_top", "ramp", "sidewalk"), moves=moves)
+            weld_stats["conformed_vertices"] = conform_road_seams(work, moves=moves)
+            # meio-fio mantém a altura de projeto: se a base (borda da sarjeta)
+            # se moveu, o topo (início do topo do meio-fio/calçada) acompanha
+            # o mesmo deslocamento vertical
+            cf = work.get("curb_face")
+            if cf is not None and moves:
+                bat = PARAMS["curb_batter_m"] + 0.01
+                tops = {}
+                for p_ in cf.pos:
+                    tops.setdefault((int(math.floor(p_[0] / 0.5)), int(math.floor(p_[2] / 0.5))), []).append(p_)
+                extra = {}
+                for p_ in cf.pos:
+                    q_ = moves.get(_key3(p_))
+                    if q_ is None:
+                        continue
+                    dy_ = q_[1] - p_[1]
+                    gx_, gz_ = int(math.floor(p_[0] / 0.5)), int(math.floor(p_[2] / 0.5))
+                    for ddx in (-1, 0, 1):
+                        for ddz in (-1, 0, 1):
+                            for t_ in tops.get((gx_ + ddx, gz_ + ddz), ()):
+                                if t_[1] > p_[1] + 0.05 and math.hypot(t_[0] - p_[0], t_[2] - p_[2]) <= bat \
+                                        and _key3(t_) not in moves:
+                                    extra[_key3(t_)] = (t_[0], _r(t_[1] + dy_), t_[2])
+                moves.update(extra)
+                for r_ in ("curb_top", "sidewalk", "ramp", "transition"):
+                    m_ = work.get(r_)
+                    if m_ is None:
+                        continue
+                    for k_, p_ in enumerate(m_.pos):
+                        q_ = extra.get(_key3(p_))
+                        if q_ is not None:
+                            m_.pos[k_] = q_
+            # faces de meio-fio, contenção e paredes de colisão acompanham os
+            # vértices de piso que se moveram (base sem vão, altura correta)
+            for m_ in [work.get("curb_face"), work.get("retaining"), lateral_work]:
+                if m_ is None:
+                    continue
+                for k_, p_ in enumerate(m_.pos):
+                    q_ = moves.get(_key3(p_))
+                    if q_ is not None:
+                        m_.pos[k_] = q_
             newb = _decide_blocked(work, junctions_rep, jgeo, ends, chains, blocked_ids, raw, arm_ref_grade)
             if not newb:
                 break
             blocked_junctions += newb
             blocked_ids |= {b["node_id"] for b in newb}
         vis = work
+        col["lateral"] = lateral_work
         walls_removed = drop_mid_road_walls(col["lateral"], [vis["curb_face"]],
                                             [vis[r] for r in ("intersection", "carriageway", "gutter")])
         zones = []
@@ -3377,6 +5193,7 @@ def generate(root, profile="corridor"):
         open_rep = {"sides": len(open_runs), "length_m": _r(sum(b - a for runs in open_runs.values() for a, b in runs), 1),
                     "blend_vertices_moved": blend_stats[0], "blend_max_dy_m": _r(blend_stats[1], 3),
                     "seam_weld": weld_stats, "mid_road_walls_removed": walls_removed,
+                    "refined_triangles": refined,
                     "classification": "ADAPT_LOCAL",
                     "reason": "pistas encostadas/sobrepostas (OSM sem canteiro): lado aberto sem meio-fio e superfície única concordada"}
         _t("auditorias_degrau_parede")
@@ -3405,6 +5222,11 @@ def generate(root, profile="corridor"):
                             not (e["kind"] == "crossing_unmarked" and e["from"] in arm_ends and e["to"] in arm_ends)]
             for nid in dead:
                 nav_nodes.pop(nid, None)
+        ground_json = [vis[r].to_json() for r in
+                       ("intersection", "carriageway", "gutter", "curb_top",
+                        "ramp", "sidewalk", "transition")]
+        nav_edges[:], nav_blockers = _nav_edge_blockers(nav_nodes, nav_edges,
+                                                        ground_json)
         # faixa que termina em ponta sem saída ou em cruzamento bloqueado
         # recua 0,5 m da borda da malha (ponto na aresta é frágil)
         open_ends = set(blocked_ids) | {n for n in topo["nodes"] if n not in jgeo}
@@ -3447,6 +5269,159 @@ def generate(root, profile="corridor"):
         meshes_json.append(m.to_json({"collision": "none"}))
     meshes_json.append(col["ground"].to_json({"collision": "ground"}))
     meshes_json.append(col["lateral"].to_json({"collision": "lateral"}))
+    bobs, brep = building_collision(sl.get("obstacles", []),
+                                    [m for m in meshes_json if m["layer"] == "visual" and m["role"] in
+                                     ("intersection", "carriageway", "gutter", "curb_face", "curb_top", "ramp", "sidewalk")])
+    building_col = {"role": "building_collision", "source": INPUTS["urban_slice"] + "#obstacles",
+                    "classification": "ADAPT_LOCAL",
+                    "reason": "pegada OSM candidata (fit XY candidate_only) recortada pela rua autoral "
+                              "(largura de cena): sem parede invisível sobre pista/calçada",
+                    "runtime": "substitui urban_slice.obstacles (colisor convexHull por peça)",
+                    "trimmed": brep, "removed_m2": _r(sum(r_["removed_m2"] for r_ in brep), 1),
+                    "obstacles": bobs}
+    terrain_rep = None
+    ground_seam = None
+    nav_ground = None
+    seam_retaining_rep = None
+    if profile == "network":
+        # terreno inteiro da área: referência (proxy R30A5) recortada de
+        # forma exata sob todo o chão autoral; o runtime o usa no lugar do
+        # terreno do recorte urbano (colisão contínua fora das ruas)
+        # piso sob a face do meio-fio: a projeção em planta do talude (2 cm),
+        # na cota da base, entra na colisão de chão (sem furo sob a face nas
+        # pontas de meio-fio rebaixado; o muro/face continua por cima)
+        gj_ = next(m for m in meshes_json if m.get("collision") == "ground")
+        under = Mesh("ground", "collision"); Mesh.current_tag = "sob_meio_fio"
+        for m_ in meshes_json:
+            if m_["layer"] == "visual" and m_["role"] == "curb_face":
+                for t_ in mesh_triangles(m_):
+                    yb_ = min(v[1] for v in t_)
+                    if _area2([tuple(v) for v in t_]) > 1e-6:
+                        under.tri(*[(v[0], yb_, v[2]) for v in t_])
+        _append_mesh_json(gj_, under)
+        raised_slivers = drop_raised_slivers(
+            next(m for m in meshes_json if m.get("collision") == "ground"),
+            [m for m in meshes_json if m["layer"] == "visual" and m["role"] in GROUND_ROLES])
+        ref_terrain = [m for m in surfaces if m["role"] == "terrain"]
+        # superfície visível da cidade (terreno corrigido + passeios) onde
+        # existe; o proxy só preenche o resto. Colisão = visual = referência
+        visible = [m for m in surfaces if m["role"] in ("road", "walkable")]
+        # cobertura = chão autoral + a faixa em planta das faces de meio-fio
+        # (inclinação de 2 cm): sem ela, o terreno sobrevive numa tira ao longo
+        # de todo meio-fio, flutuando na cota do terreno em trechos de corte
+        cover_ = [meshes_json[-2]] + [m for m in meshes_json if m["layer"] == "visual" and m["role"] == "curb_face"]
+        # sem exceção de viaduto: nenhum viaduto declarado na área (OSM); rua
+        # acima do terreno é aterro maciço, terreno sob ela sai em qualquer cota
+        tvis, svis = terrain_fill(visible, cover_, cell=PARAMS["terrain_fill_cell_m"], stack=1e9)
+        tprox, sprox = terrain_fill(ref_terrain, cover_ + visible, cell=PARAMS["terrain_fill_cell_m"], stack=1e9)
+        tfill = Mesh("terrain", "collision", "terreno")
+        Mesh.current_tag = "terrain_fill"
+        for mm in (tvis, tprox):
+            for k in range(0, len(mm.idx), 3):
+                tfill.tri(*[mm.pos[i] for i in mm.idx[k:k + 3]])
+        meshes_json.append(tfill.to_json({"collision": "terrain", "source": NETWORK_INPUTS["official_surfaces"],
+                                          "source_mesh": [m["name"] for m in visible + ref_terrain],
+                                          "classification": "ADAPT_LOCAL",
+                                          "reason": "superfície visível (terreno corrigido) + proxy fora dela, recortados sob a malha autoral"}))
+        terrain_rep = {"visible": svis, "proxy": sprox, "output_triangles": len(tfill.idx) // 3}
+        _t("terreno_inteiro")
+        zones_ = []
+        for b in sorted(blocked_ids):
+            Jb = jgeo[b]["J"]
+            Rr = max([a["setback"] + a["W"] for a in jgeo[b]["arms"]] + [0.0]) + 5.0
+            zones_.append((Jb[0], Jb[1], Rr))
+        boxes_ = [[bb[0] - 8, bb[1] - 8, bb[2] + 8, bb[3] + 8] for bb in
+                  (STACK_AT.get(tuple(sorted(pq))) for pq in stacked_pairs) if bb]
+
+        def declared_zone(x, z):
+            # zonas de conflito JÁ DECLARADAS (cruzamento bloqueado, níveis
+            # empilhados): o problema é contado à parte, nunca escondido
+            return any((x - a) ** 2 + (z - b) ** 2 <= r * r for a, b, r in zones_) or \
+                any(b0 <= x <= b2 and b1 <= z <= b3 for b0, b1, b2, b3 in boxes_)
+        # vazios fechados no piso autoral: preenchidos antes da contenção
+        voids_filled = [0, 0.0]
+        for _vp in range(6):
+            seam_v = ground_seam_audit([meshes_json[-3], meshes_json[-1]], col["lateral"].to_json(),
+                                       ref_terrain + visible, return_edges=True)
+            if not seam_v["_hole_points"]:
+                break
+            nf_, af_ = fill_enclosed_voids(seam_v["_hole_points"], [meshes_json[-3], meshes_json[-1]],
+                                           [m for m in meshes_json if m["layer"] == "visual" and m["role"] in GROUND_ROLES],
+                                           col["ground"])
+            if not nf_:
+                break
+            voids_filled[0] += nf_; voids_filled[1] += af_
+        # 1ª medição (antes da contenção): o que o terreno discorda da rua
+        seam_before = ground_seam_audit([meshes_json[-3], meshes_json[-1]], col["lateral"].to_json(),
+                                        ref_terrain + visible, return_edges=True)
+        seam_before.pop("_hole_points", None)
+        wv, wc, wlen = seam_retaining(seam_before.pop("_step_edges"))
+        lat_json = next(m for m in meshes_json if m.get("collision") == "lateral")
+        ret_json = next((m for m in meshes_json if m["layer"] == "visual" and m["role"] == "retaining"), None)
+        if ret_json is None:
+            ret_json = Mesh("retaining", "visual", "contencao").to_json({"collision": "none"})
+            meshes_json.append(ret_json)
+        _append_mesh_json(lat_json, wc)
+        _append_mesh_json(ret_json, wv)
+        for kk in range(0, len(wc.idx), 3):
+            Mesh.current_tag = "contencao_emenda"
+            col["lateral"].tri(*[wc.pos[i] for i in wc.idx[kk:kk + 3]])
+        seam_retaining_rep = {"length_m": _r(wlen, 1), "edges": len(wc.idx) // 6,
+                              "before": {k: {"length_m": v["length_m"], "spots": v["spots"][:15]}
+                                         for k, v in seam_before.items()},
+                              "classification": "ADAPT_LOCAL",
+                              "reason": "contenção (muro + guarda-corpo) onde a rua/calçada e o terreno discordam acima do autostep"}
+        walls_on_floor = drop_walls_on_floor(
+            [lat_json, ret_json],
+            [next(m for m in meshes_json if m.get("collision") == "ground"),
+             next(m for m in meshes_json if m.get("collision") == "terrain")])
+        seam_retaining_rep["walls_on_floor_removed"] = walls_on_floor
+        seam_retaining_rep["raised_slivers_removed"] = raised_slivers
+        seam_retaining_rep["enclosed_voids_filled"] = {"count": voids_filled[0], "area_m2": _r(voids_filled[1], 3)}
+        # 2ª passada: degrau confirmado DEPOIS da remoção de muros sobre piso
+        # recebe a contenção (muro + guarda-corpo, visível); esta não passa
+        # de novo pela remoção (o grafo pedonal e o teste real medem o efeito)
+        seam_mid = ground_seam_audit([next(m for m in meshes_json if m.get("collision") == "ground"),
+                                      next(m for m in meshes_json if m.get("collision") == "terrain")],
+                                     lat_json, ref_terrain + visible, return_edges=True)
+        seam_mid.pop("_hole_points", None)
+        wv2, wc2, wlen2 = seam_retaining(seam_mid.pop("_step_edges"))
+        _append_mesh_json(lat_json, wc2)
+        _append_mesh_json(ret_json, wv2)
+        seam_retaining_rep["second_pass_length_m"] = _r(wlen2, 1)
+        # 2ª medição (gate): depois da contenção
+        ground_seam = ground_seam_audit([meshes_json[-3] if meshes_json[-3].get("collision") == "ground" else
+                                         next(m for m in meshes_json if m.get("collision") == "ground"),
+                                         next(m for m in meshes_json if m.get("collision") == "terrain")],
+                                        lat_json, ref_terrain + visible, declared=declared_zone)
+        _t("auditoria_emenda_chao")
+        lat_bld = {**lat_json, "positions": list(lat_json["positions"]), "indices": list(lat_json["indices"])}
+        _append_mesh_json(lat_bld, _prism_walls(bobs))
+        ground_fin = [next(m for m in meshes_json if m.get("collision") == "ground"),
+                      next(m for m in meshes_json if m.get("collision") == "terrain")]
+        nav_check = _nav_checker(ground_fin, lat_bld)
+        nav_before = nav_ground_audit(nav_nodes, nav_edges, ground_fin, lat_bld, declared=declared_zone,
+                                      checker=nav_check)
+        # grafo pedonal = o que a colisão final deixa andar (mesmo teste do gate)
+        nav_edges[:], nav_pruned, nav_added = repair_nav_graph(nav_nodes, nav_edges, nav_check)
+        parent = {k: k for k in nav_nodes}
+        for e in nav_edges:
+            parent[find(e["from"])] = find(e["to"])
+        comp_sizes = {}
+        for k in nav_nodes:
+            comp_sizes[find(k)] = comp_sizes.get(find(k), 0) + 1
+        comps = len(comp_sizes)
+        largest_share = max(comp_sizes.values()) / max(1, len(nav_nodes))
+        nav_ground = nav_ground_audit(nav_nodes, nav_edges, ground_fin, lat_bld, declared=declared_zone,
+                                      checker=nav_check)
+        nav_ground["before_repair"] = {"bad": nav_before["bad"], "by_kind_problem": nav_before["by_kind_problem"],
+                                       "declared_zone_bad": nav_before["declared_zone_bad"]}
+        nav_ground["pruned"] = nav_pruned
+        nav_ground["crossings_added"] = [{"from": e["from"], "to": e["to"], "length_m": e["length_m"],
+                                          "at": [_r((nav_nodes[e["from"]]["position"][0] + nav_nodes[e["to"]]["position"][0]) / 2, 1),
+                                                 _r((nav_nodes[e["from"]]["position"][2] + nav_nodes[e["to"]]["position"][2]) / 2, 1)]}
+                                         for e in nav_added]
+        _t("auditoria_navegacao_chao")
 
     # marcações drapeadas na superfície final (pista/sarjeta/cruzamento)
     road_s = SurfaceSampler([m for m in meshes_json if m["layer"] == "visual"
@@ -3471,6 +5446,104 @@ def generate(root, profile="corridor"):
                 continue
             decal_max_dy = max(decal_max_dy, abs(h - v[1]))
             v[1] = _r(h)
+    connectors_fit = None
+    if profile == "network":
+        # conversões viáveis para o carro do jogo (raio mínimo + carroceria)
+        rmin = PARAMS["vehicle_wheelbase_m"] / math.tan(PARAMS["vehicle_max_steer_rad"])
+        lane_pts = {l["id"]: l["points"] for l in lanes_out}
+
+        def lane_at(pts_, s_from_end=None, s_from_start=None):
+            # ponto e tangente da faixa a uma distância da ponta
+            cum = [0.0]
+            for i in range(1, len(pts_)):
+                cum.append(cum[-1] + math.hypot(pts_[i][0] - pts_[i - 1][0], pts_[i][2] - pts_[i - 1][2]))
+            tot = cum[-1]
+            sq = tot - s_from_end if s_from_end is not None else s_from_start
+            if sq < 0.5 or sq > tot - 0.5 and s_from_end is None or tot < 1.0:
+                return None
+            i = 1
+            while i < len(pts_) - 1 and cum[i] < sq:
+                i += 1
+            t = (sq - cum[i - 1]) / max(1e-9, cum[i] - cum[i - 1])
+            q = [pts_[i - 1][k] + (pts_[i][k] - pts_[i - 1][k]) * t for k in range(3)]
+            return q, unit((pts_[i][0] - pts_[i - 1][0], pts_[i][2] - pts_[i - 1][2]))
+        kept, refit, dropped = [], 0, []
+        for cn in connectors:
+            pa, ta, pb, tb = cn.pop("_fit")
+            if ta is None or tb is None:
+                kept.append(cn); continue
+            pts = None
+            # a curva pode começar antes da boca e terminar depois dela (como
+            # um motorista faz); menor desvio da faixa primeiro
+            la_, lb_ = lane_pts.get(cn["from_lane"]), lane_pts.get(cn["to_lane"])
+            for tot_ in range(0, 17, 2):
+                for back in range(0, min(tot_, 8) + 1, 2):
+                    fwd = tot_ - back
+                    if fwd > 8:
+                        continue
+                    if back:
+                        r_ = lane_at(la_, s_from_end=back) if la_ else None
+                        if r_ is None:
+                            continue
+                        pa_, ta_ = r_
+                    else:
+                        pa_, ta_ = list(pa), ta
+                    if fwd:
+                        r_ = lane_at(lb_, s_from_start=fwd) if lb_ else None
+                        if r_ is None:
+                            continue
+                        pb_, tb_ = r_
+                    else:
+                        pb_, tb_ = list(pb), tb
+                    pts = fit_connector(pa_, ta_, pb_, tb_, road_s, rmin, PARAMS["vehicle_body_check_m"])
+                    if pts is not None:
+                        cn["depart_before_end_m"] = back
+                        cn["join_after_start_m"] = fwd
+                        break
+                if pts is not None:
+                    break
+            if pts is None:
+                # evidência da manobra: giro entre as tangentes das faixas e raio
+                # do arco tangente às duas (corda/2·sen(θ/2)); larguras candidatas
+                cosg = max(-1.0, min(1.0, ta[0] * tb[0] + ta[1] * tb[1]))
+                giro = math.degrees(math.acos(cosg))
+                r_arc, body_ok = connector_diag(pa, ta, pb, tb, road_s, PARAMS["vehicle_body_check_m"])
+                ca_ = chains[cn["from_lane"][5:].rsplit(":", 1)[0]]
+                cb_ = chains[cn["to_lane"][5:].rsplit(":", 1)[0]]
+                wst = sorted({ca_["width_status"], cb_["width_status"]})
+                if giro >= 135.0:
+                    cat = "retorno_fechado"
+                    why = ("giro de %.0f° com maior raio testado %.1f m < %.1f m: retorno que nenhum carro de "
+                           "passeio faz numa manobra; fora do grafo dirigível" % (giro, r_arc, rmin))
+                elif r_arc < rmin:
+                    cat = "raio_insuficiente_largura_candidata"
+                    why = ("maior raio entre as curvas testadas %.1f m < %.1f m com larguras candidatas (%s, %.1f/%.1f m)%s; "
+                           "decide com largura medida" % (r_arc, rmin, "/".join(wst), ca_["width_m"], cb_["width_m"],
+                                                         "" if body_ok else ", carroceria também sai do pavimento"))
+                else:
+                    cat = "carroceria_fora_da_pista"
+                    why = ("raio %.1f m >= %.1f m, mas a carroceria (±%.1f m) sai do pavimento construído "
+                           "ao longo de toda curva testada" % (r_arc, rmin, PARAMS["vehicle_body_check_m"]))
+                dropped.append({"id": cn["id"], "junction": cn["junction"],
+                                "at": [_r(pa[0], 1), _r(pa[2], 1)], "classification": "NEEDS_REVIEW",
+                                "category": cat, "turn_deg": _r(giro, 1), "arc_radius_m": _r(min(r_arc, 999.0), 2),
+                                "widths_m": [ca_["width_m"], cb_["width_m"]], "width_status": wst,
+                                "reason": why})
+                continue
+            if pts != cn["points"]:
+                refit += 1
+            cn["points"] = pts
+            kept.append(cn)
+        connectors[:] = kept
+        cats_ = {}
+        for d_ in dropped:
+            cats_[d_["category"]] = cats_.get(d_["category"], 0) + 1
+        connectors_fit = {"vehicle_min_turn_radius_m": _r(rmin, 2), "vehicle_body_check_m": PARAMS["vehicle_body_check_m"],
+                          "dropped_by_category": cats_,
+                          "criterion": "centro do carro na pista com folga ±0,5 m e raio >= raio mínimo de giro (o veiculoCore testa só o centro)",
+                          "refit": refit, "kept": len(kept), "dropped": len(dropped), "dropped_list": dropped,
+                          "source": "veiculoCore.js VEICULO_PADRAO (distanciaEixos, estercoMax)"}
+        _t("conversoes_viaveis")
     _t("meshes_json")
     # gates geométricos
     ground_vis = [m for m in meshes_json if m["layer"] == "visual" and m["role"] in GROUND_ROLES]
@@ -3511,11 +5584,18 @@ def generate(root, profile="corridor"):
     inter_slope, inter_slope_at = surface_grade_grid(inter_mesh)
     inter_tri_slope = surface_max_slope(inter_mesh)
     cw_slope = surface_max_slope(next(m for m in meshes_json if m["role"] == "carriageway"))
-    for lane in lanes_out + connectors:
-        for v in lane["points"]:
-            h = road_s.nearest(v[0], v[2], v[1]) if profile == "network" else road_s.top(v[0], v[2])
-            if h is not None:
-                v[1] = _r(h)
+    road_points = {"points_projected": 0, "points_unsupported": 0, "max_move_m": 0.0}
+    if profile == "network":
+        road_points = _project_points_to_road(
+            lanes_out + connectors,
+            [m for m in meshes_json if m["layer"] == "visual"
+             and m["role"] in ("carriageway", "gutter", "intersection")])
+    else:
+        for lane in lanes_out + connectors:
+            for v in lane["points"]:
+                h = road_s.top(v[0], v[2])
+                if h is not None:
+                    v[1] = _r(h)
     seam = 0.0
     inter = next(m for m in meshes_json if m["role"] == "intersection")
     ipts = set((inter["positions"][i], inter["positions"][i + 1], inter["positions"][i + 2])
@@ -3570,7 +5650,10 @@ def generate(root, profile="corridor"):
             "perfil suavizado sobre terreno proxy terrain_review; desvios declarados em earthworks",
             "footprints e eixo com fit XY candidate_only; conflitos listados, não corrigidos",
         ],
-        "chains": [{k: v for k, v in c.items() if k not in ("polyline",)} for c in topo["chains"]],
+        "chains": [{**{k: v for k, v in c.items() if k not in ("polyline", "_warp")},
+                    **({"junction_warp": [{"s_m": _r(w_[0], 2), "cross_grade": _r(w_[1], 4), "length_m": _r(w_[2], 1),
+                                           "end": w_[3]} for w_ in c["_warp"]]} if c.get("_warp") else {})}
+                   for c in topo["chains"]],
         "sections": sections,
         "profiles": profile_rep,
         "junctions": junctions_rep,
@@ -3578,7 +5661,19 @@ def generate(root, profile="corridor"):
         "footprint_conflicts": fp_conflicts,
         **({"profile": "network", "findings": extra_findings, "failed_junctions": failed_junctions,
             "blocked_junctions": blocked_junctions,
+            "navigation_blockers": nav_blockers,
+            "escarpments": {"pairs": [{"a": k_[0], "b": k_[1], "cut_area_m2": _r(v_, 2),
+                                       "at_bbox_xz": [_r(q_, 1) for q_ in STACK_AT.get(k_, [])]}
+                                      for k_, v_ in sorted(ESCARP_AREA.items())],
+                            "structural_ways_in_source": structural,
+                            "classification": "ADAPT_LOCAL",
+                            "evidence": "transport-network (OSM): nenhuma via do par com bridge/tunnel/layer; "
+                                        "Ladeira da Montanha sustentada por muro de arrimo com arcos ao longo "
+                                        "da Ladeira da Conceição da Praia (Prefeitura de Salvador/IPHAN)",
+                            "reason": "níveis distintos na mesma planta sem estrutura na fonte: recorte pela "
+                                      "prioridade (pista > calçada) e contenção na borda (muro + guarda-corpo)"},
             "stacked_levels": [{"a": a_, "b": b_, "classification": "NEEDS_REVIEW",
+                                "at_bbox_xz": [_r(v, 1) for v in STACK_AT.get(tuple(sorted((a_, b_))), [])],
                                 "reason": "superfícies em níveis distintos (>2,5 m) na mesma planta: viaduto/túnel/escarpa a revisar"}
                                for a_, b_ in stacked_pairs]}
            if profile == "network" else {}),
@@ -3588,6 +5683,7 @@ def generate(root, profile="corridor"):
         "meshes": meshes_json,
         "decals": {"offset_m": PARAMS["decal_offset_m"], "items": decals,
                    "note": "marcação viária como dado (decalque), não textura"},
+        "building_collision": building_col,
         "navigation": {"role": "pedestrian_nav", "nodes": sorted(nav_nodes.values(), key=lambda n: n["id"]),
                        "edges": nav_edges},
         "road_network": {"role": "traffic", "lanes": lanes_out, "connectors": connectors,
@@ -3613,7 +5709,12 @@ def generate(root, profile="corridor"):
                   "carriageway_max_slope": _r(cw_slope, 4),
                   "decal_formula_vs_surface_max_dy_m": _r(decal_max_dy, 4),
                   "mouth_seam_max_m": _r(seam, 4),
-                  **({"road_step": road_step, "mid_road_walls": mid_walls, "open_sides": open_rep}
+                  **({"road_step": road_step, "mid_road_walls": mid_walls, "open_sides": open_rep,
+                      "terrain_fill": terrain_rep, "ground_seam": ground_seam, "nav_ground": nav_ground, "end_caps": end_caps,
+                      "unbuilt_corners_without_nav": unbuilt_corners, "seam_retaining": seam_retaining_rep,
+                      "connectors_fit": connectors_fit,
+                      "road_network_points": road_points,
+                      "nav_blocked_edges": len(nav_blockers)}
                      if profile == "network" else {})},
     }
     errs = validate(doc)

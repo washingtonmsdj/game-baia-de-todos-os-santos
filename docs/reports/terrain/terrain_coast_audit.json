@@ -1,0 +1,105 @@
+{
+ "fonte": "prototypes/threejs-water-lab/public/data/official_surfaces.json",
+ "malha": "R30A5 | COLLISION | terrain proxy",
+ "triangulos": 131513,
+ "area_m2": 800644.0,
+ "bbox_min": [
+  -285.7,
+  4.3,
+  -621.7
+ ],
+ "bbox_max": [
+  542.3,
+  70.3,
+  285.3
+ ],
+ "declive": [
+  {
+   "faixa_graus": "0-15",
+   "area_m2": 700832.0
+  },
+  {
+   "faixa_graus": "15-30",
+   "area_m2": 19683.0
+  },
+  {
+   "faixa_graus": "30-45",
+   "area_m2": 9107.0
+  },
+  {
+   "faixa_graus": "45-60",
+   "area_m2": 12502.0
+  },
+  {
+   "faixa_graus": "60-75",
+   "area_m2": 29907.0
+  },
+  {
+   "faixa_graus": "75-91",
+   "area_m2": 28613.0
+  }
+ ],
+ "lascas": {
+  "altura_menor_5cm": 374,
+  "altura_menor_2cm": 160
+ },
+ "cota_minima_m": 4.26,
+ "perimetro_aberto": {
+  "comprimento_m": 3518.0,
+  "orla_cota_baixa_m": 1621.0,
+  "corte_da_exportacao_cota_alta_m": 1897.0,
+  "cota_orla_m": [
+   4.3,
+   9.4
+  ]
+ },
+ "agua": {
+  "cota_m": 0.35,
+  "area_m2": 1524509.0,
+  "desnivel_orla_ate_agua_m": 6.4
+ },
+ "orla_x_agua": {
+  "orla_dentro_do_poligono_da_agua_m": 577.0,
+  "distancia_ao_contorno_da_agua": [
+   {
+    "faixa_m": "0-5",
+    "orla_m": 62.0
+   },
+   {
+    "faixa_m": "5-20",
+    "orla_m": 41.0
+   },
+   {
+    "faixa_m": "20-60",
+    "orla_m": 747.0
+   },
+   {
+    "faixa_m": "60-200",
+    "orla_m": 509.0
+   },
+   {
+    "faixa_m": "200-inf",
+    "orla_m": 261.0
+   }
+  ]
+ },
+ "orla_x_cais": {
+  "orla_a_ate_10m_do_muro_do_cais_m": 0.0,
+  "muro_do_cais_bbox": [
+   [
+    -388.0,
+    0.0,
+    -333.0
+   ],
+   [
+    -134.0,
+    11.0,
+    95.0
+   ]
+  ]
+ },
+ "leitura": [
+  "orla: o terreno exportado termina num corte reto da exportação, não na linha de costa; a água do GLB tem contorno próprio",
+  "faces de escarpa (declive alto) existem no terreno visual do GLB; o recorte sob a rede só deve apagar terreno na mesma superfície"
+ ]
+}

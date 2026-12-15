@@ -1,0 +1,20 @@
+{
+ "status": "candidate",
+ "origem": "procedural; sem linha de costa real",
+ "parametros": {
+  "coast_y_max": 10.0,
+  "agua_y": 0.35,
+  "declive_praia": 0.12,
+  "fundo_y": -3.0,
+  "trecho_fundo_m": 18.0,
+  "max_rampa_m": 80.0
+ },
+ "arestas_de_orla": 304,
+ "comprimento_m": 1618.0,
+ "vertices": 915,
+ "triangulos": 1216,
+ "area_m2": 121551.0,
+ "y_min": -3.0,
+ "y_max": 9.87,
+ "triangulos_degenerados": 0
+}
