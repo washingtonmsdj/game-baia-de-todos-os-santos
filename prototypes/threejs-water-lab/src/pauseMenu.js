@@ -121,7 +121,7 @@ export function htmlPausa(settings, { audioLigado = false } = {}) {
     <label class="pause-linha"><span>Sensibilidade do mouse <output data-setting-output="sensibilidade">${s.sensibilidade.toFixed(1)}×</output></span>
       <input type="range" min="0.3" max="2" step="0.1" value="${s.sensibilidade}" data-setting="sensibilidade" aria-label="Sensibilidade do mouse"></label>
     <label class="pause-linha"><span>Som ambiente da água</span>
-      <span><input type="checkbox" data-setting="mudo"${s.mudo ? ' checked' : ''} aria-label="Silenciar som ambiente"> Silenciar${audioLigado ? '' : ' <em>(áudio desligado nesta sessão — ?water=1&amp;audio=1)</em>'}</span></label>
+      <span><input type="checkbox" data-setting="mudo"${s.mudo ? ' checked' : ''} aria-label="Silenciar som ambiente"> Silenciar${audioLigado ? '' : ' <em>(áudio desligado nesta sessão — ?audio=1)</em>'}</span></label>
     <label class="pause-linha"><span>HUD de estado do runtime</span>
       <span><input type="checkbox" data-setting="mostrarHud"${s.mostrarHud ? ' checked' : ''} aria-label="Mostrar HUD de estado"> Mostrar</span></label>
     <label class="pause-linha"><span>Clima (visual)</span>
