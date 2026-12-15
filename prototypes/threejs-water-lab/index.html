@@ -161,6 +161,12 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
   });
 })();
 </script>
+<!-- r10: grafo do menu pre-carregado low apos o shim (sem competir c/ menu) -->
+<link rel="modulepreload" fetchpriority="low" href="/src/main.js">
+<link rel="modulepreload" fetchpriority="low" href="/src/telaInicio.js">
+<link rel="modulepreload" fetchpriority="low" href="/src/bootScreen.js">
+<link rel="modulepreload" fetchpriority="low" href="/src/pauseMenu.js">
+<link rel="modulepreload" fetchpriority="low" href="/src/saveMissao.js">
     <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
       <h2>Como jogar</h2>
       <ul>

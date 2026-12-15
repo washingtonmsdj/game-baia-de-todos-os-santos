@@ -99,6 +99,15 @@ async function main() {
       preMenu:window.__ALL_SAINTS_MENU_PRE__?{emMs:window.__ALL_SAINTS_MENU_PRE__.emMs,fila:window.__ALL_SAINTS_MENU_PRE__.fila}:null,
       meta:document.querySelector('[data-menu-meta]')?.innerText??null,
       menuT0:window.__ALL_SAINTS_MENU_T0__??null,
+      nav:(()=>{const n=performance.getEntriesByType('navigation')[0];
+        return n?{responseStart:Math.round(n.responseStart),responseEnd:Math.round(n.responseEnd),
+          domInteractive:Math.round(n.domInteractive),transferSize:n.transferSize}:null;})(),
+      recursosGrafo:performance.getEntriesByType('resource')
+        .filter(r=>/\/src\/(main|telaInicio|bootScreen|pauseMenu|saveMissao)\.js/.test(r.name))
+        .map(r=>({nome:r.name.split('/').pop(),inicio:Math.round(r.startTime),
+          fim:Math.round(r.responseEnd),duracao:Math.round(r.duration)})),
+      preloads:[...document.querySelectorAll('link[rel="modulepreload"]')]
+        .map(l=>({href:l.getAttribute('href'),prioridade:l.getAttribute('fetchpriority')})),
       menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,
       boot:window.__ALL_SAINTS_BOOT__?.snapshot?.()??null,
       painel:painel?{x:painel.x,y:painel.y,largura:painel.width,altura:painel.height,
@@ -191,6 +200,13 @@ async function main() {
   // Rodada 8: tempos visivel/pre-interativo/interativo nas 2 navegacoes
   // (medicao sob a saturacao real do PC no momento do smoke).
   resultado.temposMenu = { primeira: resultado.temposPrimeiraNavegacao, comSave: temposDe(prontoSave?.menu) };
+  // Rodada 10: T0 livre vs saturado na mesma sessao — nav timing separa
+  // entrega do HTML (responseStart, fila/CPU do servidor) de parse/menu;
+  // recursosGrafo mostra a cascata achatada pelo modulepreload low.
+  resultado.entregaMenu = {
+    primeira: { nav: pronto?.nav ?? null, recursosGrafo: pronto?.recursosGrafo ?? [], preloads: pronto?.preloads ?? [] },
+    comSave: { nav: prontoSave?.nav ?? null, recursosGrafo: prontoSave?.recursosGrafo ?? [], preloads: prontoSave?.preloads ?? [] },
+  };
   resultado.fotoMenuSave = await foto('menu-save-continuar-1280x720.png');
   gravar();
 
@@ -345,9 +361,12 @@ async function main() {
     && (resultado.aposJogar?.grounded === true || resultado.aposJogar?.saveMissao?.contextoRestaurado === 'veiculo') && resultado.aposJogar?.falls === 0
     && resultado.autostart?.menu?.autostart === true && resultado.autostart?.menuOculto === true
     && ((resultado.etaAmostras ?? []).length > 0 || (resultado.menu800?.meta ?? '').includes('estimativa'))
+    && (resultado.entregaMenu?.primeira?.preloads ?? []).length === 5
+    && resultado.entregaMenu.primeira.preloads.every((l) => l.prioridade === 'low')
+    && Number.isFinite(resultado.entregaMenu?.primeira?.nav?.responseStart)
     && resultado.excecoes.length === 0);
   gravar();
-  console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, opcoes: resultado.opcoes, aposJogar: resultado.aposJogar, autostart: resultado.autostart, console: resultado.console, excecoes: resultado.excecoes }, null, 2));
+  console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, opcoes: resultado.opcoes, aposJogar: resultado.aposJogar, autostart: resultado.autostart, temposMenu: resultado.temposMenu, entregaMenu: resultado.entregaMenu, console: resultado.console, excecoes: resultado.excecoes }, null, 2));
   ws.close();
 }
 

@@ -484,4 +484,22 @@ t('T0 sob saturacao (rodada 9): nucleo visivel antes de arte/paineis ocultos', (
     'markupMenu: painel antes da arte');
 });
 
+t('pre-carregar grafo sem competir (rodada 10): modulepreload low apos o shim', () => {
+  const index = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const t0 = index.indexOf('__ALL_SAINTS_MENU_T0__');
+  const main = index.indexOf('<script type="module" src="/src/main.js">');
+  // Grafo do menu: entrada + deps diretas do menu (cascata achatada).
+  for (const url of ['/src/main.js', '/src/telaInicio.js', '/src/bootScreen.js',
+    '/src/pauseMenu.js', '/src/saveMissao.js']) {
+    const tag = `<link rel="modulepreload" fetchpriority="low" href="${url}">`;
+    assert.ok(index.includes(tag), `modulepreload low de ${url}`);
+    assert.ok(index.indexOf(tag) > t0, `${url} depois do T0 (nao infla o nucleo)`);
+    assert.ok(index.indexOf(tag) < main, `${url} descoberto antes do script do main`);
+  }
+  assert.ok(t0 < 9000, `bytes antes do T0 seguem no orcamento: ${t0}`);
+  // Nenhum preload de alta prioridade competindo com o menu.
+  assert.ok(!/rel="modulepreload"(?! fetchpriority="low")/.test(index),
+    'todo modulepreload e fetchpriority=low');
+});
+
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);
