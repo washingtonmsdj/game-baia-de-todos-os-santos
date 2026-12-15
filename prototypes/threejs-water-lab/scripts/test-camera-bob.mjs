@@ -132,9 +132,9 @@ try {
     update() {}, snapshot: () => ({ yaw: 0, active: true }) };
   const modos = criarCameraModos({ camera, topDown });
   modos.set('primeira-pessoa', [0, 0, 0]);
-  x = 0; let dyMin = 1, dyMax = -1, rollMax = 0;
+  x = 0; let z = 0, dyMin = 1, dyMax = -1, rollMax = 0;
   for (let t = 0; t < 6; t += dt) {
-    x += 5 * dt; modos.update(dt, [x, 0, 0]);
+    z -= 5 * dt; modos.update(dt, [0, 0, z]); // frente (-Z): isola o bob do lean de strafe
     if (t > 4) {
       const off = modos.deslocamentoBobMundo();
       dyMin = Math.min(dyMin, off[1]); dyMax = Math.max(dyMax, off[1]);
@@ -163,8 +163,8 @@ try {
   const modos2 = criarCameraModos({ camera: camera2, topDown,
     parametros: { bobCorrida: false, dipPouso: false } });
   modos2.set('primeira-pessoa', [0, 0, 0]);
-  x = 0;
-  for (let t = 0; t < 5; t += dt) { x += 5 * dt; modos2.update(dt, [x, 0, 0]); }
+  z = 0;
+  for (let t = 0; t < 5; t += dt) { z -= 5 * dt; modos2.update(dt, [0, 0, z]); }
   const off2 = modos2.deslocamentoBobMundo();
   check('integração desligado neutro', off2[1] === 0 && camera2.rotation.z === 0
     && modos2.snapshot().bob.envelope === 0, `dy=${off2[1]} roll=${camera2.rotation.z}`);
