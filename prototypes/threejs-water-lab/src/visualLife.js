@@ -143,6 +143,25 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
       if (x >= b[0][0] - 0.6 && x <= b[1][0] + 0.6 && z >= b[0][2] - 0.6 && z <= b[1][2] + 0.6
         && y >= b[0][1] - 1 && y <= b[1][1]) return true; }
     return false; };
+  // Pegada exata: ponto-no-poligono dos vertices da pegada candidata
+  // (o AABB de predio diagonal cobre calcada/rua e rejeita prop em
+  // calcada confirmada). Sem vertices no dado = AABB conservador.
+  const dentroDePredioExato = (x, y, z) => {
+    for (const o of obstaculos) { const b = o.bounds; if (!b) continue;
+      if (x < b[0][0] - 0.6 || x > b[1][0] + 0.6
+        || z < b[0][2] - 0.6 || z > b[1][2] + 0.6
+        || y < b[0][1] - 1 || y > b[1][1]) continue;
+      const v = o.vertices;
+      if (!Array.isArray(v) || v.length < 9) return true;
+      let dentro = false;
+      for (let i = 0, j = v.length - 3; i < v.length; j = i, i += 3) {
+        const xi = v[i], zi = v[i + 2], xj = v[j], zj = v[j + 2];
+        if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi))
+          dentro = !dentro;
+      }
+      if (dentro) return true;
+    }
+    return false; };
   const random = seeded(20261215);
   const placements = { trees: [], lamps: [], planters: [], bollards: [] };
   const stats = { candidatos: 0, aceitos: 0, semCalcada: 0, pertoDaPista: 0,
@@ -369,7 +388,7 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
             if(Number.isFinite(yr)&&Math.abs(yr-y)<0.35){stats.bocasZebraMotivos.emRampa++;continue;}
             const yp=amostraPista(x,z);
             if(Number.isFinite(yp)&&yp>y-0.45){stats.bocasZebraMotivos.pista++;continue;}
-            if(dentroDePredio(x,y,z)){stats.bocasZebraMotivos.predio++;continue;}
+            if(dentroDePredioExato(x,y,z)){stats.bocasZebraMotivos.predio++;continue;}
             achado={x,y,z,scale:1,rotation:Math.atan2(uz,ux),
               travessia:true,bocaZebra:true};
             break;

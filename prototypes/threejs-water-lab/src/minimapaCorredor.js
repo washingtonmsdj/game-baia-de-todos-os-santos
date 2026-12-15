@@ -260,9 +260,13 @@ export function desenharMinimapa(ctx,corredor,estado,largura,altura){
   const rotular=(texto,x,y)=>{
     const meia=Math.min(largura/2-2,texto.length*2.9+3);
     const rx=Math.max(meia,Math.min(largura-meia,x));
-    const ry=Math.max(10,Math.min(altura-3,y));
-    if(caixas.some(c=>Math.abs(c.x-rx)<c.meia+meia&&Math.abs(c.y-ry)<11))return;
-    caixas.push({x:rx,y:ry,meia});ctx.fillText(texto,rx,ry);};
+    // Colidiu: tenta deslocar em y antes de ceder (marco distante
+    // nao pode perder o rotulo so porque o circuito rotulou antes).
+    for(const dy of [0,-12,12,-24,24]){
+      const ry=Math.max(10,Math.min(altura-3,y+dy));
+      if(caixas.some(c=>Math.abs(c.x-rx)<c.meia+meia&&Math.abs(c.y-ry)<11))continue;
+      caixas.push({x:rx,y:ry,meia});ctx.fillText(texto,rx,ry);return;
+    }};
   for(const m of corredor.marcos){
     if(foraVista(m.x,m.z))continue;
     const q=projetar(vista,m.x,m.z,largura,altura);if(!q)continue;
