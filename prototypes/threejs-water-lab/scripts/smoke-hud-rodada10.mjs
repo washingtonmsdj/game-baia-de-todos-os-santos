@@ -93,6 +93,10 @@ async function main() {
   mkdirSync(DIR, { recursive: true });
   const gravarParcial = () => writeFileSync(join(DIR, 'rodada10.json'), JSON.stringify(resultado, null, 2));
   gravarParcial();
+  // Gesto real apos o boot (Shift nao move o jogador): destrava o
+  // audio como o primeiro toque/tecla do dono faria ao jogar.
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', code: 'ShiftLeft', key: 'Shift', windowsVirtualKeyCode: 16 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', code: 'ShiftLeft', key: 'Shift', windowsVirtualKeyCode: 16 });
   await dormir(3000); // streaming assenta um pouco p/ foto comparavel
   const foto = async (nome) => { const shot = await cdp('Page.captureScreenshot', { format: 'png' });
     if (shot.result?.data) writeFileSync(join(DIR, nome), Buffer.from(shot.result.data, 'base64')); };
@@ -137,12 +141,14 @@ async function main() {
   resultado.apos800 = await avaliar(expr); gravarParcial();
   await foto('rodada10-chuva-800x600.png');
   const c = resultado.climas;
-  const pos0 = JSON.stringify(c.dia?.posicao);
+  const pos0 = c.dia?.posicao ?? [0, 0, 0];
+  const mesmaPosicao = (p) => Array.isArray(p)
+    && Math.hypot(p[0] - pos0[0], p[1] - pos0[1], p[2] - pos0[2]) < 0.1; // settle da fisica = cm
   resultado.ok = Boolean(resultado.inicial?.fonte === 'rede'
     && resultado.console.length === 0 && resultado.excecoes.length === 0
     && ['dia', 'crepusculo', 'nevoa', 'chuva'].every((k) => c[k]?.clima === k
       && c[k]?.grounded === true && (c[k]?.sobreposicoes ?? [1]).length === 0
-      && JSON.stringify(c[k]?.posicao) === pos0)
+      && mesmaPosicao(c[k]?.posicao))
     && c.dia.chuvaPontos === 0 && c.crepusculo.chuvaPontos === 0
     && c.nevoa.chuvaPontos === 0 && c.chuva.chuvaPontos === 900
     && c.chuva.drawCallsEstimate === c.dia.drawCallsEstimate + 1
