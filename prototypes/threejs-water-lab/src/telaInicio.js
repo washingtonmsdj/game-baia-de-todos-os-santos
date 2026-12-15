@@ -230,7 +230,7 @@ export function markupMenu() {
       <p data-menu-erro-dica></p>
       <button type="button" data-menu-retry>Tentar de novo</button>
     </div>
-    <div class="menu-controles" id="menu-controles" data-menu-controles-painel hidden>
+    <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
       <h2>Como jogar</h2>
       <ul>
         <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
@@ -241,7 +241,7 @@ export function markupMenu() {
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
     </div>
-    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel hidden>
+    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
       <h2>Qualidade e opções</h2>
       <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
         <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
@@ -273,7 +273,7 @@ export function markupMenu() {
         <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
       <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
         <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
-      <p class="menu-opcoes-nota" data-menu-opcoes-nota>Salvo neste navegador; aplica quando o mundo terminar de carregar.</p>
+      <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
     </div>
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
   </div>`;
@@ -297,6 +297,13 @@ export function createStartScreen(elemento, opcoes = {}) {
     iniciadoEm: agora(),
     entrouEm: null,
     menuVisivelEmMs: globalThis.__ALL_SAINTS_MENU_T0__ ?? null,
+    // Rodada 6: visivel != interativo. O markup inline pinta cedo
+    // (menuVisivelEmMs, performance.now do index), mas os botoes so
+    // respondem quando este modulo liga os listeners — sob saturacao
+    // isso pode levar segundos. Snapshot separa os dois tempos.
+    menuInterativoEmMs: null,
+    painelAberto: null, // 'opcoes' | 'controles' | null
+    focoAtual: null,
     // Rodada 3: progresso via boot.assinar (lane 2) quando existe;
     // polling de 200 ms so como fallback de boot antigo/sem assinar.
     fonteProgresso: 'polling',
@@ -315,6 +322,7 @@ export function createStartScreen(elemento, opcoes = {}) {
   let opcoesMenu = loadSettings(storage);
   let cameraModoMenu = lerCameraSalvaMenu(storage)?.modo ?? 'top-down';
   let opcoesAbertas = false;
+  let controlesAbertos = false;
   let opcoesPersistidas = true;
   let timer = null;
   let cancelarAssinatura = null;
@@ -415,6 +423,11 @@ export function createStartScreen(elemento, opcoes = {}) {
       etapa: estado.etapa,
       progresso: estado.progresso,
       menuVisivelEmMs: estado.menuVisivelEmMs,
+      menuInterativoEmMs: estado.menuInterativoEmMs,
+      interativo: estado.menuInterativoEmMs != null,
+      tempoVisivelAteInterativoMs: (estado.menuVisivelEmMs != null && estado.menuInterativoEmMs != null)
+        ? Math.max(0, Math.round(estado.menuInterativoEmMs - estado.menuVisivelEmMs)) : null,
+      acessibilidade: { painelAberto: estado.painelAberto, focoAtual: estado.focoAtual },
       fonteProgresso: estado.fonteProgresso,
       eta: estado.eta,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
@@ -510,8 +523,15 @@ export function createStartScreen(elemento, opcoes = {}) {
       el.opcoes.title = 'Qualidade, câmera e movimento da câmera';
     }
     if (estado.estado === 'menu-pronto' && !focouJogar && !estado.clicouJogar) {
-      focouJogar = true;
-      try { el.jogar?.focus?.({ preventScroll: true }); } catch { el.jogar?.focus?.(); }
+      // Rodada 6: nao roubar o foco de quem esta ajustando opcoes/
+      // controles pelo teclado quando o mundo fica pronto.
+      const ativo = elemento?.ownerDocument?.activeElement ?? null;
+      const ocupado = ativo && ativo !== elemento?.ownerDocument?.body && ativo !== el.jogar;
+      if (!ocupado) {
+        focouJogar = true;
+        estado.focoAtual = 'jogar';
+        try { el.jogar?.focus?.({ preventScroll: true }); } catch { el.jogar?.focus?.(); }
+      }
     }
   }
 
@@ -551,13 +571,52 @@ export function createStartScreen(elemento, opcoes = {}) {
     renderCartaoMissao();
     render(ultimoBootSnap);
   });
+  // Rodada 6: acessibilidade/teclado dos paineis. Abrir leva o foco
+  // para dentro (primeiro controle das opcoes / painel de controles);
+  // Esc fecha o painel aberto e devolve o foco ao botao que abriu.
+  // Um painel por vez: abrir um fecha o outro (foco nao se perde
+  // entre dois paineis abertos empilhados no painel rolavel).
+  function focar(alvo, nome) {
+    estado.focoAtual = nome;
+    try { alvo?.focus?.({ preventScroll: true }); } catch { alvo?.focus?.(); }
+  }
+  function fecharPaineis(devolverFoco = false) {
+    const estava = estado.painelAberto;
+    opcoesAbertas = false;
+    controlesAbertos = false;
+    if (el.controlesPainel) el.controlesPainel.hidden = true;
+    el.controles?.setAttribute?.('aria-expanded', 'false');
+    estado.painelAberto = null;
+    renderOpcoes();
+    if (devolverFoco && estava === 'opcoes') focar(el.opcoes, 'opcoes');
+    if (devolverFoco && estava === 'controles') focar(el.controles, 'controles');
+    return estava;
+  }
   el.controles?.addEventListener?.('click', () => {
     if (!el.controlesPainel) return;
-    const abrir = el.controlesPainel.hidden;
-    el.controlesPainel.hidden = !abrir;
-    el.controles.setAttribute?.('aria-expanded', String(abrir));
+    if (controlesAbertos) { fecharPaineis(true); return; }
+    fecharPaineis();
+    controlesAbertos = true;
+    el.controlesPainel.hidden = false;
+    el.controles.setAttribute?.('aria-expanded', 'true');
+    estado.painelAberto = 'controles';
+    focar(el.controlesPainel, 'controles-painel');
   });
-  el.opcoes?.addEventListener?.('click', () => { opcoesAbertas = !opcoesAbertas; renderOpcoes(); });
+  el.opcoes?.addEventListener?.('click', () => {
+    if (opcoesAbertas) { fecharPaineis(true); return; }
+    fecharPaineis();
+    opcoesAbertas = true;
+    estado.painelAberto = 'opcoes';
+    renderOpcoes();
+    focar(el.opcaoQualidade, 'opcao-qualidade');
+  });
+  elemento?.addEventListener?.('keydown', (e) => {
+    if (e?.key !== 'Escape' && e?.code !== 'Escape') return;
+    if (!estado.painelAberto) return; // sem painel, Esc e do jogo/pausa
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    fecharPaineis(true);
+  });
   el.opcaoQualidade?.addEventListener?.('change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
   el.opcaoCamera?.addEventListener?.('change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
   el.opcaoClima?.addEventListener?.('change', (e) => mudarOpcao('clima', e?.target?.value ?? el.opcaoClima.value));
@@ -600,6 +659,10 @@ export function createStartScreen(elemento, opcoes = {}) {
       timer?.unref?.();
     }
   }
+
+  // Listeners ligados: a partir daqui o menu responde de verdade.
+  estado.menuInterativoEmMs = (opcoes.agoraPerf ?? (() => globalThis.performance?.now?.() ?? null))();
+  if (estado.autostart) estado.menuInterativoEmMs = estado.menuInterativoEmMs ?? null;
 
   return {
     elemento,

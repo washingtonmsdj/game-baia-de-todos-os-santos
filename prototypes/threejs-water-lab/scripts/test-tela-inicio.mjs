@@ -33,7 +33,8 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
   assert.equal(dicaPara(7), DICAS_MENU[1]);
   assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
   const html = markupMenu();
-  for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"']) {
+  for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"',
+    'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel']) {
     assert.ok(html.includes(trecho), trecho);
   }
 });
@@ -62,7 +63,8 @@ function elementoFalso() {
   filhos.get('[data-menu-opcoes-painel]').hidden = true;
   filhos.get('[data-menu-erro]').hidden = true;
   return {
-    hidden: false, innerHTML: '', filhos,
+    hidden: false, innerHTML: '', filhos, listeners: {},
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
     classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
     querySelector(sel) { return filhos.get(sel) ?? null; },
   };
@@ -325,6 +327,51 @@ t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
   assert.equal(JSON.parse(mem.get(SETTINGS_KEY)).qualidade, 'automatica');
   assert.deepEqual(MODOS_CAMERA_MENU, ['top-down', 'terceira', 'primeira']);
   assert.equal(salvarCameraModoMenu(storage, 'voando'), false);
+});
+
+
+t('acessibilidade/teclado + visivel vs interativo (rodada 6)', () => {
+  const el = elementoFalso();
+  let bootSnap = { status: 'carregando', etapa: 'cidade', progresso: 0.5 };
+  const menu = createStartScreen(el, {
+    search: '', timer: false, agoraPerf: () => 1234,
+    boot: { snapshot: () => bootSnap },
+  });
+  // interativo marcado ao ligar listeners; visivel vem do index (T0)
+  assert.equal(menu.snapshot().interativo, true);
+  assert.equal(menu.snapshot().menuInterativoEmMs, 1234);
+  assert.equal(menu.snapshot().tempoVisivelAteInterativoMs, null, 'sem T0 nao inventa delta');
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, null);
+  // abrir opcoes: foco vai para o primeiro controle
+  el.filhos.get('[data-menu-opcoes]').listeners.click();
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, 'opcoes');
+  assert.equal(menu.snapshot().acessibilidade.focoAtual, 'opcao-qualidade');
+  assert.equal(el.filhos.get('[data-menu-opcao-qualidade]').focou, true);
+  // abrir controles fecha opcoes (um painel por vez) e foca o painel
+  el.filhos.get('[data-menu-controles]').listeners.click();
+  assert.equal(el.filhos.get('[data-menu-opcoes-painel]').hidden, true);
+  assert.equal(el.filhos.get('[data-menu-opcoes]').attrs['aria-expanded'], 'false');
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, 'controles');
+  assert.equal(el.filhos.get('[data-menu-controles-painel]').focou, true);
+  // Esc fecha e devolve o foco ao botao que abriu
+  let preveniu = false;
+  el.listeners.keydown({ key: 'Escape', preventDefault: () => { preveniu = true; }, stopPropagation: () => {} });
+  assert.equal(preveniu, true);
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, null);
+  assert.equal(el.filhos.get('[data-menu-controles-painel]').hidden, true);
+  assert.equal(el.filhos.get('[data-menu-controles]').attrs['aria-expanded'], 'false');
+  assert.equal(el.filhos.get('[data-menu-controles]').focou, true, 'foco volta ao botao');
+  // Esc sem painel nao e interceptado (e do jogo/pausa)
+  preveniu = false;
+  el.listeners.keydown({ key: 'Escape', preventDefault: () => { preveniu = true; } });
+  assert.equal(preveniu, false);
+  // pronto nao rouba foco de quem esta nas opcoes
+  el.filhos.get('[data-menu-opcoes]').listeners.click();
+  el.ownerDocument = { activeElement: el.filhos.get('[data-menu-opcao-qualidade]'), body: {} };
+  bootSnap = { status: 'pronto', etapa: 'pronto', progresso: 1 };
+  menu.atualizar();
+  assert.equal(menu.snapshot().estado, 'menu-pronto');
+  assert.notEqual(el.filhos.get('[data-menu-jogar]').focou, true, 'foco fica nas opcoes');
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

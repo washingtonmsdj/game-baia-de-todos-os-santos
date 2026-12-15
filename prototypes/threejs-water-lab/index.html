@@ -19,7 +19,7 @@
 .menu-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
 .menu-acoes button{border:1px solid #d1e5e377;background:#133641df;color:#fff;padding:11px 16px;border-radius:7px;cursor:pointer;font:inherit}
 .menu-acoes button:disabled{opacity:.45;cursor:default}
-.menu-acoes button:focus-visible,.menu-erro button:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+.menu-acoes button:focus-visible,.menu-erro button:focus-visible,.menu-controles:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
 .menu-jogar{background:#e5be57!important;color:#172f36!important;font-weight:800;font-size:17px;padding:12px 30px!important}
 .menu-missao{margin-top:18px;border:1px solid #e5be5755;border-radius:10px;padding:12px 14px;background:#0a1f2a99}
 .menu-missao p{margin:0;line-height:1.5;font-size:13px;color:#dae8ed}
@@ -39,7 +39,9 @@
 .menu-opcao-linha{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:7px 0;font-size:13px;color:#dae8ed;line-height:1.4}
 .menu-opcao-linha select{background:#133641;color:#fff;border:1px solid #d1e5e377;border-radius:6px;padding:6px 8px;font:inherit;max-width:55%}
 .menu-opcao-linha input[type=range]{width:46%}
-.menu-opcao-linha input[type=checkbox]{width:17px;height:17px;accent-color:#e5be57;vertical-align:-3px}
+.menu-opcao-linha input[type=checkbox]{width:20px;height:20px;accent-color:#e5be57;vertical-align:-4px}
+.menu-opcao-linha select{min-height:36px}.menu-opcao-linha input[type=range]{min-height:36px}
+@media(prefers-reduced-motion:reduce){.menu-barra span{transition:none}}
 .menu-opcoes-nota{margin:8px 0 0;color:#9db8c2;font-size:12px;line-height:1.5}
 .menu-controles h2{margin:0 0 8px;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:#e5be57}
 .menu-controles ul{margin:0;padding-left:18px;line-height:1.9;font-size:13px}
@@ -105,7 +107,7 @@
       <p data-menu-erro-dica></p>
       <button type="button" data-menu-retry>Tentar de novo</button>
     </div>
-    <div class="menu-controles" id="menu-controles" data-menu-controles-painel hidden>
+    <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
       <h2>Como jogar</h2>
       <ul>
         <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
@@ -116,7 +118,7 @@
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
     </div>
-    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel hidden>
+    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
       <h2>Qualidade e opções</h2>
       <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
         <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
@@ -131,6 +133,13 @@
           <option value="terceira">Terceira pessoa</option>
           <option value="primeira">Primeira pessoa</option>
         </select></label>
+      <label class="menu-opcao-linha"><span>Clima (visual)</span>
+        <select data-menu-opcao-clima aria-label="Clima visual">
+          <option value="dia">Dia</option>
+          <option value="crepusculo">Crepúsculo</option>
+          <option value="nevoa">Névoa da manhã</option>
+          <option value="chuva">Chuva leve</option>
+        </select></label>
       <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
         <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
       <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
@@ -141,7 +150,7 @@
         <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
       <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
         <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
-      <p class="menu-opcoes-nota" data-menu-opcoes-nota>Salvo neste navegador; aplica quando o mundo terminar de carregar.</p>
+      <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
     </div>
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
   </div></div>

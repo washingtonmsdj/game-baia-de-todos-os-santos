@@ -200,6 +200,27 @@ async function main() {
   resultado.fotoMenuOpcoes = await foto('menu-opcoes-1280x720.png');
   gravar();
 
+  // Rodada 6: teclado/acessibilidade + visivel vs interativo.
+  // Painel de opcoes aberto acima: foco deve estar no 1o controle;
+  // Esc (tecla real via CDP) fecha e devolve o foco ao botao.
+  resultado.tecladoAntesEsc = JSON.parse(await avaliar(`JSON.stringify((()=>{
+    const a=document.activeElement;
+    return {foco:a?.getAttribute?.('data-menu-opcao-qualidade')!==null&&a?.hasAttribute?.('data-menu-opcao-qualidade'),
+      focoTag:a?.tagName??null,
+      painelAberto:!document.querySelector('[data-menu-opcoes-painel]').hidden,
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null};})())`));
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await dormir(400);
+  resultado.tecladoAposEsc = JSON.parse(await avaliar(`JSON.stringify((()=>{
+    const a=document.activeElement;
+    return {focoNoBotaoOpcoes:Boolean(a?.hasAttribute?.('data-menu-opcoes')),
+      painelAberto:!document.querySelector('[data-menu-opcoes-painel]').hidden,
+      ariaExpanded:document.querySelector('[data-menu-opcoes]')?.getAttribute('aria-expanded')??null,
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null};})())`));
+  resultado.fotoMenuTeclado = await foto('menu-teclado-1280x720.png');
+  gravar();
+
   // Clica Jogar de verdade (mouse CDP no centro do botao).
   const caixa = JSON.parse(await avaliar(`JSON.stringify((()=>{const r=document.querySelector('[data-menu-jogar]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())`));
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: caixa.x, y: caixa.y, button: 'left', clickCount: 1 });
@@ -245,6 +266,15 @@ async function main() {
     && Math.hypot(resultado.aposJogar.posicao[0] - resultado.semeaduraSave.veiculoPosicao[0],
       resultado.aposJogar.posicao[2] - resultado.semeaduraSave.veiculoPosicao[2]) < 3
     && resultado.opcoes?.painelAberto === true
+    && resultado.tecladoAntesEsc?.foco === true
+    && resultado.tecladoAntesEsc?.menu?.interativo === true
+    && Number.isFinite(resultado.tecladoAntesEsc?.menu?.menuInterativoEmMs)
+    && Number.isFinite(resultado.tecladoAntesEsc?.menu?.tempoVisivelAteInterativoMs)
+    && resultado.tecladoAntesEsc?.menu?.acessibilidade?.painelAberto === 'opcoes'
+    && resultado.tecladoAposEsc?.painelAberto === false
+    && resultado.tecladoAposEsc?.focoNoBotaoOpcoes === true
+    && resultado.tecladoAposEsc?.ariaExpanded === 'false'
+    && resultado.tecladoAposEsc?.menu?.acessibilidade?.painelAberto === null
     && resultado.opcoes?.menu?.settings?.qualidade === 'baixa'
     && resultado.opcoes?.menu?.settings?.bobCorrida === false
     && resultado.opcoes?.menu?.settings?.shakeColisao === false
