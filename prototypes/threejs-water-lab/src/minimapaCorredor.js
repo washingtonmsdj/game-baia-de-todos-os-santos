@@ -374,6 +374,7 @@ export function criarMinimapaCorredor(el,{config,rede=null,marcosDoc=null,author
       &&ultimo.ruaAtual.distanciaM>ultimaRua.distanciaM-3)
       ultimo.ruaAtual=ultimaRua;
     ultimaRua=ultimo.ruaAtual?.nome?ultimo.ruaAtual:null;
+    corredor.ruaAtual=ultimo.ruaAtual;
     if((ultimo.ruaAtual?.nome??null)!==ruaTitulo){
       ruaTitulo=ultimo.ruaAtual?.nome??null;atualizarTitulo();}
     if(el){

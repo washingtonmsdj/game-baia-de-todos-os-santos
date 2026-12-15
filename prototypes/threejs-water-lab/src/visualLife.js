@@ -305,14 +305,106 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
     // Reforcado sobrevive ao teto: ordena travessia primeiro (estavel).
     placements.bollards.sort((a,b)=>(b.travessia?1:0)-(a.travessia?1:0));
   }
+  // Par flanqueando a boca da zebra: listras agrupadas por crossing,
+  // eixo e bocas da aresta de travessia da navegacao (mesmo crossing
+  // ou a mais perto do centro da zebra, <=6 m). Cada boca ganha DOIS
+  // balizadores reforcados, um de cada lado da faixa (afastamento =
+  // meia-largura real da zebra + 0,55 m), recuando p/ dentro da
+  // calcada. Lado so entra se o amostrador confirmar calcada ali,
+  // fora de rampa/predio e sem pista embaixo; par so entra INTEIRO —
+  // um lado sem calcada no dado = nenhum dos dois, declarado nas
+  // stats. Balizador existente a <=1,1 m do ponto conta como o lado
+  // (vira reforcado de boca, sem duplicar). Mesmo mesh laranja da
+  // rodada 5: nenhum draw call novo.
+  stats.bocasZebra=0;stats.bocasZebraConfirmadas=0;stats.bocasZebraSemPar=0;
+  stats.balizadoresBocaZebra=0;
+  const zebrasPorCrossing=new Map();
+  for(const item of doc.decals?.items??[]){
+    if(item.kind!=='zebra'||!item.quad?.length)continue;
+    const id=item.crossing??'sem-crossing';
+    if(!zebrasPorCrossing.has(id))zebrasPorCrossing.set(id,[]);
+    zebrasPorCrossing.get(id).push(item);
+  }
+  for(const [crossingId,itens] of zebrasPorCrossing){
+    const pts=itens.flatMap(i=>i.quad)
+      .filter(p=>Number.isFinite(p?.[0])&&Number.isFinite(p?.[2]));
+    if(pts.length<4)continue;
+    const cx=pts.reduce((a,p)=>a+p[0],0)/pts.length;
+    const cz=pts.reduce((a,p)=>a+p[2],0)/pts.length;
+    let eixo=null;
+    for(const e of doc.navigation?.edges??[]){
+      if(!/cross|travess/i.test(e.kind??''))continue;
+      const a=nosNav.get(e.from),b=nosNav.get(e.to);
+      if(!a||!b)continue;
+      const d=Math.hypot((a[0]+b[0])/2-cx,(a[2]+b[2])/2-cz);
+      const mesmo=e.crossing===crossingId;
+      if(mesmo){eixo={a,b};break;}
+      if(d<=6&&(!eixo||d<eixo.d))eixo={a,b,d};
+    }
+    if(!eixo){stats.bocasZebraSemPar+=2;continue;}
+    const dx=eixo.b[0]-eixo.a[0],dz=eixo.b[2]-eixo.a[2];
+    const comp=Math.hypot(dx,dz);
+    if(comp<1)continue;
+    const ux=dx/comp,uz=dz/comp,px=-uz,pz=ux;
+    const proj=pts.map(p=>(p[0]-cx)*px+(p[2]-cz)*pz);
+    const meiaLargura=(Math.max(...proj)-Math.min(...proj))/2;
+    for(const boca of [eixo.a,eixo.b]){
+      stats.bocasZebra++;
+      const fora=Math.sign((boca[0]-cx)*ux+(boca[2]-cz)*uz)||1;
+      const lados=[];
+      for(const lado of [1,-1]){
+        let achado=null;
+        for(const recuo of [0.25,0.85,1.45]){
+          for(const extra of [0,0.6,1.2]){
+            const afastamento=meiaLargura+0.55+extra;
+            const x=boca[0]+px*lado*afastamento+ux*fora*recuo;
+            const z=boca[2]+pz*lado*afastamento+uz*fora*recuo;
+            const existente=placements.bollards
+              .find(b=>Math.hypot(b.x-x,b.z-z)<=1.1);
+            if(existente){achado={existente};break;}
+            const y=amostraCalcada(x,z);
+            if(!Number.isFinite(y)||y<2||y>95)continue;
+            const yr=amostraRampa(x,z);
+            if(Number.isFinite(yr)&&Math.abs(yr-y)<0.35)continue;
+            const yp=amostraPista(x,z);
+            if(Number.isFinite(yp)&&yp>y-0.45)continue;
+            if(dentroDePredio(x,y,z))continue;
+            achado={x,y,z,scale:1,rotation:Math.atan2(uz,ux),
+              travessia:true,bocaZebra:true};
+            break;
+          }
+          if(achado)break;
+        }
+        lados.push(achado);
+      }
+      if(lados.every(Boolean)){
+        stats.bocasZebraConfirmadas++;
+        for(const l of lados){
+          if(l.existente){l.existente.travessia=true;l.existente.bocaZebra=true;}
+          else placements.bollards.push(l);
+          stats.balizadoresBocaZebra++;
+        }
+      }else stats.bocasZebraSemPar++;
+    }
+  }
+  if(stats.balizadoresBocaZebra)
+    placements.bollards.sort((a,b)=>
+      ((b.bocaZebra?2:b.travessia?1:0)-(a.bocaZebra?2:a.travessia?1:0)));
   const cap = (lista, teto) => lista.length <= teto ? lista
     : lista.filter((_, i) => i % Math.ceil(lista.length / teto) === 0).slice(0, teto);
   placements.trees = cap(placements.trees, 420);
   placements.lamps = cap(placements.lamps, 300);
   placements.planters = cap(placements.planters, 160);
-  placements.bollards = cap(placements.bollards, 260);
+  // Teto sem derrubar reforcado: boca/travessia entram primeiro, o
+  // resto e amostrado no espaco que sobra (o stride puro derrubava
+  // metade dos primeiros da lista ordenada).
+  const prioritarios=placements.bollards.filter((b)=>b.bocaZebra||b.travessia);
+  const restoBalizadores=placements.bollards.filter((b)=>!b.bocaZebra&&!b.travessia);
+  placements.bollards=placements.bollards.length<=260?placements.bollards
+    :[...prioritarios,...cap(restoBalizadores,Math.max(0,260-prioritarios.length))].slice(0,260);
   stats.balizadores = placements.bollards.length;
   stats.balizadoresTravessia = placements.bollards.filter((b) => b.travessia).length;
+  stats.balizadoresBocaZebra = placements.bollards.filter((b) => b.bocaZebra).length;
   stats.postesComBraco = placements.lamps.filter((l) => l.braco).length;
   return { placements, stats };
 }
@@ -517,6 +609,9 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       lampsComBraco: lampsComBraco.length,
       planters: placements.planters.length, bollards: placements.bollards.length,
       bollardsTravessia: bollardsTravessia.length,
+      bollardsBocaZebra: usaAutoral ? (autoral.stats.balizadoresBocaZebra ?? 0) : 0,
+      bocasZebraConfirmadas: usaAutoral ? (autoral.stats.bocasZebraConfirmadas ?? 0) : 0,
+      bocasZebraSemPar: usaAutoral ? (autoral.stats.bocasZebraSemPar ?? 0) : 0,
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
       windows: windowCount, litWindows,
