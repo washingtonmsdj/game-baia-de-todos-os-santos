@@ -556,25 +556,42 @@ function instanced(geometry, material, items, place) {
   return mesh;
 }
 
-export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false } = {}) {
+export const CLIMAS_VIDA = ['dia', 'crepusculo', 'nevoa', 'chuva'];
+const PALETAS_CLIMA = {
+  dia: { bg: 0x9fd3e8, fog: 0xc7e3ee, fogNear: 220, fogFar: 900, top: 0x3f8fd2, horizon: 0xd9f0f7, warm: 0xffd9a0,
+    sun: 0xffe9a8, sunY: 330, sunScale: 1, sunOpacity: 0.95, cloud: 0xffffff, cloudOpacity: 0.82,
+    sea: 0x147d9e, seaEmissive: 0x06394d, seaEmissiveI: 0.55, lampI: 1.5, bollardI: 0.55 },
+  crepusculo: { bg: 0x5b6fa6, fog: 0xd9a37e, fogNear: 220, fogFar: 900, top: 0x2e4370, horizon: 0xf2b27d, warm: 0xff9a4d,
+    sun: 0xffb35c, sunY: 95, sunScale: 46 / 34, sunOpacity: 0.95, cloud: 0xf6c9a8, cloudOpacity: 0.7,
+    sea: 0x1a5f7d, seaEmissive: 0x8a4a1d, seaEmissiveI: 0.35, lampI: 2.6, bollardI: 1.1 },
+  nevoa: { bg: 0xc9d6da, fog: 0xd4dee0, fogNear: 55, fogFar: 430, top: 0x8fb2c4, horizon: 0xe6eeee, warm: 0xf2e3c2,
+    sun: 0xfff2d0, sunY: 240, sunScale: 1.2, sunOpacity: 0.35, cloud: 0xe8eeee, cloudOpacity: 0.9,
+    sea: 0x4d7d8c, seaEmissive: 0x2c4a52, seaEmissiveI: 0.3, lampI: 2.2, bollardI: 0.9 },
+  chuva: { bg: 0x7e939e, fog: 0x9db2ba, fogNear: 90, fogFar: 620, top: 0x4d6a7d, horizon: 0xb9c8cc, warm: 0xc9bfa8,
+    sun: 0xe8e2cc, sunY: 260, sunScale: 1, sunOpacity: 0.18, cloud: 0x9fb2b8, cloudOpacity: 0.95,
+    sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0 },
+};
+
+export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false, clima = null } = {}) {
   // Crepusculo e passe visual OPT-IN declarado (?crepusculo=1 no main):
   // nao ha sistema de hora no dado, entao o padrao segue o dia das
   // rodadas anteriores e nada aqui finge horario real de Salvador.
-  const dusk = crepusculo === true;
+  let climaAtual = CLIMAS_VIDA.includes(clima) ? clima : (crepusculo === true ? 'crepusculo' : 'dia');
+  const paleta = () => PALETAS_CLIMA[climaAtual];
   const group = new THREE.Group();
   group.name = 'vida-visual';
   const random = seeded(731);
   let tintedMaterials = tintFacadeMaterials(cityObject);
 
-  scene.background = new THREE.Color(dusk ? 0x5b6fa6 : 0x9fd3e8);
-  scene.fog = new THREE.Fog(dusk ? 0xd9a37e : 0xc7e3ee, 220, 900);
+  scene.background = new THREE.Color(paleta().bg);
+  scene.fog = new THREE.Fog(paleta().fog, paleta().fogNear, paleta().fogFar);
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(980, 24, 12),
     new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color(dusk ? 0x2e4370 : 0x3f8fd2) },
-        horizon: { value: new THREE.Color(dusk ? 0xf2b27d : 0xd9f0f7) },
-        warm: { value: new THREE.Color(dusk ? 0xff9a4d : 0xffd9a0) } },
+      uniforms: { top: { value: new THREE.Color(paleta().top) },
+        horizon: { value: new THREE.Color(paleta().horizon) },
+        warm: { value: new THREE.Color(paleta().warm) } },
       vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
       // Includes de tonemapping/colorspace: sem eles o ShaderMaterial
       // escreve linear cru no framebuffer sRGB/ACES e o ceu fica mais
@@ -590,9 +607,10 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   sky.frustumCulled = false;
   group.add(sky);
 
-  const sun = new THREE.Mesh(new THREE.CircleGeometry(dusk ? 46 : 34, 28),
-    new THREE.MeshBasicMaterial({ color: dusk ? 0xffb35c : 0xffe9a8, fog: false, transparent: true, opacity: 0.95 }));
-  sun.position.set(-520, dusk ? 95 : 330, -620);
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 28),
+    new THREE.MeshBasicMaterial({ color: paleta().sun, fog: false, transparent: true, opacity: paleta().sunOpacity }));
+  sun.position.set(-520, paleta().sunY, -620);
+  sun.scale.setScalar(paleta().sunScale);
   sun.lookAt(0, 70, 0);
   group.add(sun);
   // Luz: o main ja tem hemi 2.5 + sol 2.8; somar hemi 0.55 + sol 1.15 aqui
@@ -610,7 +628,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   for (let i = 0; i < 42; i++) clouds.push({ x: -650 + random() * 1300, y: 190 + random() * 130,
     z: -650 + random() * 1300, scale: 18 + random() * 34, rotation: random() * Math.PI });
   const cloudMesh = instanced(new THREE.SphereGeometry(1, 10, 7),
-    new THREE.MeshStandardMaterial({ color: dusk ? 0xf6c9a8 : 0xffffff, roughness: 1, transparent: true, opacity: dusk ? 0.7 : 0.82 }),
+    new THREE.MeshStandardMaterial({ color: paleta().cloud, roughness: 1, transparent: true, opacity: paleta().cloudOpacity }),
     clouds, (item, position, euler, scale) => {
       position.set(item.x, item.y, item.z); euler.set(0, item.rotation, 0);
       scale.set(item.scale, item.scale * 0.24, item.scale * 0.55);
@@ -618,8 +636,8 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   if (cloudMesh) { cloudMesh.name = 'nuvens-instanciadas'; group.add(cloudMesh); }
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(620, 1050, 1, 1),
-    new THREE.MeshStandardMaterial({ color: dusk ? 0x1a5f7d : 0x147d9e, roughness: 0.28, metalness: 0.05,
-      emissive: dusk ? 0x8a4a1d : 0x06394d, emissiveIntensity: dusk ? 0.35 : 0.55, transparent: true, opacity: 0.96 }));
+    new THREE.MeshStandardMaterial({ color: paleta().sea, roughness: 0.28, metalness: 0.05,
+      emissive: paleta().seaEmissive, emissiveIntensity: paleta().seaEmissiveI, transparent: true, opacity: 0.96 }));
   sea.rotation.x = -Math.PI / 2;
   sea.position.set(-575, 0.3, -90);
   sea.name = 'mar-baia-visivel';
@@ -657,7 +675,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     (item, position, euler, scale) => { position.set(item.x, item.y + 4.58, item.z);
       euler.set(0, item.rotation, 0); scale.setScalar(1); });
   const lampHead = instanced(new THREE.SphereGeometry(0.24, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffc95c, emissiveIntensity: dusk ? 2.6 : 1.5 }),
+    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffc95c, emissiveIntensity: paleta().lampI }),
     placements.lamps,
     (item, position, euler, scale) => {
       const dx = item.braco ? Math.cos(item.rotation) * 1.65 : 0;
@@ -679,7 +697,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   // houver travessia real perto de balizador no dado).
   const bollardTravessia = instanced(new THREE.CylinderGeometry(0.16, 0.16, 1.05, 9),
     new THREE.MeshStandardMaterial({ color: 0xff8c1a, roughness: 0.45,
-      emissive: 0xcc5500, emissiveIntensity: dusk ? 1.1 : 0.55 }), bollardsTravessia,
+      emissive: 0xcc5500, emissiveIntensity: paleta().bollardI }), bollardsTravessia,
     (item, position, euler, scale) => { position.set(item.x, item.y + 0.53, item.z);
       euler.set(0, item.rotation, 0); scale.setScalar(1); });
   for (const [mesh, name] of [[trunk, 'arvores-troncos'], [canopy, 'arvores-copas'],
@@ -695,6 +713,24 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   birds.name = 'passaros';
   birds.frustumCulled = false;
   group.add(birds);
+
+  // Chuva leve opt-in: 1 Points (900 gotas) sobre corredor/baia,
+  // so visivel no clima chuva (+1 draw call declarado so ai).
+  const CHUVA_PONTOS = 900;
+  const chuvaPositions = new Float32Array(CHUVA_PONTOS * 3);
+  for (let i = 0; i < CHUVA_PONTOS; i++) {
+    chuvaPositions[i * 3] = -380 + random() * 560;
+    chuvaPositions[i * 3 + 1] = random() * 70;
+    chuvaPositions[i * 3 + 2] = -480 + random() * 660;
+  }
+  const chuvaGeometry = new THREE.BufferGeometry();
+  chuvaGeometry.setAttribute('position', new THREE.BufferAttribute(chuvaPositions, 3));
+  const chuva = new THREE.Points(chuvaGeometry,
+    new THREE.PointsMaterial({ color: 0xcfe4ee, size: 0.55, transparent: true, opacity: 0.65 }));
+  chuva.name = 'chuva-leve';
+  chuva.frustumCulled = false;
+  chuva.visible = climaAtual === 'chuva';
+  group.add(chuva);
   scene.add(group);
 
   // Janelas de fachada (agente3): vidro+moldura instanciados, orcamento total
@@ -736,8 +772,39 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
         birdPositions[i * 3 + 2] = -130 + Math.sin(phase) * 85;
       }
       birdGeometry.attributes.position.needsUpdate = true;
+      if (chuva.visible) {
+        for (let i = 0; i < CHUVA_PONTOS; i++) {
+          chuvaPositions[i * 3 + 1] -= dt * 26;
+          chuvaPositions[i * 3] += dt * 3;
+          if (chuvaPositions[i * 3 + 1] < 0) chuvaPositions[i * 3 + 1] += 70;
+          if (chuvaPositions[i * 3] > 180) chuvaPositions[i * 3] -= 560;
+        }
+        chuvaGeometry.attributes.position.needsUpdate = true;
+      }
     },
-    snapshot: () => ({ enabled: true, crepusculo: dusk, tintedMaterials, propsSource,
+    // Troca de clima ao vivo (menu inicial/pausa, mesma fonte de
+    // settings): so paleta/fog/chuva, nenhum objeto novo alem da
+    // chuva ja criada; valor invalido nao inventa, mantem o atual.
+    setClima(novo) {
+      if (!CLIMAS_VIDA.includes(novo) || novo === climaAtual) return climaAtual;
+      climaAtual = novo;
+      const p = paleta();
+      scene.background?.set?.(p.bg);
+      if (scene.fog) { scene.fog.color.set(p.fog); scene.fog.near = p.fogNear; scene.fog.far = p.fogFar; }
+      sky.material.uniforms.top.value.set(p.top);
+      sky.material.uniforms.horizon.value.set(p.horizon);
+      sky.material.uniforms.warm.value.set(p.warm);
+      sun.material.color.set(p.sun); sun.material.opacity = p.sunOpacity;
+      sun.position.y = p.sunY; sun.scale.setScalar(p.sunScale);
+      if (cloudMesh) { cloudMesh.material.color.set(p.cloud); cloudMesh.material.opacity = p.cloudOpacity; }
+      sea.material.color.set(p.sea); sea.material.emissive.set(p.seaEmissive);
+      sea.material.emissiveIntensity = p.seaEmissiveI;
+      if (lampHead) lampHead.material.emissiveIntensity = p.lampI;
+      if (bollardTravessia) bollardTravessia.material.emissiveIntensity = p.bollardI;
+      chuva.visible = climaAtual === 'chuva';
+      return climaAtual;
+    },
+    snapshot: () => ({ enabled: true, clima: climaAtual, crepusculo: climaAtual === 'crepusculo', chuvaPontos: chuva.visible ? CHUVA_PONTOS : 0, tintedMaterials, propsSource,
       propsStats: usaAutoral ? autoral.stats : null,
       lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,
       trees: placements.trees.length, lamps: placements.lamps.length,
@@ -761,7 +828,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
       windows: windowCount, litWindows,
-      drawCallsEstimate: group.children.filter((child) => child.isMesh || child.isPoints).length
+      drawCallsEstimate: group.children.filter((child) => (child.isMesh || child.isPoints) && child.visible !== false).length
         + windowGroups * 2 }),
   };
 }
