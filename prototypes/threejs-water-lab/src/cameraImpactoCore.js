@@ -25,6 +25,24 @@
 // absorver, o fator é 1,0 (teto 1 a 11,5 m/s+); limiar 1,5 m/s
 // (encostada lenta de manobra quase não aparece: trauma ~0) e
 // cooldown 1 s (o carro atravessando o corpo leva ~0,7 s a 6 m/s).
+// Rodada 17: BARCO (contexto 'barco', a bordo em 1ª/3ª) ganha o
+// impacto próprio pelo mesmo sinal do carro — o boatResolve da
+// costa para o casco e a velocidade derivada dos pés (que seguem o
+// barco) cai num quadro — mas calibrado mais macio por simulação:
+// fator 0,8 (água/casco absorvem; teto 0,8) e limiar 2,5 m/s
+// (encostar no píer em manobra não sacode; 5 m/s -> trauma 0,27,
+// 8 -> 0,51). Sem FOV de freio no barco: soltar o acelerador é
+// arrasto na água, não freio. NADO (contexto 'nado'): parar de
+// nadar é soltar a tecla, sinal ambíguo igual a correr e parar —
+// sem impacto próprio horizontal. O que sacode é a ENTRADA na
+// água: transição a pé/barco -> nado com velocidade vertical de
+// queda >= 3 m/s (cair de ~0,5 m+; entrar andando pela margem
+// tem queda ~0 e não sacode), fator 0,7 (a água amortece: queda
+// de 2 m, v=6,3 -> trauma 0,32; de 5 m, v=9,9 -> 0,58), cooldown
+// 1,5 s contra flip de modo na superfície ondulada. Calibração
+// por simulação na VM (varredura 1,5-12 m/s nos 5 contextos):
+// barco/entrada ficam abaixo de carro/pedestre na mesma
+// velocidade e duram <0,9 s acima de trauma 0,05.
 // Rodada 14: a
 // direção do impacto é a direção do deslocamento no quadro anterior
 // ao stop (o quadro do impacto reverte a posição, delta ~0) — o
@@ -70,6 +88,11 @@ export const PARAMETROS_IMPACTO = Object.freeze({
   velMinRecebidaPedestre: 1.5, // m/s: encostada lenta a pé quase não aparece
   fatorRecebidaPedestre: 1,    // sem carroceria absorvendo: trauma cheio
   cooldownRecebidaPedestre: 1, // s entre batidas a pé (anti-loop de overlap)
+  velMinBarco: 2.5,       // m/s: encostar no píer em manobra não sacode
+  fatorBarco: 0.8,        // trauma do barco vs carro na mesma velocidade
+  velMinEntradaAgua: 3,   // m/s verticais: cair de ~0,5 m+; margem andando não
+  fatorEntradaAgua: 0.7,  // água amortece a entrada (teto 0,7)
+  cooldownEntradaAgua: 1.5, // s: flip de modo na superfície não repete
   idadeMaxRecebidaMs: 750, // evento velho (overview/pausa) é descartado
   freioVelMin: 7,         // m/s: FOV de freio só em velocidade de rua
   freioDesacelInicio: 5,  // m/s²: arrasto sozinho não chega aqui
@@ -92,6 +115,9 @@ export function criarEstadoImpacto() {
     impactosRecebidos: 0, ultimoRecebidoVel: 0, desdeRecebida: Infinity,
     impactosRecebidosPedestre: 0, ultimoRecebidoPedestreVel: 0,
     desdeRecebidaPedestre: Infinity,
+    impactosBarco: 0, ultimoBarcoVel: 0,
+    entradasAgua: 0, ultimaEntradaVel: 0, desdeEntrada: Infinity,
+    velVerticalAnterior: 0,
     origemImpacto: null,
     ultimaDirecao: null, direcaoImpacto: null, impulso: 0 };
 }
@@ -112,6 +138,11 @@ function snapshot(estado) {
     ultimoRecebidoVel: estado.ultimoRecebidoVel,
     impactosRecebidosPedestre: estado.impactosRecebidosPedestre,
     ultimoRecebidoPedestreVel: estado.ultimoRecebidoPedestreVel,
+    impactosBarco: estado.impactosBarco,
+    ultimoBarcoVel: estado.ultimoBarcoVel,
+    entradasAgua: estado.entradasAgua,
+    ultimaEntradaVel: estado.ultimaEntradaVel,
+    contexto: estado.contextoAnterior,
     origemImpacto: estado.origemImpacto,
     // direcional (r14): direção unitária [x,z] do movimento pré-impacto,
     // tranco escalar ao longo dela e impulso 0..1 decaindo
@@ -123,10 +154,12 @@ function snapshot(estado) {
   };
 }
 
-// Um passo. `alvo` é [x,y,z] do carro (ou dos pés a pé); `contexto`
-// é 'veiculo' (ocupado em 1ª/3ª), 'ape' (1ª/3ª a pé: só batida
-// recebida de pedestre dispara, sem impacto próprio nem FOV de
-// freio) ou 'neutro' (top-down: decai sem disparar).
+// Um passo. `alvo` é [x,y,z] do carro (ou dos pés a pé/a bordo/
+// nadando); `contexto` é 'veiculo' (ocupado em 1ª/3ª), 'barco'
+// (a bordo: impacto próprio macio, sem FOV de freio), 'ape'
+// (1ª/3ª a pé: só batida recebida de pedestre dispara), 'nado'
+// (nadando/mergulho: só a entrada na água sacode) ou 'neutro'
+// (top-down: decai sem disparar).
 // Teleporte/respawn zera sem shake fantasma.
 export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   shakeAtivo = true, freioAtivo = true, batidaRecebida = null,
@@ -135,16 +168,21 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   if (passo <= 0 || !alvo) return snapshot(estado);
   const P = { ...PARAMETROS_IMPACTO, ...parametros };
   const ativo = contexto === 'veiculo';
+  const ativoBarco = contexto === 'barco';
   const ativoApe = contexto === 'ape';
-  const trocouContexto = estado.contextoAnterior !== null
-    && estado.contextoAnterior !== contexto;
+  const ativoNado = contexto === 'nado';
+  const contextoAnterior = estado.contextoAnterior;
+  const trocouContexto = contextoAnterior !== null
+    && contextoAnterior !== contexto;
   estado.contextoAnterior = contexto;
   estado.desdeImpacto += passo;
   estado.desdeRecebida += passo;
   estado.desdeRecebidaPedestre += passo;
+  estado.desdeEntrada += passo;
 
-  let velInst = 0;
+  let velInst = 0, velVerticalInst = 0;
   if (estado.ultimoAlvo) {
+    velVerticalInst = (alvo[1] - estado.ultimoAlvo[1]) / passo;
     const dx = alvo[0] - estado.ultimoAlvo[0], dz = alvo[2] - estado.ultimoAlvo[2];
     const distH = Math.hypot(dx, dz);
     velInst = distH / passo;
@@ -155,7 +193,7 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
       estado.velSuave = 0; estado.velAnterior = 0; estado.desaceleracao = 0;
       estado.trauma = 0; estado.mergulho = 0; estado.fovFreio = 0;
       estado.impulso = 0; estado.direcaoImpacto = null; estado.ultimaDirecao = null;
-      estado.origemImpacto = null;
+      estado.origemImpacto = null; estado.velVerticalAnterior = 0;
       estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
       return snapshot(estado);
     }
@@ -186,7 +224,35 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     return velFecha;
   };
 
-  if ((!ativo && !ativoApe) || trocouContexto) {
+  // Entrada na água (r17): transição a pé/barco -> nado caindo.
+  // A queda vale pelo quadro da transição ou o anterior (o runtime
+  // da água já suaviza o Y p/ o alvo de flutuação no mesmo passo).
+  const quedaEntrada = Math.max(-velVerticalInst, -estado.velVerticalAnterior);
+  const entradaAgua = ativoNado && trocouContexto
+    && (contextoAnterior === 'ape' || contextoAnterior === 'barco')
+    && quedaEntrada >= P.velMinEntradaAgua
+    && estado.desdeEntrada >= P.cooldownEntradaAgua;
+  estado.velVerticalAnterior = velVerticalInst;
+
+  if (entradaAgua) {
+    const ganho = shakeAtivo
+      ? P.fatorEntradaAgua
+        * clamp((quedaEntrada - P.traumaVelInicio) / P.traumaVelEscala, 0, 1)
+      : 0;
+    estado.trauma = clamp(estado.trauma + ganho, 0, 1);
+    estado.mergulho = -P.mergulhoMax * ganho;
+    estado.direcaoImpacto = estado.ultimaDirecao ? [...estado.ultimaDirecao] : null;
+    estado.impulso = Math.max(estado.impulso, ganho);
+    estado.impactos++; estado.entradasAgua++;
+    estado.ultimoImpactoVel = quedaEntrada;
+    estado.ultimaEntradaVel = quedaEntrada;
+    estado.desdeImpacto = 0; estado.desdeEntrada = 0;
+    estado.origemImpacto = 'entrada-agua';
+    estado.velSuave = velInst; estado.velAnterior = velInst;
+    estado.desaceleracao = 0;
+    estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
+    if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
+  } else if ((!ativo && !ativoBarco && !ativoApe && !ativoNado) || trocouContexto) {
     // fora do veículo (ou quadro da troca): só decai, sem disparar.
     // Na troca de contexto a base de velocidade zera: entrar/sair
     // teleporta o alvo (placePlayer) e, com dt grande de headless,
@@ -197,16 +263,17 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     estado.desaceleracao = ema(estado.desaceleracao, 0, passo, P.tauDesaceleracao);
     estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
     if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
-  } else if (ativoApe) {
-    // A pe (r16): sem impacto proprio (correr e parar de repente nao
-    // e colisao) e sem FOV de freio. So a batida recebida do
-    // detector de pedestre; a velocidade do jogador nao bloqueia
-    // (o fechamento ja desconta a fuga no detector).
+  } else if (ativoApe || ativoNado) {
+    // A pe (r16) e nadando (r17): sem impacto proprio (correr/nadar
+    // e parar de repente nao e colisao) e sem FOV de freio. A pe
+    // vale a batida recebida do detector de pedestre (a velocidade
+    // do jogador nao bloqueia: o fechamento ja desconta a fuga no
+    // detector); nadando, carro nao atropela — evento ignorado.
     estado.velSuave = velInst; estado.velAnterior = velInst;
     estado.desaceleracao = ema(estado.desaceleracao, 0, passo, P.tauDesaceleracao);
     estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
     if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
-    if (batidaRecebida
+    if (ativoApe && batidaRecebida
       && estado.desdeRecebidaPedestre >= P.cooldownRecebidaPedestre
       && !(batidaRecebida.idadeMs > P.idadeMaxRecebidaMs)) {
       const velFecha = aplicarRecebida(batidaRecebida, {
@@ -220,17 +287,21 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     }
   } else {
     const velAnt = estado.velAnterior;
-    const impacto = velAnt >= P.velMinImpacto
+    const velMinProprio = ativoBarco ? P.velMinBarco : P.velMinImpacto;
+    const fatorProprio = ativoBarco ? P.fatorBarco : 1;
+    const impacto = velAnt >= velMinProprio
       && velInst <= Math.max(0.6, velAnt * P.fracaoQueda);
     if (impacto) {
       const ganho = shakeAtivo
-        ? clamp((velAnt - P.traumaVelInicio) / P.traumaVelEscala, 0, 1) : 0;
+        ? fatorProprio
+          * clamp((velAnt - P.traumaVelInicio) / P.traumaVelEscala, 0, 1) : 0;
       estado.trauma = clamp(estado.trauma + ganho, 0, 1);
       estado.mergulho = -P.mergulhoMax * ganho;
       estado.direcaoImpacto = estado.ultimaDirecao ? [...estado.ultimaDirecao] : null;
       estado.impulso = Math.max(estado.impulso, ganho);
       estado.impactos++; estado.ultimoImpactoVel = velAnt; estado.desdeImpacto = 0;
-      estado.origemImpacto = 'proprio';
+      if (ativoBarco) { estado.impactosBarco++; estado.ultimoBarcoVel = velAnt; }
+      estado.origemImpacto = ativoBarco ? 'barco' : 'proprio';
       // impacto não é freio: zera a cadeia de desaceleração
       estado.velSuave = velInst; estado.desaceleracao = 0;
     } else {
@@ -247,7 +318,7 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     // fresco. Direção = direção do agressor; o tranco empurra nesse
     // sentido e quem inverte pitch/roll é o cameraModos via
     // origemImpacto='recebido' (batida atrás = cabeça para trás).
-    if (batidaRecebida && !impacto && velAnt < P.velMinImpacto
+    if (ativo && batidaRecebida && !impacto && velAnt < P.velMinImpacto
       && estado.desdeRecebida >= P.cooldownRecebida
       && !(batidaRecebida.idadeMs > P.idadeMaxRecebidaMs)) {
       const velFecha = aplicarRecebida(batidaRecebida, {
@@ -259,7 +330,7 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
       }
     }
 
-    const freando = freioAtivo && estado.velSuave >= P.freioVelMin
+    const freando = ativo && freioAtivo && estado.velSuave >= P.freioVelMin
       && estado.desaceleracao <= -P.freioDesacelInicio;
     const fovAlvo = freando
       ? -P.fovFreioMax * suave((-estado.desaceleracao - P.freioDesacelInicio)
@@ -288,7 +359,11 @@ export function reiniciarImpacto(estado) {
   estado.impactosRecebidos = 0; estado.ultimoRecebidoVel = 0;
   estado.desdeRecebida = Infinity;
   estado.impactosRecebidosPedestre = 0; estado.ultimoRecebidoPedestreVel = 0;
-  estado.desdeRecebidaPedestre = Infinity; estado.origemImpacto = null;
+  estado.desdeRecebidaPedestre = Infinity;
+  estado.impactosBarco = 0; estado.ultimoBarcoVel = 0;
+  estado.entradasAgua = 0; estado.ultimaEntradaVel = 0;
+  estado.desdeEntrada = Infinity; estado.velVerticalAnterior = 0;
+  estado.origemImpacto = null;
   estado.ultimaDirecao = null; estado.direcaoImpacto = null; estado.impulso = 0;
   return estado;
 }

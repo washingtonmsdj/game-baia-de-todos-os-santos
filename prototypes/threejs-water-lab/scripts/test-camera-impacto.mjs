@@ -356,6 +356,111 @@ check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impact
     `trauma=${r.trauma}`);
 }
 
+// 6c) barco (r17): impacto proprio macio (fator 0,8, limiar 2,5),
+//     sem FOV de freio ao desacelerar; encostar em manobra nao sacode;
+//     recebida de carro nao vale a bordo
+{
+  const navegar = (estado, perfil, seg, opts = {}) => {
+    let r, x = estado.ultimoAlvo?.[0] ?? 0, traumaMax = 0, fovMin = 0;
+    for (let t = 0; t < seg; t += dt) {
+      x += perfil(t) * dt;
+      r = passoImpacto(estado, { alvo: [x, 0.5, 0], dt, contexto: 'barco', ...opts });
+      traumaMax = Math.max(traumaMax, r.trauma);
+      fovMin = Math.min(fovMin, r.fovFreio);
+    }
+    return { r, traumaMax, fovMin };
+  };
+  let eb = criarEstadoImpacto();
+  navegar(eb, constante(6), 1);
+  let sb = navegar(eb, bate(6, 0), 0.6);
+  check('barco 6 m/s sacode macio', sb.r.impactosBarco === 1
+    && sb.r.origemImpacto === 'barco' && sb.traumaMax > 0.28 && sb.traumaMax < 0.42,
+    `barco=${sb.r.impactosBarco} trauma=${sb.traumaMax.toFixed(2)} origem=${sb.r.origemImpacto}`);
+  console.log(`barco 6 m/s: trauma=${sb.traumaMax.toFixed(2)} (carro proprio seria 0,44)`);
+  eb = criarEstadoImpacto();
+  navegar(eb, constante(2), 1);
+  sb = navegar(eb, bate(2, 0), 0.5);
+  check('barco encostada 2 m/s sem shake', sb.r.impactosBarco === 0 && sb.traumaMax === 0,
+    `barco=${sb.r.impactosBarco}`);
+  eb = criarEstadoImpacto();
+  navegar(eb, constante(10), 1);
+  sb = navegar(eb, (t) => Math.max(0, 10 - 12.7 * t), 1.2); // desacelera forte
+  check('barco desacelerar sem impacto nem FOV freio',
+    sb.r.impactos === 0 && sb.fovMin === 0,
+    `impactos=${sb.r.impactos} fovMin=${sb.fovMin}`);
+  eb = criarEstadoImpacto();
+  navegar(eb, constante(0), 0.5,
+    { batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 0 } });
+  sb = navegar(eb, constante(0), 0.5);
+  check('barco recebida de carro ignorada', sb.r.impactosRecebidos === 0
+    && sb.traumaMax === 0, `recebidos=${sb.r.impactosRecebidos}`);
+  eb = criarEstadoImpacto();
+  navegar(eb, constante(12), 1, { shakeAtivo: false });
+  sb = navegar(eb, bate(12, 0), 0.6, { shakeAtivo: false });
+  check('barco desligado conta sem sacudir', sb.r.impactosBarco === 1
+    && sb.traumaMax === 0, `barco=${sb.r.impactosBarco} trauma=${sb.traumaMax}`);
+}
+
+// 6d) entrada na agua (r17): cair de altura sacode (fator 0,7),
+//     entrar andando nao, nadar e parar nao, flip de modo nao repete
+{
+  const cair = (estado, vQueda, { de = 'ape', segQueda = 0.5 } = {}) => {
+    // cai a vQueda no contexto de origem e entra no nado
+    let r, y = 10, traumaMax = 0;
+    for (let t = 0; t < segQueda; t += dt) {
+      y -= vQueda * dt;
+      r = passoImpacto(estado, { alvo: [0, y, 0], dt, contexto: de });
+    }
+    for (let t = 0; t < 0.8; t += dt) {
+      r = passoImpacto(estado, { alvo: [0, y, 0], dt, contexto: 'nado' });
+      traumaMax = Math.max(traumaMax, r.trauma);
+    }
+    return { r, traumaMax };
+  };
+  let en = criarEstadoImpacto();
+  let sn = cair(en, 6.3); // queda de ~2 m
+  check('entrada agua queda 2 m sacode', sn.r.entradasAgua === 1
+    && sn.r.origemImpacto === 'entrada-agua'
+    && sn.traumaMax > 0.22 && sn.traumaMax < 0.42,
+    `entradas=${sn.r.entradasAgua} trauma=${sn.traumaMax.toFixed(2)} vel=${sn.r.ultimaEntradaVel}`);
+  console.log(`entrada agua 6,3 m/s: trauma=${sn.traumaMax.toFixed(2)}`);
+  en = criarEstadoImpacto();
+  sn = cair(en, 1); // entrar andando pela margem
+  check('entrada agua andando sem shake', sn.r.entradasAgua === 0 && sn.traumaMax === 0,
+    `entradas=${sn.r.entradasAgua}`);
+  en = criarEstadoImpacto();
+  sn = cair(en, 9.9, { de: 'barco' }); // cair do barco de altura
+  check('entrada agua do barco sacode', sn.r.entradasAgua === 1
+    && sn.traumaMax > 0.45 && sn.traumaMax < 0.68,
+    `entradas=${sn.r.entradasAgua} trauma=${sn.traumaMax.toFixed(2)}`);
+  // nadar a 5 m/s e parar de repente: sem impacto proprio
+  en = criarEstadoImpacto();
+  let r, x = 0, traumaMax = 0;
+  for (let t = 0; t < 1; t += dt) { x += 5 * dt;
+    r = passoImpacto(en, { alvo: [x, 0, 0], dt, contexto: 'nado' }); }
+  for (let t = 0; t < 0.6; t += dt) {
+    r = passoImpacto(en, { alvo: [x, 0, 0], dt, contexto: 'nado' });
+    traumaMax = Math.max(traumaMax, r.trauma); }
+  check('nadar e parar nao e impacto', r.impactos === 0 && traumaMax === 0,
+    `impactos=${r.impactos}`);
+  // flip ape->nado de novo logo apos a entrada (superficie ondulada):
+  // cooldown de 1,5 s + sem queda nova = nao repete
+  en = criarEstadoImpacto();
+  cair(en, 6.3);
+  let y = 6.85;
+  for (let t = 0; t < 0.2; t += dt)
+    r = passoImpacto(en, { alvo: [0, y, 0], dt, contexto: 'ape' });
+  for (let t = 0; t < 0.2; t += dt)
+    r = passoImpacto(en, { alvo: [0, y, 0], dt, contexto: 'nado' });
+  check('entrada agua flip nao repete', r.entradasAgua === 1,
+    `entradas=${r.entradasAgua}`);
+  // top-down caindo na agua: neutro, sem shake
+  en = criarEstadoImpacto();
+  sn = cair(en, 8, { de: 'neutro' });
+  check('entrada agua top-down neutro', sn.r.entradasAgua === 0 && sn.traumaMax === 0,
+    `entradas=${sn.r.entradasAgua}`);
+}
+
 // 7) integração: cameraModos real (three) — dirigindo ocupado, colisão
 //    sacode via aplicarShakeVeiculo + deslocamento, freio fecha o FOV
 //    líquido. Na VM sem three pula.
@@ -481,6 +586,50 @@ try {
       && rollMaxT > 0.05 && rollMaxT <= 1.51,
       `pedestre=${snapT.impacto.impactosRecebidosPedestre} desvio=${(desvioMax*100).toFixed(1)}cm roll=${rollMaxT.toFixed(2)}°`);
     console.log(`integração pedestre 3a: desvio=${(desvioMax*100).toFixed(1)}cm roll=${rollMaxT.toFixed(2)}°`);
+  }
+
+  // barco + entrada na agua (r17): modoAgua do main vira contexto;
+  // 3a a bordo sacode posicao/orientacao, queda p/ nado sacode
+  {
+    const cameraB = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+    const modosB = criarCameraModos({ camera: cameraB, topDown });
+    modosB.set('terceira-pessoa', [0, 0.5, 0]);
+    let xb = 0;
+    for (let t = 0; t < 1.5; t += dt) modosB.update(dt, [0, 0.5, 0], { modoAgua: 'BARCO' });
+    const posBaseB = cameraB.position.clone();
+    for (let t = 0; t < 1; t += dt) { xb += 6 * dt;
+      modosB.update(dt, [xb, 0.5, 0], { modoAgua: 'BARCO' }); }
+    let desvioB = 0, rollB = 0;
+    for (let t = 0; t < 0.5; t += dt) {
+      modosB.update(dt, [xb, 0.5, 0], { modoAgua: 'BARCO' }); // casco parou
+      rollB = Math.max(rollB, Math.abs(graus(cameraB.rotation.z)));
+    }
+    const snapB = modosB.snapshot();
+    check('integração barco 3a sacode', snapB.impacto.impactosBarco === 1
+      && snapB.impacto.origemImpacto === 'barco'
+      && snapB.impacto.contextoImpacto === 'barco'
+      && rollB > 0.05 && rollB <= 1.51 && snapB.fov.freio === 0,
+      `barco=${snapB.impacto.impactosBarco} roll=${rollB.toFixed(2)}° contexto=${snapB.impacto.contextoImpacto}`);
+    console.log(`integração barco 3a: roll=${rollB.toFixed(2)}° trauma=${snapB.impacto.trauma}`);
+  }
+  {
+    const cameraN = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+    const modosN = criarCameraModos({ camera: cameraN, topDown });
+    modosN.set('primeira-pessoa', [0, 10, 0]);
+    let y = 10;
+    for (let t = 0; t < 0.5; t += dt) { y -= 6.3 * dt;
+      modosN.update(dt, [0, y, 0], { modoAgua: 'A PÉ' }); }
+    let pitchMinN = 0;
+    for (let t = 0; t < 0.5; t += dt) {
+      modosN.update(dt, [0, y, 0], { modoAgua: 'NADANDO' });
+      pitchMinN = Math.min(pitchMinN, graus(cameraN.rotation.x));
+    }
+    const snapN = modosN.snapshot();
+    check('integração entrada agua 1a mergulha', snapN.impacto.entradasAgua === 1
+      && snapN.impacto.origemImpacto === 'entrada-agua'
+      && snapN.impacto.contextoImpacto === 'nado' && pitchMinN < -0.05,
+      `entradas=${snapN.impacto.entradasAgua} pitchMin=${pitchMinN.toFixed(2)}° contexto=${snapN.impacto.contextoImpacto}`);
+    console.log(`integração entrada agua 1a: pitchMin=${pitchMinN.toFixed(2)}° trauma=${snapN.impacto.trauma}`);
   }
   // desligado via parâmetros
   const camera2 = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);

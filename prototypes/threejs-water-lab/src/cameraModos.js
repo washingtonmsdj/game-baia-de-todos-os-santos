@@ -160,10 +160,12 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // com teto total. No top-down o contexto é neutro: o kick fecha e o
   // enquadramento volta ao base.
   // Shake de colisão + FOV de freio (cameraImpactoCore): impacto
-  // próprio só dirigindo em 1ª/3ª; batida recebida conta dirigindo
-  // (r15, contexto 'veiculo') e A PÉ (r16, contexto 'ape', só
-  // câmera sem empurrão); no top-down o contexto é neutro (decai
-  // sem disparar, igual ao dip de veículo). O deslocamento do shake
+  // próprio dirigindo (r12) e a bordo do barco (r17, contexto
+  // 'barco', mais macio e sem FOV de freio); batida recebida conta
+  // dirigindo (r15) e A PÉ (r16, só câmera sem empurrão); nadando
+  // (r17, contexto 'nado') só a entrada na água sacode. No
+  // top-down o contexto é neutro (decai sem disparar, igual ao
+  // dip de veículo). O deslocamento do shake
   // entra no deslocamentoBobMundo (1ª/veículo) ou na posição da 3ª
   // a pé, e roll/pitch na decomposicaoShake.
   function atualizarImpacto(dt, alvo, contexto, batidaRecebida = null) {
@@ -274,8 +276,14 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // Retorna true se o módulo posicionou a câmera neste quadro (top-down ou 3ª
   // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
   function update(dt, alvo, { veiculoOcupado = false, posAvatar = null,
-    batidaRecebida = null, batidaRecebidaPedestre = null } = {}) {
+    batidaRecebida = null, batidaRecebidaPedestre = null,
+    modoAgua = null } = {}) {
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
+    // modo do runtime da água (main passa waterRuntime.mode):
+    // BARCO/NADANDO/MERGULHO viram contexto do núcleo de impacto;
+    // sem água ou 'A PÉ' segue o contexto a pé de sempre
+    const contextoAgua = modoAgua === 'BARCO' ? 'barco'
+      : (modoAgua === 'NADANDO' || modoAgua === 'MERGULHO') ? 'nado' : 'ape';
     if (st.modo === 'top-down') {
       atualizarImpacto(dt, a, 'neutro');
       atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro');
@@ -284,8 +292,9 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
-      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'ape',
-        veiculoOcupado ? batidaRecebida : batidaRecebidaPedestre);
+      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : contextoAgua,
+        veiculoOcupado ? batidaRecebida
+          : contextoAgua === 'ape' ? batidaRecebidaPedestre : null);
       const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
       const snapBob = atualizarBob(dt, a,
         veiculoOcupado || st.modo !== 'primeira-pessoa' ? 'neutro' : 'pe');
@@ -313,13 +322,14 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       if (st.blend && (st.modo === 'primeira-pessoa' || veiculoOcupado)) st.blend = null;
       return false;
     }
-    // terceira pessoa a pé
+    // terceira pessoa a pé (ou a bordo/nadando: alvo segue o corpo)
     const ori = st.blend ? { yaw: st.blend.yaw, pitch: st.blend.pitch } : orientacaoDaCamera();
     // pitch base = mouse (desconta o extra de ladeira do quadro anterior);
     // o efetivo soma a antecipação e pode passar um fio dos limites
     const pitchBase = st.blend ? ori.pitch : ori.pitch - st.pitchExtraAplicado;
     const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
-    atualizarImpacto(dt, a, 'ape', batidaRecebidaPedestre);
+    atualizarImpacto(dt, a, contextoAgua,
+      contextoAgua === 'ape' ? batidaRecebidaPedestre : null);
     const snapFov = atualizarFovPitch(dt, a, 'pe');
     atualizarBob(dt, a, 'neutro');
     const snapLean = atualizarLean(dt, a, ori.yaw, 'terceira', false);
@@ -462,6 +472,11 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         ultimoRecebidoVel: Math.round((st.impactoSnap.ultimoRecebidoVel ?? 0) * 100) / 100,
         impactosRecebidosPedestre: st.impactoSnap.impactosRecebidosPedestre ?? 0,
         ultimoRecebidoPedestreVel: Math.round((st.impactoSnap.ultimoRecebidoPedestreVel ?? 0) * 100) / 100,
+        impactosBarco: st.impactoSnap.impactosBarco ?? 0,
+        ultimoBarcoVel: Math.round((st.impactoSnap.ultimoBarcoVel ?? 0) * 100) / 100,
+        entradasAgua: st.impactoSnap.entradasAgua ?? 0,
+        ultimaEntradaVel: Math.round((st.impactoSnap.ultimaEntradaVel ?? 0) * 100) / 100,
+        contextoImpacto: st.impactoSnap.contexto ?? null,
         origemImpacto: st.impactoSnap.origemImpacto ?? null,
         ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100,
         impulso: Math.round((st.impactoSnap.impulso ?? 0) * 1000) / 1000,
