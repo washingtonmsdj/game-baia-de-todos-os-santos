@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { criarEstadoChaseAuto, passoChaseAuto, reiniciarChaseAuto } from './cameraChaseCore.js';
 import { criarEstadoFovPitch, passoFovPitch } from './cameraFovPitchCore.js';
 import { criarEstadoBob, passoBob, reiniciarBob } from './cameraBobCore.js';
+import { criarEstadoLean, passoLean, reiniciarLean } from './cameraLeanCore.js';
 
 // Modos de câmera do jogo: top-down (padrão atual), terceira pessoa (estilo
 // GTA, o modo final) e primeira pessoa. Este módulo não substitui o
@@ -40,6 +41,8 @@ export const PARAMETROS_TP = Object.freeze({
   pitchLadeira: true,    // vista antecipa a inclinação subindo/descendo a pé
   bobCorrida: true,      // bob sutil correndo em 1ª pessoa (cameraBobCore)
   dipPouso: true,        // mergulho leve da câmera ao pousar de pulo/queda
+  leanStrafe: true,      // inclina para o lado do strafe em 1ª/3ª pessoa (cameraLeanCore)
+  dipVeiculo: true,      // mergulho leve ao entrar/sair do veículo
   fovMaxTotal: 92,       // teto do FOV base do usuário + kick
 });
 
@@ -110,6 +113,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     blend: null, yawAjustado: 0, colidiu: false, ultimoResolvido: null, trocas: 0, chaseAuto: criarEstadoChaseAuto(), chase: null,
     fovPitch: criarEstadoFovPitch(), fovSnap: null, fovBase: null, fovAplicado: null, pitchExtraAplicado: 0,
     bob: criarEstadoBob(), bobSnap: null,
+    lean: criarEstadoLean(), leanSnap: null, veiculoOcupado: false,
   };
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -132,6 +136,17 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     st.bobSnap = passoBob(st.bob, { alvo, dt, contexto,
       bobAtivo: P.bobCorrida, dipAtivo: P.dipPouso });
     return st.bobSnap;
+  }
+
+  // Lean lateral ao strafar + dip ao entrar/sair do veículo
+  // (cameraLeanCore). A ocupação é observada em todos os contextos
+  // para a transição disparar uma única vez; no top-down o contexto
+  // é neutro e não há dip visual.
+  function atualizarLean(dt, alvo, yaw, contexto, veiculoOcupado) {
+    st.veiculoOcupado = veiculoOcupado;
+    st.leanSnap = passoLean(st.lean, { alvo, yaw, dt, contexto, veiculoOcupado,
+      leanAtivo: P.leanStrafe, dipAtivo: P.dipVeiculo });
+    return st.leanSnap;
   }
 
   // FOV kick + pitch de ladeira (cameraFovPitchCore). Escritor único do
@@ -163,6 +178,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     if (novo === 'top-down') topDown.toggle(alvo);
     st.modo = novo; st.trocas++; reiniciarChaseAuto(st.chaseAuto); st.chase = null; st.pitchExtraAplicado = 0;
     reiniciarBob(st.bob); st.bobSnap = null;
+    reiniciarLean(st.lean); st.leanSnap = null;
     if (novo === 'top-down') { st.blend = null; }
     else {
       // saindo do top-down mantém o rumo que o jogador estava vendo
@@ -203,13 +219,17 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   function update(dt, alvo, { veiculoOcupado = false, posAvatar = null } = {}) {
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
     if (st.modo === 'top-down') {
-      atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro'); st.pitchExtraAplicado = 0;
+      atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro');
+      atualizarLean(dt, a, topDown.snapshot().yaw, 'neutro', veiculoOcupado);
+      st.pitchExtraAplicado = 0;
       topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
       const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
       const snapBob = atualizarBob(dt, a,
         veiculoOcupado || st.modo !== 'primeira-pessoa' ? 'neutro' : 'pe');
+      const snapLean = atualizarLean(dt, a, orientacaoDaCamera().yaw,
+        veiculoOcupado ? 'veiculo' : 'pe', veiculoOcupado);
       if (veiculoOcupado) st.pitchExtraAplicado = 0; // pitch dirigindo é o lift do alvo no veiculoDirigivel
       else if (st.modo === 'primeira-pessoa') {
         // 1ª pessoa: pitch do mouse + antecipação da ladeira + dip do
@@ -219,7 +239,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         const pitchBase = ori.pitch - st.pitchExtraAplicado;
         const pitchEfetivo = clamp(pitchBase
           + (P.pitchLadeira ? snap.pitchExtra : 0) + snapBob.pitchDip, -1.45, 1.45);
-        aplicarOrientacao(ori.yaw, pitchEfetivo, snapBob.roll);
+        aplicarOrientacao(ori.yaw, pitchEfetivo, snapBob.roll + snapLean.roll);
         st.pitchExtraAplicado = pitchEfetivo - pitchBase;
       }
       avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt);
@@ -234,6 +254,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
     const snapFov = atualizarFovPitch(dt, a, 'pe');
     atualizarBob(dt, a, 'neutro');
+    const snapLean = atualizarLean(dt, a, ori.yaw, 'terceira', false);
     const pitchEfetivo = st.blend ? pitch
       : clamp(pitch + (P.pitchLadeira ? snapFov.pitchExtra : 0), P.pitchMin - 0.07, P.pitchMax + 0.07);
     const centro = alvoSuavizado(a, Math.max(dt, 0.001));
@@ -241,7 +262,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // fator temporário sobre a distância manual, que nunca é escrita aqui
     st.chase = passoChaseAuto(st.chaseAuto, { alvo: a, yaw: ori.yaw, dt });
     const distManual = Math.min(P.distanciaMax, st.distancia * st.chase.fatorZoom);
-    const ombroEfetivo = P.ombro + st.chase.ombroExtra;
+    const ombroEfetivo = P.ombro + st.chase.ombroExtra + snapLean.ombroExtra;
     const r = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: st.distSuave, raycast,
       ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
     // aproxima instantâneo (nunca atravessar), afasta suave
@@ -255,12 +276,13 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       st.blend.t += dt / P.transicaoS;
       const k = suave(st.blend.t);
       camera.position.copy(st.blend.from).lerp(v3(final.pos), k);
+      camera.position.y += snapLean.dipVeiculo;
       euler.set(st.blend.pitch, st.blend.yaw, 0, 'YXZ');
       camera.quaternion.copy(st.blend.fromQ).slerp(new THREE.Quaternion().setFromEuler(euler), k);
       if (st.blend.t >= 1) { st.blend = null; aplicarOrientacao(ori.yaw, pitch); st.pitchExtraAplicado = 0; }
     } else {
-      camera.position.set(final.pos[0], final.pos[1], final.pos[2]);
-      aplicarOrientacao(ori.yaw, pitchEfetivo);
+      camera.position.set(final.pos[0], final.pos[1] + snapLean.dipVeiculo, final.pos[2]);
+      aplicarOrientacao(ori.yaw, pitchEfetivo, snapLean.roll);
       st.pitchExtraAplicado = pitchEfetivo - pitch;
     }
     avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt);
@@ -275,13 +297,23 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     get topDownActive() { return st.modo === 'top-down'; },
     get terceiraPessoa() { return st.modo === 'terceira-pessoa'; },
     get primeiraPessoa() { return st.modo === 'primeira-pessoa'; },
-    // Deslocamento do bob/dip em coordenadas do mundo para o main somar
-    // na posição dos olhos em 1ª pessoa; zero fora dela.
+    // Deslocamento de posição em coordenadas do mundo para o main
+    // somar após sincronizar a câmera: em 1ª pessoa a pé, bob +
+    // lean lateral + dips (pouso e veículo); com veículo ocupado
+    // (1ª/3ª), só o dip de entrar/sair — a posição é do
+    // veiculoDirigivel. Na 3ª a pé quem posiciona é este módulo
+    // (ombro/roll/dip já aplicados no update), então aqui só o dip
+    // é exposto, sem somar de novo. Top-down: zero.
     deslocamentoBobMundo() {
-      if (st.modo !== 'primeira-pessoa' || !st.bobSnap) return [0, 0, 0];
+      if (st.modo === 'top-down' || !st.leanSnap) return [0, 0, 0];
+      if (st.veiculoOcupado || st.modo !== 'primeira-pessoa') {
+        return [0, st.leanSnap.dipVeiculo, 0];
+      }
       const { yaw } = orientacaoDaCamera();
-      return [Math.cos(yaw) * st.bobSnap.lateral, st.bobSnap.deslocamentoY,
-        -Math.sin(yaw) * st.bobSnap.lateral];
+      const lateral = (st.bobSnap?.lateral ?? 0) + st.leanSnap.deslocLateral;
+      return [Math.cos(yaw) * lateral,
+        (st.bobSnap?.deslocamentoY ?? 0) + st.leanSnap.dipVeiculo,
+        -Math.sin(yaw) * lateral];
     },
     zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
     setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
@@ -304,6 +336,14 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         dip: Math.round(st.bobSnap.dip * 1000) / 1000,
         pousos: st.bobSnap.pousos,
         velocidade: Math.round(st.bobSnap.velocidade * 100) / 100 } : null,
+      lean: st.leanSnap ? { lean: Math.round(st.leanSnap.lean * 1000) / 1000,
+        velLateral: Math.round(st.leanSnap.velLateral * 100) / 100,
+        rollGraus: Math.round(st.leanSnap.roll * 57.2958 * 100) / 100,
+        deslocLateral: Math.round(st.leanSnap.deslocLateral * 1000) / 1000,
+        ombroExtra: Math.round(st.leanSnap.ombroExtra * 1000) / 1000,
+        dipVeiculo: Math.round(st.leanSnap.dipVeiculo * 1000) / 1000,
+        transicoes: st.leanSnap.transicoes,
+        ultimoEvento: st.leanSnap.ultimoEvento } : null,
       topDown: topDown.snapshot() }),
   };
 }
