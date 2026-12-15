@@ -11,7 +11,7 @@ import {createCausticsController} from './causticas-three.mjs';
 import {collectBottomMaterials} from './causticas-fundo.mjs';
 import {CANDIDATE_SHORE_FOAM,validateShoreFoam} from './espuma-core.mjs';
 import {collectFoamMaterials,createShoreFoamController} from './espuma-margem.mjs';
-import {CANDIDATE_WATER_REFLECTION,validateWaterReflection} from './reflexo-core.mjs';
+import {CANDIDATE_WATER_REFLECTION,validateWaterReflection,createAdaptiveReflectionState,stepAdaptiveReflection,REFLECTION_ADAPTIVE_LEVELS} from './reflexo-core.mjs';
 import {createPlanarReflection} from './reflexo-three.mjs';
 import {CANDIDATE_WATER_AMBIENT_AUDIO,validateWaterAmbientAudio,ambientWaterMix} from './som-agua-core.mjs';
 import {createWaterAmbientAudio} from './som-agua-webaudio.mjs';
@@ -130,6 +130,55 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     waterMesh:mesh,waterLevel,config:reflectionConfig,
     quality:world?.reflection_quality??world?.caustics_quality??'medium',
     resolution:world?.reflection_resolution??null});
+  // Qualidade adaptativa do passe (rodada 11): FPS real via rAF
+  // (update(dt) e substep fixo, nao mede frame). So no preset medium
+  // sem override explicito — config do dado/opcoes manda; troca
+  // manual de resolucao trava o adaptativo ate religar. Janela de
+  // 2 s apos 5 s de aquecimento; janela com buraco >0,5 s (aba
+  // oculta/engasgo) e descartada, nao vira FPS baixo falso.
+  const reflectionQuality=world?.reflection_quality??world?.caustics_quality??'medium';
+  let adaptiveState=createAdaptiveReflectionState(1);
+  let adaptiveEnabled=Boolean(reflection.enabled&&reflectionQuality==='medium'
+    &&world?.reflection_resolution==null&&world?.reflection_adaptive!==false);
+  let adaptiveMotivo=adaptiveEnabled?'ativo'
+    :!reflection.enabled?'reflexo-desligado'
+    :reflectionQuality!=='medium'?'preset-explicito-'+reflectionQuality
+    :world?.reflection_resolution!=null?'resolucao-explicita':'desligado-no-dado';
+  let adaptiveFps=null,adaptiveAvaliacoes=0;
+  const adaptiveSnapshot=()=>({enabled:adaptiveEnabled,motivo:adaptiveMotivo,
+    nivel:REFLECTION_ADAPTIVE_LEVELS[adaptiveState.nivel].nome,
+    fpsJanela:adaptiveFps,avaliacoes:adaptiveAvaliacoes,trocas:adaptiveState.trocas});
+  const sampleReflectionFps=(fps)=>{
+    if(!adaptiveEnabled)return adaptiveSnapshot();
+    const r=stepAdaptiveReflection(adaptiveState,fps);
+    adaptiveState=r.state;adaptiveFps=typeof fps==='number'&&Number.isFinite(fps)?Math.round(fps*10)/10:null;
+    adaptiveAvaliacoes++;
+    if(r.mudou){reflection.setResolution(r.nivel.resolution);reflection.setUpdateHz(r.nivel.updateHz);}
+    return adaptiveSnapshot();
+  };
+  const setReflectionAdaptive=(on)=>{
+    if(on&&reflection.enabled&&reflectionQuality==='medium'){
+      adaptiveEnabled=true;adaptiveMotivo='ativo-manual';
+      const n=REFLECTION_ADAPTIVE_LEVELS[adaptiveState.nivel];
+      reflection.setResolution(n.resolution);reflection.setUpdateHz(n.updateHz);
+    }else{adaptiveEnabled=false;adaptiveMotivo='desligado-manual';}
+    return adaptiveSnapshot();
+  };
+  if(adaptiveEnabled&&typeof requestAnimationFrame==='function'){
+    let frames=0,inicioJanela=null,ultimo=null,nascido=null,buraco=false;
+    const tick=(agora)=>{
+      if(nascido===null){nascido=agora;inicioJanela=agora;ultimo=agora;}
+      if(agora-ultimo>500)buraco=true;
+      ultimo=agora;frames++;
+      if(agora-inicioJanela>=2000){
+        if(agora-nascido>=5000&&!buraco&&adaptiveEnabled)
+          sampleReflectionFps(frames/((agora-inicioJanela)/1000));
+        frames=0;inicioJanela=agora;buraco=false;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
   // Sem contador de frame: o passe planar é gateado por tempo (dt)
   // dentro do controlador — update() roda em cada substep de 1/60 e
   // paridade por substep renderizava várias vezes por frame exibido.
@@ -280,5 +329,5 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     }
     return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio({x,z,eyeY})};
   }
-  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return reflection.snapshot},setReflectionResolution:px=>reflection.setResolution?.(px)??false,get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
+  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return {...reflection.snapshot,adaptive:adaptiveSnapshot()}},get reflectionAdaptive(){return adaptiveSnapshot()},sampleReflectionFps,setReflectionAdaptive,setReflectionResolution:px=>{const ok=reflection.setResolution?.(px)??false;if(ok&&adaptiveEnabled){adaptiveEnabled=false;adaptiveMotivo='trava-manual-resolucao';}return ok;},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
 }
