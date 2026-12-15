@@ -1,4 +1,4 @@
-// Prova do gate do reflexo por tempo (agente 6, rodada 9).
+// Prova das layers do reflexo (agente 6, rodada 10). Portas PROPRIAS.
 // Portas PROPRIAS (nao toca a 5230). Boot tudo-ligado, mede em
 // top-down (reflexo pulado), 3a pessoa tecla C real (reflexo ligado,
 // gate 15 Hz) e volta ao top-down: renders do passe por segundo e
