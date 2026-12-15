@@ -7,9 +7,36 @@
 // qualidade off: controlador desligado declarado, céu analítico do
 // shader segue sozinho — nada de reflexo fingido.
 import {
-  CANDIDATE_WATER_REFLECTION, qualityPreset, reflectionViewFactor,
-  shouldRenderReflection, stepReflectionTimeGate, validateWaterReflection,
+  CANDIDATE_WATER_REFLECTION, REFLECTION_EXCLUDED_LAYER, qualityPreset,
+  reflectionViewFactor, shouldRenderReflection, stepReflectionTimeGate,
+  validateWaterReflection,
 } from './reflexo-core.mjs';
+
+// Detalhe que a textura planar distorcida nao resolve (props da
+// vida-visual, passaros) + o plano de mar duplicado da vida-visual
+// (superficie de agua nao reflete a si mesma). Ceu, sol e nuvens
+// FICAM: sao o que mais aparece no espelho. Nome fora da lista ou
+// userData.boasSemReflexo=true tambem exclui; lane 3/4 podem marcar
+// por layer (markExcludedFromReflection) sem depender de nome.
+export const REFLECTION_AUTO_EXCLUDE_NAMES = Object.freeze([
+  'arvores-troncos', 'arvores-copas', 'postes', 'postes-luzes',
+  'floreiras', 'balizadores', 'passaros', 'mar-baia-visivel',
+  'janelas-fachada', 'janelas-molduras', 'janelas-vidros',
+]);
+
+// Marca um objeto (e filhos) fora do reflexo via layer dedicada.
+// Quem chama precisa habilitar a layer na camera principal, senao o
+// objeto some tambem da vista normal — por isso `camera` opcional
+// ja habilita aqui. Raycast padrao (layer 0) deixa de acertar o
+// objeto: nao marcar o que precisa de clique/colisao por raycast.
+export function markExcludedFromReflection(object, { camera = null } = {}) {
+  if (!object) return 0;
+  let marked = 0;
+  const visit = (o) => { o.layers?.set?.(REFLECTION_EXCLUDED_LAYER); marked++; };
+  if (object.traverse) object.traverse(visit); else visit(object);
+  camera?.layers?.enable?.(REFLECTION_EXCLUDED_LAYER);
+  return marked;
+}
 
 const FRAGMENT_ANCHOR = 'uniform vec3 uSunColor;';
 const REFLECTED_ANCHOR =
@@ -66,7 +93,9 @@ const BIAS = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1];
 // visibilidade mesmo se o render lançar.
 export function createPlanarReflection({
   THREE, renderer, scene, camera, waterMesh, hideObjects = [],
-  waterLevel = 0.35, quality = 'medium',
+  waterLevel = 0.35, quality = 'medium', resolution = null,
+  excludeLayer = REFLECTION_EXCLUDED_LAYER,
+  autoExcludeNames = REFLECTION_AUTO_EXCLUDE_NAMES,
   config = CANDIDATE_WATER_REFLECTION,
 } = {}) {
   const preset = qualityPreset(quality);
@@ -79,15 +108,23 @@ export function createPlanarReflection({
     return {
       enabled: false, uniforms: null,
       update: () => false, dispose: () => {},
-      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1 },
+      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1, excludedLayer: excludeLayer, excludedObjects: 0 },
     };
   }
 
-  const size = preset.resolution;
-  const target = new THREE.WebGLRenderTarget(size, size, {
+  // Resolucao do alvo: preset, com override validado (A/B 512x384
+  // na rodada 10 sem trocar de qualidade/gate).
+  const validResolution = (px) => Number.isInteger(px) && px >= 64 && px <= 2048;
+  let size = validResolution(resolution) ? resolution : preset.resolution;
+  let target = new THREE.WebGLRenderTarget(size, size, {
     depthBuffer: true, stencilBuffer: false,
   });
   const virtualCamera = camera.clone();
+  // Camera virtual so na layer 0: clone herdaria a layer de exclusao
+  // se a camera principal a tiver habilitada, e o detalhe marcado
+  // voltaria ao passe.
+  virtualCamera.layers?.set?.(0);
+  if (excludeLayer !== 0) virtualCamera.layers?.disable?.(excludeLayer);
   const textureMatrix = new THREE.Matrix4();
   const uniforms = {
     uReflectionMap: { value: target.texture },
@@ -102,6 +139,7 @@ export function createPlanarReflection({
   let skippedGate = 0;
   let viewFactor = 1;
   let disposed = false;
+  let excludedObjects = 0;
   // Gate por tempo (lane 5 r8/r10): o runtime chama update() em cada
   // substep de 1/60; sem gate temporal o passe saía várias vezes por
   // frame exibido. Acumulador nasce cheio p/ o 1º render ser imediato.
@@ -192,7 +230,19 @@ export function createPlanarReflection({
       m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15],
     );
 
-    const hidden = [waterMesh, ...hideObjects].filter(Boolean);
+    // Auto-exclusao por nome/userData: varredura so no passe devido
+    // (15 Hz), nao por frame. Objeto ja invisivel nao entra na lista
+    // (restaurar nao pode ressuscitar o que estava oculto).
+    const autoHidden = [];
+    if (scene?.traverse && autoExcludeNames?.length) {
+      const names = new Set(autoExcludeNames);
+      scene.traverse((o) => {
+        if (o !== waterMesh && o.visible !== false
+            && (names.has(o.name) || o.userData?.boasSemReflexo)) autoHidden.push(o);
+      });
+    }
+    excludedObjects = autoHidden.length;
+    const hidden = [waterMesh, ...hideObjects, ...autoHidden].filter(Boolean);
     const visibility = hidden.map((o) => o.visible);
     const previousTarget = renderer.getRenderTarget?.() ?? null;
     try {
@@ -212,6 +262,19 @@ export function createPlanarReflection({
     enabled: applied,
     uniforms,
     update,
+    // Troca a resolucao do alvo sem recriar o controlador (A/B
+    // visual e qualidade adaptativa). Invalida = recusa sem tocar.
+    setResolution(px) {
+      if (disposed || !validResolution(px) || px === size) return false;
+      const next = new THREE.WebGLRenderTarget(px, px, {
+        depthBuffer: true, stencilBuffer: false,
+      });
+      target.dispose?.();
+      target = next;
+      size = px;
+      uniforms.uReflectionMap.value = target.texture;
+      return true;
+    },
     dispose() {
       disposed = true;
       uniforms.uReflectionStrength.value = 0;
@@ -223,6 +286,7 @@ export function createPlanarReflection({
         updateEvery: preset.updateEvery, updateHz: preset.updateHz,
         gateAccMs: Math.round(gateAccS * 1000),
         renders, skipped, skippedTopDown, skippedGate,
+        excludedLayer: excludeLayer, excludedObjects,
         viewFactor, strength: uniforms.uReflectionStrength.value,
       };
     },

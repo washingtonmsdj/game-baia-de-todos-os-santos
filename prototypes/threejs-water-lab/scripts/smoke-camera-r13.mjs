@@ -50,7 +50,7 @@ async function main() {
   mkdirSync(DIR, { recursive: true });
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
-  const VK = { KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68, KeyC: 67, KeyE: 69, Space: 32, ShiftLeft: 16 };
+  const VK = { KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68, KeyC: 67, KeyE: 69, KeyR: 82, Space: 32, ShiftLeft: 16 };
   const tecla = async (code, down) => cdp('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp',
     key: code === 'Space' ? ' ' : code === 'ShiftLeft' ? 'Shift' : code.slice(3).toLowerCase(),
     code, windowsVirtualKeyCode: VK[code], nativeVirtualKeyCode: VK[code] });
@@ -89,7 +89,9 @@ async function main() {
     },100); return true;})()`);
   const fase = async (nome, fn) => { await avaliar(`window.__CAM13__.fase=${JSON.stringify(nome)}`);
     await fn(); await avaliar(`window.__CAM13__.fase=null`);
-    resultado.fases[nome] = JSON.parse(await avaliar(`JSON.stringify(window.__CAM13__.dados[${JSON.stringify(nome)}]??null)`));
+    let bruto = null;
+    for (let t = 0; t < 5 && !bruto; t++) { bruto = await avaliar(`JSON.stringify(window.__CAM13__.dados[${JSON.stringify(nome)}]??null)`); if (!bruto) await dormir(1000); }
+    resultado.fases[nome] = bruto ? JSON.parse(bruto) : null;
     gravar(); };
 
   await foto('1-top-down.png');
@@ -104,7 +106,11 @@ async function main() {
   await fase('fp-strafe', async () => { await segurar(['ShiftLeft', 'KeyD'], 4000); });
   await toque('KeyC'); await dormir(1200);
   // veiculo: E (spawn perto); se nao ocupar, registra e segue
+  await toque('KeyR', 300); await dormir(2000);
+  resultado.antesVeiculo = JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()??null)`));
   await toque('KeyE', 300); await dormir(1500);
+  if (!(JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()?.occupied??false)`)))) {
+    await toque('KeyE', 300); await dormir(1500); }
   resultado.entrouVeiculo = JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()??null)`));
   await foto('4-veiculo-topdown.png');
   await fase('carro-td-acelerar', async () => { await segurar(['KeyW'], 15000); });

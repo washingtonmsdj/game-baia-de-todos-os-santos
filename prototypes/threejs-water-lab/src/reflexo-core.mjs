@@ -35,6 +35,14 @@ export const CANDIDATE_WATER_REFLECTION = Object.freeze({
 // paridade por frame (updateEvery, legado p/ chamadores sem dt)
 // renderizava várias vezes por frame exibido (lane 5 r8: ~7,3x/frame
 // no headless, 2x no PC a 30 FPS). `off` = só céu analítico.
+// Layer de exclusao do passe planar (lane 5 r10 item 2, rodada 10):
+// objeto marcado SO nesta layer (layers.set(2)) some do reflexo e
+// continua na vista principal se a camera principal habilitar a
+// layer 2 (camera.layers.enable(2)) — a camera virtual do reflexo
+// fica so na layer 0. Props/NPC/trafego/balizadores sao detalhe que
+// a textura distorcida nao resolve; cidade/ceu/nuvens seguem.
+export const REFLECTION_EXCLUDED_LAYER = 2;
+
 export const REFLECTION_QUALITY = Object.freeze({
   off:    Object.freeze({ planar: false, resolution: 0,    updateEvery: 0, updateHz: 0 }),
   low:    Object.freeze({ planar: true,  resolution: 256,  updateEvery: 3, updateHz: 10 }),
