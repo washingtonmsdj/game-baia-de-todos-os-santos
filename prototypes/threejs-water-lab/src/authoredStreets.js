@@ -544,6 +544,7 @@ function recortarPorCelulas(tri, cob, yAt) {
   const minX = Math.min(tri[0][0], tri[1][0], tri[2][0]), maxX = Math.max(tri[0][0], tri[1][0], tri[2][0]);
   const minZ = Math.min(tri[0][2], tri[1][2], tri[2][2]), maxZ = Math.max(tri[0][2], tri[1][2], tri[2][2]);
   const limpos = [], pieces = [];
+  const cacheRegiao = new Map();   // mesmo k em varias celulas, mesmo yAt: regiaoNaFaixa uma vez (pente fino r10)
   for (let gx = Math.floor(minX / cs); gx <= Math.floor(maxX / cs); gx++)
     for (let gz = Math.floor(minZ / cs); gz <= Math.floor(maxZ / cs); gz++) {
       const x0 = gx * cs, x1 = x0 + cs, z0 = gz * cs, z1 = z0 + cs;
@@ -559,7 +560,8 @@ function recortarPorCelulas(tri, cob, yAt) {
       for (const k of bucket) {
         if (cob.aabbs && (cob.aabbs[k * 4] > x1 || cob.aabbs[k * 4 + 1] < x0 ||
             cob.aabbs[k * 4 + 2] > z1 || cob.aabbs[k * 4 + 3] < z0)) continue;
-        const o = regiaoNaFaixa(cob.tris[k], yAt);
+        let o = cacheRegiao.get(k);
+        if (o === undefined) { o = regiaoNaFaixa(cob.tris[k], yAt); cacheRegiao.set(k, o); }
         if (!o) continue;                              // outra cota: não é a mesma superfície
         if (!local.some(q => satOverlap(q, o))) continue;
         tocou = true;

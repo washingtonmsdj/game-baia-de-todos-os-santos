@@ -61,7 +61,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function toggle() {
     if(!state.ocupado) {
-      if(!podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO))return false;
+      if(!podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO)){lastBlock='longe-do-carro';return false;}
       entrar(state);controls.unlock();keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
     }
     if(Math.abs(state.velocidade)>0.5)return false;
@@ -129,7 +129,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function reset() {resetVeiculo(state,spawn);lastBlock=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
   function snapshot() {
-    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
+    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
   }
   return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
 }
