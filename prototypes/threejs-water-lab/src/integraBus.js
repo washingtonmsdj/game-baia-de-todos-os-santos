@@ -1,14 +1,33 @@
 import { measureWheelContacts, groundVehicle } from './vehicleGrounding.js';
 import * as THREE from 'three';
-import { loadRuntimeManifest, loadGlbAsset } from './runtime/assets.js';
-const vehicleAsset=(await loadRuntimeManifest()).assets.vehicle;
+import { loadGlbAsset } from './runtime/assets.js';
 
-export const INTEGRA_BUS=Object.freeze({
-  assetId:vehicleAsset.id, sourceName:vehicleAsset.source.file,
-  sourceSha256:vehicleAsset.sha256, sourceBytes:vehicleAsset.bytes,
-  sourceTriangles:null, target:Object.freeze(vehicleAsset.dimensions),
-  defaultUrl:vehicleAsset.url, runtimeStatus:'candidate_needs_lod_and_vehicle_rig',
-});
+// ORFAO REGISTRADO (2026-12-15, lane pente fino rodada 5): nenhum
+// importador no repo (0 referencias a createIntegraBus/integraBusStatus
+// fora daqui; o contrato do asset vive em validate.mjs/docs). Mantido
+// de proposito p/ a lane do onibus Torino (candidato, precisa LOD/rig)
+// em vez de apagado. Sem top-level await: importar nao busca manifesto
+// nem mata o grafo de imports antes da tela de erro (mesma migracao do
+// worldConfig, rodada 4). Quem ligar chama inicializarIntegraBus(manifest)
+// depois do boot do manifesto, como o main faz com o worldConfig.
+export let INTEGRA_BUS=null;
+let vehicleAsset=null;
+export function inicializarIntegraBus(manifest) {
+  if (INTEGRA_BUS) return INTEGRA_BUS;
+  vehicleAsset=manifest?.assets?.vehicle??null;
+  if (!vehicleAsset) throw new Error('integraBus: manifesto sem assets.vehicle');
+  INTEGRA_BUS=Object.freeze({
+    assetId:vehicleAsset.id, sourceName:vehicleAsset.source.file,
+    sourceSha256:vehicleAsset.sha256, sourceBytes:vehicleAsset.bytes,
+    sourceTriangles:null, target:Object.freeze(vehicleAsset.dimensions),
+    defaultUrl:vehicleAsset.url, runtimeStatus:'candidate_needs_lod_and_vehicle_rig',
+  });
+  return INTEGRA_BUS;
+}
+function exigirIntegraBus() {
+  if (!INTEGRA_BUS) throw new Error('integraBus nao inicializado: chame inicializarIntegraBus(manifest) apos o boot do manifesto');
+  return INTEGRA_BUS;
+}
 
 const FORWARD = new THREE.Vector3(0, 0, 1);
 
@@ -124,6 +143,7 @@ function configureRoot(root, sourceKind, stats) {
 }
 
 export async function createIntegraBus(segments) {
+  exigirIntegraBus();
   const segment=chooseIntegraStagingSegment(segments);
   const url=vehicleAsset.url;
   const gltf=await loadGlbAsset(vehicleAsset);
@@ -152,6 +172,7 @@ export async function createIntegraBus(segments) {
 }
 
 export function integraBusStatus(bus) {
+  exigirIntegraBus();
   return {
     assetId: INTEGRA_BUS.assetId,
     sourceKind: bus.sourceKind,
