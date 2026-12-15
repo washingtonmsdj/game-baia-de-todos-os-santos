@@ -250,7 +250,7 @@ async function main() {
     && resultado.opcoes?.menu?.settings?.shakeColisao === false
     && resultado.opcoes?.menu?.cameraModo === 'terceira'
     && resultado.opcoes?.settingsSalvas?.qualidade === 'baixa'
-    && resultado.opcoes?.cameraSalva?.modo === 'terceira'
+    && resultado.opcoes?.cameraSalva?.modo === 'terceira-pessoa'
     && resultado.opcoes?.pauseSettings?.qualidade === 'baixa'
     && resultado.opcoes?.parametros?.bobCorrida === false
     && resultado.opcoes?.parametros?.dipPouso === false
