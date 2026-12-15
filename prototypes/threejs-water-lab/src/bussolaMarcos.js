@@ -7,7 +7,7 @@
 // Convencao igual a do minimapa: headingRad 0 = norte (-Z), positivo
 // girando para leste (+X), como atan2(dir.x,-dir.z) da camera no main.
 // Nucleo puro + canvas 2D, sem dependencia do Three.js.
-import {extrairCorredor} from './minimapaCorredor.js';
+import {extrairCorredor,ruaMaisProxima} from './minimapaCorredor.js';
 
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
 const xz=p=>Array.isArray(p)&&finito(p[0])&&finito(p[2])?[p[0],p[2]]:null;
@@ -62,10 +62,15 @@ export function estadoBussola(corredor,{jogador=null,headingRad=null,visivel=tru
       relativoGraus,direcao:direcaoRelativa(relativoGraus),naVista,
       xRelativo:naVista?relativoGraus/janela:null};
   }).sort((a,b)=>(a.distanciaM??Infinity)-(b.distanciaM??Infinity));
+  // Rua atual: a publicada pelo minimapa no corredor compartilhado
+  // (mesma histerese) ou, sem ela, calculada das vias+nomes do dado.
+  // Sem nome no dado = motivo declarado, nunca nome inventado.
+  const ruaAtual=corredor?.ruaAtual
+    ??(p?ruaMaisProxima(corredor?.vias,corredor?.nomesRuas,p[0],p[1]):null);
   const enabled=Boolean(p&&rumo!==null&&marcos.length);
   return {enabled,visible:Boolean(visivel),fonte:corredor?.fonte??null,
     status:corredor?.status??null,escopo:corredor?.escopo??'corredor',
-    rumoGraus:rumo,cardeal:pontoCardeal(rumo),
+    rumoGraus:rumo,cardeal:pontoCardeal(rumo),ruaAtual,
     meiaJanelaGraus:janela,marcos,
     naVista:marcos.filter(m=>m.naVista).map(m=>m.id),
     foraDaVista:marcos.filter(m=>!m.naVista).map(m=>m.id),
@@ -127,6 +132,20 @@ export function criarBussolaMarcos(el,{config=null,rede=null,corredor=null}={}){
   let visivel=true,ultimo=estadoBussola(dados,{visivel}),ultimaEntrada={};
   const canvas=el?.querySelector?.('canvas')??null;
   const rotulo=el?.querySelector?.('[data-bussola-rotulo]')??null;
+  // Linha da rua atual criada pelo JS (sem tocar index/styles do
+  // agente 7): nome em destaque acima do rotulo de marcos; sem nome
+  // no dado a linha some e o motivo fica no dataset/aria.
+  let linhaRua=el?.querySelector?.('[data-bussola-rua]')??null;
+  if(linhaRua&&!('style' in linhaRua))linhaRua=null;
+  if(!linhaRua&&el?.appendChild&&typeof document!=='undefined'&&document.createElement){
+    linhaRua=document.createElement('div');
+    linhaRua.setAttribute('data-bussola-rua','');
+    linhaRua.style.cssText='margin-top:2px;font-size:11px;font-weight:700;'
+      +'letter-spacing:.02em;color:#e5be57;text-align:center;'
+      +'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    if(el.insertBefore&&rotulo)el.insertBefore(linhaRua,rotulo);
+    else el.appendChild(linhaRua);
+  }
   function update({jogador=null,headingRad=null}={}){
     ultimaEntrada={jogador,headingRad};
     ultimo=estadoBussola(dados,{jogador,headingRad,visivel});
@@ -136,12 +155,25 @@ export function criarBussolaMarcos(el,{config=null,rede=null,corredor=null}={}){
       el.dataset.cardeal=ultimo.cardeal??'sem-rumo';
       el.dataset.marcosNaVista=String(ultimo.naVista.length);
       el.dataset.maisProximo=ultimo.maisProximo??'nenhum';
+      el.dataset.ruaAtual=ultimo.ruaAtual?.nome??'sem-nome';
+      el.dataset.ruaMotivo=ultimo.ruaAtual?.motivo??'nomeada';
+      if(linhaRua){
+        if(ultimo.ruaAtual?.nome){
+          linhaRua.textContent=ultimo.ruaAtual.nome;
+          linhaRua.style.display='';
+          linhaRua.setAttribute?.('title','Rua atual (nome candidato do dado)');
+        }else{linhaRua.textContent='';linhaRua.style.display='none';}
+      }
       el.dataset.marcosDistantes=ultimo.marcos.filter(m=>m.tipo==='distante').map(m=>m.id).join(',')||'nenhum';
       const perto=ultimo.marcos[0];
+      const ruaTxt=ultimo.ruaAtual?.nome
+        ?` · rua atual ${ultimo.ruaAtual.nome} (nome candidato do dado)`
+        :(ultimo.ruaAtual?` · sem nome de rua (${ultimo.ruaAtual.motivo})`:'');
       const texto=ultimo.enabled
         ?`Bússola${ultimo.escopo==='rede-inteira'?' da rede inteira':''} · rumo ${Math.round(ultimo.rumoGraus)}° ${ultimo.cardeal} · `
           +`${perto.label} a ${Math.round(perto.distanciaM)} m ${perto.direcao}`
           +(ultimo.foraDaVista.length?` · ${ultimo.foraDaVista.length} marco(s) fora da vista`:'')
+          +ruaTxt
         :`Bússola · ${ultimo.motivo}`;
       el.setAttribute?.('aria-label',texto);
       if(rotulo)rotulo.textContent=texto;

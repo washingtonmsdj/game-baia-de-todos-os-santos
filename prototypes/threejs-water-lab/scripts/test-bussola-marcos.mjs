@@ -78,6 +78,27 @@ ok('componente atualiza dataset/rotulo e alterna visibilidade',()=>{
   b.toggle();assert.equal(el.hidden,true);assert.equal(b.snapshot().visible,false);
   b.toggle();assert.equal(el.hidden,false);
 });
+ok('rua atual na bussola: nome do dado ou motivo, sem inventar',()=>{
+  const rotulo={textContent:''};
+  const el={hidden:false,dataset:{},attrs:{},setAttribute(k,v){this.attrs[k]=v;},
+    querySelector:s=>s==='canvas'?null:rotulo};
+  const comRua={...corredor,ruaAtual:{nome:'Rua Chile',wayId:'231091547',
+    distanciaM:3,fonte:'road-graph-candidato'}};
+  const b=criarBussolaMarcos(el,{corredor:comRua});
+  const e=b.update({jogador:config.spawn,headingRad:0});
+  assert.equal(e.ruaAtual.nome,'Rua Chile');
+  assert.equal(el.dataset.ruaAtual,'Rua Chile');
+  assert.equal(el.dataset.ruaMotivo,'nomeada');
+  assert.match(el.attrs['aria-label'],/rua atual Rua Chile/);
+  assert.match(rotulo.textContent,/rua atual Rua Chile/);
+  const semRua={...corredor,ruaAtual:{nome:null,motivo:'via-sem-nome-no-dado'}};
+  const b2=criarBussolaMarcos(el,{corredor:semRua});
+  const e2=b2.update({jogador:config.spawn,headingRad:0});
+  assert.equal(e2.ruaAtual.nome,null);
+  assert.equal(el.dataset.ruaAtual,'sem-nome');
+  assert.equal(el.dataset.ruaMotivo,'via-sem-nome-no-dado');
+  assert.match(el.attrs['aria-label'],/sem nome de rua/);
+});
 ok('contrato main/index/css',()=>{
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');

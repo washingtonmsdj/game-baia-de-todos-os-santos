@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { authoredSidewalkPlacements } from '../src/visualLife.js';
 import { extrairRedeAutoral, criarMinimapaCorredor, janelaZoom, estadoMinimapa, ruaMaisProxima } from '../src/minimapaCorredor.js';
 import { readFileSync } from 'node:fs';
-import { criarBussolaMarcos } from '../src/bussolaMarcos.js';
+import { criarBussolaMarcos, estadoBussola } from '../src/bussolaMarcos.js';
 
 // Faixa de calcada x[-60,60] z[10,16] y=50; pista z[-6,8]; rampa x[-4,4]
 // z[8,16]; predio candidato cobrindo x[30,44] z[9,17].
@@ -177,4 +177,75 @@ assert.match(elRua.attrs['aria-label'], /rua atual Rua Teste Real/);
 const estSemNome = mapaRua.update({ jogador: [58, 50, 12], headingRad: 0 });
 assert.equal(estSemNome.ruaAtual.nome, null);
 assert.equal(elRua.dataset.ruaMotivo, 'via-sem-nome-no-dado');
-console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia}`);
+// Par flanqueando a boca da zebra: calcada dos dois lados (z[10,16] e
+// z[-16,-10]), pista z[-8,8], zebra x[-1.5,1.5] no centro e eixo de
+// travessia da navegacao (0,10)->(0,-10). Cada boca ganha o par em
+// x~+-2.05 sobre a calcada; um lado bloqueado por predio = nenhum par.
+const segmentosSul = [];
+for (let x = -60; x < 60; x += 10)
+  segmentosSul.push({ layer: 'visual', role: 'sidewalk', ...quad(x, x + 10, -16, -10, 50) });
+const docZebra = { id: 'zebra', meshes: [
+  ...segmentos, ...segmentosSul,
+  { layer: 'visual', role: 'carriageway', ...quad(-60, 60, -8, 8, 49.85) },
+  { layer: 'visual', role: 'ramp', ...quad(-1, 1, 8, 10, 50) },
+  { layer: 'visual', role: 'ramp', ...quad(-1, 1, -10, -8, 50) },
+], building_collision: { obstacles: [] },
+  decals: { items: [{ kind: 'zebra', crossing: 'zebra-teste',
+    quad: [[-1.5, 49.9, -0.4], [1.5, 49.9, -0.4], [1.5, 49.9, 0.4], [-1.5, 49.9, 0.4]] }] },
+  navigation: { nodes: [
+    { id: 'boca-norte', position: [0, 50, 10] },
+    { id: 'boca-sul', position: [0, 50, -10] }],
+    edges: [{ kind: 'crossing', crossing: 'zebra-teste',
+      from: 'boca-norte', to: 'boca-sul' }] } };
+const rZebra = authoredSidewalkPlacements(docZebra);
+assert.equal(rZebra.stats.bocasZebra, 2, `bocas=${rZebra.stats.bocasZebra}`);
+assert.equal(rZebra.stats.bocasZebraConfirmadas, 2,
+  `confirmadas=${rZebra.stats.bocasZebraConfirmadas} semPar=${rZebra.stats.bocasZebraSemPar}`);
+assert.equal(rZebra.stats.balizadoresBocaZebra, 4,
+  `boca=${rZebra.stats.balizadoresBocaZebra}`);
+const deBoca = rZebra.placements.bollards.filter((b) => b.bocaZebra);
+assert.equal(deBoca.length, 4);
+for (const b of deBoca) {
+  assert.ok(b.travessia, 'boca tambem e reforcado de travessia');
+  assert.ok(Math.abs(Math.abs(b.x) - 2.05) < 1.2, `flanco fora do esperado x=${b.x}`);
+  assert.ok(Math.abs(b.z) >= 10 && Math.abs(b.z) <= 16, `boca fora da calcada z=${b.z}`);
+}
+assert.ok(deBoca.some((b) => b.x > 0 && b.z > 0) && deBoca.some((b) => b.x < 0 && b.z > 0)
+  && deBoca.some((b) => b.x > 0 && b.z < 0) && deBoca.some((b) => b.x < 0 && b.z < 0),
+  'par dos dois lados nas duas bocas');
+// Um lado sem calcada confirmada (predio cobrindo o flanco +x das duas
+// bocas) = par nenhum, declarado; nada de meio par inventado.
+const docZebraUmLado = { ...docZebra, building_collision: { obstacles: [
+  { bounds: [[1.2, 50, 9], [3.4, 62, 17]], name: 'bloqueia-norte' },
+  { bounds: [[1.2, 50, -17], [3.4, 62, -9]], name: 'bloqueia-sul' }] } };
+const rUmLado = authoredSidewalkPlacements(docZebraUmLado);
+assert.equal(rUmLado.stats.bocasZebraConfirmadas, 0,
+  `confirmadas=${rUmLado.stats.bocasZebraConfirmadas}`);
+assert.equal(rUmLado.stats.bocasZebraSemPar, 2);
+assert.equal(rUmLado.stats.balizadoresBocaZebra, 0);
+assert.ok(!rUmLado.placements.bollards.some((b) => b.bocaZebra));
+// Zebra sem eixo de travessia na navegacao = sem boca inventada.
+const rSemEixo = authoredSidewalkPlacements({ ...docZebra, navigation: undefined });
+assert.equal(rSemEixo.stats.balizadoresBocaZebra, 0);
+assert.equal(rSemEixo.stats.bocasZebraSemPar, 2);
+// Rua atual na bussola: mesmo nome do minimapa (corredor compartilhado)
+// no snapshot/dataset/aria; sem nome, motivo declarado.
+const elBussolaRua = elFalso();
+const bussolaRua = criarBussolaMarcos(elBussolaRua, { corredor: mapaRua.corredor });
+mapaRua.update({ jogador: [2, 50, 12], headingRad: 0 });
+const estBussolaRua = bussolaRua.update({ jogador: [2, 50, 12], headingRad: 0 });
+assert.equal(estBussolaRua.ruaAtual.nome, 'Rua Teste Real');
+assert.equal(elBussolaRua.dataset.ruaAtual, 'Rua Teste Real');
+assert.match(elBussolaRua.attrs['aria-label'], /rua atual Rua Teste Real/);
+mapaRua.update({ jogador: [58, 50, 12], headingRad: 0 });
+const estBussolaSemNome = bussolaRua.update({ jogador: [58, 50, 12], headingRad: 0 });
+assert.equal(estBussolaSemNome.ruaAtual.nome, null);
+assert.equal(elBussolaRua.dataset.ruaMotivo, 'via-sem-nome-no-dado');
+assert.match(elBussolaRua.attrs['aria-label'], /sem nome de rua \(via-sem-nome-no-dado\)/);
+// Sem minimapa ter publicado, a bussola calcula das vias+nomes do dado.
+const estBussolaDireta = estadoBussola(
+  { marcos: [{ id: 'spawn', label: 'Início', x: 0, z: 12 }],
+    vias: redeVias.vias, nomesRuas: { 111: 'Rua Teste Real' } },
+  { jogador: [2, 50, 12], headingRad: 0 });
+assert.equal(estBussolaDireta.ruaAtual.nome, 'Rua Teste Real');
+console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra}`);
