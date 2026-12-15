@@ -51,6 +51,10 @@ export function formatarHudRuntime(snapshot = {}) {
     extras.push(s.vehicle.occupied ? 'veículo ocupado' : 'veículo disponível');
   if (s.pedestrianGraph?.enabled)
     extras.push(`NPC grafo ${curto(s.pedestrianGraph.fonte || 'real', 24)}`);
+  const ruaAtual = s.minimapa?.ruaAtual ?? s.bussola?.ruaAtual
+    ?? s.objetivo?.ruaAtual ?? null;
+  if (ruaAtual?.nome)
+    extras.push(`rua ${curto(ruaAtual.nome, 32)} (nome candidato)`);
   if (extras.length) linhas.push(extras.join(' · '));
   if (erros > 0) linhas.push(`ERROS de setor: ${erros}`);
   if (s.contextLost) linhas.push('ERRO: contexto WebGL perdido');

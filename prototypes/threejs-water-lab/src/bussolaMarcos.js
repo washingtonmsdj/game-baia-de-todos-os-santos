@@ -103,8 +103,12 @@ export function desenharBussola(ctx,estado,largura,altura){
   // Rotulos sem sobreposicao: desenha todos os losangos, mas so rotula
   // quem nao colide com rotulo ja desenhado (o mais proximo tem prioridade).
   const rotulados=[];
+  // Prioridade de rotulo: mais proximo, depois marcos distantes
+  // (ancoras de orientacao: Elevador/Praca nao podem perder o rotulo
+  // para marcos do circuito colados no jogador), resto por distancia.
+  const prioridade=m=>m.id===estado.maisProximo?0:m.tipo==='distante'?1:2;
   const naVista=estado.marcos.filter(m=>m.naVista)
-    .sort((a,b)=>(a.id===estado.maisProximo?-1:b.id===estado.maisProximo?1:0));
+    .sort((a,b)=>prioridade(a)-prioridade(b)||a.distanciaM-b.distanciaM);
   for(const m of naVista){
     const x=px(m.relativoGraus),y=altura-24;
     ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
