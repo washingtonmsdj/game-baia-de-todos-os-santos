@@ -135,6 +135,8 @@ uniform vec3 uDeepColor;
 uniform vec3 uShallowColor;
 uniform vec3 uSkyColor;
 uniform vec3 uSunColor;
+uniform float uFresnelCap;
+uniform vec3 uReflectTint;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vCrest;
@@ -184,7 +186,7 @@ void main() {
   // longe, corpo fundo quase opaco.
   vec3 body = mix(uDeepColor, uShallowColor,
     clamp(.16 + N.y * .36 + micro * .10 + shoreBand * .45, 0.0, 1.0));
-  vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0));
+  vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0)) * uReflectTint;
   float foamNoise = noise(vWorldPos.xz * .72 + vec2(uTime * .06, -uTime * .04));
   float crestFoam = smoothstep(.82, 1.04, vCrest + foamNoise * .22);
   // Halo oficial (meshes foam do water-core) já cobre a faixa
@@ -197,7 +199,7 @@ void main() {
     smoothstep(uHaloWidthM * .35, uHaloWidthM * 1.5, shoreDist), uHaloFoam);
   float shoreFoam = shoreBand * smoothstep(.46, .79, foamNoise) * haloYield;
   float foam = max(crestFoam, shoreFoam * .68);
-  vec3 color = mix(body, reflected, fresnel * .80);
+  vec3 color = mix(body, reflected, fresnel * uFresnelCap);
   color += uSunColor * sun * 2.75;
   color = mix(color, vec3(.84, .93, .95), foam * .74);
   float alpha = mix(mix(.82, .985, smoothstep(0.0, 26.0, shoreDist)), .995, fresnel);
@@ -259,6 +261,11 @@ export function createWaterMesh(world = {}) {
       uShallowColor: { value: new THREE.Color('#13859a') },
       uSkyColor: { value: new THREE.Color('#89b8db') },
       uSunColor: { value: new THREE.Color('#fff2cf') },
+      // Calibracao r8/r12: padrao identico ao historico (cap .80,
+      // tint neutro); candidata suave cap .65 + tint teal leve so
+      // vira padrao com foto de costa real/playtest, nao placeholder.
+      uFresnelCap: { value: 0.80 },
+      uReflectTint: { value: new THREE.Vector3(1, 1, 1) },
     },
   });
   const mesh = new THREE.Mesh(geometry, material);
@@ -286,5 +293,29 @@ export function setHaloFoamYield(mesh, active, widthM = 2.4) {
     u.uHaloWidthM.value = widthM;
   }
   mesh.userData.haloFoam = Boolean(active);
+  return true;
+}
+
+// Paleta do refletido (calibracao r8/r12): cap do fresnel + tint do
+// refletido, validados; invalido nao mexe. Padrao .80/neutro =
+// visual historico; candidata suave .65 + tint teal leve.
+export function setWaterPalette(mesh, { fresnelCap = null, reflectTint = null } = {}) {
+  const u = mesh?.material?.uniforms;
+  if (!u?.uFresnelCap || !u?.uReflectTint) return false;
+  if (fresnelCap !== null) {
+    if (typeof fresnelCap !== 'number' || !Number.isFinite(fresnelCap)
+      || fresnelCap < 0 || fresnelCap > 1) return false;
+    u.uFresnelCap.value = fresnelCap;
+  }
+  if (reflectTint !== null) {
+    const t = Array.isArray(reflectTint) ? reflectTint
+      : [reflectTint?.x, reflectTint?.y, reflectTint?.z];
+    if (t.length !== 3 || t.some((v) => typeof v !== 'number'
+      || !Number.isFinite(v) || v < 0 || v > 2)) return false;
+    u.uReflectTint.value.set(t[0], t[1], t[2]);
+  }
+  mesh.userData.fresnelCap = u.uFresnelCap.value;
+  mesh.userData.reflectTint = [u.uReflectTint.value.x,
+    u.uReflectTint.value.y, u.uReflectTint.value.z];
   return true;
 }

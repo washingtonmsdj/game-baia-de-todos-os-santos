@@ -1,7 +1,7 @@
 // Adaptador Three.js — copiar para prototypes/threejs-water-lab/src/
 // Não substitui UrbanPlayer: sobrepõe água/nado/barco ao corpo físico existente.
 import * as THREE from 'three';
-import {createWaterMesh,sampleWaterHeight,setHaloFoamYield} from './water.js';
+import {createWaterMesh,sampleWaterHeight,setHaloFoamYield,setWaterPalette} from './water.js';
 import {classifyPlayer,swimTargetY,stepBoat} from './agua-nado-barco-core.mjs';
 import {sampleGameplayGround,isWaterAt,configureTerrain} from './terrain.js';
 import {stepUnderwater,underwaterBlend,fogForBlend} from './camera-submersa-core.mjs';
@@ -77,6 +77,20 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const channelSnapshot=()=>waterPolygon?.channel?{...waterPolygon.channel,
     ok:channelCheck.ok,problems:channelCheck.problems,mesh:!!channelMesh}:null;
   let boat={x:boatSpawnInfo.x,z:boatSpawnInfo.z,heading:boatSpawnInfo.heading||0,speed:0,y:.53,pitch:0,roll:0}, aboard=false, time=0, mode='A PÉ';
+  // Tempo da agua congelavel (rodada 12): A/B de resolucao do reflexo
+  // na orla exige a mesma fase de onda/espuma nas duas fotos — sem
+  // congelar, o diff de pixel mede a onda andando, nao a resolucao
+  // (r11: diff 17,7/42,3 invalido). Congelado, uTime/causticas/espuma/
+  // altura do barco param no mesmo instante; dt segue p/ camera/fog.
+  // Uso de prova/debug declarado no snapshot, padrao desligado.
+  let timeFrozen=false;
+  const setTimeFrozen=(on,at=null)=>{
+    if(on&&typeof at==='number'&&Number.isFinite(at)) time=at;
+    timeFrozen=Boolean(on);
+    mesh.material.uniforms.uTime.value=time;
+    if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
+    return {frozen:timeFrozen,time};
+  };
   const embarkSnapshot=()=>player?{...embarkCheck(player.feet[0],player.feet[2],boat),aboard}
     :{ok:false,distanceM:null,radiusM:EMBARK_RADIUS_M,canEmbark:false,aboard};
   let underwater=false, fogBlend=0; let heightAtPlayer=player?sampleWaterHeight(player.feet[0],player.feet[2],0,waterLevel):null;
@@ -286,7 +300,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   });
   addEventListener('keyup',e=>keys.delete(e.code));
   function update(dt) {
-    time+=dt; mesh.material.uniforms.uTime.value=time;
+    if(!timeFrozen) time+=dt; mesh.material.uniforms.uTime.value=time;
     if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
     {const prevBoat=boat;boat=stepBoat(boat,aboard?{throttle:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),rudder:(keys.has('KeyA')?1:0)-(keys.has('KeyD')?1:0)}:{},dt,(x,z,t)=>sampleWaterHeight(x,z,t,waterLevel),time);
     // Costa autoral: casco contra terra/estruturas do dado (encosta, não atravessa).
@@ -329,5 +343,11 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     }
     return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio({x,z,eyeY})};
   }
-  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return {...reflection.snapshot,adaptive:adaptiveSnapshot()}},get reflectionAdaptive(){return adaptiveSnapshot()},sampleReflectionFps,setReflectionAdaptive,setReflectionResolution:px=>{const ok=reflection.setResolution?.(px)??false;if(ok&&adaptiveEnabled){adaptiveEnabled=false;adaptiveMotivo='trava-manual-resolucao';}return ok;},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
+  return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return {...reflection.snapshot,adaptive:adaptiveSnapshot()}},get reflectionAdaptive(){return adaptiveSnapshot()},sampleReflectionFps,setReflectionAdaptive,setTimeFrozen,
+    setWaterPalette:(opts)=>{const ok=setWaterPalette(mesh,opts);
+      if(channelMesh) setWaterPalette(channelMesh,opts); return ok;},
+    get waterPalette(){return {fresnelCap:mesh.material.uniforms.uFresnelCap.value,
+      reflectTint:[mesh.material.uniforms.uReflectTint.value.x,
+        mesh.material.uniforms.uReflectTint.value.y,
+        mesh.material.uniforms.uReflectTint.value.z]}},get timeFrozen(){return {frozen:timeFrozen,time}},setReflectionResolution:px=>{const ok=reflection.setResolution?.(px)??false;if(ok&&adaptiveEnabled){adaptiveEnabled=false;adaptiveMotivo='trava-manual-resolucao';}return ok;},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
 }
