@@ -173,9 +173,31 @@ export class UrbanSimulation {
     // Vida da cidade: no grafo real, 4 dos 6 NPCs tem rotina com sentido
     // (praca/mercado/elevador, dwell com atividade); os outros 2 seguem nos
     // pares perto do jogador. Outras fontes (slice/calcada) nao mudam.
+    // Contrato de spawn (rodada 6): a rotina NAO sobrescreve o spawn
+    // autoral perto do jogador. Ela so assume o NPC se a primeira parada
+    // for alcancavel a pe a partir da origem do par autoral -- no grafo
+    // atual os POIs (Cidade Baixa, componente de 125 nos) nao tem ligacao
+    // pedonal com o componente do spawn (22 nos, Cidade Alta), e os 4
+    // NPCs de rotina nasciam a 160-271 m do jogador (prova-spawns-npc-
+    // reais vermelha). Sem rota, o NPC segue o par autoral perto e a
+    // rotina fica declarada nao-aplicada no resumo; quando a costura
+    // Alta-Baixa entrar no grafo, a rotina volta sozinha, sem teleporte:
+    // o NPC nasce no spawn autoral e anda ate a primeira parada.
     this.rotinasNPC=this.pedestrianSource.fonte==='real-drapeado'
       ?criarRotinasNPC(this.pedestrianGraph,4)
       :{ok:false,motivo:'fonte-sem-rotina:'+this.pedestrianSource.fonte,rotinas:[]};
+    this.rotinaAplicada=[false,false,false,false,false,false];
+    if(this.rotinasNPC.ok){
+      let aplicadas=0;
+      for(let i=0;i<4;i++){
+        const par=this.pedestrianSource.pares[i%this.pedestrianSource.pares.length];
+        const primeira=this.rotinasNPC.rotinas[i].passos[0];
+        this.rotinaAplicada[i]=!!this.pedestrianGraph.rota(par.origem,primeira.node);
+        if(this.rotinaAplicada[i])aplicadas++;
+      }
+      this.rotinasNPC.resumo={...this.rotinasNPC.resumo,aplicadas,
+        motivoNaoAplicada:aplicadas<4?'poi-inalcancavel-do-spawn-autoral':null};
+    }
     this.cedenciasAtivas=[];
     this.routes=(this.modoViagem?config.viagens:config.routes).map(r=>this.prepararRota(r));
     this.time=0;this.phaseIndex=0;this.phaseTime=0;this.reservation=null;this.platoon=null;
@@ -226,7 +248,39 @@ export class UrbanSimulation {
     this.veiculoSkipSemDemanda=config.veiculoSkipSemDemanda!==false;
     this.veiculoSkipDetectorM=config.veiculoSkipDetectorM??45;
     this.veiculoSkipEtaS=config.veiculoSkipEtaS??0;
-    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0,clearanceBlocks:0,clearanceWaitSeconds:0,clearanceTravessiaSeconds:0,clearanceVeiculoSeconds:0,platoonJoins:0,platoonMax:0,platoonFollowersEntered:0,headwayDescargaCount:0,headwayDescargaMeanS:0,headwayDescargaMinS:null,minGapBumperM:null,viagensConcluidas:0,viagensSemDestino:0,distanciaViagensM:0,pedPhaseSkips:0,pedPhaseSkippedSeconds:0,pedPhaseGapOuts:0,pedPhaseSavedSeconds:0,pedCalls:0,pedCallExpiradas:0,pedDemandWaitMaxS:0,cedenciaStops:0,cedenciaWaitSeconds:0,cedenciaAtivasMax:0,veiculoGapOuts:0,veiculoSavedSeconds:0,veiculoSkips:0,veiculoSkippedSeconds:0};
+    // Guarda de espera maxima + recall (rodada 6): o skip melhorou a
+    // espera total mas o parado maximo subiu (quem chega logo apos o
+    // skip espera o ciclo inteiro, 46,5 s). Recall: grupo pulado ganha
+    // protecao no proximo verde -- gap-out so com aproximacao vazia no
+    // detector largo de 45 m (nao nos 20 m normais). Espera maxima
+    // (force-off): carro conflitante parado ha >= veiculoEsperaMaxS
+    // antes da linha termina o verde corrente apos o minimo --
+    // amarelo/allRed/clearance sempre inteiros.
+    // config.veiculoEsperaMaxS===false desliga o force-off (A/B).
+    // Medido: force-off veicular cortando a descarga propria piora a
+    // espera total (600 s 676->882 s); so com a aproximacao propria
+    // vazia no detector largo ele ajuda -- gap-out acelerado pela
+    // espera conflitante, sem roubar verde de quem descarrega. Na fase
+    // ped, force-off so com travessia vazia (nunca corta quem esta
+    // cruzando), apos o minimo de 7 s.
+    // A/B viagens (recall sempre ligado): 240 s parado max 46,5->38,8 s,
+    // espera total 285->261 s, viagens 34=34, espera ped max 42,3->37,0 s;
+    // 600 s parado max 46,5->38,8 s, p95 25,4->20,1 s, espera total
+    // 676->703 s (troca declarada), viagens 84->85, travessias 35=35,
+    // espera ped max 44,1->48,4 s. Overlaps/red 0 em tudo.
+    // Variantes rejeitadas com numero: teto 20/25/40 (igual ou sem
+    // efeito), skip so sem demanda ped (parado max volta a 28,2/37,3 s
+    // mas a espera total volta ao nivel sem skip, 300/742 s -- flag
+    // veiculoSkipSemPed fica para o playtest decidir), detector de skip
+    // maior com ped (sem efeito: aproximacao estava vazia de verdade).
+    this.veiculoEsperaMaxS=config.veiculoEsperaMaxS===false?null:(config.veiculoEsperaMaxS??30);
+    this.veiculoSkipSemPed=config.veiculoSkipSemPed===true;
+    this.veiculoSkipDetectorPedM=config.veiculoSkipDetectorPedM??null;
+    this.veiculoSkipEsperaConflitanteMinS=config.veiculoSkipEsperaConflitanteMinS??0;
+    this.veiculoEsperaMaxSoVazio=config.veiculoEsperaMaxSoVazio!==false;
+    this.veiculoEsperaMaxPedS=config.veiculoEsperaMaxPedS===false?null:(config.veiculoEsperaMaxPedS??30);
+    this.veiculoRecall={main:false,side:false};
+    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0,clearanceBlocks:0,clearanceWaitSeconds:0,clearanceTravessiaSeconds:0,clearanceVeiculoSeconds:0,platoonJoins:0,platoonMax:0,platoonFollowersEntered:0,headwayDescargaCount:0,headwayDescargaMeanS:0,headwayDescargaMinS:null,minGapBumperM:null,viagensConcluidas:0,viagensSemDestino:0,distanciaViagensM:0,pedPhaseSkips:0,pedPhaseSkippedSeconds:0,pedPhaseGapOuts:0,pedPhaseSavedSeconds:0,pedCalls:0,pedCallExpiradas:0,pedDemandWaitMaxS:0,cedenciaStops:0,cedenciaWaitSeconds:0,cedenciaAtivasMax:0,veiculoGapOuts:0,veiculoSavedSeconds:0,veiculoSkips:0,veiculoSkippedSeconds:0,veiculoRecalls:0,veiculoForceOffs:0,veiculoForceOffSavedSeconds:0};
     this.cars=Array.from({length:8},(_,i)=>{
       const route=this.routes[i%this.routes.length];
       const s=this.modoViagem?0:26+i*34;
@@ -238,11 +292,13 @@ export class UrbanSimulation {
     this.pedestrians=Array.from({length:6},(_,i)=>{
       const par=this.pedestrianSource.pares[i%this.pedestrianSource.pares.length];
       const lane=par.lane??.48;
-      const defRotina=this.rotinasNPC.ok?this.rotinasNPC.rotinas[i]:null;
+      const defRotina=this.rotinasNPC.ok&&this.rotinaAplicada[i]?this.rotinasNPC.rotinas[i]:null;
       if(defRotina){
-        const rotina=new RotinaNPC(defRotina);const passo=rotina.comecar();
-        const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem:passo.node,destino:rotina.proximoPasso().node,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane:.35});
-        return {id:i,npc,rotina,dwell:passo.dwell_s*(0.35+0.15*i),atividade:passo.atividade,wait:0,side:i%2===0?0:1,lane:.35,p:npc.p.slice(),heading:npc.heading.slice(),crossing:false,walked:0,estado:passo.atividade};
+        // Nasce no spawn autoral perto do jogador e anda ate a primeira
+        // parada da rotina; o dwell da parada so comeca ao chegar nela.
+        const rotina=new RotinaNPC(defRotina);const passo=rotina.passoAtual();
+        const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem:par.origem,destino:passo.node,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane:.35});
+        return {id:i,npc,rotina,dwell:0,atividade:null,wait:par.delay_s??0,side:i%2===0?0:1,lane:.35,p:npc.p.slice(),heading:npc.heading.slice(),crossing:false,walked:0,estado:'andando'};
       }
       const {origem,destino}=par;
       const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem,destino,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane});
@@ -427,6 +483,22 @@ export class UrbanSimulation {
     }
     return n;
   }
+  // Maior espera continua de carro parado antes da linha de parada num
+  // grupo conflitante com o atual (ou qualquer grupo veicular, na fase
+  // ped). Fila/cedencia tambem contam em car.wait, por isso o recorte:
+  // so carro a <=45 m da linha, sem ter passado dela.
+  esperaMaxConflitante(grupoAtual) {
+    let maior=0;
+    for(const c of this.cars) {
+      if(c.estadoViagem==='espera-destino'||c.estadoViagem==='sem-destino')continue;
+      const g=c.route.signal_group;
+      if((g!=='main'&&g!=='side')||g===grupoAtual||c.route.stop===null)continue;
+      const gap=c.route.ahead(c.s,c.route.stop);
+      if(gap<0||gap>45||this.passouParada(c))continue;
+      if(c.wait>maior)maior=c.wait;
+    }
+    return maior;
+  }
   // Chamada latched (botoeira): demanda durante as fases veiculares fica
   // registrada ate a fase ped servir; se a demanda some por >5 s antes
   // (jogador foi embora, NPC replanejou), a chamada expira declarada em
@@ -470,7 +542,13 @@ export class UrbanSimulation {
     // a limpeza pedonal (allRed) seguinte roda inteira e o clearance
     // continua segurando os carros se alguem estiver na travessia.
     if(this.pedSobDemanda&&this.phase.group==='ped'&&this.phaseTime<this.phase.seconds) {
-      if(!demandaPed.demanda) {
+      if(this.veiculoEsperaMaxPedS!==null&&this.phaseTime>=7&&demandaPed.cruzando===0
+          &&this.esperaMaxConflitante('ped')>=this.veiculoEsperaMaxPedS) {
+        this.metrics.veiculoForceOffs++;
+        this.metrics.veiculoForceOffSavedSeconds+=this.phase.seconds-this.phaseTime;
+        this.phaseIndex=(this.phaseIndex+1)%this.config.phases.length;
+        this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};this.pedVazioDesde=null;
+      } else if(!demandaPed.demanda) {
         if(this.pedVazioDesde===null)this.pedVazioDesde=this.time;
         if(this.phaseTime>=7&&this.time-this.pedVazioDesde>=3) {
           this.metrics.pedPhaseGapOuts++;
@@ -486,13 +564,22 @@ export class UrbanSimulation {
     // inteiro (nao ha quem beneficiar com a troca).
     if(this.veiculoSobDemanda&&(this.phase.group==='main'||this.phase.group==='side')&&this.phaseTime<this.phase.seconds) {
       const outro=this.phase.group==='main'?'side':'main';
-      const propria=this.demandaVeiculo(this.phase.group);
+      const propria=this.demandaVeiculo(this.phase.group,this.veiculoRecall[this.phase.group]?this.veiculoSkipDetectorM:this.veiculoDetectorM);
       const conflitante=this.demandaVeiculo(outro)>0||!!this.pedCall||demandaPed.demanda;
-      if(propria===0&&conflitante) {
+      if(this.veiculoEsperaMaxS!==null&&this.phaseTime>=this.veiculoVerdeMinS
+          &&(!this.veiculoEsperaMaxSoVazio||this.demandaVeiculo(this.phase.group,this.veiculoSkipDetectorM)===0)
+          &&this.esperaMaxConflitante(this.phase.group)>=this.veiculoEsperaMaxS) {
+        this.metrics.veiculoForceOffs++;
+        this.metrics.veiculoForceOffSavedSeconds+=this.phase.seconds-this.phaseTime;
+        this.veiculoRecall[this.phase.group]=false;
+        this.phaseIndex=(this.phaseIndex+1)%this.config.phases.length;
+        this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};this.veiculoVazioDesde=null;
+      } else if(propria===0&&conflitante) {
         if(this.veiculoVazioDesde===null)this.veiculoVazioDesde=this.time;
         if(this.phaseTime>=this.veiculoVerdeMinS&&this.time-this.veiculoVazioDesde>=this.veiculoGapS) {
           this.metrics.veiculoGapOuts++;
           this.metrics.veiculoSavedSeconds+=this.phase.seconds-this.phaseTime;
+          this.veiculoRecall[this.phase.group]=false;
           this.phaseIndex=(this.phaseIndex+1)%this.config.phases.length;
           this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};this.veiculoVazioDesde=null;
         }
@@ -511,8 +598,12 @@ export class UrbanSimulation {
         for(let guarda=0;guarda<this.config.phases.length&&(group==='main'||group==='side');guarda++) {
           const outro=group==='main'?'side':'main';
           const conflitante=this.demandaVeiculo(outro)>0||!!this.pedCall||demandaPed.demanda;
-          if(!conflitante||this.demandaVeiculo(group,this.veiculoSkipDetectorM,this.veiculoSkipEtaS)>0)break;
+          if(this.veiculoSkipSemPed&&(this.pedCall||demandaPed.demanda))break;
+          if(this.veiculoSkipEsperaConflitanteMinS>0&&this.esperaMaxConflitante(group)<this.veiculoSkipEsperaConflitanteMinS)break;
+          const detectorSkip=(this.pedCall||demandaPed.demanda)&&this.veiculoSkipDetectorPedM!==null?this.veiculoSkipDetectorPedM:this.veiculoSkipDetectorM;
+          if(!conflitante||this.demandaVeiculo(group,detectorSkip,this.veiculoSkipEtaS)>0)break;
           pulouVeiculo+=this.config.phases[next].seconds;skipsVeiculo++;
+          this.veiculoRecall[group]=true;
           next=(next+1)%this.config.phases.length;
           if(this.config.phases[next].group===group+'Amber'){pulouVeiculo+=this.config.phases[next].seconds;next=(next+1)%this.config.phases.length;}
           group=this.config.phases[next].group;
@@ -532,7 +623,9 @@ export class UrbanSimulation {
       if(!reason) {
         if(pulou>0){this.metrics.pedPhaseSkips++;this.metrics.pedPhaseSkippedSeconds+=pulou;this.pedCall=null;}
         if(skipsVeiculo>0){this.metrics.veiculoSkips+=skipsVeiculo;this.metrics.veiculoSkippedSeconds+=pulouVeiculo;}
+        if(this.phase.group==='main'||this.phase.group==='side')this.veiculoRecall[this.phase.group]=false;
         this.phaseIndex=next;this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};
+        if((group==='main'||group==='side')&&this.veiculoRecall[group])this.metrics.veiculoRecalls++;
       }
       else {
         if(this.clearanceBlocked!==reason)this.metrics.clearanceBlocks++;
@@ -697,5 +790,5 @@ export class UrbanSimulation {
       }
     }
   }
-  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,clearance:{blocked:!!this.clearanceBlocked,reason:this.clearanceBlocked,overrunSeconds:Math.max(0,this.phaseTime-this.phase.seconds),nextGroup:this.config.phases[(this.phaseIndex+1)%this.config.phases.length].group},reservation:this.reservation,fila:{porAproximacao:{...(this.filaPorAproximacao??{})},maxima:Math.max(0,...Object.values(this.filaPorAproximacao??{}))},platoon:this.platoon?{leader:this.platoon.leader,group:this.platoon.group,approach:this.platoon.approach,members:[...this.platoon.members],size:this.platoon.members.length}:null,modoViagem:this.modoViagem,veiculoDemand:{sobDemanda:this.veiculoSobDemanda,skipSemDemanda:this.veiculoSkipSemDemanda,main:this.demandaVeiculo('main'),side:this.demandaVeiculo('side')},pedDemand:{sobDemanda:this.pedSobDemanda,chamada:!!this.pedCall,chamadaDesde:this.pedCall?.desde??null,...(this.pedDemandaAtual??{demanda:false,esperando:0,aproximando:0,cruzando:0,jogador:false,gateOk:true})},pedestrianGraph:this.pedestrianSource.resumo,cedencia:{travessias:this.travessiasCedencia.map(c=>c.id),ativas:this.cedenciasAtivas.map(a=>({crossingId:a.crossing.id,ocupantes:a.ocupantes}))},signalNodes:{...this.signalGate.resumo,focos:estadoDosFocos(this.signalGate,this.clearanceBlocked?'allRed':this.phase.group)},metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait,platoon:c.platoonRole,approach:c.route.approach,cedencia:c.cedencia?{crossingId:c.cedencia.crossingId,rule:c.cedencia.rule,gapM:Math.round(c.cedencia.gapM*100)/100,ocupantes:c.cedencia.ocupantes}:null,cedendo:!!c.cedendo,viagem:c.route.fechada?null:{origem:c.route.origem,destino:c.route.destino,estado:c.estadoViagem,sequencia:c.viagemSequencia,concluidas:c.viagensConcluidas,restanteM:Math.max(0,c.route.length-c.s),signal_group:c.route.signal_group}})),rotinasNPC:this.rotinasNPC.ok?this.rotinasNPC.resumo:{ok:false,motivo:this.rotinasNPC.motivo},pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),heading:p.heading.slice(),crossing:p.crossing,walked:p.walked,estado:p.estado,atividade:p.atividade??null,rotina:p.rotina?p.rotina.snapshot():null,motivoEspera:p.motivoEspera??null,regraControle:p.regraControle??null,brechaMinima_s:p.brechaMinima_s??null,edge:p.edge??null,destino:p.npc.destino,replans:p.npc.replans}))};}
+  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,clearance:{blocked:!!this.clearanceBlocked,reason:this.clearanceBlocked,overrunSeconds:Math.max(0,this.phaseTime-this.phase.seconds),nextGroup:this.config.phases[(this.phaseIndex+1)%this.config.phases.length].group},reservation:this.reservation,fila:{porAproximacao:{...(this.filaPorAproximacao??{})},maxima:Math.max(0,...Object.values(this.filaPorAproximacao??{}))},platoon:this.platoon?{leader:this.platoon.leader,group:this.platoon.group,approach:this.platoon.approach,members:[...this.platoon.members],size:this.platoon.members.length}:null,modoViagem:this.modoViagem,veiculoDemand:{sobDemanda:this.veiculoSobDemanda,skipSemDemanda:this.veiculoSkipSemDemanda,esperaMaxS:this.veiculoEsperaMaxS,esperaMaxPedS:this.veiculoEsperaMaxPedS,recall:{...this.veiculoRecall},esperaMaxConflitanteS:Math.round(this.esperaMaxConflitante(this.phase.group)*10)/10,main:this.demandaVeiculo('main'),side:this.demandaVeiculo('side')},pedDemand:{sobDemanda:this.pedSobDemanda,chamada:!!this.pedCall,chamadaDesde:this.pedCall?.desde??null,...(this.pedDemandaAtual??{demanda:false,esperando:0,aproximando:0,cruzando:0,jogador:false,gateOk:true})},pedestrianGraph:this.pedestrianSource.resumo,cedencia:{travessias:this.travessiasCedencia.map(c=>c.id),ativas:this.cedenciasAtivas.map(a=>({crossingId:a.crossing.id,ocupantes:a.ocupantes}))},signalNodes:{...this.signalGate.resumo,focos:estadoDosFocos(this.signalGate,this.clearanceBlocked?'allRed':this.phase.group)},metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait,platoon:c.platoonRole,approach:c.route.approach,cedencia:c.cedencia?{crossingId:c.cedencia.crossingId,rule:c.cedencia.rule,gapM:Math.round(c.cedencia.gapM*100)/100,ocupantes:c.cedencia.ocupantes}:null,cedendo:!!c.cedendo,viagem:c.route.fechada?null:{origem:c.route.origem,destino:c.route.destino,estado:c.estadoViagem,sequencia:c.viagemSequencia,concluidas:c.viagensConcluidas,restanteM:Math.max(0,c.route.length-c.s),signal_group:c.route.signal_group}})),rotinasNPC:this.rotinasNPC.ok?this.rotinasNPC.resumo:{ok:false,motivo:this.rotinasNPC.motivo},pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),heading:p.heading.slice(),crossing:p.crossing,walked:p.walked,estado:p.estado,atividade:p.atividade??null,rotina:p.rotina?p.rotina.snapshot():null,motivoEspera:p.motivoEspera??null,regraControle:p.regraControle??null,brechaMinima_s:p.brechaMinima_s??null,edge:p.edge??null,destino:p.npc.destino,replans:p.npc.replans}))};}
 }

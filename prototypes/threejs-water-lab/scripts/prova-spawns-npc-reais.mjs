@@ -1,6 +1,11 @@
-// VERMELHO CONHECIDO (pente fino r7, 2026-12-15): assert de NPC inicial
-// perto do jogador falha com dist_inicial [270.9, 205.9, 160.5, 205.9, 11, 49.2] m.
-// Sinal para a lane NPC/tráfego decidir (dado ou regra); assert nao afrouxada aqui.
+// RESOLVIDO (lane NPC rodada 6, 2026-12-15): o vermelho era a rotina
+// praca/mercado/elevador sobrescrevendo o spawn autoral -- os POIs ficam
+// num componente do grafo (125 nos, Cidade Baixa) sem ligacao pedonal com
+// o componente do spawn do jogador (22 nos, Cidade Alta), e 4 NPCs
+// nasciam a 160-271 m. Agora a rotina so assume o NPC se a primeira
+// parada for alcancavel do spawn autoral (nasce perto e anda ate ela);
+// sem rota, segue o par autoral com motivo declarado no snapshot.
+// Asserts intactas, sem afrouxar.
 // Prova spawns NPC reais perto do jogador: node scripts/prova-spawns-npc-reais.mjs
 // Lê grafo real + urban_slice (spawns.npc autoral), prepara a fonte e simula
 // headless: NPC nasce a <=120 m do spawn do jogador, anda sem teleporte.
