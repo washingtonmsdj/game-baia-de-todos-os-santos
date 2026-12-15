@@ -60,9 +60,45 @@ class ReleaseFixture:
                                           'draw_calls': 300},
                               'over': [], 'ok': True}})
         m['sectors'] = [sector]
+        authored_doc = {
+            'schema': 'boas/authored-streets-v1', 'id': 'corredor-teste',
+            'approved': False, 'status': 'candidate',
+            'slice_status': 'terrain_review', 'gates': {'passed': True},
+            'meshes': [], 'stats': {'triangles_visual_total': 12,
+                                    'triangles_collision_total': 0}}
+        authored_payload = json.dumps(authored_doc).encode()
+        authored_sector = self.emit(
+            'authored-cell-0-0', 'authored-cell-0-0.glb', glb(),
+            role='authored-streets-cell', always_loaded=False,
+            stats={'triangles': 12, 'draw_calls': 2,
+                   'budget': {'limits': {'bytes': 8388608,
+                                          'triangles': 250000,
+                                          'draw_calls': 300},
+                              'over': [], 'ok': True}})
+        m['assets']['authored_streets'] = self.emit(
+            'authored-streets', 'authored_streets.json', authored_payload,
+            schema='boas/authored-streets-v1', doc_id='corredor-teste',
+            status='candidate', approved=False,
+            slice_status='terrain_review',
+            source={'file': 'world/authored-streets/corredor-teste.json',
+                    'sha256': hashlib.sha256(authored_payload).hexdigest(),
+                    'generated_by': 'tools/world/authored_streets.py'},
+            provenance={'inputs': [{'key': 'road_graph', 'path': 'x.json',
+                                    'sha256': 'e' * 64}]},
+            stats={'visual_triangles': 10, 'collision_triangles': 0,
+                   'decal_triangles': 2, 'draw_groups': 2},
+            sectors=[authored_sector])
         m['inventory'] = {'sector_count': 1, 'sector_bytes': sector['bytes'],
                           'sector_triangles': 10, 'sector_draw_calls': 1,
-                          'sectors_over_budget': []}
+                          'sectors_over_budget': [],
+                          'authored_streets': {
+                              'source_sha256':
+                                  hashlib.sha256(authored_payload).hexdigest(),
+                              'sector_count': 1,
+                              'sector_bytes': authored_sector['bytes'],
+                              'sector_triangles': 12,
+                              'sector_draw_calls': 2,
+                              'sectors_over_budget': []}}
         (self.dir / 'manifest.json').write_text(json.dumps(m), encoding='utf-8')
         return m
 
@@ -82,7 +118,7 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
     def test_valid_release_sem_onibus_declarado(self):
         report = self.validate()
         self.assertTrue(report['ok'], report['errors'])
-        self.assertEqual(report['files_checked'], 5)
+        self.assertEqual(report['files_checked'], 7)
         self.assertTrue(any('terrain_review' in w for w in report['warnings']))
 
     def test_sha_divergente_reprova(self):
@@ -137,7 +173,7 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
     def test_require_valid_release_aprova_e_devolve_relatorio(self):
         report = require_valid_release(self.manifest, self.fx.public)
         self.assertTrue(report['ok'])
-        self.assertEqual(report['files_checked'], 5)
+        self.assertEqual(report['files_checked'], 7)
         self.assertTrue(report['warnings'])  # avisos declarados, sem bloquear
 
     def test_require_valid_release_reprova_levantando_com_motivo(self):
@@ -171,6 +207,58 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
         publish = source.index("atomic(public/'world/runtime.json'")
         self.assertLess(gate, publish)
         self.assertIn('--strict-budget', source)
+
+    def test_authored_aprovada_ou_sem_proveniencia_reprova(self):
+        authored = self.manifest['assets']['authored_streets']
+        authored['approved'] = True
+        authored['source']['sha256'] = 'f' * 64
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('approved deve ser false' in e
+                            for e in report['errors']))
+        self.assertTrue(any('source.sha256 difere' in e
+                            for e in report['errors']))
+
+    def test_authored_ausente_reprova(self):
+        del self.manifest['assets']['authored_streets']
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('asset obrigatorio ausente: authored_streets' in e
+                            for e in report['errors']))
+
+    def test_authored_setor_sha_e_triangulos_reprovam(self):
+        sector = self.manifest['assets']['authored_streets']['sectors'][0]
+        sector['sha256'] = 'c' * 64
+        sector['stats']['triangles'] = 11
+        self.manifest['inventory']['authored_streets']['sector_triangles'] = 11
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('authored-sector' in e and 'sha256' in e
+                            for e in report['errors']))
+        self.assertTrue(any('triangulos dos setores' in e
+                            for e in report['errors']))
+
+    def test_authored_over_budget_strict_e_limite_inflado_reprovam(self):
+        sector = self.manifest['assets']['authored_streets']['sectors'][0]
+        sector['stats']['draw_calls'] = 301
+        sector['stats']['budget']['over'] = ['draw_calls']
+        sector['stats']['budget']['ok'] = False
+        inventory = self.manifest['inventory']['authored_streets']
+        inventory['sector_draw_calls'] = 301
+        inventory['sectors_over_budget'] = ['authored-cell-0-0']
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        self.assertTrue(self.validate()['ok'])
+        self.assertFalse(self.validate(strict_budget=True)['ok'])
+        sector['stats']['budget']['limits']['draw_calls'] = 10000
+        sector['stats']['budget']['over'] = []
+        sector['stats']['budget']['ok'] = True
+        inventory['sectors_over_budget'] = []
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('acima do teto' in e for e in report['errors']))
 
     def test_staging_urban_slice_exige_asset(self):
         del self.manifest['assets']['urban_slice']

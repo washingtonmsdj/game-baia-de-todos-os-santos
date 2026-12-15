@@ -18,6 +18,11 @@ import copy
 import math
 import struct
 
+try:
+    from tools.runtime.ground_decimate import decimate_primitive
+except ImportError:  # import direto do módulo, sem pacote
+    from ground_decimate import decimate_primitive
+
 GROUND_CELL = "ground-cell"
 GROUND_CELL_PREFIX = "ground-cell-"
 
@@ -80,7 +85,8 @@ def _append_accessor(doc, binary, template, payload, count, min_max=None):
     return len(doc["accessors"]) - 1, binary
 
 
-def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
+def slice_ground_node(doc, binary, node_index, world_matrix, cell_m,
+                      decimate_m=0.0, stats_out=None):
     """Expande um nó de chão em nós sintéticos por célula.
 
     ``world_matrix`` é a matriz mundo 4x4 do nó (linhas). Os nós novos
@@ -88,6 +94,12 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
     ganham ``extras.boas_ground_cell``/``boas_source_node``. O nó
     original sai da cena (quem chama troca nos filhos/raízes).
     Devolve ``(binary, [índices dos nós novos], {célula: triângulos})``.
+
+    ``decimate_m > 0`` decima a geometria VISUAL por cluster de
+    vértices antes de fatiar (ver ``ground_decimate``): cluster global
+    na primitiva, sem trinca entre fatias; colisão segue em
+    ``surfaces.json``. ``stats_out`` (dict opcional) recebe a lista
+    ``primitives`` com tris/vértices antes-depois e erro medido.
     """
     node = doc["nodes"][node_index]
     mesh = doc["meshes"][node["mesh"]]
@@ -95,6 +107,7 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
     # célula -> lista de (primitiva, [triângulos como tuplas de vértices])
     cells = {}
     positions_by_primitive = {}
+    decimated = {}
     for prim_index, primitive in enumerate(mesh["primitives"]):
         if primitive.get("mode", 4) != 4:
             raise ValueError(
@@ -114,7 +127,25 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
         if len(order) % 3:
             raise ValueError(
                 f"Nó de chão #{node_index} {node.get('name')!r}: índices não "
-                "formam triângulos completos")
+                f"formam triângulos completos")
+        if decimate_m > 0:
+            attributes = {}
+            for name, accessor_index in primitive["attributes"].items():
+                if name == "POSITION":
+                    continue
+                if doc["accessors"][accessor_index]["componentType"] != 5126:
+                    raise ValueError(
+                        f"Nó de chão #{node_index} {node.get('name')!r}: "
+                        f"atributo {name} não-float; decimação visual "
+                        f"falha fechado em vez de inventar conversão")
+                attributes[name] = read_accessor(doc, binary, accessor_index)
+            positions, attributes, order, stats = decimate_primitive(
+                positions, attributes, order, decimate_m, world_matrix)
+            positions_by_primitive[prim_index] = positions
+            decimated[prim_index] = (attributes, stats)
+            if stats_out is not None:
+                stats_out.setdefault("primitives", []).append(
+                    {"node": node_index, "primitive": prim_index, **stats})
         for t in range(0, len(order), 3):
             tri = tuple(order[t:t + 3])
             cx = cz = 0.0
@@ -144,8 +175,21 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
             attributes = {}
             for name, accessor_index in primitive["attributes"].items():
                 template = doc["accessors"][accessor_index]
-                payload = b"".join(_vertex_bytes(doc, binary, accessor_index, v)
-                                   for v in used)
+                if prim_index in decimated:
+                    # Vértice decimado é novo (centróide): payload float
+                    # dos valores decimados, não bytes do accessor fonte.
+                    template = {**template, "componentType": 5126}
+                    if name == "POSITION":
+                        values = positions_by_primitive[prim_index]
+                    else:
+                        values = decimated[prim_index][0][name]
+                    payload = struct.pack(
+                        "<%df" % (len(used) * len(values[0])),
+                        *[c for v in used for c in values[v]])
+                else:
+                    payload = b"".join(
+                        _vertex_bytes(doc, binary, accessor_index, v)
+                        for v in used)
                 min_max = None
                 if name == "POSITION":
                     points = positions_by_primitive[prim_index]
@@ -181,6 +225,10 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m):
         extras = dict(sliced.get("extras") or {})
         extras["boas_ground_cell"] = f"{cell_x},{cell_z}"
         extras["boas_source_node"] = node_index
+        if decimated:
+            extras["boas_ground_decimate_m"] = decimate_m
+            extras["boas_ground_decimate_max_error_m"] = max(
+                stats["max_error_m"] for _, stats in decimated.values())
         sliced["extras"] = extras
         doc["nodes"].append(sliced)
         new_nodes.append(len(doc["nodes"]) - 1)

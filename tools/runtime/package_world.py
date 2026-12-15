@@ -91,6 +91,294 @@ def sector_stats(payload, role=VISUAL_CELL):
     return stats
 
 
+# --- Malha autoral do corredor (candidate, approved=false) -----------------
+# O dado integral entra na release como asset versionado (mesma release dos
+# setores, sha/bytes no manifesto) e o visual entra setorizado em GLB por
+# celula de streaming, uma primitiva por grupo de material, com orcamento
+# de visual-cell medido por setor. Nada aqui aprova a candidata: status
+# candidate, approved=false e slice terrain_review sao conferidos na carga
+# e de novo pelo validador de release (fail-closed nos dois).
+AUTHORED_STREETS_SOURCE = (
+    'world/areas/mvp-centro-lacerda/authored-streets/'
+    'chile-ajuda-vassouras.json')
+AUTHORED_STREETS_PUBLIC_COPY = (
+    'prototypes/threejs-water-lab/public/data/authored-streets/'
+    'chile-ajuda-vassouras.json')
+AUTHORED_STREETS_SCHEMA = 'boas/authored-streets-v1'
+# Espelha MATERIAL_GROUPS/GROUP_STYLE de
+# prototypes/threejs-water-lab/src/authoredStreets.js (visual atual do
+# ?ruas=1): grupo -> (cor sRGB, roughness, double_side). Se o estilo mudar
+# la, mudar aqui tambem; o GLB setorizado tem de renderizar igual.
+AUTHORED_MATERIAL_GROUPS = {
+    'carriageway': 'pista', 'intersection': 'pista',
+    'gutter': 'sarjeta',
+    'curb_face': 'meio_fio', 'curb_top': 'meio_fio',
+    'sidewalk': 'calcada', 'ramp': 'calcada',
+    'transition': 'concordancia',
+    'retaining': 'contencao',
+}
+AUTHORED_GROUP_STYLE = {
+    'pista': (0x5B5752, 0.92, False),
+    'sarjeta': (0x8A8378, 0.9, False),
+    'meio_fio': (0xC9C2B2, 0.8, True),
+    'calcada': (0xB9AB92, 0.85, False),
+    'concordancia': (0x7D7461, 1.0, False),
+    'contencao': (0x9A8F7C, 0.95, True),
+    # Marcacao viaria (decalques do dado): cor por vertice, como no runtime.
+    'marcacao': (0xFFFFFF, 0.7, True),
+}
+AUTHORED_DECAL_COLORS = {
+    'zebra': (0.93, 0.93, 0.9), 'stop_line': (0.93, 0.93, 0.9),
+    'lane_dash': (0.95, 0.86, 0.35),
+}
+
+
+def load_authored_streets():
+    """Carrega e confere a malha autoral candidata; qualquer divergencia
+    reprova o pacote inteiro em vez de publicar dado sem proveniencia."""
+    path = resolve(AUTHORED_STREETS_SOURCE)
+    payload = path.read_bytes()
+    doc = json.loads(payload.decode('utf-8'))
+    if doc.get('schema') != AUTHORED_STREETS_SCHEMA:
+        raise ValueError('authored_streets: schema inesperado '
+                         f"{doc.get('schema')!r}")
+    if doc.get('approved') is not False or doc.get('status') != 'candidate':
+        raise ValueError('authored_streets: candidata deve seguir '
+                         'approved=false/status=candidate ate o gate')
+    if doc.get('slice_status') != 'terrain_review':
+        raise ValueError('authored_streets: slice_status deve seguir '
+                         f"terrain_review, veio {doc.get('slice_status')!r}")
+    if not (doc.get('gates') or {}).get('passed'):
+        raise ValueError('authored_streets: gates do gerador reprovados')
+    meshes = doc.get('meshes') or []
+    if not meshes:
+        raise ValueError('authored_streets: sem malhas')
+    visual = collision = 0
+    for mesh in meshes:
+        positions, indices = mesh.get('positions') or [], mesh.get('indices') or []
+        if len(positions) % 3 or len(indices) % 3:
+            raise ValueError(f"authored_streets: malha {mesh.get('role')} "
+                             'com positions/indices invalidos')
+        if indices and max(indices) >= len(positions) // 3:
+            raise ValueError(f"authored_streets: malha {mesh.get('role')} "
+                             'com indice fora dos vertices')
+        if mesh.get('layer') == 'visual':
+            if mesh.get('role') not in AUTHORED_MATERIAL_GROUPS:
+                raise ValueError('authored_streets: papel visual sem grupo '
+                                 f"de material: {mesh.get('role')!r}")
+            visual += len(indices) // 3
+        elif mesh.get('layer') == 'collision':
+            collision += len(indices) // 3
+        else:
+            raise ValueError('authored_streets: layer desconhecida '
+                             f"{mesh.get('layer')!r}")
+    declared = doc.get('stats') or {}
+    if declared.get('triangles_visual_total') != visual:
+        raise ValueError('authored_streets: stats.triangles_visual_total '
+                         f"{declared.get('triangles_visual_total')} != {visual}")
+    if declared.get('triangles_collision_total') != collision:
+        raise ValueError('authored_streets: stats.triangles_collision_total '
+                         f"{declared.get('triangles_collision_total')} != {collision}")
+    # Proveniencia: cada entrada declarada tem de bater com o arquivo em
+    # disco; dado gerado de entrada que ja mudou nao entra na release.
+    # (slice_source aponta para o .blend autoral, fora do pacote: so o
+    # formato do sha e conferido, nao o arquivo vivo de outra lane.)
+    provenance = doc.get('provenance') or {}
+    inputs = provenance.get('inputs') or []
+    if not inputs:
+        raise ValueError('authored_streets: provenance.inputs ausente')
+    for entry in inputs:
+        actual = sha256(resolve(entry['path']))
+        if actual != entry.get('sha256'):
+            raise ValueError('authored_streets: entrada '
+                             f"{entry.get('key')} divergiu do dado "
+                             f"({actual} != {entry.get('sha256')}); "
+                             'regenere a malha autoral antes de empacotar')
+    # Enquanto o loader servir a copia em public/data, ela nao pode
+    # divergir da fonte versionada; depois da migracao ela some e a
+    # conferencia deixa de se aplicar.
+    public_copy = resolve(AUTHORED_STREETS_PUBLIC_COPY)
+    if public_copy.is_file() and public_copy.read_bytes() != payload:
+        raise ValueError('authored_streets: copia em public/data diverge '
+                         'da fonte em world/; sincronize antes de empacotar')
+    decal_triangles = 2 * len((doc.get('decals') or {}).get('items') or [])
+    stats = {'visual_triangles': visual, 'collision_triangles': collision,
+             'decal_triangles': decal_triangles,
+             'draw_groups': len({AUTHORED_MATERIAL_GROUPS[m['role']]
+                                 for m in meshes if m['layer'] == 'visual'})
+                            + (1 if decal_triangles else 0)}
+    return doc, payload, hashlib.sha256(payload).hexdigest(), stats
+
+
+def _srgb_to_linear(value):
+    channel = value / 255.0
+    return (channel / 12.92 if channel <= 0.04045
+            else ((channel + 0.055) / 1.055) ** 2.4)
+
+
+def _smooth_normals(positions, indices):
+    """Normais suaves por vertice (ponderadas por area), como o
+    computeVertexNormals do objeto visual atual."""
+    normals = [0.0] * len(positions)
+    for start in range(0, len(indices), 3):
+        a, b, c = (indices[start + k] * 3 for k in range(3))
+        ux, uy, uz = (positions[b] - positions[a], positions[b + 1] - positions[a + 1],
+                      positions[b + 2] - positions[a + 2])
+        vx, vy, vz = (positions[c] - positions[a], positions[c + 1] - positions[a + 1],
+                      positions[c + 2] - positions[a + 2])
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        for vertex in (a, b, c):
+            normals[vertex] += nx
+            normals[vertex + 1] += ny
+            normals[vertex + 2] += nz
+    for start in range(0, len(normals), 3):
+        length = math.sqrt(sum(normals[start + k] ** 2 for k in range(3)))
+        if length == 0:
+            normals[start:start + 3] = [0.0, 1.0, 0.0]
+        else:
+            for k in range(3):
+                normals[start + k] /= length
+    return normals
+
+
+def authored_sector_glbs(doc, cell):
+    """Visual autoral fatiado por celula (triangulo inteiro no centroide,
+    mesma convencao de city-cell): um GLB por celula, uma primitiva por
+    grupo de material presente. Geometria/normais identicas as do objeto
+    montado em runtime; so muda o agrupamento (setor x grupo)."""
+    groups = {}
+    for mesh in doc['meshes']:
+        if mesh['layer'] != 'visual':
+            continue
+        group = groups.setdefault(AUTHORED_MATERIAL_GROUPS[mesh['role']],
+                                  {'positions': [], 'indices': [], 'colors': None})
+        base = len(group['positions']) // 3
+        group['positions'].extend(mesh['positions'])
+        group['indices'].extend(index + base for index in mesh['indices'])
+    decals = doc.get('decals') or {}
+    if decals.get('items'):
+        group = groups.setdefault('marcacao',
+                                  {'positions': [], 'indices': [], 'colors': []})
+        offset = decals.get('offset_m') or 0.01
+        for item in decals['items']:
+            base = len(group['positions']) // 3
+            color = AUTHORED_DECAL_COLORS.get(item.get('kind'), (1.0, 1.0, 1.0))
+            for x, y, z in item['quad']:
+                group['positions'].extend((x, y + offset, z))
+                group['colors'].extend(color)
+            group['indices'].extend((base, base + 1, base + 2,
+                                     base, base + 2, base + 3))
+    for group in groups.values():
+        group['normals'] = _smooth_normals(group['positions'], group['indices'])
+
+    cells = {}
+    for name in sorted(groups):
+        group = groups[name]
+        positions, indices = group['positions'], group['indices']
+        for start in range(0, len(indices), 3):
+            triangle = indices[start:start + 3]
+            centroid_x = sum(positions[i * 3] for i in triangle) / 3
+            centroid_z = sum(positions[i * 3 + 2] for i in triangle) / 3
+            key = (math.floor(centroid_x / cell), math.floor(centroid_z / cell))
+            cells.setdefault(key, {}).setdefault(name, []).append(triangle)
+
+    sectors = []
+    for (cell_x, cell_z) in sorted(cells):
+        binary = bytearray()
+        views, accessors, materials, meshes, nodes = [], [], [], [], []
+
+        def add_accessor(values, component, kind, fmt):
+            while len(binary) % 4:
+                binary.append(0)
+            offset = len(binary)
+            binary.extend(struct.pack(f'<{len(values)}{fmt}', *values))
+            views.append({'buffer': 0, 'byteOffset': offset,
+                          'byteLength': len(binary) - offset})
+            accessor = {'bufferView': len(views) - 1,
+                        'componentType': component, 'count': len(values) // (3 if kind == 'VEC3' else 1),
+                        'type': kind}
+            if kind == 'VEC3':
+                accessor['min'] = [min(values[k::3]) for k in range(3)]
+                accessor['max'] = [max(values[k::3]) for k in range(3)]
+            accessors.append(accessor)
+            return len(accessors) - 1
+
+        bounds = None
+        group_stats = []
+        for name in sorted(cells[(cell_x, cell_z)]):
+            group = groups[name]
+            triangles = cells[(cell_x, cell_z)][name]
+            remap, order = {}, []
+            for triangle in triangles:
+                for vertex in triangle:
+                    if vertex not in remap:
+                        remap[vertex] = len(order)
+                        order.append(vertex)
+            positions, normals, colors = [], [], []
+            for vertex in order:
+                positions.extend(group['positions'][vertex * 3:vertex * 3 + 3])
+                normals.extend(group['normals'][vertex * 3:vertex * 3 + 3])
+                if group['colors'] is not None:
+                    colors.extend(group['colors'][vertex * 3:vertex * 3 + 3])
+            indices = [remap[vertex] for triangle in triangles for vertex in triangle]
+            attributes = {'POSITION': add_accessor(positions, 5126, 'VEC3', 'f'),
+                          'NORMAL': add_accessor(normals, 5126, 'VEC3', 'f')}
+            if colors:
+                attributes['COLOR_0'] = add_accessor(colors, 5126, 'VEC3', 'f')
+            color, roughness, double_side = AUTHORED_GROUP_STYLE[name]
+            material = {'name': name, 'doubleSided': double_side,
+                        'pbrMetallicRoughness': {
+                            'baseColorFactor': [
+                                _srgb_to_linear((color >> 16) & 255),
+                                _srgb_to_linear((color >> 8) & 255),
+                                _srgb_to_linear(color & 255), 1.0],
+                            'metallicFactor': 0.0, 'roughnessFactor': roughness},
+                        'extras': {'approved': False, 'layer': 'visual'}}
+            if name == 'marcacao':
+                # polygonOffset do runtime nao existe em glTF padrao; o
+                # loader reaplica ao material deste grupo (ver extras).
+                material['extras']['polygonOffset'] = {
+                    'factor': -2, 'units': -2}
+            materials.append(material)
+            meshes.append({'name': f'AUTHORED_STREETS | {name}',
+                           'primitives': [{'attributes': attributes,
+                                           'indices': add_accessor(indices, 5125, 'SCALAR', 'I'),
+                                           'material': len(materials) - 1}],
+                           'extras': {'role': name, 'approved': False,
+                                      'layer': 'visual'}})
+            nodes.append({'name': f'AUTHORED_STREETS | {name}',
+                          'mesh': len(meshes) - 1,
+                          'extras': {'role': name, 'approved': False,
+                                     'layer': 'visual'}})
+            group_stats.append({'group': name, 'triangles': len(triangles)})
+            low = [min(positions[k::3]) for k in range(3)]
+            high = [max(positions[k::3]) for k in range(3)]
+            bounds = [low, high] if bounds is None else [
+                [min(bounds[0][k], low[k]) for k in range(3)],
+                [max(bounds[1][k], high[k]) for k in range(3)]]
+        gltf = {'asset': {'version': '2.0',
+                          'generator': 'tools/runtime/package_world.py '
+                                       '(authored-streets candidate)'},
+                'scene': 0, 'scenes': [{'nodes': list(range(len(nodes)))}],
+                'nodes': nodes, 'meshes': meshes, 'materials': materials,
+                'accessors': accessors, 'bufferViews': views,
+                'buffers': [{'byteLength': len(binary)}],
+                'extras': {'authored_streets_id': doc['id'],
+                           'status': doc['status'], 'approved': False,
+                           'slice_status': doc['slice_status'],
+                           'cell': [cell_x, cell_z]}}
+        document = encode(gltf)
+        document += b' ' * (-len(document) % 4)
+        payload = struct.pack('<III', 0x46546C67, 2,
+                              12 + 8 + len(document) + 8 + len(binary))
+        payload += struct.pack('<II', len(document), 0x4E4F534A) + document
+        payload += struct.pack('<II', len(binary), 0x004E4942) + bytes(binary)
+        sectors.append({'id': f'authored-cell-{cell_x}-{cell_z}',
+                        'cell': [cell_x, cell_z], 'bounds': bounds,
+                        'groups': group_stats, 'payload': payload})
+    return sectors
+
+
 def multiply(a, b):
     return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
 
@@ -227,7 +515,11 @@ def main(argv=None):
         help='omite o asset do ônibus (staging/manifesto pendentes); o manifesto declara a omissão')
     parser.add_argument('--strict-budget', action='store_true',
         help='setor acima do orçamento reprova no validador final (sem a flag, é aviso declarado no relatório)')
+    parser.add_argument('--ground-decimate-m', type=float, default=0.0,
+        help='decima a geometria VISUAL do ground-cell por cluster de vértices desta célula em metros (0 = desligado, geometria exata); colisão/suporte seguem integrais em surfaces.json e o erro máximo medido vai ao manifesto')
     args = parser.parse_args(argv)
+    if args.ground_decimate_m < 0:
+        parser.error('--ground-decimate-m não pode ser negativo')
     sem_onibus = args.sem_onibus
     contract = load_contract()
     require_source(contract['world_source'])
@@ -243,13 +535,15 @@ def main(argv=None):
     surfaces = json.loads(resolve(inputs['surfaces']).read_text(encoding='utf-8'))
     if surfaces.get('source_sha256') != contract['world_source']['sha256']:
         raise ValueError('Reexporte superfícies da fonte ativa antes de empacotar')
+    authored_doc, authored_payload, authored_sha, authored_stats = load_authored_streets()
     hashes = {key:sha256(resolve(value)) for key,value in inputs.items() if not (sem_onibus and key == 'vehicle')}
+    hashes['authored_streets'] = authored_sha
     # Release amarra também os módulos do empacotador: mudar merge/
     # fatiamento/papéis sem mudar entrada gera release nova, nunca
     # sobrescreve a anterior com conteúdo diferente sob o mesmo id.
     packager_modules = {name:sha256(Path(__file__).with_name(name))
-                        for name in ('merge_sector.py','ground_slice.py','core_nodes.py')}
-    release = hashlib.sha256(encode({'contract':contract,'inputs':hashes,'packager':sha256(__file__),'packager_modules':packager_modules,'sem_onibus':sem_onibus})).hexdigest()[:20]
+                        for name in ('merge_sector.py','ground_slice.py','core_nodes.py','ground_decimate.py')}
+    release = hashlib.sha256(encode({'contract':contract,'inputs':hashes,'packager':sha256(__file__),'packager_modules':packager_modules,'sem_onibus':sem_onibus,'ground_decimate_m':args.ground_decimate_m})).hexdigest()[:20]
     public = resolve(contract['runtime']['public_root'])
     directory = public / 'world/releases' / release
     def emit(asset_id, filename, payload, **extra):
@@ -270,8 +564,10 @@ def main(argv=None):
             continue
         if classify_big_node(index, doc['nodes'][index], size_x, size_z, cell) != GROUND_CORE:
             continue
+        decimate_stats = {}
         binary, sliced_nodes, triangles = slice_ground_node(
-            doc, binary, index, matrices[index], cell)
+            doc, binary, index, matrices[index], cell,
+            decimate_m=args.ground_decimate_m, stats_out=decimate_stats)
         # Fatias viram filhas do nó original (que perde o mesh e vira
         # contêiner): hierarquia/filhos preservados, transform não duplica.
         for sliced in sliced_nodes:
@@ -286,7 +582,15 @@ def main(argv=None):
                                          round(high[2]-low[2], 1)],
                               'sliced_into': sorted(ground_cell_sector(doc['nodes'][i].get('extras'))
                                                     for i in sliced_nodes),
-                              'triangles_by_cell': triangles})
+                              'triangles_by_cell': triangles,
+                              **({'decimation': {
+                                  'cell_m': args.ground_decimate_m,
+                                  'vertices_before': sum(x['vertices_before'] for x in decimate_stats.get('primitives', [])),
+                                  'vertices_after': sum(x['vertices_after'] for x in decimate_stats.get('primitives', [])),
+                                  'triangles_before': sum(x['triangles_before'] for x in decimate_stats.get('primitives', [])),
+                                  'triangles_after': sum(x['triangles_after'] for x in decimate_stats.get('primitives', [])),
+                                  'max_error_m': max((x['max_error_m'] for x in decimate_stats.get('primitives', [])), default=0.0),
+                              }} if args.ground_decimate_m > 0 else {})})
     if ground_sliced:
         bounds, parents, matrices = scene_bounds(doc)
     groups = {}
@@ -331,6 +635,31 @@ def main(argv=None):
         if urban_slice.get('source', {}).get('sha256') != contract['world_source']['sha256']:
             raise ValueError('Superfícies da slice pertencem a outra revisão')
         assets['urban_slice'] = emit('urban-slice', 'urban_slice.json', encode(urban_slice))
+    # Malha autoral do corredor: dado integral versionado na release
+    # (proveniencia com sha da fonte e das entradas) + visual em GLB
+    # por celula com orcamento de visual-cell. Candidata opt-in
+    # (?ruas=1): fora de `sectors` de proposito, para o loader atual
+    # nao carregar duplicado nem mudar o boot sem o opt-in; quem
+    # consome e o main.js quando ligar assets.authored_streets.
+    authored_sectors = []
+    for authored_sector in authored_sector_glbs(authored_doc, cell):
+        sector_payload = authored_sector.pop('payload')
+        authored_sectors.append(emit(
+            authored_sector['id'], authored_sector['id'] + '.glb',
+            sector_payload, role='authored-streets-cell',
+            always_loaded=False, cell=authored_sector['cell'],
+            bounds=authored_sector['bounds'],
+            groups=authored_sector['groups'],
+            stats=sector_stats(sector_payload, VISUAL_CELL)))
+    assets['authored_streets'] = emit(
+        'authored-streets', 'authored_streets.json', authored_payload,
+        schema=AUTHORED_STREETS_SCHEMA, doc_id=authored_doc['id'],
+        status=authored_doc['status'], approved=False,
+        slice_status=authored_doc['slice_status'],
+        source={'file': AUTHORED_STREETS_SOURCE, 'sha256': authored_sha,
+                'generated_by': authored_doc.get('generated_by')},
+        provenance=authored_doc.get('provenance'),
+        stats=authored_stats, sectors=authored_sectors)
     # Legado exportado em X,Z,Y; a release tem somente o contrato glTF canônico.
     if surfaces['coordinates'] == 'x=Blender.X,y=Blender.Z,z=Blender.Y; meters':
         for mesh in surfaces['meshes']:
@@ -352,9 +681,15 @@ def main(argv=None):
             'sector_bytes':sum(s['bytes'] for s in sectors),
             'sector_triangles':sum(s['stats']['triangles'] for s in sectors),
             'sector_draw_calls':sum(s['stats']['draw_calls'] for s in sectors),
-            'sectors_over_budget':[s['id'] for s in sectors if not s['stats']['budget']['ok']]},
+            'sectors_over_budget':[s['id'] for s in sectors if not s['stats']['budget']['ok']],
+            'authored_streets':{'source_sha256':authored_sha,
+                'sector_count':len(authored_sectors),
+                'sector_bytes':sum(s['bytes'] for s in authored_sectors),
+                'sector_triangles':sum(s['stats']['triangles'] for s in authored_sectors),
+                'sector_draw_calls':sum(s['stats']['draw_calls'] for s in authored_sectors),
+                'sectors_over_budget':[s['id'] for s in authored_sectors if not s['stats']['budget']['ok']]}},
         'omitted_assets':['vehicle'] if sem_onibus else [],
-        'limitations':contract['limitations'] + (['Pacote gerado com --sem-onibus: asset do ônibus omitido, staging/manifesto pendentes.'] if sem_onibus else []) + (['Chão grande fatiado por célula (ground-cell, triângulo inteiro no centróide); colisão/suporte seguem em surfaces.json integral e o gate de prontidão do loader ainda precisa incluir ground-cell.'] if ground_sliced else []) + ([f'Células visuais acima do teto de draw calls fundidas por material ({", ".join(merged_sectors)}): transform assado nos vértices, geometria idêntica em mundo, nós semânticos preservados; source_nodes do manifesto lista os nós originais.'] if merged_sectors else [])}
+        'limitations':contract['limitations'] + ['Malha autoral do corredor empacotada como candidata (approved=false, terrain_review), opt-in ?ruas=1: dado integral e visual setorizado em GLB versionados na release (assets.authored_streets); o recorte da geometria antiga segue em runtime até o loader consumir os setores autorais.'] + (['Pacote gerado com --sem-onibus: asset do ônibus omitido, staging/manifesto pendentes.'] if sem_onibus else []) + (['Chão grande fatiado por célula (ground-cell, triângulo inteiro no centróide); colisão/suporte seguem em surfaces.json integral e o gate de prontidão do loader ainda precisa incluir ground-cell.'] if ground_sliced else []) + ([f'Células visuais acima do teto de draw calls fundidas por material ({", ".join(merged_sectors)}): transform assado nos vértices, geometria idêntica em mundo, nós semânticos preservados; source_nodes do manifesto lista os nós originais.'] if merged_sectors else []) + ([f'Geometria VISUAL do ground-cell decimada por cluster de {args.ground_decimate_m} m (--ground-decimate-m): erro máximo de vértice medido por nó em inventory.core_nodes[].decimation.max_error_m; colisão/suporte seguem integrais em surfaces.json.'] if args.ground_decimate_m > 0 else [])}
     atomic(directory/'manifest.json',encode(manifest))
     # Gate final, antes de publicar: contrato de assets inteiro conferido
     # no disco (bytes/sha, LFS, urls da release, inventário, omissões
@@ -365,6 +700,7 @@ def main(argv=None):
         production_contract=contract, strict_budget=args.strict_budget)
     atomic(public/'world/runtime.json',encode(manifest))
     report = {'release':release,'source':contract['world_source'],'vehicle_included':not sem_onibus,'inventory':manifest['inventory'],
+        'authored_streets':{'source_sha256':authored_sha,'status':authored_doc['status'],'approved':False,'slice_status':authored_doc['slice_status'],'stats':authored_stats,'sectors':[{'id':s['id'],'bytes':s['bytes'],'triangles':s['stats']['triangles'],'draw_calls':s['stats']['draw_calls'],'budget_ok':s['stats']['budget']['ok']} for s in authored_sectors]},
         'bytes':sum(s['bytes'] for s in sectors),'publication':'complete','source_geometry_modified':False,
         'validation':{'ok':validation['ok'],'strict_budget':args.strict_budget,
             'files_checked':validation['files_checked'],

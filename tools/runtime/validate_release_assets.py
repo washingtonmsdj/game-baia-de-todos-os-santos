@@ -24,7 +24,23 @@ import sys
 from pathlib import Path
 
 SCHEMA = 'boas/runtime-world-v1'
-REQUIRED_ASSETS = ('surfaces', 'foundation', 'roads')
+REQUIRED_ASSETS = ('surfaces', 'foundation', 'roads', 'authored_streets')
+AUTHORED_SCHEMA = 'boas/authored-streets-v1'
+# Tetos de orcamento por papel (bytes, triangulos, draw calls), espelho
+# de ROLE_BUDGET em core_nodes.py: limite declarado acima do teto
+# reprova, para o manifesto nao afrouxar o proprio orcamento.
+BUDGET_CEILINGS = {
+    'ground-core': {'bytes': 12 * 1024 * 1024, 'triangles': 400000,
+                    'draw_calls': 400},
+    'ground-cell': {'bytes': 8 * 1024 * 1024, 'triangles': 250000,
+                    'draw_calls': 300},
+    'water-core': {'bytes': 8 * 1024 * 1024, 'triangles': 250000,
+                   'draw_calls': 300},
+    'visual-cell': {'bytes': 8 * 1024 * 1024, 'triangles': 250000,
+                    'draw_calls': 300},
+    'authored-streets-cell': {'bytes': 8 * 1024 * 1024,
+                              'triangles': 250000, 'draw_calls': 300},
+}
 KNOWN_ROLES = {'ground-core', 'water-core', 'ground-cell', 'visual-cell'}
 RESIDENT_ROLES = {'ground-core', 'water-core'}
 LFS_PREFIX = b'version https://git-lfs.github.com/spec/'
@@ -163,6 +179,38 @@ def validate_release(manifest, public_root, production_bytes=None,
         warn(f'{label}: extensao nao conferida alem de bytes/sha')
         return None
 
+    def check_budget(label, entry, role):
+        """Recalcula budget.over a partir dos limites declarados e reprova
+        limite inflado: o manifesto nao pode afrouxar o proprio teto."""
+        stats = entry.get('stats') or {}
+        budget = stats.get('budget') or {}
+        limits, over = budget.get('limits') or {}, budget.get('over')
+        ceiling = BUDGET_CEILINGS.get(role)
+        if ceiling is None:
+            err(f'{label}: papel sem teto de orcamento conhecido: {role!r}')
+            ceiling = {}
+        for name, cap in ceiling.items():
+            if not _is_int(limits.get(name)):
+                err(f'{label}: budget.limits.{name} ausente ou invalido')
+            elif limits[name] > cap:
+                err(f'{label}: budget.limits.{name}={limits[name]} acima '
+                    f'do teto do papel {role} ({cap})')
+        measured = {'bytes': entry.get('bytes'),
+                    'triangles': stats.get('triangles'),
+                    'draw_calls': stats.get('draw_calls')}
+        for name, value in measured.items():
+            if not _is_int(value) or value < 0:
+                err(f'{label}: stats.{name} invalido: {value!r}')
+        expected_over = sorted(
+            name for name, value in measured.items()
+            if _is_int(value) and _is_int(limits.get(name))
+            and value > limits[name])
+        if over is not None and sorted(over) != expected_over:
+            err(f'{label}: budget.over={over} recalculado={expected_over}')
+        if budget.get('ok') is not None and bool(budget['ok']) != (not expected_over):
+            err(f'{label}: budget.ok inconsistente com os limites')
+        return expected_over
+
     parsed = {}
     for key in sorted(assets):
         parsed[key] = check_entry('asset', key, assets[key])
@@ -204,26 +252,107 @@ def validate_release(manifest, public_root, production_bytes=None,
         if role in KNOWN_ROLES - RESIDENT_ROLES and always is not False:
             err(f'sector:{key}: papel streamavel {role} marcado always_loaded')
         stats = sector.get('stats') or {}
-        budget = stats.get('budget') or {}
-        limits, over = budget.get('limits') or {}, budget.get('over')
-        measured = {'bytes': sector.get('bytes'),
-                    'triangles': stats.get('triangles'),
-                    'draw_calls': stats.get('draw_calls')}
-        expected_over = sorted(
-            name for name, value in measured.items()
-            if _is_int(value) and _is_int(limits.get(name)) and value > limits[name])
-        if over is not None and sorted(over) != expected_over:
-            err(f'sector:{key}: budget.over={over} recalculado={expected_over}')
-        if budget.get('ok') is not None and bool(budget['ok']) != (not expected_over):
-            err(f'sector:{key}: budget.ok inconsistente com os limites')
-        if expected_over:
+        if check_budget(f'sector:{key}', sector, role):
             over_budget.append(key)
         total_bytes += sector.get('bytes') or 0
         total_triangles += stats.get('triangles') or 0
         total_calls += stats.get('draw_calls') or 0
 
+    # Malha autoral do corredor: candidata versionada na release. O
+    # validador confere o dado integral e cada setor GLB; aprovar a
+    # candidata (approved/status/terrain_review) reprova aqui, nao passa.
+    authored = assets.get('authored_streets')
+    authored_over = []
+    authored_totals = {'count': 0, 'bytes': 0, 'triangles': 0,
+                       'draw_calls': 0, 'over_budget': []}
+    if isinstance(authored, dict):
+        if authored.get('schema') != AUTHORED_SCHEMA:
+            err(f"authored_streets.schema esperado {AUTHORED_SCHEMA!r}, "
+                f"veio {authored.get('schema')!r}")
+        if authored.get('approved') is not False:
+            err('authored_streets.approved deve ser false (candidata)')
+        if authored.get('status') != 'candidate':
+            err(f"authored_streets.status esperado 'candidate', "
+                f"veio {authored.get('status')!r}")
+        if authored.get('slice_status') != 'terrain_review':
+            err('authored_streets.slice_status deve seguir terrain_review, '
+                f"veio {authored.get('slice_status')!r}")
+        authored_source = authored.get('source') or {}
+        if not SHA_RE.match(str(authored_source.get('sha256', ''))):
+            err('authored_streets.source.sha256 ausente ou invalido')
+        elif authored_source['sha256'] != authored.get('sha256'):
+            err('authored_streets.source.sha256 difere do sha do asset '
+                f"({authored_source['sha256']} != {authored.get('sha256')})")
+        if not authored_source.get('file'):
+            err('authored_streets.source.file ausente (proveniencia)')
+        provenance_inputs = (authored.get('provenance') or {}).get('inputs')
+        if not isinstance(provenance_inputs, list) or not provenance_inputs:
+            err('authored_streets.provenance.inputs ausente')
+        else:
+            for entry in provenance_inputs:
+                if not isinstance(entry, dict) or not entry.get('path') \
+                        or not SHA_RE.match(str(entry.get('sha256', ''))):
+                    err(f'authored_streets.provenance.inputs invalido: {entry!r}')
+        authored_doc = parsed.get('authored_streets')
+        if not isinstance(authored_doc, dict):
+            err('authored_streets: dado integral nao e objeto JSON')
+        else:
+            if authored_doc.get('schema') != AUTHORED_SCHEMA:
+                err('authored_streets: schema do dado difere do manifesto')
+            if authored_doc.get('approved') is not False \
+                    or authored_doc.get('status') != 'candidate' \
+                    or authored_doc.get('slice_status') != 'terrain_review':
+                err('authored_streets: dado fora de candidate/approved=false/'
+                    'terrain_review')
+            if not (authored_doc.get('gates') or {}).get('passed'):
+                err('authored_streets: gates do gerador reprovados no dado')
+            if authored.get('doc_id') != authored_doc.get('id'):
+                err('authored_streets.doc_id difere do id do dado '
+                    f"({authored.get('doc_id')!r} != {authored_doc.get('id')!r})")
+        authored_stats = authored.get('stats') or {}
+        authored_sectors = authored.get('sectors')
+        if not isinstance(authored_sectors, list) or not authored_sectors:
+            err('authored_streets.sectors ausente ou vazio (visual setorizado)')
+            authored_sectors = []
+        for sector in authored_sectors:
+            key = sector.get('id', '?') if isinstance(sector, dict) else '?'
+            check_entry('authored-sector', key, sector)
+            if not isinstance(sector, dict):
+                continue
+            if sector.get('role') != 'authored-streets-cell':
+                err(f"authored-sector:{key}: role inesperado "
+                    f"{sector.get('role')!r}")
+            if sector.get('always_loaded') is not False:
+                err(f'authored-sector:{key}: candidata opt-in nao pode ser '
+                    'always_loaded')
+            if check_budget(f'authored-sector:{key}', sector,
+                            'authored-streets-cell'):
+                authored_over.append(key)
+            stats = sector.get('stats') or {}
+            authored_totals['count'] += 1
+            authored_totals['bytes'] += sector.get('bytes') or 0
+            authored_totals['triangles'] += stats.get('triangles') or 0
+            authored_totals['draw_calls'] += stats.get('draw_calls') or 0
+        authored_totals['over_budget'] = sorted(authored_over)
+        expected_triangles = sum(
+            authored_stats.get(field) or 0
+            for field in ('visual_triangles', 'decal_triangles'))
+        if authored_totals['triangles'] != expected_triangles:
+            err('authored_streets: triangulos dos setores '
+                f"{authored_totals['triangles']} != visual+decal declarado "
+                f'{expected_triangles} (perda ou duplicacao na setorizacao)')
+        warn('authored_streets candidata (approved=false, terrain_review) '
+             'empacotada; validacao de assets nao aprova gameplay')
+
     if over_budget:
         msg = f'setores acima do orcamento: {", ".join(sorted(over_budget))}'
+        if strict_budget:
+            err(msg)
+        else:
+            warn(msg)
+    if authored_over:
+        msg = ('setores autorais acima do orcamento: '
+               f'{", ".join(sorted(authored_over))}')
         if strict_budget:
             err(msg)
         else:
@@ -244,6 +373,28 @@ def validate_release(manifest, public_root, production_bytes=None,
                 err(f'inventory.{field}={inventory[field]!r} recalculado={expected!r}')
         else:
             warn(f'inventory.{field} ausente')
+
+    authored_inventory = inventory.get('authored_streets')
+    if not isinstance(authored_inventory, dict):
+        err('inventory.authored_streets ausente')
+    else:
+        expected_authored = {
+            'sector_count': authored_totals['count'],
+            'sector_bytes': authored_totals['bytes'],
+            'sector_triangles': authored_totals['triangles'],
+            'sector_draw_calls': authored_totals['draw_calls'],
+            'sectors_over_budget': authored_totals['over_budget'],
+        }
+        for field, expected in expected_authored.items():
+            actual = authored_inventory.get(field)
+            if field == 'sectors_over_budget' and isinstance(actual, list):
+                actual = sorted(actual)
+            if actual != expected:
+                err(f'inventory.authored_streets.{field}={actual!r} '
+                    f'recalculado={expected!r}')
+        if authored_inventory.get('source_sha256') != \
+                (authored or {}).get('sha256'):
+            err('inventory.authored_streets.source_sha256 difere do asset')
 
     release_dir = public_root / 'world' / 'releases' / release
     release_manifest = release_dir / 'manifest.json'
@@ -278,6 +429,7 @@ def validate_release(manifest, public_root, production_bytes=None,
         'sectors': {'count': len(sectors), 'bytes': total_bytes,
                     'triangles': total_triangles, 'draw_calls': total_calls,
                     'over_budget': sorted(over_budget)},
+        'authored_streets': authored_totals,
         'files_checked': len(checked),
     }
 
