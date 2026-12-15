@@ -357,7 +357,26 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     },
     zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
     setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
-    snapshot: () => ({ mode: st.modo, active: st.modo === 'top-down', trocas: st.trocas, distancia: Math.round(st.distancia * 100) / 100,
+    // Rodada 5 da tela de início: opções do menu inicial/pausa ligam e
+    // desligam os efeitos de movimento ao vivo, sem recriar a câmera.
+    // Só chaves booleanas conhecidas de PARAMETROS_TP entram; o resto é
+    // ignorado (nunca inventa parâmetro). Desligar decai neutro pelos
+    // próprios núcleos (bob/lean/shake), sem salto.
+    setParametros(parcial = {}) {
+      for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida', 'dipPouso',
+        'leanStrafe', 'dipVeiculo', 'shakeColisao', 'fovFreio']) {
+        if (typeof parcial?.[chave] === 'boolean') P[chave] = parcial[chave];
+      }
+      return { fovKick: P.fovKick, pitchLadeira: P.pitchLadeira,
+        bobCorrida: P.bobCorrida, dipPouso: P.dipPouso,
+        leanStrafe: P.leanStrafe, dipVeiculo: P.dipVeiculo,
+        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio };
+    },
+    snapshot: () => ({ mode: st.modo, active: st.modo === 'top-down', trocas: st.trocas,
+      parametros: { fovKick: P.fovKick, pitchLadeira: P.pitchLadeira,
+        bobCorrida: P.bobCorrida, dipPouso: P.dipPouso,
+        leanStrafe: P.leanStrafe, dipVeiculo: P.dipVeiculo,
+        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio }, distancia: Math.round(st.distancia * 100) / 100,
       distanciaEfetiva: Math.round((st.ultimoResolvido?.ate_cabeca ?? st.distSuave) * 100) / 100, colidiu: st.colidiu, yawAjustadoGraus: Math.round(st.yawAjustado * 57.2958), emTransicao: Boolean(st.blend),
       chase: st.chase ? { fatorZoom: Math.round(st.chase.fatorZoom * 1000) / 1000,
         ombroExtra: Math.round(st.chase.ombroExtra * 1000) / 1000,
