@@ -291,7 +291,7 @@ try {
   // Vida visual barata padrao (?vida=0 desliga): ceu/sol/nuvens/mar, cor nas
   // fachadas e props instanciados. Setores que chegam depois sao tingidos
   // pelo hook, compondo com ruas/agua sem substituir os hooks anteriores.
-  const visualLife=params.get('vida')!=='0'?createVisualLife(scene,{config:configColisao,roadNetwork:roadNetwork.rede,cityObject:city.object,authoredDoc:ruasDoc,authoredFonte:ruasResumo.fonte,lightScale:params.has('luzvida')?Number(params.get('luzvida')):0,crepusculo:params.get('crepusculo')==='1',sampleGround:(x,z)=>{const autoral=pistaAutoral?pistaAutoral(x,z):null;return Number.isFinite(autoral)?autoral:(player.supported(x,z)?sampleRoadHeight(x,z):null);}}):null;
+  const visualLife=params.get('vida')!=='0'?createVisualLife(scene,{config:configColisao,roadNetwork:roadNetwork.rede,cityObject:city.object,authoredDoc:ruasDoc,authoredFonte:ruasResumo.fonte,lightScale:params.has('luzvida')?Number(params.get('luzvida')):0,clima:['dia','crepusculo','nevoa','chuva'].includes(params.get('clima'))?params.get('clima'):params.get('crepusculo')==='1'?'crepusculo':loadSettings((()=>{try{return localStorage;}catch{return null;}})()).clima,sampleGround:(x,z)=>{const autoral=pistaAutoral?pistaAutoral(x,z):null;return Number.isFinite(autoral)?autoral:(player.supported(x,z)?sampleRoadHeight(x,z):null);}}):null;
   if(visualLife){const hooksAntesVida=city.controller.sectorHooks;city.controller.setSectorHooks({onLoaded:(entry,sectorScene)=>{hooksAntesVida?.onLoaded?.(entry,sectorScene);visualLife.tintSector(sectorScene);},onUnloaded:entry=>hooksAntesVida?.onUnloaded?.(entry)});}
   // Camera top-down e o PADRAO ao abrir (decisao do dono); C alterna
   // top-down -> terceira -> primeira. Modo/zoom escolhidos ficam salvos
@@ -385,6 +385,7 @@ try {
     controls.pointerSpeed=s.sensibilidade;waterRuntime?.setAudioMuted?.(s.mudo);
     document.querySelector('#runtime-hud').style.display=s.mostrarHud?'':'none';minimapa.setVisible(s.mostrarHud);bussola.setVisible(s.mostrarHud);objetivo.setVisible(s.mostrarHud);
     cameraModos.setParametros(parametrosCameraDeSettings(s));
+    if(!params.has('clima')&&params.get('crepusculo')!=='1')visualLife?.setClima?.(s.clima); // ?clima=/?crepusculo=1 vencem a sessao
   };
   // Menu de pausa criado ANTES da ajuda de proposito: o listener de
   // Esc dele roda primeiro e, com a ajuda aberta, nao alterna — um Esc

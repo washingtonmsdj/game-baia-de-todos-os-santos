@@ -31,18 +31,21 @@ function fakeStorage(initial = {}) {
 
 check('padrões: automática, FPS do manifesto, FOV 68, sensibilidade 1', () => {
   assert.deepEqual(defaultSettings({ maxFps: 30 }),
-    { qualidade: 'automatica', maxFps: 30, fov: 68, sensibilidade: 1, mudo: false, mostrarHud: true,
+    { qualidade: 'automatica', clima: 'dia', maxFps: 30, fov: 68, sensibilidade: 1, mudo: false, mostrarHud: true,
       bobCorrida: true, leanStrafe: true, shakeColisao: true, fovDinamico: true });
   assert.equal(defaultSettings({ maxFps: 999 }).maxFps, 30);
 });
 
 check('normalização limita faixas e recusa valor inventado', () => {
   const s = normalizeSettings({ qualidade: 'ultra', maxFps: 144, fov: 200, sensibilidade: 9, mudo: 'sim', mostrarHud: false, bobCorrida: false, shakeColisao: 'nao' });
-  assert.deepEqual(s, { qualidade: 'automatica', maxFps: 30, fov: 90, sensibilidade: 2, mudo: false, mostrarHud: false,
+  assert.deepEqual(s, { qualidade: 'automatica', clima: 'dia', maxFps: 30, fov: 90, sensibilidade: 2, mudo: false, mostrarHud: false,
     bobCorrida: false, leanStrafe: true, shakeColisao: true, fovDinamico: true });
   assert.equal(normalizeSettings({ fov: 10 }).fov, 60);
   assert.equal(normalizeSettings(null).fov, 68);
   assert.equal(normalizeSettings({ maxFps: 0 }).maxFps, 0);
+  assert.equal(normalizeSettings({ clima: 'chuva' }).clima, 'chuva');
+  assert.equal(normalizeSettings({ clima: 'nevasca' }).clima, 'dia');
+  assert.ok(htmlPausa({ ...defaultSettings(), clima: 'nevoa' }).includes('data-setting="clima"'));
 });
 
 check('persistência: salva, recarrega e storage quebrado não derruba', () => {

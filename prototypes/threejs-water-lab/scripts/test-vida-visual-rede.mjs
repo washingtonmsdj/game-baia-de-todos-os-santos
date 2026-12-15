@@ -369,8 +369,11 @@ assert.equal(rTeto.stats.bocasSemZebraDistFocoMax, null);
 const pertoDoFoco = (lista) => lista.filter((b) => b.x < -200).length;
 assert.ok(pertoDoFoco(bocaFoco) > pertoDoFoco(bocaStride),
   `foco nao priorizou: ${pertoDoFoco(bocaFoco)} vs stride ${pertoDoFoco(bocaStride)}`);
-// Crepusculo opt-in declarado: padrao dia, sem fingir hora real.
-assert.match(fonteVida, /crepusculo = false/);
-assert.match(fonteVida, /const dusk = crepusculo === true/);
-assert.match(fonteVida, /crepusculo: dusk/);
+// Clima opt-in declarado (rodada 9): padrao dia, sem fingir hora/clima
+// real; crepusculo/nevoa/chuva so por opcao/URL, setClima ao vivo.
+assert.match(fonteVida, /CLIMAS_VIDA = \['dia', 'crepusculo', 'nevoa', 'chuva'\]/);
+assert.match(fonteVida, /climaAtual = CLIMAS_VIDA\.includes\(clima\)/);
+assert.match(fonteVida, /setClima\(novo\)/);
+assert.match(fonteVida, /chuva\.visible = climaAtual === 'chuva'/);
+assert.match(fonteVida, /clima: climaAtual/);
 console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra} bocasSemZebra=${rSemZebra.stats.bocasSemZebraConfirmadas}/${rSemZebra.stats.bocasSemZebra} teto=${rTeto.stats.bocasSemZebraConfirmadas}/${rTeto.stats.bocasSemZebraCandidatas} foco=${rFoco.stats.bocasSemZebraPertoCorredor}@${rFoco.stats.bocasSemZebraDistFocoMax}m`);

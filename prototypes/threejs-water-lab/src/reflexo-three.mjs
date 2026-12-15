@@ -23,6 +23,20 @@ export const REFLECTION_AUTO_EXCLUDE_NAMES = Object.freeze([
   'floreiras', 'balizadores', 'passaros', 'mar-baia-visivel',
   'janelas-fachada', 'janelas-molduras', 'janelas-vidros',
 ]);
+// Raizes inteiras fora do passe (lane 5 r13): ruas autorais, veiculo
+// dirigivel e avatar sao detalhe no espelho; cidade/terreno ficam.
+export const REFLECTION_AUTO_EXCLUDE_ROOTS = Object.freeze([
+  'AUTHORED_STREETS | mvp-network', 'Veiculo dirigivel (experimental)',
+  'jogador-avatar-topdown',
+]);
+// Nome/material de detalhe (janelas da cidade, NPC/trafego lane 4).
+export const REFLECTION_AUTO_EXCLUDE_PATTERN =
+  /janela|window|esquadria|vidro|npc|pedestre|carro-trafego|traffic/i;
+// Teto de far so do passe (lane 5 r13): alem de ~450 m o planar ja
+// esta no fade do config (fadeStartM 260) e a textura distorcida nao
+// resolve silhueta distante; frustum corta o resto da cidade do
+// passe sem tocar a vista principal.
+export const REFLECTION_FAR_M = 450;
 
 // Marca um objeto (e filhos) fora do reflexo via layer dedicada.
 // Quem chama precisa habilitar a layer na camera principal, senao o
@@ -200,7 +214,8 @@ export function createPlanarReflection({
     const up = camera.up ?? { x: 0, y: 1, z: 0 };
     virtualCamera.up.set(up.x, -up.y, up.z);
     virtualCamera.fov = camera.fov; virtualCamera.aspect = camera.aspect;
-    virtualCamera.near = camera.near; virtualCamera.far = camera.far;
+    virtualCamera.near = camera.near;
+    virtualCamera.far = Math.min(camera.far || REFLECTION_FAR_M, REFLECTION_FAR_M);
     virtualCamera.lookAt(pos.x + forward.x, mirrorY(pos.y + forward.y), pos.z + forward.z);
     virtualCamera.updateProjectionMatrix();
     virtualCamera.updateMatrixWorld();
@@ -235,10 +250,11 @@ export function createPlanarReflection({
     // (restaurar nao pode ressuscitar o que estava oculto).
     const autoHidden = [];
     if (scene?.traverse && autoExcludeNames?.length) {
-      const names = new Set(autoExcludeNames);
+      const names = new Set([...autoExcludeNames, ...REFLECTION_AUTO_EXCLUDE_ROOTS]);
       scene.traverse((o) => {
         if (o !== waterMesh && o.visible !== false
-            && (names.has(o.name) || o.userData?.boasSemReflexo)) autoHidden.push(o);
+            && (names.has(o.name) || o.userData?.boasSemReflexo
+              || REFLECTION_AUTO_EXCLUDE_PATTERN.test(`${o.name || ''} | ${o.material?.name || ''}`))) autoHidden.push(o);
       });
     }
     excludedObjects = autoHidden.length;
@@ -286,7 +302,7 @@ export function createPlanarReflection({
         updateEvery: preset.updateEvery, updateHz: preset.updateHz,
         gateAccMs: Math.round(gateAccS * 1000),
         renders, skipped, skippedTopDown, skippedGate,
-        excludedLayer: excludeLayer, excludedObjects,
+        excludedLayer: excludeLayer, excludedObjects, farReflexoM: REFLECTION_FAR_M,
         viewFactor, strength: uniforms.uReflectionStrength.value,
       };
     },

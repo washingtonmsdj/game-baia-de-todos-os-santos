@@ -46,7 +46,9 @@ export const REFLECTION_EXCLUDED_LAYER = 2;
 export const REFLECTION_QUALITY = Object.freeze({
   off:    Object.freeze({ planar: false, resolution: 0,    updateEvery: 0, updateHz: 0 }),
   low:    Object.freeze({ planar: true,  resolution: 256,  updateEvery: 3, updateHz: 10 }),
-  medium: Object.freeze({ planar: true,  resolution: 512,  updateEvery: 2, updateHz: 15 }),
+  // medium 384 (rodada 10, A/B mesma sessao vs 512: diff medio
+  // 0,06-0,09/255, <0,25% pixels acima de 8; fill do passe -44%).
+  medium: Object.freeze({ planar: true,  resolution: 384,  updateEvery: 2, updateHz: 15 }),
   high:   Object.freeze({ planar: true,  resolution: 1024, updateEvery: 1, updateHz: 30 }),
 });
 

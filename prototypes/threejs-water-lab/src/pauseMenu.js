@@ -12,11 +12,13 @@
 
 export const SETTINGS_KEY = 'boas-settings-v1';
 export const QUALIDADES = ['automatica', 'baixa', 'media', 'alta'];
+export const CLIMAS = ['dia', 'crepusculo', 'nevoa', 'chuva']; // visual opt-in (lane 3), sem fingir hora/clima real
 export const LIMITES_FPS = [30, 60, 0]; // 0 = sem limite
 
 export function defaultSettings({ maxFps = 30 } = {}) {
   return {
     qualidade: 'automatica',
+    clima: 'dia',
     maxFps: LIMITES_FPS.includes(maxFps) ? maxFps : 30,
     fov: 68,
     sensibilidade: 1,
@@ -42,6 +44,7 @@ export function normalizeSettings(raw, defaults = defaultSettings()) {
   const entrada = raw && typeof raw === 'object' ? raw : {};
   return {
     qualidade: QUALIDADES.includes(entrada.qualidade) ? entrada.qualidade : base.qualidade,
+    clima: CLIMAS.includes(entrada.clima) ? entrada.clima : base.clima,
     maxFps: LIMITES_FPS.includes(Number(entrada.maxFps)) ? Number(entrada.maxFps) : base.maxFps,
     fov: Math.round(clamp(entrada.fov, 60, 90, base.fov)),
     sensibilidade: Math.round(clamp(entrada.sensibilidade, 0.3, 2, base.sensibilidade) * 10) / 10,
@@ -121,6 +124,10 @@ export function htmlPausa(settings, { audioLigado = false } = {}) {
       <span><input type="checkbox" data-setting="mudo"${s.mudo ? ' checked' : ''} aria-label="Silenciar som ambiente"> Silenciar${audioLigado ? '' : ' <em>(áudio desligado nesta sessão — ?water=1&amp;audio=1)</em>'}</span></label>
     <label class="pause-linha"><span>HUD de estado do runtime</span>
       <span><input type="checkbox" data-setting="mostrarHud"${s.mostrarHud ? ' checked' : ''} aria-label="Mostrar HUD de estado"> Mostrar</span></label>
+    <label class="pause-linha"><span>Clima (visual)</span>
+      <select data-setting="clima" aria-label="Clima visual">
+        ${opcao('dia', s.clima, 'Dia')}${opcao('crepusculo', s.clima, 'Crepúsculo')}${opcao('nevoa', s.clima, 'Névoa da manhã')}${opcao('chuva', s.clima, 'Chuva leve')}
+      </select></label>
     <h3>Movimento da câmera</h3>
     <label class="pause-linha"><span>Bob ao correr e pousar (1ª pessoa)</span>
       <span><input type="checkbox" data-setting="bobCorrida"${s.bobCorrida ? ' checked' : ''} aria-label="Bob ao correr e pousar"> Ligado</span></label>
