@@ -147,6 +147,12 @@ async function main() {
     }
   }
   resultado.bootAtrasDoMenuMs = Date.now() - t0;
+  const temposDe = (m) => m ? { menuVisivelEmMs: m.menuVisivelEmMs, menuPreInterativoEmMs: m.menuPreInterativoEmMs,
+    menuInterativoEmMs: m.menuInterativoEmMs, tempoVisivelAtePreInterativoMs: m.tempoVisivelAtePreInterativoMs,
+    tempoVisivelAteInterativoMs: m.tempoVisivelAteInterativoMs } : null;
+  resultado.temposPrimeiraNavegacao = temposDe(pronto?.menu);
+  resultado.anuncioAmostrasPrimeira = resultado.anuncioAmostras ?? [];
+  resultado.anuncioAmostras = [];
   if (pronto?.menu?.estado !== 'menu-pronto') throw new Error(`menu nao ficou pronto: ${JSON.stringify(pronto?.menu)} boot=${JSON.stringify(pronto?.boot?.status)}`);
 
   resultado.fotoMenuPronto = await foto('menu-pronto-continuar-1280x720.png');
@@ -172,6 +178,10 @@ async function main() {
     if (v) {
       prontoSave = JSON.parse(v);
       resultado.ultimoMenu = prontoSave; gravar();
+      const an2 = prontoSave.menu?.acessibilidade?.anuncios;
+      if (an2 && (resultado.anuncioAmostras ??= []).at(-1)?.total !== an2.total) {
+        resultado.anuncioAmostras.push({ total: an2.total, ultimo: an2.ultimo, marcos: an2.marcos, progresso: prontoSave.menu?.progresso });
+      }
       if (prontoSave.menu?.estado === 'menu-pronto') break;
       if (prontoSave.menu?.estado === 'erro') throw new Error(`boot erro atras do menu (save): ${JSON.stringify(prontoSave.boot?.erro)}`);
     }
@@ -180,10 +190,7 @@ async function main() {
   if (prontoSave?.menu?.estado !== 'menu-pronto') throw new Error(`menu com save nao ficou pronto: ${JSON.stringify(prontoSave?.menu)}`);
   // Rodada 8: tempos visivel/pre-interativo/interativo nas 2 navegacoes
   // (medicao sob a saturacao real do PC no momento do smoke).
-  const temposDe = (m) => m ? { menuVisivelEmMs: m.menuVisivelEmMs, menuPreInterativoEmMs: m.menuPreInterativoEmMs,
-    menuInterativoEmMs: m.menuInterativoEmMs, tempoVisivelAtePreInterativoMs: m.tempoVisivelAtePreInterativoMs,
-    tempoVisivelAteInterativoMs: m.tempoVisivelAteInterativoMs } : null;
-  resultado.temposMenu = { primeira: temposDe(resultado.ultimoMenu?.menu), comSave: temposDe(prontoSave?.menu) };
+  resultado.temposMenu = { primeira: resultado.temposPrimeiraNavegacao, comSave: temposDe(prontoSave?.menu) };
   resultado.fotoMenuSave = await foto('menu-save-continuar-1280x720.png');
   gravar();
 
