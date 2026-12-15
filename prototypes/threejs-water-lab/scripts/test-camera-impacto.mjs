@@ -182,6 +182,63 @@ check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impact
     && r.deslocDirecional === 0, `impulso=${r.impulso}`);
 }
 
+// 6c) batida recebida parado (r15): evento do veiculoDirigivel com
+//     velocidade/direcao do agressor. Calibracao: trauma 0,85x o da
+//     propria, limiar 2 m/s, cooldown 0,75 s, evento velho descartado
+{
+  const parado = (estado, seg, opts = {}) => {
+    let r;
+    for (let t = 0; t < seg; t += dt)
+      r = passoImpacto(estado, { alvo: [0, 0, 0], dt, contexto: 'veiculo', ...opts });
+    return r;
+  };
+  let e = criarEstadoImpacto();
+  parado(e, 0.5);
+  let r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 6, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida 6 m/s parado sacode calibrado', r.impactosRecebidos === 1
+    && r.origemImpacto === 'recebido' && r.trauma > 0.3 && r.trauma < 0.42
+    && r.direcaoImpacto?.[0] > 0.99 && r.deslocDirecional > 0.01,
+    `trauma=${r.trauma.toFixed(3)} impulso=${r.impulso.toFixed(3)} tranco=${(r.deslocDirecional*100).toFixed(1)}cm`);
+  console.log(`recebida 6 m/s: trauma=${r.trauma.toFixed(3)} (propria seria 0,45) tranco=${(r.deslocDirecional*100).toFixed(1)}cm`);
+  // overlap persistente: evento repetido no cooldown nao empilha
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 6, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida cooldown anti-loop', r.impactosRecebidos === 1,
+    `recebidos=${r.impactosRecebidos}`);
+  parado(e, 0.9);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 6, direcao: [0, 1], idadeMs: 16 } });
+  check('recebida apos cooldown conta de novo', r.impactosRecebidos === 2
+    && Math.abs(r.direcaoImpacto[1] - 1) < 0.01, `recebidos=${r.impactosRecebidos}`);
+  // encostada de fila, evento velho, neutro: nada
+  e = criarEstadoImpacto(); parado(e, 0.5);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 1.5, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida encostada 1,5 m/s sem shake', r.impactosRecebidos === 0 && r.trauma === 0,
+    `recebidos=${r.impactosRecebidos}`);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 2000 } });
+  check('recebida evento velho descartado', r.impactosRecebidos === 0 && r.trauma === 0,
+    `recebidos=${r.impactosRecebidos}`);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'neutro',
+    batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida neutro nao dispara', r.impactosRecebidos === 0 && r.trauma === 0,
+    `recebidos=${r.impactosRecebidos}`);
+  // teto calibrado: recebida a 12 m/s nao passa de 0,85 de trauma
+  e = criarEstadoImpacto(); parado(e, 0.5);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo',
+    batidaRecebida: { velocidade: 12, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida 12 m/s teto 0,85', r.trauma > 0.75 && r.trauma <= 0.851,
+    `trauma=${r.trauma.toFixed(3)}`);
+  // desligado: conta, nao sacode
+  e = criarEstadoImpacto(); parado(e, 0.5, { shakeAtivo: false });
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo', shakeAtivo: false,
+    batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 16 } });
+  check('recebida desligado conta sem sacudir', r.impactosRecebidos === 1
+    && r.trauma === 0 && r.impulso === 0, `trauma=${r.trauma}`);
+}
+
 // 7) integração: cameraModos real (three) — dirigindo ocupado, colisão
 //    sacode via aplicarShakeVeiculo + deslocamento, freio fecha o FOV
 //    líquido. Na VM sem three pula.
@@ -231,6 +288,31 @@ try {
   camera.rotation.set(0, 0, 0); modos.aplicarShakeVeiculo();
   check('integração shake recupera', snap.impacto.trauma === 0 && camera.rotation.z === 0,
     `trauma=${snap.impacto.trauma}`);
+
+  // batida recebida parado (r15): agressor empurrando no sentido do
+  // olhar (-Z com yaw 0, batida atras) joga a cabeca para tras
+  // (pitch +), tranco desloca no sentido do empurrao (-Z)
+  {
+    const camera3 = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+    const modos3 = criarCameraModos({ camera: camera3, topDown });
+    modos3.set('terceira-pessoa', [0, 0, 0]);
+    for (let t = 0; t < 0.5; t += dt) modos3.update(dt, [0, 0, 0], { veiculoOcupado: true });
+    modos3.update(dt, [0, 0, 0], { veiculoOcupado: true,
+      batidaRecebida: { velocidade: 8, direcao: [0, -1], idadeMs: 16 } });
+    let pitchMax = 0, trancoZMin = 0;
+    for (let t = 0; t < 0.4; t += dt) {
+      modos3.update(dt, [0, 0, 0], { veiculoOcupado: true });
+      camera3.rotation.set(0, 0, 0); modos3.aplicarShakeVeiculo();
+      pitchMax = Math.max(pitchMax, graus(camera3.rotation.x));
+      trancoZMin = Math.min(trancoZMin, modos3.deslocamentoBobMundo()[2]);
+    }
+    const snap3 = modos3.snapshot();
+    check('integração recebida atrás cabeça p/ trás', snap3.impacto.impactosRecebidos === 1
+      && snap3.impacto.origemImpacto === 'recebido' && pitchMax > 0.15
+      && pitchMax <= 1.71 && trancoZMin < -0.005,
+      `recebidos=${snap3.impacto.impactosRecebidos} pitchMax=${pitchMax.toFixed(2)}° trancoZ=${(trancoZMin*100).toFixed(1)}cm`);
+    console.log(`integração recebida: pitchMax=${pitchMax.toFixed(2)}° trancoZMin=${(trancoZMin*100).toFixed(1)}cm`);
+  }
   // desligado via parâmetros
   const camera2 = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
   const modos2 = criarCameraModos({ camera: camera2, topDown,

@@ -164,9 +164,12 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // sem disparar, igual ao dip de veículo). O deslocamento do shake
   // entra no deslocamentoBobMundo e roll/pitch no aplicarShakeVeiculo,
   // que o main chama após o lookAt do veiculoDirigivel.
-  function atualizarImpacto(dt, alvo, contexto) {
+  function atualizarImpacto(dt, alvo, contexto, batidaRecebida = null) {
     st.impactoSnap = passoImpacto(st.impacto, { alvo, dt, contexto,
-      shakeAtivo: P.shakeColisao, freioAtivo: P.fovFreio });
+      shakeAtivo: P.shakeColisao, freioAtivo: P.fovFreio,
+      // batida recebida (r15) só conta dirigindo em 1a/3a; no
+      // top-down/a pe o evento e consumido e descartado pelo main
+      batidaRecebida: contexto === 'veiculo' ? batidaRecebida : null });
     return st.impactoSnap;
   }
 
@@ -235,7 +238,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
 
   // Retorna true se o módulo posicionou a câmera neste quadro (top-down ou 3ª
   // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
-  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null } = {}) {
+  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null, batidaRecebida = null } = {}) {
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
     if (st.modo === 'top-down') {
       atualizarImpacto(dt, a, 'neutro');
@@ -245,7 +248,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
-      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'neutro');
+      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'neutro', batidaRecebida);
       const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
       const snapBob = atualizarBob(dt, a,
         veiculoOcupado || st.modo !== 'primeira-pessoa' ? 'neutro' : 'pe');
@@ -366,8 +369,15 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       const dir = snap.direcaoImpacto;
       if (dir && snap.impulso > 0) {
         const { yaw } = orientacaoDaCamera();
-        const longitudinal = dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw);
-        const lateral = dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw);
+        // Recebida (r15): a direcao e a do agressor empurrando; o
+        // corpo vai com o empurrao (tranco em deslocamentoBobMundo
+        // segue a direcao), mas cabeca/rosto reagem ao contrario do
+        // impacto proprio: batida atras (agressor no mesmo sentido
+        // do olhar) joga a cabeca para tras, nao mergulha. Sinal
+        // invertido so na decomposicao pitch/roll.
+        const sinal = snap.origemImpacto === 'recebido' ? -1 : 1;
+        const longitudinal = sinal * (dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw));
+        const lateral = sinal * (dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw));
         pitch = (snap.pitch + snap.mergulhoMagnitude)
           - snap.mergulhoMagnitude * longitudinal;
         roll = snap.roll - lateral * 0.017 * snap.impulso;
@@ -416,6 +426,9 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         fovFreio: Math.round(st.impactoSnap.fovFreio * 100) / 100,
         desaceleracao: Math.round(st.impactoSnap.desaceleracao * 100) / 100,
         impactos: st.impactoSnap.impactos,
+        impactosRecebidos: st.impactoSnap.impactosRecebidos ?? 0,
+        ultimoRecebidoVel: Math.round((st.impactoSnap.ultimoRecebidoVel ?? 0) * 100) / 100,
+        origemImpacto: st.impactoSnap.origemImpacto ?? null,
         ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100,
         impulso: Math.round((st.impactoSnap.impulso ?? 0) * 1000) / 1000,
         deslocDirecional: Math.round((st.impactoSnap.deslocDirecional ?? 0) * 1000) / 1000,
