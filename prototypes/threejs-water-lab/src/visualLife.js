@@ -318,6 +318,7 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
   // rodada 5: nenhum draw call novo.
   stats.bocasZebra=0;stats.bocasZebraConfirmadas=0;stats.bocasZebraSemPar=0;
   stats.balizadoresBocaZebra=0;
+  stats.bocasZebraMotivos={semCalcada:0,emRampa:0,pista:0,predio:0};
   const zebrasPorCrossing=new Map();
   for(const item of doc.decals?.items??[]){
     if(item.kind!=='zebra'||!item.quad?.length)continue;
@@ -354,8 +355,8 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
       const lados=[];
       for(const lado of [1,-1]){
         let achado=null;
-        for(const recuo of [0.25,0.85,1.45]){
-          for(const extra of [0,0.6,1.2]){
+        for(const recuo of [0.25,0.85,1.45,2.05]){
+          for(const extra of [0,0.6,1.2,1.8]){
             const afastamento=meiaLargura+0.55+extra;
             const x=boca[0]+px*lado*afastamento+ux*fora*recuo;
             const z=boca[2]+pz*lado*afastamento+uz*fora*recuo;
@@ -363,12 +364,12 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
               .find(b=>Math.hypot(b.x-x,b.z-z)<=1.1);
             if(existente){achado={existente};break;}
             const y=amostraCalcada(x,z);
-            if(!Number.isFinite(y)||y<2||y>95)continue;
+            if(!Number.isFinite(y)||y<2||y>95){stats.bocasZebraMotivos.semCalcada++;continue;}
             const yr=amostraRampa(x,z);
-            if(Number.isFinite(yr)&&Math.abs(yr-y)<0.35)continue;
+            if(Number.isFinite(yr)&&Math.abs(yr-y)<0.35){stats.bocasZebraMotivos.emRampa++;continue;}
             const yp=amostraPista(x,z);
-            if(Number.isFinite(yp)&&yp>y-0.45)continue;
-            if(dentroDePredio(x,y,z))continue;
+            if(Number.isFinite(yp)&&yp>y-0.45){stats.bocasZebraMotivos.pista++;continue;}
+            if(dentroDePredio(x,y,z)){stats.bocasZebraMotivos.predio++;continue;}
             achado={x,y,z,scale:1,rotation:Math.atan2(uz,ux),
               travessia:true,bocaZebra:true};
             break;
@@ -395,11 +396,11 @@ export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
   placements.trees = cap(placements.trees, 420);
   placements.lamps = cap(placements.lamps, 300);
   placements.planters = cap(placements.planters, 160);
-  // Teto sem derrubar reforcado: boca/travessia entram primeiro, o
-  // resto e amostrado no espaco que sobra (o stride puro derrubava
-  // metade dos primeiros da lista ordenada).
-  const prioritarios=placements.bollards.filter((b)=>b.bocaZebra||b.travessia);
-  const restoBalizadores=placements.bollards.filter((b)=>!b.bocaZebra&&!b.travessia);
+  // Teto sem derrubar o par da boca: boca entra primeiro, o resto
+  // (reforcado de travessia + comum) volta ao stride da rodada 5 —
+  // priorizar todo o reforcado enchia os 260 so de laranja.
+  const prioritarios=placements.bollards.filter((b)=>b.bocaZebra);
+  const restoBalizadores=placements.bollards.filter((b)=>!b.bocaZebra);
   placements.bollards=placements.bollards.length<=260?placements.bollards
     :[...prioritarios,...cap(restoBalizadores,Math.max(0,260-prioritarios.length))].slice(0,260);
   stats.balizadores = placements.bollards.length;
@@ -612,6 +613,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       bollardsBocaZebra: usaAutoral ? (autoral.stats.balizadoresBocaZebra ?? 0) : 0,
       bocasZebraConfirmadas: usaAutoral ? (autoral.stats.bocasZebraConfirmadas ?? 0) : 0,
       bocasZebraSemPar: usaAutoral ? (autoral.stats.bocasZebraSemPar ?? 0) : 0,
+      bocasZebraMotivos: usaAutoral ? (autoral.stats.bocasZebraMotivos ?? null) : null,
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
       windows: windowCount, litWindows,
