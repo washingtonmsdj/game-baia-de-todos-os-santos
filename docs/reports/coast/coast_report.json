@@ -1,0 +1,611 @@
+{
+ "status": "candidate", 
+ "approved": false, 
+ "parametros": {
+  "water_y": 0.35, 
+  "bathy": {
+   "foot_depth_m": 6.0, 
+   "mid_depth_m": 12.0, 
+   "mid_dist_m": 120.0, 
+   "floor_y_m": -16.0, 
+   "floor_dist_m": 260.0, 
+   "uncertainty_m": {
+    "pe_do_cais": 4.0, 
+    "meio": 4.0, 
+    "piso": 0.0
+   }
+  }, 
+  "seabed_cell_m": 8.0, 
+  "seabed_box": [
+   -760.0, 
+   -1000.0, 
+   680.0, 
+   560.0
+  ], 
+  "floor_box": [
+   -1450.0, 
+   -1620.0, 
+   760.0, 
+   940.0
+  ], 
+  "wall_below_bed_m": 0.6, 
+  "edge_step_m": 1.0, 
+  "cais_min_drop_m": 1.5, 
+  "data_limit_top_above_water_m": 1.6, 
+  "pier_deck_y_m": 7.255664825439453, 
+  "pier_deck_thick_m": 0.6, 
+  "pile_size_m": 0.5, 
+  "pile_spacing_m": 4.0, 
+  "gangway_width_m": 2.4, 
+  "exit_width_m": 2.4, 
+  "exit_grade": 0.4, 
+  "exit_bottom_below_water_m": 1.6, 
+  "exit_spacing_m": 170.0, 
+  "boat_beam_m": 2.2, 
+  "boat_length_m": 6.0, 
+  "boat_margin_m": 1.2, 
+  "nav_cell_m": 1.0, 
+  "open_sea_min_dist_m": 150.0
+ }, 
+ "fontes": {
+  "coastline": {
+   "arquivo": "prototypes/threejs-water-lab/public/data/foundation_runtime.json", 
+   "sha256": "f7a5222ca3f58f47064975612867b6f8f227c3adbf221b171ac71efdff317343"
+  }, 
+  "agua": {
+   "arquivo": "prototypes/threejs-water-lab/public/data/water-polygon.json", 
+   "sha256": "ca17d0ffc2de4e209f98e3c48c82ebe7905b60509b730fb8ebc5a9a3f8b66320"
+  }, 
+  "terreno_visual": {
+   "arquivo": "prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb", 
+   "sha256": "cdc76d660a960783a02d140aa05daf9adf6868d446f7ad9d1c9cbeea82644bec"
+  }
+ }, 
+ "agua": {
+  "fonte": "coastline OSM (cadeia way:291006881:0 -> way:354138561:0 -> way:609043796:0 -> way:609043797:0) fechada no piso externo", 
+  "area_m2": 3564723.0, 
+  "water_polygon_json": {
+   "valido": false, 
+   "nota": "anel do candidato existente fecha em x=-460 e se autointercepta em (-460; 222,96); não usado como fonte geométrica"
+  }, 
+  "vertices": 133
+ }, 
+ "dominio_terreno": [
+  -285.7, 
+  -621.74, 
+  542.3, 
+  285.26
+ ], 
+ "antes": {
+  "terreno_sobre_o_mar_m2": 78207.0, 
+  "terreno_sobre_o_mar_triangulos": 65136, 
+  "cota_media_sobre_o_mar_m": 7.25
+ }, 
+ "limite_de_dado_m": 1921.2, 
+ "passarelas": [
+  {
+   "osm_way": "way:1426173324:0", 
+   "comprimento_m": 14.32, 
+   "largura_m": 2.4, 
+   "y_m": 7.2557
+  }, 
+  {
+   "osm_way": "way:1426173327:0", 
+   "comprimento_m": 11.84, 
+   "largura_m": 2.4, 
+   "y_m": 7.2557
+  }
+ ], 
+ "pier_juncao_degrau_max_m": 0.0, 
+ "pier_juncao_amostras": 30, 
+ "depois": {
+  "meshes": {
+   "cais-parede": {
+    "triangulos": 2100, 
+    "vertices": 2102, 
+    "area_m2": 13694.0, 
+    "role": "lateral_collision", 
+    "colisao": true
+   }, 
+   "limite-de-dado": {
+    "triangulos": 2048, 
+    "vertices": 1028, 
+    "area_m2": 70891.0, 
+    "role": "lateral_collision", 
+    "colisao": true
+   }, 
+   "fundo-candidato": {
+    "triangulos": 29684, 
+    "vertices": 15216, 
+    "area_m2": 4361365.0, 
+    "role": "seabed", 
+    "colisao": true
+   }, 
+   "pier-decks": {
+    "triangulos": 8, 
+    "vertices": 12, 
+    "area_m2": 478.0, 
+    "role": "walkable", 
+    "colisao": true
+   }, 
+   "pier-decks-laterais": {
+    "triangulos": 48, 
+    "vertices": 48, 
+    "area_m2": 339.0, 
+    "role": "visual", 
+    "colisao": false
+   }, 
+   "pier-estacas": {
+    "triangulos": 400, 
+    "vertices": 400, 
+    "area_m2": 1432.0, 
+    "role": "lateral_collision", 
+    "colisao": true
+   }, 
+   "passarelas": {
+    "triangulos": 4, 
+    "vertices": 8, 
+    "area_m2": 69.0, 
+    "role": "walkable", 
+    "colisao": true
+   }, 
+   "saidas-da-agua": {
+    "triangulos": 176, 
+    "vertices": 184, 
+    "area_m2": 244.0, 
+    "role": "walkable", 
+    "colisao": true
+   }, 
+   "saidas-da-agua-laterais": {
+    "triangulos": 368, 
+    "vertices": 200, 
+    "area_m2": 1877.0, 
+    "role": "lateral_collision", 
+    "colisao": true
+   }, 
+   "espuma-pe-do-cais": {
+    "triangulos": 1078, 
+    "vertices": 1080, 
+    "area_m2": 2373.0, 
+    "role": "visual", 
+    "colisao": false
+   }
+  }, 
+  "triangulos_total": 35914, 
+  "margem_cais_m": 1014.2, 
+  "margem_praia_amostras": 0, 
+  "saidas": 4
+ }, 
+ "segmentos_margem": [
+  {
+   "id": "margem-0", 
+   "comprimento_m": 1014.2, 
+   "amostras": 1051, 
+   "cais": 1051, 
+   "praia": 0, 
+   "sem_terreno": 0, 
+   "cota_topo_m": [
+    6.79, 
+    7.26
+   ]
+  }
+ ], 
+ "pieres": [
+  {
+   "osm_id": 1321682676, 
+   "kind": "eixo_sem_largura", 
+   "geometry": "referencia", 
+   "classification": "NEEDS_REVIEW", 
+   "comprimento_m": 100.5, 
+   "navegacao": "sem geometria; barco não colide (largura desconhecida, não inventada)"
+  }, 
+  {
+   "osm_id": 1321682677, 
+   "kind": "eixo_sem_largura", 
+   "geometry": "referencia", 
+   "classification": "NEEDS_REVIEW", 
+   "comprimento_m": 99.6, 
+   "navegacao": "sem geometria; barco não colide (largura desconhecida, não inventada)"
+  }, 
+  {
+   "osm_id": 1426173139, 
+   "kind": "footprint", 
+   "area_m2": 111.9, 
+   "sobre_agua_m2": 111.9, 
+   "sobre_terra_m2": 0.0, 
+   "deck_y_m": 7.2557, 
+   "deck_fonte": "B46 deck_z_candidate_m"
+  }, 
+  {
+   "osm_id": 1426173140, 
+   "kind": "footprint", 
+   "area_m2": 365.8, 
+   "sobre_agua_m2": 365.8, 
+   "sobre_terra_m2": 0.0, 
+   "deck_y_m": 7.2557, 
+   "deck_fonte": "B46 deck_z_candidate_m"
+  }
+ ], 
+ "saidas": [
+  {
+   "inicio_xz": [
+    -264.53, 
+    -59.72
+   ], 
+   "fim_xz": [
+    -248.22, 
+    -77.0
+   ], 
+   "y_base_m": -1.25, 
+   "y_topo_m": 7.256, 
+   "rampa_m": 21.3, 
+   "inclinacao": 0.4, 
+   "largura_m": 2.4, 
+   "direcao_mar": [
+    -0.7273, 
+    -0.6863
+   ], 
+   "tangente": [
+    0.6863, 
+    -0.7273
+   ]
+  }, 
+  {
+   "inicio_xz": [
+    -225.24, 
+    -250.83
+   ], 
+   "fim_xz": [
+    -241.96, 
+    -267.72
+   ], 
+   "y_base_m": -1.25, 
+   "y_topo_m": 7.256, 
+   "rampa_m": 21.3, 
+   "inclinacao": 0.4, 
+   "largura_m": 2.4, 
+   "direcao_mar": [
+    -0.7106, 
+    0.7036
+   ], 
+   "tangente": [
+    -0.7036, 
+    -0.7106
+   ]
+  }, 
+  {
+   "inicio_xz": [
+    -150.55, 
+    -420.93
+   ], 
+   "fim_xz": [
+    -133.7, 
+    -437.68
+   ], 
+   "y_base_m": -1.25, 
+   "y_topo_m": 7.256, 
+   "rampa_m": 21.3, 
+   "inclinacao": 0.4, 
+   "largura_m": 2.4, 
+   "direcao_mar": [
+    -0.7051, 
+    -0.7091
+   ], 
+   "tangente": [
+    0.7091, 
+    -0.7051
+   ]
+  }, 
+  {
+   "inicio_xz": [
+    -9.04, 
+    -561.62
+   ], 
+   "fim_xz": [
+    7.81, 
+    -578.38
+   ], 
+   "y_base_m": -1.25, 
+   "y_topo_m": 7.256, 
+   "rampa_m": 21.3, 
+   "inclinacao": 0.4, 
+   "largura_m": 2.4, 
+   "direcao_mar": [
+    -0.7051, 
+    -0.7091
+   ], 
+   "tangente": [
+    0.7091, 
+    -0.7051
+   ]
+  }
+ ], 
+ "boat": {
+  "casco": {
+   "comprimento_m": 6.0, 
+   "boca_m": 2.2
+  }, 
+  "spawn": {
+   "x": -275.0, 
+   "z": -303.8, 
+   "heading": -1.570796
+  }, 
+  "spawn_livre": true, 
+  "folga_m": 2.3, 
+  "celula_m": 1.0, 
+  "mar_aberto": {
+   "x": -382.5, 
+   "z": -398.5, 
+   "dist_costa_min_m": 150.0
+  }, 
+  "rota_encontrada": true, 
+  "rota_m": 189.2, 
+  "folga_min_rota_m": 2.37
+ }, 
+ "setores": {
+  "origem_xz": [
+   -512.0, 
+   -768.0
+  ], 
+  "tamanho_m": 256.0, 
+  "setores": [
+   {
+    "id": "-3_0", 
+    "file": "sector_-3_0.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-2_3", 
+    "file": "sector_-2_3.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_-1", 
+    "file": "sector_-1_-1.json", 
+    "triangulos": 1798, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_0", 
+    "file": "sector_-1_0.json", 
+    "triangulos": 1984, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_1", 
+    "file": "sector_-1_1.json", 
+    "triangulos": 1984, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_2", 
+    "file": "sector_-1_2.json", 
+    "triangulos": 1984, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_3", 
+    "file": "sector_-1_3.json", 
+    "triangulos": 1984, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "-1_4", 
+    "file": "sector_-1_4.json", 
+    "triangulos": 2010, 
+    "materiais": 2, 
+    "draw_calls_mesclado": 2, 
+    "meshes": 2
+   }, 
+   {
+    "id": "-1_5", 
+    "file": "sector_-1_5.json", 
+    "triangulos": 360, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "0_-2", 
+    "file": "sector_0_-2.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "0_-1", 
+    "file": "sector_0_-1.json", 
+    "triangulos": 1856, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "0_0", 
+    "file": "sector_0_0.json", 
+    "triangulos": 2048, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "0_1", 
+    "file": "sector_0_1.json", 
+    "triangulos": 2618, 
+    "materiais": 5, 
+    "draw_calls_mesclado": 5, 
+    "meshes": 7
+   }, 
+   {
+    "id": "0_2", 
+    "file": "sector_0_2.json", 
+    "triangulos": 2279, 
+    "materiais": 3, 
+    "draw_calls_mesclado": 3, 
+    "meshes": 6
+   }, 
+   {
+    "id": "0_3", 
+    "file": "sector_0_3.json", 
+    "triangulos": 1700, 
+    "materiais": 2, 
+    "draw_calls_mesclado": 2, 
+    "meshes": 2
+   }, 
+   {
+    "id": "0_4", 
+    "file": "sector_0_4.json", 
+    "triangulos": 810, 
+    "materiais": 2, 
+    "draw_calls_mesclado": 2, 
+    "meshes": 2
+   }, 
+   {
+    "id": "0_6", 
+    "file": "sector_0_6.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "1_-3", 
+    "file": "sector_1_-3.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "1_-1", 
+    "file": "sector_1_-1.json", 
+    "triangulos": 1856, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "1_0", 
+    "file": "sector_1_0.json", 
+    "triangulos": 2363, 
+    "materiais": 3, 
+    "draw_calls_mesclado": 3, 
+    "meshes": 5
+   }, 
+   {
+    "id": "1_1", 
+    "file": "sector_1_1.json", 
+    "triangulos": 1963, 
+    "materiais": 5, 
+    "draw_calls_mesclado": 5, 
+    "meshes": 8
+   }, 
+   {
+    "id": "1_2", 
+    "file": "sector_1_2.json", 
+    "triangulos": 2181, 
+    "materiais": 3, 
+    "draw_calls_mesclado": 3, 
+    "meshes": 5
+   }, 
+   {
+    "id": "2_-1", 
+    "file": "sector_2_-1.json", 
+    "triangulos": 1930, 
+    "materiais": 2, 
+    "draw_calls_mesclado": 2, 
+    "meshes": 2
+   }, 
+   {
+    "id": "2_0", 
+    "file": "sector_2_0.json", 
+    "triangulos": 1116, 
+    "materiais": 3, 
+    "draw_calls_mesclado": 3, 
+    "meshes": 6
+   }, 
+   {
+    "id": "2_5", 
+    "file": "sector_2_5.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "3_-3", 
+    "file": "sector_3_-3.json", 
+    "triangulos": 6, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "3_-2", 
+    "file": "sector_3_-2.json", 
+    "triangulos": 298, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "3_-1", 
+    "file": "sector_3_-1.json", 
+    "triangulos": 534, 
+    "materiais": 2, 
+    "draw_calls_mesclado": 2, 
+    "meshes": 2
+   }, 
+   {
+    "id": "4_-3", 
+    "file": "sector_4_-3.json", 
+    "triangulos": 244, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "4_0", 
+    "file": "sector_4_0.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }, 
+   {
+    "id": "4_2", 
+    "file": "sector_4_2.json", 
+    "triangulos": 1, 
+    "materiais": 1, 
+    "draw_calls_mesclado": 1, 
+    "meshes": 1
+   }
+  ], 
+  "resumo": {
+   "setores": 31, 
+   "triangulos_entrada": 35914, 
+   "triangulos_saida": 35914, 
+   "sem_trinca": true, 
+   "triangulos_max_setor": 2618, 
+   "draw_calls_total_mesclado": 52, 
+   "draw_calls_sem_mesclar": 67
+  }
+ }
+}
