@@ -1,7 +1,7 @@
 # scripts/ do lab Three.js
 
-Catalogo gerado no pente fino r10 (2026-12-15): **122 scripts .mjs**
-(80 testes, 18 smokes, 7 provas, 17 outros). Teste/smoke/prova
+Catalogo gerado no pente fino r12 (2026-12-15): **128 scripts .mjs**
+(81 testes, 22 smokes, 8 provas, 17 outros). Teste/smoke/prova
 sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 
 ## Entradas do package.json
@@ -25,18 +25,15 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
   verde-veicular-sob-demanda, viagem-od-ia, authored-runtime-escala)
   pedem teto bem acima de 45 s sob carga das lanes; timeout de lote
   nao e vermelho de assert.
-- Smokes antigos authored-network-live/authored-streets/camera-modos-live
-  esperam servidor externo (BASE_URL/CDP_ENDPOINT 5173/9223 no cabecalho),
-  nao sobem porta propria: nao rodar os tres em paralelo.
 
 ## Vermelho conhecido
 
-- `test-authored-runtime-escala.mjs`: assert de tempo do recorte exato
-  (37,1 s com CPU 44% em 2026-12-15 vs teto 20 s; equivalencia 99,19%
-  provada na r8). Runtime usa recorte pre-baked; otimizar ou re-medir
-  com PC livre e decisao da lane ruas/Claude. Assert nao afrouxado.
-- Resolvido: `prova-spawns-npc-reais.mjs` verde desde a lane NPC r6
-  (distancias iniciais 11/49,2/65,4/86,8 m; exit 0 conferido na r10).
+- `test-authored-runtime-escala.mjs`: checks 1-4 verdes, mas o tempo do
+  recorte estoura o teto de 20 s (33,6 s sob CPU 100% na r11, antes do
+  patch clip/SAT da r12; assert nao afrouxado). Runtime usa recorte
+  pre-baked; lane ruas/Claude decide a alavanca seguinte.
+- `prova-spawns-npc-reais.mjs` resolvido na lane 4 r6 (spawn perto);
+  conferido exit 0 na r10.
 
 ## Catalogo por prefixo
 
@@ -79,11 +76,12 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 - `passe-visual-agua-r8.mjs`
 - `passe-visual-agua.mjs`
 
-### prova (7)
+### prova (8)
 
 - `prova-costura-real.mjs`
 - `prova-npc-grafo-real.mjs`
 - `prova-orla-reflexo-r11.mjs`
+- `prova-orla-reflexo-r12.mjs`
 - `prova-reflexo-gate-r9.mjs`
 - `prova-reflexo-layers-r10.mjs`
 - `prova-spawns-npc-reais.mjs`
@@ -98,7 +96,7 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 
 - `shots-coast.mjs`
 
-### smoke (18)
+### smoke (22)
 
 - `smoke-authored-network-live.mjs`
 - `smoke-authored-network.mjs`
@@ -106,8 +104,12 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 - `smoke-boot-console.mjs`
 - `smoke-camera-modos-live.mjs`
 - `smoke-camera-r13.mjs`
+- `smoke-camera-r14.mjs`
+- `smoke-camera-r15.mjs`
 - `smoke-canal-pier.mjs`
 - `smoke-hud-rodada10.mjs`
+- `smoke-hud-rodada11.mjs`
+- `smoke-hud-rodada12.mjs`
 - `smoke-hud-rodada3.mjs`
 - `smoke-hud-rodada4.mjs`
 - `smoke-hud-rodada5.mjs`
@@ -123,7 +125,7 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 
 - `stage-integra-bus.mjs`
 
-### test (80)
+### test (81)
 
 - `test-authored-runtime-escala.mjs`
 - `test-boot-screen-assinatura.mjs`
@@ -200,6 +202,7 @@ sao entrypoints manuais: nao ter referencia fora daqui nao e ser orfao.
 - `test-tela-inicio.mjs`
 - `test-urban-slice-release.mjs`
 - `test-urbanplayer-partition-ground.mjs`
+- `test-veiculo-entrada-spawn.mjs`
 - `test-verde-veicular-sob-demanda.mjs`
 - `test-viagem-od-ia.mjs`
 - `test-vida-visual-rede.mjs`

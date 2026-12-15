@@ -344,14 +344,19 @@ export function aplicarAuthoredStreets(config, doc) {
 // Mesmo algoritmo de tools/world/authored_streets.py (resolve_overlaps):
 // triângulo menos triângulos convexos, alturas no plano do original.
 function clipHalf(poly, a, b, keepLeft) {
+  // pente fino r11: side inline e reaproveitado (sq vira o sp seguinte);
+  // mesma aritmetica e mesma ordem de saida, metade das avaliacoes.
   const out = [];
-  const side = p => (b[0] - a[0]) * (p[2] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-  for (let i = 0; i < poly.length; i++) {
-    const P = poly[i], Q = poly[(i + 1) % poly.length];
-    const sp = side(P), sq = side(Q);
+  const dx = b[0] - a[0], dz = b[1] - a[1], n = poly.length;
+  if (!n) return out;
+  let P = poly[0], sp = dx * (P[2] - a[1]) - dz * (P[0] - a[0]);
+  for (let i = 0; i < n; i++) {
+    const Q = poly[(i + 1) % n];
+    const sq = dx * (Q[2] - a[1]) - dz * (Q[0] - a[0]);
     const inP = keepLeft ? sp >= 0 : sp <= 0, inQ = keepLeft ? sq >= 0 : sq <= 0;
     if (inP) out.push(P);
     if (inP !== inQ) { const t = sp / (sp - sq); out.push([P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t, P[2] + (Q[2] - P[2]) * t]); }
+    P = Q; sp = sq;
   }
   const d = [];
   for (const v of out) if (!d.length || Math.abs(v[0] - d[d.length - 1][0]) > 1e-9 || Math.abs(v[2] - d[d.length - 1][2]) > 1e-9) d.push(v);
@@ -363,9 +368,12 @@ function satOverlap(P, Q, eps = 1e-3) {
   for (const poly of [P, Q]) for (let i = 0; i < poly.length; i++) {
     const a = poly[i], b = poly[(i + 1) % poly.length]; const ax = b[2] - a[2], az = -(b[0] - a[0]);
     if (Math.abs(ax) < 1e-9 && Math.abs(az) < 1e-9) continue;
-    const L = Math.hypot(ax, az); let p0 = Infinity, p1 = -Infinity, q0 = Infinity, q1 = -Infinity;
-    for (const v of P) { const d = ax * v[0] + az * v[2]; p0 = Math.min(p0, d); p1 = Math.max(p1, d); }
-    for (const v of Q) { const d = ax * v[0] + az * v[2]; q0 = Math.min(q0, d); q1 = Math.max(q1, d); }
+    let p0 = Infinity, p1 = -Infinity, q0 = Infinity, q1 = -Infinity;
+    for (const v of P) { const d = ax * v[0] + az * v[2]; if (d < p0) p0 = d; if (d > p1) p1 = d; }
+    for (const v of Q) { const d = ax * v[0] + az * v[2]; if (d < q0) q0 = d; if (d > q1) q1 = d; }
+    // pente fino r11: separacao clara rejeita sem hypot; eps*L so no quase-toque
+    if (p1 <= q0 || q1 <= p0) return false;
+    const L = Math.hypot(ax, az);
     if (p1 <= q0 + eps * L || q1 <= p0 + eps * L) return false;
   }
   return true;
