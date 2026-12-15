@@ -514,7 +514,28 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   // Fonte: 1 InstancedMesh aditivo fora do reflexo planar, so chuva.
   assert.match(fonteVida, /reflexos-molhados-props/);
   assert.match(fonteVida, /AdditiveBlending/);
-  assert.match(fonteVida, /reflexosMolhados\.visible = climaAtual === 'chuva'/);
+  assert.match(fonteVida, /reflexosMolhados\.visible = reflexoMolhadoOpacidade\(climaAtual\) > 0/);
   assert.match(fonteVida, /reflexosMolhadosVisiveis/);
   console.log(`rodada13 OK reflexos=${lista.length} posteZ=${poste.z.toFixed(2)}`);
+}
+
+// Rodada 14: reflexo no crepusculo fraco opt-in + chuva calibrada.
+{
+  const { REFLEXO_MOLHADO_OPACIDADE, reflexoMolhadoOpacidade } =
+    await import('../src/visualLife.js');
+  assert.equal(reflexoMolhadoOpacidade('dia'), 0);
+  assert.equal(reflexoMolhadoOpacidade('nevoa'), 0);
+  assert.equal(reflexoMolhadoOpacidade('crepusculo'), 0.12);
+  assert.equal(reflexoMolhadoOpacidade('chuva'), 0.24);
+  assert.ok(reflexoMolhadoOpacidade('chuva') < 0.3, 'chuva nao calibrada p/ baixo');
+  assert.equal(reflexoMolhadoOpacidade('crepusculo') * 2,
+    reflexoMolhadoOpacidade('chuva'), 'crepusculo nao e metade da chuva');
+  assert.equal(reflexoMolhadoOpacidade('inventado'), 0);
+  assert.equal(reflexoMolhadoOpacidade(null), 0);
+  assert.deepEqual(Object.keys(REFLEXO_MOLHADO_OPACIDADE).sort(),
+    ['chuva', 'crepusculo', 'dia', 'nevoa']);
+  // Fonte: setClima troca opacidade+visibilidade, snapshot declara.
+  assert.match(fonteVida, /reflexosMolhados\.material\.opacity = reflexoMolhadoOpacidade\(climaAtual\)/);
+  assert.match(fonteVida, /reflexosMolhadosOpacidade/);
+  console.log(`rodada14 OK opacidade crepusculo=${reflexoMolhadoOpacidade('crepusculo')} chuva=${reflexoMolhadoOpacidade('chuva')}`);
 }
