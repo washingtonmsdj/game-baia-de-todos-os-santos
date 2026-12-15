@@ -556,20 +556,80 @@ function instanced(geometry, material, items, place) {
   return mesh;
 }
 
+// Copa por trecho de rua (rodada 11): o placement nao carrega nome
+// de rua, entao a familia da copa vem da celula espacial de 70 m
+// (trecho/quadra) — arvores do mesmo trecho compartilham familia,
+// como plantio de rua, e o tom varia por arvore. Familia florida
+// (ipe) e rara de proposito. Deterministico, sem inventar especie
+// por rua nomeada que o dado nao traz no placement.
+const FAMILIAS_COPA = [
+  { nome: 'verde-vivo', tons: [0x2e7d32, 0x43a047, 0x388e3c] },
+  { nome: 'verde-escuro', tons: [0x1b5e20, 0x2e7d32, 0x33691e] },
+  { nome: 'verde-claro', tons: [0x66bb6a, 0x81c784, 0x558b2f] },
+  { nome: 'amarelado', tons: [0x9e9d24, 0xafb42b, 0x827717] },
+  { nome: 'florido', tons: [0xec7fa5, 0xf2c230, 0xe58bb1] },
+];
+export function familiaCopaArvore(item) {
+  const cx = Math.round((item?.x ?? 0) / 70), cz = Math.round((item?.z ?? 0) / 70);
+  const h = hashText(`copa-trecho:${cx},${cz}`);
+  if (h > 0.93) return FAMILIAS_COPA[4];
+  return FAMILIAS_COPA[Math.floor(h / 0.93 * 4) % 4];
+}
+export function corCopaArvore(item) {
+  const familia = familiaCopaArvore(item);
+  const h = hashText(`copa-arvore:${Math.round((item?.x ?? 0) * 10)},${Math.round((item?.z ?? 0) * 10)}`);
+  return familia.tons[Math.floor(h * familia.tons.length) % familia.tons.length];
+}
+// Sombra de contato falsa dos props (rodada 11): nao ha shadowMap no
+// jogo (lane 5 provou desligado), entao cada prop ganha um disco
+// escuro achatado no chao confirmado do placement, deslocado p/ o
+// lado oposto ao sol da cena (-520,-620 -> sombra p/ +x/+z), raio
+// pela altura/tipo. 1 InstancedMesh p/ todos os props.
+const SOMBRA_DIR = (() => { const m = Math.hypot(520, 620); return [520 / m, 620 / m]; })();
+export function sombrasContatoProps(placements) {
+  const lista = [];
+  const add = (item, tipo, raio, altura) => lista.push({
+    x: item.x + SOMBRA_DIR[0] * altura * 0.22, y: item.y + 0.03,
+    z: item.z + SOMBRA_DIR[1] * altura * 0.22,
+    raio, alongamento: 1.35, rotacao: Math.atan2(SOMBRA_DIR[1], SOMBRA_DIR[0]), tipo });
+  for (const t of placements?.trees ?? []) add(t, 'arvore', 1.85 * (t.scale ?? 1), 3.55 * (t.scale ?? 1));
+  for (const l of placements?.lamps ?? []) add(l, 'poste', 0.55, 4.6);
+  for (const f of placements?.planters ?? []) add(f, 'floreira', 1.0 * (f.scale ?? 1), 0.55);
+  for (const b of placements?.bollards ?? []) add(b, 'balizador', 0.34, b.travessia ? 1.05 : 0.75);
+  return lista;
+}
+// Pocas da chuva (rodada 11): so sobre calcada confirmada — derivam
+// de floreiras/balizadores ja validados no placement, subconjunto
+// deterministico, teto 140. So visiveis no clima chuva (+1 draw
+// call declarado so ai, alem do Points da chuva).
+export function pocasChuvaProps(placements) {
+  const base = [...(placements?.planters ?? []), ...(placements?.bollards ?? [])];
+  const lista = [];
+  for (const item of base) {
+    const h = hashText(`poca:${Math.round(item.x * 10)},${Math.round(item.z * 10)}`);
+    if (h > 0.38) continue;
+    lista.push({ x: item.x + (h - 0.19) * 3, y: item.y + 0.035,
+      z: item.z + (0.19 - h) * 2.4, raio: 0.7 + h * 1.9,
+      alongamento: 1.5 + h, rotacao: h * Math.PI });
+    if (lista.length >= 140) break;
+  }
+  return lista;
+}
+
 export const CLIMAS_VIDA = ['dia', 'crepusculo', 'nevoa', 'chuva'];
 const PALETAS_CLIMA = {
   dia: { bg: 0x9fd3e8, fog: 0xc7e3ee, fogNear: 220, fogFar: 900, top: 0x3f8fd2, horizon: 0xd9f0f7, warm: 0xffd9a0,
     sun: 0xffe9a8, sunY: 330, sunScale: 1, sunOpacity: 0.95, cloud: 0xffffff, cloudOpacity: 0.82,
-    sea: 0x147d9e, seaEmissive: 0x06394d, seaEmissiveI: 0.55, lampI: 1.5, bollardI: 0.55 },
+    sea: 0x147d9e, seaEmissive: 0x06394d, seaEmissiveI: 0.55, lampI: 1.5, bollardI: 0.55, sombraI: 0.34 },
   crepusculo: { bg: 0x5b6fa6, fog: 0xd9a37e, fogNear: 220, fogFar: 900, top: 0x2e4370, horizon: 0xf2b27d, warm: 0xff9a4d,
     sun: 0xffb35c, sunY: 95, sunScale: 46 / 34, sunOpacity: 0.95, cloud: 0xf6c9a8, cloudOpacity: 0.7,
-    sea: 0x1a5f7d, seaEmissive: 0x8a4a1d, seaEmissiveI: 0.35, lampI: 2.6, bollardI: 1.1 },
+    sea: 0x1a5f7d, seaEmissive: 0x8a4a1d, seaEmissiveI: 0.35, lampI: 2.6, bollardI: 1.1, sombraI: 0.3 },
   nevoa: { bg: 0xc9d6da, fog: 0xd4dee0, fogNear: 55, fogFar: 430, top: 0x8fb2c4, horizon: 0xe6eeee, warm: 0xf2e3c2,
     sun: 0xfff2d0, sunY: 240, sunScale: 1.2, sunOpacity: 0.35, cloud: 0xe8eeee, cloudOpacity: 0.9,
-    sea: 0x4d7d8c, seaEmissive: 0x2c4a52, seaEmissiveI: 0.3, lampI: 2.2, bollardI: 0.9 },
+    sea: 0x4d7d8c, seaEmissive: 0x2c4a52, seaEmissiveI: 0.3, lampI: 2.2, bollardI: 0.9, sombraI: 0.16 },
   chuva: { bg: 0x7e939e, fog: 0x9db2ba, fogNear: 90, fogFar: 620, top: 0x4d6a7d, horizon: 0xb9c8cc, warm: 0xc9bfa8,
     sun: 0xe8e2cc, sunY: 260, sunScale: 1, sunOpacity: 0.18, cloud: 0x9fb2b8, cloudOpacity: 0.95,
-    sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0 },
+    sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0, sombraI: 0.12 },
 };
 
 export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false, clima = null } = {}) {
@@ -655,13 +715,17 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.95 }), placements.trees,
     (item, position, euler, scale) => { position.set(item.x, item.y + 1.3 * item.scale, item.z);
       euler.set(0, item.rotation, 0); scale.setScalar(item.scale); });
-  const canopyColors = [0x2e7d32, 0x43a047, 0x66bb6a, 0x1b5e20];
+  const copasFamilias = {};
+  for (const t of placements.trees) {
+    const f = familiaCopaArvore(t).nome;
+    copasFamilias[f] = (copasFamilias[f] ?? 0) + 1;
+  }
   const canopy = instanced(new THREE.IcosahedronGeometry(1.55, 1),
     new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), placements.trees,
     (item, position, euler, scale) => { position.set(item.x, item.y + 3.55 * item.scale, item.z);
       euler.set(0, item.rotation, 0); scale.set(item.scale, item.scale * 1.18, item.scale); });
   if (canopy) placements.trees.forEach((item, index) =>
-    canopy.setColorAt(index, new THREE.Color(canopyColors[index % canopyColors.length])));
+    canopy.setColorAt(index, new THREE.Color(corCopaArvore(item))));
   if (canopy?.instanceColor) canopy.instanceColor.needsUpdate = true;
   const pole = instanced(new THREE.CylinderGeometry(0.07, 0.1, 4.6, 7),
     new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.65 }), placements.lamps,
@@ -704,6 +768,38 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     [pole, 'postes'], [lampArm, 'postes-bracos'], [lampHead, 'postes-luzes'], [planter, 'floreiras'], [bollard, 'balizadores'], [bollardTravessia, 'balizadores-travessia']]) {
     if (mesh) { mesh.name = name; group.add(mesh); }
   }
+
+  // Sombra de contato (1 InstancedMesh, +1 draw call declarado) e
+  // pocas da chuva (1 InstancedMesh, so visivel na chuva). Fora do
+  // reflexo planar (boasSemReflexo, contrato da lane 6).
+  const sombrasLista = sombrasContatoProps(placements);
+  const discoChao = (lista, material, nome) => {
+    const mesh = instanced(new THREE.CircleGeometry(1, 20), material, lista,
+      (item, position, euler, scale) => {
+        position.set(item.x, item.y, item.z);
+        euler.set(-Math.PI / 2, 0, item.rotacao);
+        scale.set(item.raio * item.alongamento, item.raio, 1);
+      });
+    if (mesh) {
+      mesh.name = nome;
+      mesh.renderOrder = 1;
+      mesh.userData.boasSemReflexo = true;
+      group.add(mesh);
+    }
+    return mesh;
+  };
+  const sombrasContato = discoChao(sombrasLista,
+    new THREE.MeshBasicMaterial({ color: 0x10202a, transparent: true,
+      opacity: paleta().sombraI, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1 }),
+    'sombras-contato-props');
+  const pocasLista = pocasChuvaProps(placements);
+  const pocas = discoChao(pocasLista,
+    new THREE.MeshBasicMaterial({ color: 0xa8c8d4, transparent: true,
+      opacity: 0.5, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2 }),
+    'pocas-chuva');
+  if (pocas) pocas.visible = climaAtual === 'chuva';
 
   const birdPositions = new Float32Array(36 * 3);
   const birdGeometry = new THREE.BufferGeometry();
@@ -802,9 +898,15 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       if (lampHead) lampHead.material.emissiveIntensity = p.lampI;
       if (bollardTravessia) bollardTravessia.material.emissiveIntensity = p.bollardI;
       chuva.visible = climaAtual === 'chuva';
+      if (sombrasContato) sombrasContato.material.opacity = p.sombraI;
+      if (pocas) pocas.visible = climaAtual === 'chuva';
       return climaAtual;
     },
-    snapshot: () => ({ enabled: true, clima: climaAtual, crepusculo: climaAtual === 'crepusculo', chuvaPontos: chuva.visible ? CHUVA_PONTOS : 0, tintedMaterials, propsSource,
+    snapshot: () => ({ enabled: true, clima: climaAtual, crepusculo: climaAtual === 'crepusculo', chuvaPontos: chuva.visible ? CHUVA_PONTOS : 0,
+      sombrasContato: sombrasLista.length, sombraOpacidade: paleta().sombraI,
+      copasFamilias, pocasChuva: pocasLista.length,
+      pocasVisiveis: pocas?.visible ? pocasLista.length : 0,
+      tintedMaterials, propsSource,
       propsStats: usaAutoral ? autoral.stats : null,
       lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,
       trees: placements.trees.length, lamps: placements.lamps.length,
