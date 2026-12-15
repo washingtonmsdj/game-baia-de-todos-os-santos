@@ -363,6 +363,35 @@ function clipHalf(poly, a, b, keepLeft) {
   if (d.length > 1 && Math.abs(d[0][0] - d[d.length - 1][0]) <= 1e-9 && Math.abs(d[0][2] - d[d.length - 1][2]) <= 1e-9) d.pop();
   return d;
 }
+// pente fino r14: os dois lados da mesma aresta num passe so --
+// [clipHalf(poly,a,b,false), clipHalf(poly,a,b,true)] com os `side`
+// avaliados uma vez (o subtractTri chamava os dois por aresta).
+// Vertice sobre a aresta (side=0) entra nos dois, como antes; a
+// interseccao e calculada uma vez e copiada p/ cada lado que cruza.
+function clipBoth(poly, a, b) {
+  const fora = [], dentro = [];
+  const dx = b[0] - a[0], dz = b[1] - a[1], n = poly.length;
+  if (!n) return [fora, dentro];
+  let fX = 0, fZ = 0, dX = 0, dZ = 0;   // ultimo mantido de cada lado
+  let P = poly[0], sp = dx * (P[2] - a[1]) - dz * (P[0] - a[0]);
+  for (let i = 0; i < n; i++) {
+    const Q = poly[(i + 1) % n];
+    const sq = dx * (Q[2] - a[1]) - dz * (Q[0] - a[0]);
+    const fP = sp <= 0, fQ = sq <= 0, dP = sp >= 0, dQ = sq >= 0;
+    if (fP && (!fora.length || Math.abs(P[0] - fX) > 1e-9 || Math.abs(P[2] - fZ) > 1e-9)) { fora.push(P); fX = P[0]; fZ = P[2]; }
+    if (dP && (!dentro.length || Math.abs(P[0] - dX) > 1e-9 || Math.abs(P[2] - dZ) > 1e-9)) { dentro.push(P); dX = P[0]; dZ = P[2]; }
+    const cF = fP !== fQ, cD = dP !== dQ;
+    if (cF || cD) {
+      const t = sp / (sp - sq), x = P[0] + (Q[0] - P[0]) * t, y = P[1] + (Q[1] - P[1]) * t, z = P[2] + (Q[2] - P[2]) * t;
+      if (cF && (!fora.length || Math.abs(x - fX) > 1e-9 || Math.abs(z - fZ) > 1e-9)) { fora.push([x, y, z]); fX = x; fZ = z; }
+      if (cD && (!dentro.length || Math.abs(x - dX) > 1e-9 || Math.abs(z - dZ) > 1e-9)) { dentro.push([x, y, z]); dX = x; dZ = z; }
+    }
+    P = Q; sp = sq;
+  }
+  if (fora.length > 1 && Math.abs(fora[0][0] - fora[fora.length - 1][0]) <= 1e-9 && Math.abs(fora[0][2] - fora[fora.length - 1][2]) <= 1e-9) fora.pop();
+  if (dentro.length > 1 && Math.abs(dentro[0][0] - dentro[dentro.length - 1][0]) <= 1e-9 && Math.abs(dentro[0][2] - dentro[dentro.length - 1][2]) <= 1e-9) dentro.pop();
+  return [fora, dentro];
+}
 const area2 = poly => { let s = 0; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; s += a[0] * b[2] - b[0] * a[2]; } return Math.abs(s) / 2; };
 function satOverlap(P, Q, eps = 1e-3) {
   for (const poly of [P, Q]) for (let i = 0; i < poly.length; i++) {
@@ -468,9 +497,10 @@ function subtractTri(poly, tri) {
   const pieces = []; let rest = poly;
   for (let i = 0; i < n; i++) {
     const a = t[i], b = t[(i + 1) % n];
-    const outside = clipHalf(rest, a, b, false);
+    const par = clipBoth(rest, a, b);   // outside+rest num passe (r14)
+    const outside = par[0];
     if (outside.length >= 3 && area2(outside) > 2e-5) pieces.push(outside);
-    rest = clipHalf(rest, a, b, true);
+    rest = par[1];
     if (rest.length < 3) break;
   }
   return pieces;
