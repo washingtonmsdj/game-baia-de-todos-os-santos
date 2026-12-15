@@ -616,6 +616,30 @@ export function pocasChuvaProps(placements) {
   return lista;
 }
 
+// Reflexo de luz no chao molhado (rodada 13): faixa emissiva
+// alongada sob a luz do poste com braco (pista confirmada na sonda)
+// e sob o balizador de travessia, so visivel na chuva (+1 draw call
+// declarado so ai, 1 InstancedMesh aditivo p/ todos). Poste sem
+// braco nao ganha faixa: sem pista confirmada, direcao seria
+// inventada. E brilho falso declarado, nao reflexo planar.
+export function reflexosMolhadosProps(placements) {
+  const lista = [];
+  for (const l of placements?.lamps ?? []) {
+    if (!l.braco) continue;
+    const dx = Math.cos(l.rotation), dz = -Math.sin(l.rotation);
+    lista.push({ x: l.x + dx * 2.35, y: l.y + 0.045, z: l.z + dz * 2.35,
+      raio: 0.22, alongamento: 6, rotacao: Math.atan2(dz, dx),
+      tipo: 'poste', cor: 0xffc95c });
+  }
+  for (const b of placements?.bollards ?? []) {
+    if (!b.travessia) continue;
+    lista.push({ x: b.x, y: b.y + 0.045, z: b.z,
+      raio: 0.16, alongamento: 4, rotacao: b.rotation ?? 0,
+      tipo: 'balizador-travessia', cor: 0xff8c1a });
+  }
+  return lista;
+}
+
 
 // Brilho molhado (rodada 12): chuva escurece e baixa a rugosidade
 // das superficies de rua (pista/sarjeta/calcada/meio-fio/decal do
@@ -887,6 +911,19 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       polygonOffset: true, polygonOffsetFactor: -2 }),
     'pocas-chuva');
   if (pocas) pocas.visible = climaAtual === 'chuva';
+  const reflexosLista = reflexosMolhadosProps(placements);
+  const reflexosMolhados = discoChao(reflexosLista,
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
+      opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -3 }),
+    'reflexos-molhados-props');
+  if (reflexosMolhados) {
+    reflexosLista.forEach((item, index) =>
+      reflexosMolhados.setColorAt(index, new THREE.Color(item.cor)));
+    if (reflexosMolhados.instanceColor) reflexosMolhados.instanceColor.needsUpdate = true;
+    reflexosMolhados.renderOrder = 2;
+    reflexosMolhados.visible = climaAtual === 'chuva';
+  }
 
   // Sombra de contato dos predios: 1 malha mesclada das pegadas
   // candidatas deslocadas do sol (+1 draw call declarado), y
@@ -1051,6 +1088,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       chuva.visible = climaAtual === 'chuva';
       if (sombrasContato) sombrasContato.material.opacity = p.sombraI;
       if (pocas) pocas.visible = climaAtual === 'chuva';
+      if (reflexosMolhados) reflexosMolhados.visible = climaAtual === 'chuva';
       if (sombrasPredio) sombrasPredio.material.opacity = p.sombraPredioI;
       for (const registro of superficiesMolhaveis.values())
         aplicarMolhadoMaterial(registro.material, climaAtual, registro.original);
@@ -1069,6 +1107,10 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
         .find((r) => r.role === 'pista');
         return pista ? Math.round(pista.material.roughness * 1000) / 1000 : null; })(),
       pocasVisiveis: pocas?.visible ? pocasLista.length : 0,
+      reflexosMolhados: reflexosLista.length,
+      reflexosMolhadosPostes: reflexosLista.filter((r) => r.tipo === 'poste').length,
+      reflexosMolhadosBalizadores: reflexosLista.filter((r) => r.tipo === 'balizador-travessia').length,
+      reflexosMolhadosVisiveis: reflexosMolhados?.visible ? reflexosLista.length : 0,
       tintedMaterials, propsSource,
       propsStats: usaAutoral ? autoral.stats : null,
       lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,

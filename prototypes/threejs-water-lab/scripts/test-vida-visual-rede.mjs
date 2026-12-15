@@ -489,3 +489,32 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.match(fonteVida, /asfaltoRoughness/);
   console.log(`rodada12 OK molhadoChuva=${molhadoPorClima('chuva').roughness} sombrasPredio=${sombras.lista.length}/${sombras.total}`);
 }
+
+// Rodada 13: reflexo de luz no chao molhado (poste com braco +
+// balizador de travessia, so na chuva).
+{
+  const { reflexosMolhadosProps } = await import('../src/visualLife.js');
+  const pl = { lamps: [
+      { x: 0, y: 50, z: 0, braco: true, rotation: Math.PI / 2 },
+      { x: 20, y: 50, z: 0, rotation: 1.1 }],
+    bollards: [
+      { x: 30, y: 50, z: 5, travessia: true, rotation: 0.3 },
+      { x: 40, y: 50, z: 5, rotation: 0 }] };
+  const lista = reflexosMolhadosProps(pl);
+  assert.equal(lista.length, 2, `reflexos=${lista.length}`);
+  const poste = lista.find((r) => r.tipo === 'poste');
+  // Braco mira -Z (rotation pi/2): faixa sob a luz, deslocada p/ -Z.
+  assert.ok(poste.z < -2 && Math.abs(poste.x) < 0.01, `faixa fora da luz ${JSON.stringify(poste)}`);
+  assert.ok(Math.abs(poste.y - 50.045) < 0.001 && poste.alongamento > 4);
+  const bal = lista.find((r) => r.tipo === 'balizador-travessia');
+  assert.ok(bal.x === 30 && bal.cor !== poste.cor, 'balizador sem cor propria');
+  assert.deepEqual(reflexosMolhadosProps(pl), lista, 'reflexo nao deterministico');
+  assert.equal(reflexosMolhadosProps(null).length, 0);
+  assert.equal(reflexosMolhadosProps({}).length, 0);
+  // Fonte: 1 InstancedMesh aditivo fora do reflexo planar, so chuva.
+  assert.match(fonteVida, /reflexos-molhados-props/);
+  assert.match(fonteVida, /AdditiveBlending/);
+  assert.match(fonteVida, /reflexosMolhados\.visible = climaAtual === 'chuva'/);
+  assert.match(fonteVida, /reflexosMolhadosVisiveis/);
+  console.log(`rodada13 OK reflexos=${lista.length} posteZ=${poste.z.toFixed(2)}`);
+}
