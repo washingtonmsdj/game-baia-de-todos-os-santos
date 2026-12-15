@@ -93,6 +93,7 @@ async function main() {
       missaoRecorde:document.querySelector('[data-menu-missao-recorde]')?.innerText??null,
       missaoNota:document.querySelector('[data-menu-missao-nota]')?.innerText??null,
       etapa:document.querySelector('[data-menu-etapa]')?.innerText??null,
+      meta:document.querySelector('[data-menu-meta]')?.innerText??null,
       menuT0:window.__ALL_SAINTS_MENU_T0__??null,
       menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,
       boot:window.__ALL_SAINTS_BOOT__?.snapshot?.()??null,
@@ -129,6 +130,8 @@ async function main() {
     if (v) {
       pronto = JSON.parse(v);
       resultado.ultimoMenu = pronto; gravar();
+      // Rodada 4: amostra o ETA honesto durante o carregamento.
+      if (pronto.menu?.eta?.texto) (resultado.etaAmostras ??= []).push(pronto.menu.eta.texto);
       if (pronto.menu?.estado === 'menu-pronto') break;
       if (pronto.menu?.estado === 'erro') throw new Error(`boot erro atras do menu: ${JSON.stringify(pronto.boot?.erro)}`);
     }
@@ -139,15 +142,17 @@ async function main() {
   resultado.fotoMenuPronto = await foto('menu-pronto-continuar-1280x720.png');
   gravar();
 
-  // Rodada 3: semeia save de missao real (etapa sinal, posicao perto
-  // do spawn lido do runtime) e recarrega o menu para provar o
-  // Continuar retomando etapa/pontos/posicao + fonte assinar.
+  // Rodada 3/4: semeia save de missao real DIRIGINDO (etapa sinal,
+  // carro perto do spawn lido do runtime) e recarrega o menu para
+  // provar o Continuar retomando etapa/pontos dentro do carro.
   resultado.semeaduraSave = JSON.parse(await avaliar(`JSON.stringify((()=>{const a=window.__ALL_SAINTS__;
     const spawn=a?.config?.spawn??null; if(!spawn) return {ok:false};
     const posicao=[spawn[0]+2,spawn[1],spawn[2]];
+    const veiculoPosicao=[spawn[0]+6,spawn[1],spawn[2]];
     localStorage.setItem('boas-missao-save-v1', JSON.stringify({versao:1,etapaId:'sinal',
-      concluidas:['olhar','juncao'],pontos:60,posicao,headingRad:null,duracaoMs:90000,salvoEm:Date.now()}));
-    return {ok:true,spawn,posicao};})())`));
+      concluidas:['olhar','juncao'],pontos:60,posicao,headingRad:null,duracaoMs:90000,salvoEm:Date.now(),
+      contexto:'veiculo',veiculoPosicao,veiculoHeadingRad:0}));
+    return {ok:true,spawn,posicao,veiculoPosicao};})())`));
   const tSave = Date.now();
   await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&vehicle=1&water=1&menu=1` });
   let prontoSave = null;
@@ -201,16 +206,18 @@ async function main() {
     && resultado.ultimoMenu?.menu?.fonteProgresso === 'assinar'
     && (resultado.ultimoMenu?.missaoRecorde ?? '').includes('etapa 3/4')
     && (resultado.ultimoMenu?.missaoRecorde ?? '').includes('310 pts')
-    && (resultado.ultimoMenu?.missaoNota ?? '').includes('posição salvas')
+    && (resultado.ultimoMenu?.missaoRecorde ?? '').includes('salvo dirigindo')
     && resultado.aposJogar?.objetivo?.etapa?.id === 'sinal'
     && resultado.aposJogar?.objetivo?.missao?.pontos === 60
     && resultado.semeaduraSave?.ok === true
     && Array.isArray(resultado.aposJogar?.posicao)
-    && Math.hypot(resultado.aposJogar.posicao[0] - resultado.semeaduraSave.posicao[0],
-      resultado.aposJogar.posicao[2] - resultado.semeaduraSave.posicao[2]) < 3
+    && resultado.aposJogar?.saveMissao?.contextoRestaurado === 'veiculo'
+    && Math.hypot(resultado.aposJogar.posicao[0] - resultado.semeaduraSave.veiculoPosicao[0],
+      resultado.aposJogar.posicao[2] - resultado.semeaduraSave.veiculoPosicao[2]) < 3
     && resultado.aposJogar?.menu?.estado === 'jogando' && resultado.aposJogar?.menuOculto === true
     && resultado.aposJogar?.grounded === true && resultado.aposJogar?.falls === 0
     && resultado.autostart?.menu?.autostart === true && resultado.autostart?.menuOculto === true
+    && (resultado.etaAmostras ?? []).length > 0
     && resultado.excecoes.length === 0);
   gravar();
   console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, aposJogar: resultado.aposJogar, autostart: resultado.autostart, console: resultado.console, excecoes: resultado.excecoes }, null, 2));

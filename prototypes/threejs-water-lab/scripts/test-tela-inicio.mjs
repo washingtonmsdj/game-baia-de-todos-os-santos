@@ -2,7 +2,8 @@
 // Uso: node scripts/test-tela-inicio.mjs
 import assert from 'node:assert/strict';
 import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, DICAS_MENU,
-  lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU } from '../src/telaInicio.js';
+  lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU,
+  estimarRestanteBoot, aplicarFundoCapturaMenu, FUNDO_CAPTURA_MENU } from '../src/telaInicio.js';
 import { SAVE_MISSAO_KEY, montarSaveMissao } from '../src/saveMissao.js';
 
 let passou = 0;
@@ -244,6 +245,33 @@ t('save de missao (rodada 3): Continuar retoma, Recomecar apaga', () => {
   el2.filhos.get('[data-menu-jogar]').listeners.click();
   assert.equal(entrada2.modo, 'novo');
   assert.equal(entrada2.save, null);
+});
+
+t('eta honesto (rodada 4): faixa, cedo sem base, parado sem chute', () => {
+  assert.equal(estimarRestanteBoot({ progresso: 1, decorridoMs: 40000 }).restanteMs, 0);
+  assert.equal(estimarRestanteBoot({ progresso: 0.1, decorridoMs: 20000 }).motivo, 'cedo');
+  assert.equal(estimarRestanteBoot({ progresso: 0.5, decorridoMs: 2000 }).motivo, 'cedo');
+  const e = estimarRestanteBoot({ progresso: 0.5, decorridoMs: 20000 });
+  assert.equal(e.restanteMs, 20000);
+  assert.ok(e.minMs <= 20000 && e.maxMs >= 20000, 'faixa cobre a extrapolacao');
+  assert.ok(e.texto.includes('estimativa'));
+  const parado = estimarRestanteBoot({ progresso: 0.5, decorridoMs: 60000, semAvancoMs: 15000 });
+  assert.equal(parado.restanteMs, null);
+  assert.ok(parado.texto.includes('sem avanço há 15s'));
+  const atrasado = estimarRestanteBoot({ progresso: 0.5, decorridoMs: 20000, atrasado: true });
+  assert.ok(atrasado.restanteMs > e.restanteMs, 'atrasado alarga a estimativa');
+});
+
+t('fundo captura preparado (rodada 4): sem aprovacao nao aplica', () => {
+  assert.equal(FUNDO_CAPTURA_MENU, null, 'nenhuma captura aprovada ainda');
+  const arte = { style: {} };
+  const el = { querySelector: (sel) => (sel === '.menu-arte' ? arte : null),
+    classList: { _s: new Set(), add(c) { this._s.add(c); } } };
+  assert.equal(aplicarFundoCapturaMenu(el), false, 'null nao aplica');
+  assert.equal(arte.style.backgroundImage, undefined);
+  assert.equal(aplicarFundoCapturaMenu(el, 'fundo-menu.webp'), true);
+  assert.ok(arte.style.backgroundImage.includes('fundo-menu.webp'));
+  assert.ok(el.classList._s.has('menu-com-captura'));
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

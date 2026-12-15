@@ -42,6 +42,34 @@ export function estadoMenu(bootStatus, clicouJogar, autostart) {
   return clicouJogar ? 'aguardando' : 'menu-carregando';
 }
 
+// Rodada 4: tempo restante HONESTO. O progresso do boot nao e
+// linear (etapas pesadas no fim), entao nada de "faltam 12s" seco:
+// faixa larga (0,7x-1,6x da extrapolacao) arredondada em 5 s, so
+// com base minima (progresso>=15% e >=3 s), e some quando o avanco
+// para (>10 s sem progresso) — ai o menu declara a parada em vez
+// de chutar numero.
+export function estimarRestanteBoot({ progresso = 0, decorridoMs = 0,
+  semAvancoMs = 0, atrasado = false } = {}) {
+  if (progresso >= 1) return { restanteMs: 0, minMs: 0, maxMs: 0, texto: 'pronto' };
+  if (semAvancoMs > 10000) {
+    return { restanteMs: null, motivo: 'sem-avanco',
+      texto: `sem avanço há ${Math.round(semAvancoMs / 1000)}s — sem estimativa confiável` };
+  }
+  if (progresso < 0.15 || decorridoMs < 3000) {
+    return { restanteMs: null, motivo: 'cedo', texto: 'estimativa ainda sem base' };
+  }
+  const base = decorridoMs * (1 - progresso) / progresso * (atrasado ? 1.5 : 1);
+  const redondo5 = (ms) => Math.max(5000, Math.round(ms / 5000) * 5000);
+  const minMs = redondo5(base * 0.7);
+  const maxMs = Math.max(minMs, redondo5(base * 1.6));
+  return {
+    restanteMs: Math.round(base), minMs, maxMs,
+    texto: minMs === maxMs
+      ? `faltam ~${minMs / 1000}s (estimativa)`
+      : `faltam ~${minMs / 1000}–${maxMs / 1000}s (estimativa)`,
+  };
+}
+
 export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
   if (!dicas.length) return '';
   const indice = Math.floor(Math.max(0, segundosDecorridos) / 7) % dicas.length;
@@ -62,7 +90,22 @@ export const RECORDE_KEY_MENU = 'boas-missao-corredor-recorde-v1';
 export const CAMERA_KEY_MENU = 'bay-camera-v1';
 // Fundo com captura real: so entra com captura aprovada pelo dono e
 // leve (webp/jpg em public/). Sem aprovacao, null = ilustracao SVG.
+// Rodada 4: caminho pronto e testado (aplicarFundoCapturaMenu +
+// classe menu-com-captura no CSS critico do index); trocar esta
+// constante pela URL aprovada e o unico passo. Candidatas atuais
+// (artifacts/tela-inicio/ no PC, nenhuma aprovada): menu-pronto-
+// continuar-1280x720.png (~326 KB) e menu-save-continuar-1280x720.png
+// (~317 KB) — pesadas para o boot; converter p/ webp <=120 KB antes.
 export const FUNDO_CAPTURA_MENU = null;
+
+export function aplicarFundoCapturaMenu(elemento, url = FUNDO_CAPTURA_MENU) {
+  if (!elemento || !url) return false;
+  const arte = elemento.querySelector?.('.menu-arte');
+  if (!arte) return false;
+  arte.style.backgroundImage = `url("${url}")`;
+  elemento.classList?.add?.('menu-com-captura');
+  return true;
+}
 
 export function lerRecordeMenu(storage) {
   try {
@@ -205,6 +248,8 @@ export function createStartScreen(elemento, opcoes = {}) {
     // Rodada 3: progresso via boot.assinar (lane 2) quando existe;
     // polling de 200 ms so como fallback de boot antigo/sem assinar.
     fonteProgresso: 'polling',
+    ultimoAvancoEm: agora(),
+    eta: null,
   };
   const storage = opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
   let saveMissao = lerSaveMissao(storage);
@@ -224,6 +269,7 @@ export function createStartScreen(elemento, opcoes = {}) {
 
   const q = (sel) => elemento?.querySelector?.(sel) ?? null;
   if (elemento && !q('[data-menu-jogar]')) elemento.innerHTML = markupMenu();
+  aplicarFundoCapturaMenu(elemento);
   const el = {
     jogar: q('[data-menu-jogar]'),
     recomecar: q('[data-menu-recomecar]'),
@@ -266,6 +312,7 @@ export function createStartScreen(elemento, opcoes = {}) {
       progresso: estado.progresso,
       menuVisivelEmMs: estado.menuVisivelEmMs,
       fonteProgresso: estado.fonteProgresso,
+      eta: estado.eta,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
       missao: {
         continuar: missao.continuar,
@@ -317,10 +364,16 @@ export function createStartScreen(elemento, opcoes = {}) {
         ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
         : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`;
     }
+    estado.eta = estado.estado === 'menu-pronto' ? null : estimarRestanteBoot({
+      progresso: estado.progresso,
+      decorridoMs: agora() - estado.iniciadoEm,
+      semAvancoMs: agora() - estado.ultimoAvancoEm,
+      atrasado: Boolean(bootSnap?.atrasado),
+    });
     if (el.meta) {
       el.meta.textContent = estado.estado === 'menu-pronto'
         ? `Carregado em ${segundos}s · o mundo já está de pé atrás do menu.`
-        : `${pct}% · ${segundos}s${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
+        : `${pct}% · ${segundos}s · ${estado.eta.texto}${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
     }
     if (el.dica) el.dica.textContent = dicaPara(segundos);
     if (el.jogar) {
@@ -355,7 +408,9 @@ export function createStartScreen(elemento, opcoes = {}) {
       estado.bootStatus = bootSnap.status ?? estado.bootStatus;
       estado.etapa = bootSnap.etapa ?? estado.etapa;
       if (Number.isFinite(bootSnap.progresso)) {
-        estado.progresso = Math.max(estado.progresso, Math.min(1, bootSnap.progresso));
+        const novo = Math.max(estado.progresso, Math.min(1, bootSnap.progresso));
+        if (novo > estado.progresso + 0.001) estado.ultimoAvancoEm = agora();
+        estado.progresso = novo;
       }
       if (bootSnap.status === 'pronto') estado.progresso = 1;
     }

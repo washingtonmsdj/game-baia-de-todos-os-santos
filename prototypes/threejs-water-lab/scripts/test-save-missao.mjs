@@ -62,4 +62,25 @@ t('resumo: etapa, pontos e texto honesto', () => {
   assert.equal(resumoSaveMissao(null), null);
 });
 
+t('rodada 4: save dirigindo guarda carro; antigo sem contexto = ape', () => {
+  const s = montarSaveMissao({ concluidas: ['olhar', 'juncao'], pontos: 60,
+    posicao: [10, 68, -20], contexto: 'veiculo',
+    veiculoPosicao: [12, 67.5, -22], veiculoHeadingRad: 2.1 });
+  assert.equal(s.contexto, 'veiculo');
+  assert.deepEqual(s.veiculoPosicao, [12, 67.5, -22]);
+  assert.equal(s.veiculoHeadingRad, 2.1);
+  const r = resumoSaveMissao(s);
+  assert.equal(r.contexto, 'veiculo');
+  assert.ok(r.texto.includes('salvo dirigindo'));
+  // Retrocompativel: save da rodada 3 sem contexto continua valido.
+  const antigo = validarSaveMissao({ versao: 1, concluidas: ['olhar'], pontos: 10, posicao: [0, 60, 0] });
+  assert.equal(antigo.contexto, 'ape');
+  assert.equal(antigo.veiculoPosicao, null);
+  // Dirigindo sem posicao do carro ou com posicao absurda: rejeita.
+  assert.equal(montarSaveMissao({ concluidas: [], posicao: [0, 60, 0], contexto: 'veiculo' }), null);
+  assert.equal(montarSaveMissao({ concluidas: [], posicao: [0, 60, 0], contexto: 'veiculo',
+    veiculoPosicao: [99999, 60, 0] }), null);
+  assert.equal(montarSaveMissao({ concluidas: [], posicao: [0, 60, 0], contexto: 'voando' }), null);
+});
+
 console.log(`test-save-missao: ${passou}/${passou} ok`);

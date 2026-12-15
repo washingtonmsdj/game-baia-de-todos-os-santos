@@ -7,6 +7,11 @@
 #tela-inicio{position:fixed;inset:0;z-index:15;overflow:hidden;background:#123a52;color:#e8f2f5;font:14px system-ui,sans-serif}
 #tela-inicio.menu-oculto,#tela-inicio[hidden]{display:none}
 .menu-arte{position:absolute;inset:0}.menu-arte svg{width:100%;height:100%;display:block}
+/* Rodada 4: fundo com captura real aprovado (FUNDO_CAPTURA_MENU) */
+#tela-inicio.menu-com-captura .menu-arte{background-size:cover;background-position:center}
+#tela-inicio.menu-com-captura .menu-arte svg{opacity:.18}
+#tela-inicio.menu-com-captura::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0d2735b8,#0d273533 55%,transparent);pointer-events:none}
+#tela-inicio.menu-com-captura .menu-painel{z-index:1}
 .menu-painel{position:absolute;left:clamp(16px,6vw,84px);top:50%;transform:translateY(-50%);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:26px 28px;background:#0d2735e8;border:1px solid #d1e5e355;border-radius:14px;box-shadow:0 24px 70px #000a}
 .menu-kicker{margin:0 0 8px;color:#e5be57;font-size:11px;font-weight:750;letter-spacing:.14em;text-transform:uppercase}
 .menu-titulo{margin:0;font-size:clamp(40px,7vw,64px);line-height:.98;letter-spacing:.01em}

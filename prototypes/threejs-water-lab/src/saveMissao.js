@@ -13,6 +13,11 @@
 // - posicao fora de limites sãos e rejeitada; restaurar so acontece
 //   pelo clique Continuar no menu (autostart/smokes nascem no spawn);
 // - concluir a missao limpa o save; "Recomecar" no menu tambem.
+// Rodada 4: save tambem dirigindo. contexto 'veiculo' guarda a
+// posicao/rumo do CARRO (veiculoPosicao/veiculoHeadingRad) alem da
+// posicao do jogador; Continuar retoma dentro do carro quando ele
+// existe no mundo, senao cai para a posicao a pe declarando. Save
+// antigo sem contexto = 'ape' (retrocompativel, mesma versao 1).
 export const SAVE_MISSAO_KEY = 'boas-missao-save-v1';
 export const SAVE_MISSAO_VERSAO = 1;
 export const ETAPAS_SAVE = ['olhar', 'juncao', 'sinal', 'retorno'];
@@ -41,6 +46,15 @@ export function validarSaveMissao(bruto) {
   if (!Array.isArray(p) || p.length !== 3 || !p.every(finito)) return null;
   const [x, y, z] = p;
   if (Math.abs(x) > 5000 || Math.abs(z) > 5000 || y < -50 || y > 500) return null;
+  const contexto = bruto.contexto ?? 'ape';
+  if (!['ape', 'veiculo'].includes(contexto)) return null;
+  let veiculoPosicao = null;
+  if (contexto === 'veiculo') {
+    const vp = bruto.veiculoPosicao;
+    if (!Array.isArray(vp) || vp.length !== 3 || !vp.every(finito)) return null;
+    if (Math.abs(vp[0]) > 5000 || Math.abs(vp[2]) > 5000 || vp[1] < -50 || vp[1] > 500) return null;
+    veiculoPosicao = [...vp];
+  }
   return {
     versao: SAVE_MISSAO_VERSAO,
     etapaId,
@@ -48,16 +62,22 @@ export function validarSaveMissao(bruto) {
     pontos: finito(bruto.pontos) && bruto.pontos >= 0 ? Math.round(bruto.pontos) : 0,
     posicao: [x, y, z],
     headingRad: finito(bruto.headingRad) ? bruto.headingRad : null,
+    contexto,
+    veiculoPosicao,
+    veiculoHeadingRad: contexto === 'veiculo' && finito(bruto.veiculoHeadingRad)
+      ? bruto.veiculoHeadingRad : null,
     duracaoMs: finito(bruto.duracaoMs) && bruto.duracaoMs >= 0 ? Math.round(bruto.duracaoMs) : 0,
     salvoEm: finito(bruto.salvoEm) ? bruto.salvoEm : null,
   };
 }
 
 export function montarSaveMissao({ etapaId = null, concluidas = [], pontos = 0,
-  posicao = null, headingRad = null, duracaoMs = 0, agoraMs = Date.now() } = {}) {
+  posicao = null, headingRad = null, duracaoMs = 0, agoraMs = Date.now(),
+  contexto = 'ape', veiculoPosicao = null, veiculoHeadingRad = null } = {}) {
   return validarSaveMissao({
     versao: SAVE_MISSAO_VERSAO, etapaId, concluidas, pontos,
     posicao, headingRad, duracaoMs, salvoEm: agoraMs,
+    contexto, veiculoPosicao, veiculoHeadingRad,
   });
 }
 
@@ -87,7 +107,9 @@ export function resumoSaveMissao(save) {
     indice,
     total: ETAPAS_SAVE.length,
     pontos: save.pontos,
+    contexto: save.contexto ?? 'ape',
     texto: `Missão em andamento: etapa ${indice}/${ETAPAS_SAVE.length} `
-      + `(${ROTULO_ETAPA_SAVE[save.etapaId] ?? save.etapaId}) · ${save.pontos} pts salvos neste navegador.`,
+      + `(${ROTULO_ETAPA_SAVE[save.etapaId] ?? save.etapaId}) · ${save.pontos} pts salvos neste navegador`
+      + `${save.contexto === 'veiculo' ? ' (salvo dirigindo — Continuar retoma no carro)' : ''}.`,
   };
 }
