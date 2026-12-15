@@ -18,7 +18,14 @@
 // fechamento (carro parado absorve parte no balanço da carroceria;
 // teto próprio 0,85) e o limiar é 2 m/s (encostada de fila a
 // 1-2 m/s não sacode). Cooldown de 0,75 s entre recebidas: overlap
-// persistente não vira shake em loop. Rodada 14: a
+// persistente não vira shake em loop. Rodada 16: batida recebida
+// A PÉ (carro IA encosta no pedestre, detector em
+// batidaPedestreCore) entra pelo contexto 'ape' — SÓ câmera, sem
+// empurrão/dano (decisão de gameplay do dono). Sem carroceria p/
+// absorver, o fator é 1,0 (teto 1 a 11,5 m/s+); limiar 1,5 m/s
+// (encostada lenta de manobra quase não aparece: trauma ~0) e
+// cooldown 1 s (o carro atravessando o corpo leva ~0,7 s a 6 m/s).
+// Rodada 14: a
 // direção do impacto é a direção do deslocamento no quadro anterior
 // ao stop (o quadro do impacto reverte a posição, delta ~0) — o
 // veículo não precisa expor nada novo. O shake ganha um impulso
@@ -60,6 +67,9 @@ export const PARAMETROS_IMPACTO = Object.freeze({
   velMinRecebida: 2,      // m/s de fechamento: encostada de fila não sacode
   fatorRecebida: 0.85,    // trauma da recebida vs própria na mesma velocidade
   cooldownRecebida: 0.75, // s entre batidas recebidas (anti-loop de overlap)
+  velMinRecebidaPedestre: 1.5, // m/s: encostada lenta a pé quase não aparece
+  fatorRecebidaPedestre: 1,    // sem carroceria absorvendo: trauma cheio
+  cooldownRecebidaPedestre: 1, // s entre batidas a pé (anti-loop de overlap)
   idadeMaxRecebidaMs: 750, // evento velho (overview/pausa) é descartado
   freioVelMin: 7,         // m/s: FOV de freio só em velocidade de rua
   freioDesacelInicio: 5,  // m/s²: arrasto sozinho não chega aqui
@@ -80,6 +90,8 @@ export function criarEstadoImpacto() {
     desaceleracao: 0, trauma: 0, fase: 0, mergulho: 0, fovFreio: 0,
     impactos: 0, ultimoImpactoVel: 0, desdeImpacto: Infinity,
     impactosRecebidos: 0, ultimoRecebidoVel: 0, desdeRecebida: Infinity,
+    impactosRecebidosPedestre: 0, ultimoRecebidoPedestreVel: 0,
+    desdeRecebidaPedestre: Infinity,
     origemImpacto: null,
     ultimaDirecao: null, direcaoImpacto: null, impulso: 0 };
 }
@@ -98,6 +110,8 @@ function snapshot(estado) {
     ultimoImpactoVel: estado.ultimoImpactoVel, desdeImpacto: estado.desdeImpacto,
     impactosRecebidos: estado.impactosRecebidos,
     ultimoRecebidoVel: estado.ultimoRecebidoVel,
+    impactosRecebidosPedestre: estado.impactosRecebidosPedestre,
+    ultimoRecebidoPedestreVel: estado.ultimoRecebidoPedestreVel,
     origemImpacto: estado.origemImpacto,
     // direcional (r14): direção unitária [x,z] do movimento pré-impacto,
     // tranco escalar ao longo dela e impulso 0..1 decaindo
@@ -109,9 +123,11 @@ function snapshot(estado) {
   };
 }
 
-// Um passo. `alvo` é [x,y,z] do carro; `contexto` é 'veiculo'
-// (ocupado em 1ª/3ª) ou 'neutro' (a pé/top-down: decai sem
-// disparar). Teleporte/respawn zera sem shake fantasma.
+// Um passo. `alvo` é [x,y,z] do carro (ou dos pés a pé); `contexto`
+// é 'veiculo' (ocupado em 1ª/3ª), 'ape' (1ª/3ª a pé: só batida
+// recebida de pedestre dispara, sem impacto próprio nem FOV de
+// freio) ou 'neutro' (top-down: decai sem disparar).
+// Teleporte/respawn zera sem shake fantasma.
 export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   shakeAtivo = true, freioAtivo = true, batidaRecebida = null,
   parametros = {} } = {}) {
@@ -119,11 +135,13 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   if (passo <= 0 || !alvo) return snapshot(estado);
   const P = { ...PARAMETROS_IMPACTO, ...parametros };
   const ativo = contexto === 'veiculo';
+  const ativoApe = contexto === 'ape';
   const trocouContexto = estado.contextoAnterior !== null
     && estado.contextoAnterior !== contexto;
   estado.contextoAnterior = contexto;
   estado.desdeImpacto += passo;
   estado.desdeRecebida += passo;
+  estado.desdeRecebidaPedestre += passo;
 
   let velInst = 0;
   if (estado.ultimoAlvo) {
@@ -144,7 +162,31 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   }
   estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
 
-  if (!ativo || trocouContexto) {
+  // Batida recebida compartilhada (veiculo r15 / pedestre r16):
+  // direcao = direcao do agressor; o tranco empurra nesse sentido e
+  // quem inverte pitch/roll e o cameraModos via origemImpacto
+  // comecando com 'recebido' (batida atras = cabeca para tras).
+  const aplicarRecebida = (evento, { velMin, fator, origem }) => {
+    const velFecha = Math.abs(Number(evento.velocidade) || 0);
+    if (velFecha < velMin) return false;
+    const ganho = shakeAtivo
+      ? fator * clamp((velFecha - P.traumaVelInicio) / P.traumaVelEscala, 0, 1)
+      : 0;
+    estado.trauma = clamp(estado.trauma + ganho, 0, 1);
+    estado.mergulho = -P.mergulhoMax * ganho;
+    const d = evento.direcao;
+    const dl = Array.isArray(d) ? Math.hypot(d[0] || 0, d[1] || 0) : 0;
+    estado.direcaoImpacto = dl > 0.001 ? [d[0] / dl, d[1] / dl] : null;
+    estado.impulso = Math.max(estado.impulso, ganho);
+    estado.impactos++;
+    estado.ultimoImpactoVel = velFecha;
+    estado.desdeImpacto = 0;
+    estado.origemImpacto = origem;
+    estado.desaceleracao = 0; // recebida nao e freio
+    return velFecha;
+  };
+
+  if ((!ativo && !ativoApe) || trocouContexto) {
     // fora do veículo (ou quadro da troca): só decai, sem disparar.
     // Na troca de contexto a base de velocidade zera: entrar/sair
     // teleporta o alvo (placePlayer) e, com dt grande de headless,
@@ -155,6 +197,27 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     estado.desaceleracao = ema(estado.desaceleracao, 0, passo, P.tauDesaceleracao);
     estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
     if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
+  } else if (ativoApe) {
+    // A pe (r16): sem impacto proprio (correr e parar de repente nao
+    // e colisao) e sem FOV de freio. So a batida recebida do
+    // detector de pedestre; a velocidade do jogador nao bloqueia
+    // (o fechamento ja desconta a fuga no detector).
+    estado.velSuave = velInst; estado.velAnterior = velInst;
+    estado.desaceleracao = ema(estado.desaceleracao, 0, passo, P.tauDesaceleracao);
+    estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
+    if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;
+    if (batidaRecebida
+      && estado.desdeRecebidaPedestre >= P.cooldownRecebidaPedestre
+      && !(batidaRecebida.idadeMs > P.idadeMaxRecebidaMs)) {
+      const velFecha = aplicarRecebida(batidaRecebida, {
+        velMin: P.velMinRecebidaPedestre, fator: P.fatorRecebidaPedestre,
+        origem: 'recebido-pedestre' });
+      if (velFecha !== false) {
+        estado.impactosRecebidosPedestre++;
+        estado.ultimoRecebidoPedestreVel = velFecha;
+        estado.desdeRecebidaPedestre = 0;
+      }
+    }
   } else {
     const velAnt = estado.velAnterior;
     const impacto = velAnt >= P.velMinImpacto
@@ -187,22 +250,12 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
     if (batidaRecebida && !impacto && velAnt < P.velMinImpacto
       && estado.desdeRecebida >= P.cooldownRecebida
       && !(batidaRecebida.idadeMs > P.idadeMaxRecebidaMs)) {
-      const velFecha = Math.abs(Number(batidaRecebida.velocidade) || 0);
-      if (velFecha >= P.velMinRecebida) {
-        const ganho = shakeAtivo
-          ? P.fatorRecebida * clamp((velFecha - P.traumaVelInicio) / P.traumaVelEscala, 0, 1)
-          : 0;
-        estado.trauma = clamp(estado.trauma + ganho, 0, 1);
-        estado.mergulho = -P.mergulhoMax * ganho;
-        const d = batidaRecebida.direcao;
-        const dl = Array.isArray(d) ? Math.hypot(d[0] || 0, d[1] || 0) : 0;
-        estado.direcaoImpacto = dl > 0.001 ? [d[0] / dl, d[1] / dl] : null;
-        estado.impulso = Math.max(estado.impulso, ganho);
-        estado.impactos++; estado.impactosRecebidos++;
-        estado.ultimoImpactoVel = velFecha; estado.ultimoRecebidoVel = velFecha;
-        estado.desdeImpacto = 0; estado.desdeRecebida = 0;
-        estado.origemImpacto = 'recebido';
-        estado.desaceleracao = 0; // recebida não é freio
+      const velFecha = aplicarRecebida(batidaRecebida, {
+        velMin: P.velMinRecebida, fator: P.fatorRecebida, origem: 'recebido' });
+      if (velFecha !== false) {
+        estado.impactosRecebidos++;
+        estado.ultimoRecebidoVel = velFecha;
+        estado.desdeRecebida = 0;
       }
     }
 
@@ -233,7 +286,9 @@ export function reiniciarImpacto(estado) {
   estado.trauma = 0; estado.fase = 0; estado.mergulho = 0; estado.fovFreio = 0;
   estado.impactos = 0; estado.ultimoImpactoVel = 0; estado.desdeImpacto = Infinity;
   estado.impactosRecebidos = 0; estado.ultimoRecebidoVel = 0;
-  estado.desdeRecebida = Infinity; estado.origemImpacto = null;
+  estado.desdeRecebida = Infinity;
+  estado.impactosRecebidosPedestre = 0; estado.ultimoRecebidoPedestreVel = 0;
+  estado.desdeRecebidaPedestre = Infinity; estado.origemImpacto = null;
   estado.ultimaDirecao = null; estado.direcaoImpacto = null; estado.impulso = 0;
   return estado;
 }

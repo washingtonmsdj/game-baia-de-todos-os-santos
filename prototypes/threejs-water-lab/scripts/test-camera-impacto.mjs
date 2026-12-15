@@ -3,6 +3,8 @@
 // Física conferida no veiculoCore: freio 12 m/s², freio de mão ×(1-4dt),
 // arrasto 0,072·v, colisão zera a velocidade e reverte a posição no quadro.
 import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from '../src/cameraImpactoCore.js';
+import { criarDetectorBatidaPedestre, passoDetectorBatidaPedestre,
+  snapshotDetectorBatidaPedestre } from '../src/batidaPedestreCore.js';
 
 let ok = 0, total = 0;
 const check = (nome, cond, extra = '') => { total++; if (cond) ok++; else console.log(`FALHOU ${nome} ${extra}`); };
@@ -239,6 +241,121 @@ check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impact
     && r.trauma === 0 && r.impulso === 0, `trauma=${r.trauma}`);
 }
 
+// 6d) batida recebida A PE (r16): detector OBB + nucleo contexto
+//     'ape'. Calibracao: fator 1,0 (sem carroceria), limiar 1,5 m/s,
+//     cooldown 1 s. So camera: nenhum empurrao nasce aqui.
+{
+  const carro = (id, x, z, speed, dir = [1, 0, 0]) =>
+    ({ id, p: [x, 0, z], speed, direction: dir });
+  // detector: contato frontal dispara, lado fora da largura nao,
+  // overlap persistente nao repete, saiu e voltou repete
+  let det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  let ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(1, -2.2, 0, 6)], posJogador: [0, 0, 0], dt });
+  check('detector pedestre contato frontal', ev?.carroId === 1
+    && Math.abs(ev.velocidade - 6) < 0.01 && ev.direcao[0] > 0.99,
+    `ev=${JSON.stringify(ev)}`);
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(1, -2.0, 0, 6)], posJogador: [0, 0, 0], dt });
+  check('detector overlap persistente nao repete', ev === null
+    && snapshotDetectorBatidaPedestre(det).eventos === 1, `ev=${ev}`);
+  passoDetectorBatidaPedestre(det,
+    { carros: [carro(1, -8, 0, 6)], posJogador: [0, 0, 0], dt });
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(1, -2.2, 0, 6)], posJogador: [0, 0, 0], dt });
+  check('detector saiu e voltou repete', ev?.carroId === 1
+    && snapshotDetectorBatidaPedestre(det).eventos === 2, `ev=${JSON.stringify(ev)}`);
+  // de lado: centro a 1,6 m lateral esta fora (meia-largura 0,9+0,32)
+  det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(2, 0, 1.6, 8)], posJogador: [0, 0, 0], dt });
+  check('detector lado sem contato nao dispara', ev === null, `ev=${JSON.stringify(ev)}`);
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(2, 0, 1.1, 8)], posJogador: [0, 0, 0], dt });
+  check('detector lateral encostando dispara', ev?.carroId === 2, `ev=${JSON.stringify(ev)}`);
+  // encostado devagar que acelera dentro: dispara ao cruzar o limiar
+  det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(3, -2.2, 0, 1)], posJogador: [0, 0, 0], dt });
+  const ev2 = passoDetectorBatidaPedestre(det,
+    { carros: [carro(3, -2.1, 0, 5)], posJogador: [0, 0, 0], dt });
+  check('detector devagar nao, acelerando dentro sim', ev === null && ev2?.carroId === 3,
+    `ev=${ev} ev2=${JSON.stringify(ev2)}`);
+  // fugindo no mesmo sentido fecha menos; inativo limpa sem fantasma
+  det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  passoDetectorBatidaPedestre(det, { carros: [], posJogador: [0, 0, 0], dt });
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(4, 5 * dt - 2.2, 0, 6)], posJogador: [5 * dt, 0, 0], dt });
+  check('detector fuga desconta fechamento', ev === null
+    || Math.abs(ev.velocidade - 1) < 0.2, `ev=${JSON.stringify(ev)}`);
+  det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  ev = passoDetectorBatidaPedestre(det,
+    { carros: [carro(5, -2.2, 0, 6)], posJogador: [0, 0, 0], dt, ativo: false });
+  check('detector inativo nao dispara', ev === null
+    && snapshotDetectorBatidaPedestre(det).carrosEmContato === 0, `ev=${ev}`);
+
+  // nucleo 'ape': 6 m/s trauma cheio 0,45 (fator 1,0), origem propria
+  const ape = (estado, seg, opts = {}) => {
+    let r;
+    for (let t = 0; t < seg; t += dt)
+      r = passoImpacto(estado, { alvo: [0, 0, 0], dt, contexto: 'ape', ...opts });
+    return r;
+  };
+  let e = criarEstadoImpacto(); ape(e, 0.5);
+  let r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 6, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre 6 m/s trauma cheio', r.impactosRecebidosPedestre === 1
+    && r.impactosRecebidos === 0 && r.origemImpacto === 'recebido-pedestre'
+    && r.trauma > 0.4 && r.trauma < 0.5 && r.deslocDirecional > 0.015,
+    `trauma=${r.trauma.toFixed(3)} tranco=${(r.deslocDirecional*100).toFixed(1)}cm`);
+  console.log(`pedestre 6 m/s: trauma=${r.trauma.toFixed(3)} (veiculo seria 0,38) tranco=${(r.deslocDirecional*100).toFixed(1)}cm`);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 6, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre cooldown 1 s anti-loop', r.impactosRecebidosPedestre === 1,
+    `pedestre=${r.impactosRecebidosPedestre}`);
+  ape(e, 0.8); // total desde a batida < 1 s ainda
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 6, direcao: [0, 1], idadeMs: 0 } });
+  check('pedestre cooldown maior que veiculo', r.impactosRecebidosPedestre === 1,
+    `pedestre=${r.impactosRecebidosPedestre}`);
+  ape(e, 0.4);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 6, direcao: [0, 1], idadeMs: 0 } });
+  check('pedestre apos cooldown conta de novo', r.impactosRecebidosPedestre === 2,
+    `pedestre=${r.impactosRecebidosPedestre}`);
+  // limiar, velho, neutro, correndo e parando nao e impacto proprio
+  e = criarEstadoImpacto(); ape(e, 0.5);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 1.2, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre encostada 1,2 m/s sem shake',
+    r.impactosRecebidosPedestre === 0 && r.trauma === 0, `trauma=${r.trauma}`);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'neutro',
+    batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre neutro (top-down) nao dispara',
+    r.impactosRecebidosPedestre === 0 && r.trauma === 0, `trauma=${r.trauma}`);
+  e = criarEstadoImpacto();
+  let x = 0;
+  for (let t = 0; t < 1; t += dt) { x += 5 * dt;
+    r = passoImpacto(e, { alvo: [x, 0, 0], dt, contexto: 'ape' }); }
+  for (let t = 0; t < 0.5; t += dt)
+    r = passoImpacto(e, { alvo: [x, 0, 0], dt, contexto: 'ape' });
+  check('pedestre correr e parar nao e impacto', r.impactos === 0 && r.trauma === 0
+    && r.fovFreio === 0, `impactos=${r.impactos} trauma=${r.trauma}`);
+  // teto: 12 m/s a pe chega a 1 (sem carroceria), tetos de roll valem
+  e = criarEstadoImpacto(); ape(e, 0.5);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 12, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre 12 m/s teto cheio', r.trauma > 0.95 && r.trauma <= 1,
+    `trauma=${r.trauma.toFixed(3)}`);
+  // desligado: conta, nao sacode
+  e = criarEstadoImpacto(); ape(e, 0.5, { shakeAtivo: false });
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape', shakeAtivo: false,
+    batidaRecebida: { velocidade: 8, direcao: [1, 0], idadeMs: 0 } });
+  check('pedestre desligado conta sem sacudir',
+    r.impactosRecebidosPedestre === 1 && r.trauma === 0 && r.impulso === 0,
+    `trauma=${r.trauma}`);
+}
+
 // 7) integração: cameraModos real (three) — dirigindo ocupado, colisão
 //    sacode via aplicarShakeVeiculo + deslocamento, freio fecha o FOV
 //    líquido. Na VM sem three pula.
@@ -312,6 +429,58 @@ try {
       && pitchMax <= 1.71 && trancoZMin < -0.005,
       `recebidos=${snap3.impacto.impactosRecebidos} pitchMax=${pitchMax.toFixed(2)}° trancoZ=${(trancoZMin*100).toFixed(1)}cm`);
     console.log(`integração recebida: pitchMax=${pitchMax.toFixed(2)}° trancoZMin=${(trancoZMin*100).toFixed(1)}cm`);
+  }
+  // batida a pe (r16): 1a pessoa pitch/roll + tranco no
+  // deslocamento; 3a pessoa posicao/orientacao sacodem sem main
+  {
+    const cameraP = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+    const modosP = criarCameraModos({ camera: cameraP, topDown });
+    modosP.set('primeira-pessoa', [0, 0, 0]);
+    for (let t = 0; t < 0.5; t += dt) modosP.update(dt, [0, 0, 0], {});
+    modosP.update(dt, [0, 0, 0],
+      { batidaRecebidaPedestre: { velocidade: 8, direcao: [0, -1], idadeMs: 0 } });
+    let pitchMax = 0, trancoZMin = 0, rollMaxP = 0;
+    for (let t = 0; t < 0.4; t += dt) {
+      modosP.update(dt, [0, 0, 0], {});
+      pitchMax = Math.max(pitchMax, graus(cameraP.rotation.x));
+      rollMaxP = Math.max(rollMaxP, Math.abs(graus(cameraP.rotation.z)));
+      trancoZMin = Math.min(trancoZMin, modosP.deslocamentoBobMundo()[2]);
+    }
+    const snapP = modosP.snapshot();
+    check('integração pedestre 1a atrás cabeça p/ trás',
+      snapP.impacto.impactosRecebidosPedestre === 1
+      && snapP.impacto.origemImpacto === 'recebido-pedestre'
+      && pitchMax > 0.15 && pitchMax <= 1.71 && rollMaxP <= 1.51
+      && trancoZMin < -0.005,
+      `pedestre=${snapP.impacto.impactosRecebidosPedestre} pitchMax=${pitchMax.toFixed(2)}° roll=${rollMaxP.toFixed(2)}° trancoZ=${(trancoZMin*100).toFixed(1)}cm`);
+    console.log(`integração pedestre 1a: pitchMax=${pitchMax.toFixed(2)}° trancoZMin=${(trancoZMin*100).toFixed(1)}cm`);
+    for (let t = 0; t < 2; t += dt) modosP.update(dt, [0, 0, 0], {});
+    check('integração pedestre recupera sem resíduo',
+      modosP.snapshot().impacto.trauma === 0
+      && Math.abs(cameraP.rotation.x) < 0.001
+      && Math.abs(modosP.deslocamentoBobMundo()[2]) < 0.001,
+      `trauma=${modosP.snapshot().impacto.trauma} pitch=${cameraP.rotation.x}`);
+  }
+  {
+    const cameraT = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+    const modosT = criarCameraModos({ camera: cameraT, topDown });
+    modosT.set('terceira-pessoa', [0, 0, 0]);
+    for (let t = 0; t < 1.5; t += dt) modosT.update(dt, [0, 0, 0], {});
+    const posBase = cameraT.position.clone();
+    modosT.update(dt, [0, 0, 0],
+      { batidaRecebidaPedestre: { velocidade: 8, direcao: [1, 0], idadeMs: 0 } });
+    let desvioMax = 0, rollMaxT = 0;
+    for (let t = 0; t < 0.4; t += dt) {
+      modosT.update(dt, [0, 0, 0], {});
+      desvioMax = Math.max(desvioMax, cameraT.position.distanceTo(posBase));
+      rollMaxT = Math.max(rollMaxT, Math.abs(graus(cameraT.rotation.z)));
+    }
+    const snapT = modosT.snapshot();
+    check('integração pedestre 3a sacode posicao/orientacao',
+      snapT.impacto.impactosRecebidosPedestre === 1 && desvioMax > 0.005
+      && rollMaxT > 0.05 && rollMaxT <= 1.51,
+      `pedestre=${snapT.impacto.impactosRecebidosPedestre} desvio=${(desvioMax*100).toFixed(1)}cm roll=${rollMaxT.toFixed(2)}°`);
+    console.log(`integração pedestre 3a: desvio=${(desvioMax*100).toFixed(1)}cm roll=${rollMaxT.toFixed(2)}°`);
   }
   // desligado via parâmetros
   const camera2 = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);

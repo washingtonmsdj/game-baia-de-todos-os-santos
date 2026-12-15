@@ -159,18 +159,53 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // mudança externa é adotada como novo base) e o kick é extra temporário
   // com teto total. No top-down o contexto é neutro: o kick fecha e o
   // enquadramento volta ao base.
-  // Shake de colisão + FOV de freio (cameraImpactoCore): só dispara
-  // dirigindo em 1ª/3ª; a pé e no top-down o contexto é neutro (decai
+  // Shake de colisão + FOV de freio (cameraImpactoCore): impacto
+  // próprio só dirigindo em 1ª/3ª; batida recebida conta dirigindo
+  // (r15, contexto 'veiculo') e A PÉ (r16, contexto 'ape', só
+  // câmera sem empurrão); no top-down o contexto é neutro (decai
   // sem disparar, igual ao dip de veículo). O deslocamento do shake
-  // entra no deslocamentoBobMundo e roll/pitch no aplicarShakeVeiculo,
-  // que o main chama após o lookAt do veiculoDirigivel.
+  // entra no deslocamentoBobMundo (1ª/veículo) ou na posição da 3ª
+  // a pé, e roll/pitch na decomposicaoShake.
   function atualizarImpacto(dt, alvo, contexto, batidaRecebida = null) {
     st.impactoSnap = passoImpacto(st.impacto, { alvo, dt, contexto,
       shakeAtivo: P.shakeColisao, freioAtivo: P.fovFreio,
-      // batida recebida (r15) só conta dirigindo em 1a/3a; no
-      // top-down/a pe o evento e consumido e descartado pelo main
-      batidaRecebida: contexto === 'veiculo' ? batidaRecebida : null });
+      batidaRecebida: contexto === 'veiculo' || contexto === 'ape'
+        ? batidaRecebida : null });
     return st.impactoSnap;
+  }
+
+  // Decomposicao pitch/roll do shake no quadro da camera (r14/r15,
+  // reusada a pe na r16): longitudinal +1 (olhando p/ onde ia) =
+  // mergulho de frente; -1 inverte p/ cabeca p/ tras. Recebida
+  // (veiculo ou pedestre): a direcao e a do agressor empurrando; o
+  // corpo vai com o empurrao (tranco segue a direcao), mas a cabeca
+  // reage ao contrario — sinal invertido so aqui. Tetos totais por
+  // clamp (roll 1,5°, pitch 1,7° = ruido 1,0° + mergulho 0,7°).
+  function decomposicaoShake(yaw) {
+    const snap = st.impactoSnap;
+    if (!snap || (snap.roll === 0 && snap.pitch === 0 && !snap.impulso))
+      return { pitch: 0, roll: 0 };
+    let pitch = snap.pitch, roll = snap.roll;
+    const dir = snap.direcaoImpacto;
+    if (dir && snap.impulso > 0) {
+      const sinal = String(snap.origemImpacto ?? '').startsWith('recebido') ? -1 : 1;
+      const longitudinal = sinal * (dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw));
+      const lateral = sinal * (dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw));
+      pitch = (snap.pitch + snap.mergulhoMagnitude)
+        - snap.mergulhoMagnitude * longitudinal;
+      roll = snap.roll - lateral * 0.017 * snap.impulso;
+    }
+    return { pitch: clamp(pitch, -0.03, 0.03), roll: clamp(roll, -0.026, 0.026) };
+  }
+
+  // Tranco do shake em mundo [x,z]: ruido lateral no quadro da
+  // camera + tranco direcional ao longo da direcao do impacto.
+  function trancoShakeMundo(yaw) {
+    const lateral = st.impactoSnap?.deslocLateral ?? 0;
+    const dir = st.impactoSnap?.direcaoImpacto;
+    const tranco = dir ? (st.impactoSnap?.deslocDirecional ?? 0) : 0;
+    return [Math.cos(yaw) * lateral + (dir ? dir[0] * tranco : 0),
+      -Math.sin(yaw) * lateral + (dir ? dir[1] * tranco : 0)];
   }
 
   function atualizarFovPitch(dt, alvo, contexto) {
@@ -238,7 +273,8 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
 
   // Retorna true se o módulo posicionou a câmera neste quadro (top-down ou 3ª
   // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
-  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null, batidaRecebida = null } = {}) {
+  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null,
+    batidaRecebida = null, batidaRecebidaPedestre = null } = {}) {
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
     if (st.modo === 'top-down') {
       atualizarImpacto(dt, a, 'neutro');
@@ -248,7 +284,8 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
-      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'neutro', batidaRecebida);
+      atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : 'ape',
+        veiculoOcupado ? batidaRecebida : batidaRecebidaPedestre);
       const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
       const snapBob = atualizarBob(dt, a,
         veiculoOcupado || st.modo !== 'primeira-pessoa' ? 'neutro' : 'pe');
@@ -261,9 +298,15 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         // roll é o balanço lateral do bob correndo
         const ori = orientacaoDaCamera();
         const pitchBase = ori.pitch - st.pitchExtraAplicado;
+        // shake de batida a pe (r16) entra no pitch/roll e no
+        // pitchExtraAplicado: o quadro seguinte desconta, sem
+        // realimentar a orientacao do mouse
+        const shake = decomposicaoShake(ori.yaw);
         const pitchEfetivo = clamp(pitchBase
-          + (P.pitchLadeira ? snap.pitchExtra : 0) + snapBob.pitchDip, -1.45, 1.45);
-        aplicarOrientacao(ori.yaw, pitchEfetivo, snapBob.roll + snapLean.roll);
+          + (P.pitchLadeira ? snap.pitchExtra : 0) + snapBob.pitchDip
+          + shake.pitch, -1.45, 1.45);
+        aplicarOrientacao(ori.yaw, pitchEfetivo,
+          snapBob.roll + snapLean.roll + shake.roll);
         st.pitchExtraAplicado = pitchEfetivo - pitchBase;
       }
       avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt);
@@ -276,7 +319,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // o efetivo soma a antecipação e pode passar um fio dos limites
     const pitchBase = st.blend ? ori.pitch : ori.pitch - st.pitchExtraAplicado;
     const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
-    atualizarImpacto(dt, a, 'neutro');
+    atualizarImpacto(dt, a, 'ape', batidaRecebidaPedestre);
     const snapFov = atualizarFovPitch(dt, a, 'pe');
     atualizarBob(dt, a, 'neutro');
     const snapLean = atualizarLean(dt, a, ori.yaw, 'terceira', false);
@@ -297,18 +340,30 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     const final = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: Math.min(st.distSuave, distManual), raycast,
       ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
     st.colidiu = final.colidiu; st.ultimoResolvido = final;
+    // shake de batida a pe (r16) na 3a: tranco na posicao (quem
+    // posiciona e este modulo; o main nao soma deslocamento aqui)
+    // e pitch/roll na orientacao, tetos do decomposicaoShake
+    const shake3 = decomposicaoShake(ori.yaw);
+    const tranco3 = trancoShakeMundo(ori.yaw);
     if (st.blend) {
       st.blend.t += dt / P.transicaoS;
       const k = suave(st.blend.t);
       camera.position.copy(st.blend.from).lerp(v3(final.pos), k);
-      camera.position.y += snapLean.dipVeiculo;
+      camera.position.x += tranco3[0]; camera.position.z += tranco3[1];
+      camera.position.y += snapLean.dipVeiculo + (st.impactoSnap?.deslocY ?? 0);
       euler.set(st.blend.pitch, st.blend.yaw, 0, 'YXZ');
       camera.quaternion.copy(st.blend.fromQ).slerp(new THREE.Quaternion().setFromEuler(euler), k);
+      if (shake3.pitch || shake3.roll) {
+        camera.rotateX(shake3.pitch); camera.rotateZ(shake3.roll);
+      }
       if (st.blend.t >= 1) { st.blend = null; aplicarOrientacao(ori.yaw, pitch); st.pitchExtraAplicado = 0; }
     } else {
-      camera.position.set(final.pos[0], final.pos[1] + snapLean.dipVeiculo, final.pos[2]);
-      aplicarOrientacao(ori.yaw, pitchEfetivo, snapLean.roll);
-      st.pitchExtraAplicado = pitchEfetivo - pitch;
+      camera.position.set(final.pos[0] + tranco3[0],
+        final.pos[1] + snapLean.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
+        final.pos[2] + tranco3[1]);
+      aplicarOrientacao(ori.yaw, pitchEfetivo + shake3.pitch,
+        snapLean.roll + shake3.roll);
+      st.pitchExtraAplicado = pitchEfetivo + shake3.pitch - pitch;
     }
     avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt);
     return true;
@@ -332,58 +387,35 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     deslocamentoBobMundo() {
       if (st.modo === 'top-down' || !st.leanSnap) return [0, 0, 0];
       if (st.veiculoOcupado) {
-        // dip de entrar/sair + deslocamento do shake de colisão:
-        // ruído lateral no quadro da câmera + tranco direcional (r14)
-        // ao longo da direção do movimento pré-impacto, em mundo
+        // dip de entrar/sair + deslocamento do shake de colisão
         const { yaw } = orientacaoDaCamera();
-        const lateral = st.impactoSnap?.deslocLateral ?? 0;
-        const dir = st.impactoSnap?.direcaoImpacto;
-        const tranco = dir ? (st.impactoSnap?.deslocDirecional ?? 0) : 0;
-        return [Math.cos(yaw) * lateral + (dir ? dir[0] * tranco : 0),
+        const tranco = trancoShakeMundo(yaw);
+        return [tranco[0],
           st.leanSnap.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
-          -Math.sin(yaw) * lateral + (dir ? dir[1] * tranco : 0)];
+          tranco[1]];
       }
       if (st.modo !== 'primeira-pessoa') {
         return [0, st.leanSnap.dipVeiculo, 0];
       }
+      // 1a a pe: bob + lean + shake de batida recebida (r16)
       const { yaw } = orientacaoDaCamera();
       const lateral = (st.bobSnap?.lateral ?? 0) + st.leanSnap.deslocLateral;
-      return [Math.cos(yaw) * lateral,
-        (st.bobSnap?.deslocamentoY ?? 0) + st.leanSnap.dipVeiculo,
-        -Math.sin(yaw) * lateral];
+      const tranco = trancoShakeMundo(yaw);
+      return [Math.cos(yaw) * lateral + tranco[0],
+        (st.bobSnap?.deslocamentoY ?? 0) + st.leanSnap.dipVeiculo
+          + (st.impactoSnap?.deslocY ?? 0),
+        -Math.sin(yaw) * lateral + tranco[1]];
     },
     // Roll/pitch do shake de colisão sobre a orientação que o
     // veiculoDirigivel acabou de aplicar (lookAt da chase): o main
     // chama logo após vehicle.syncCamera(dt). Sem trauma é no-op
     // exato; no top-down o contexto neutro nunca gera trauma.
     aplicarShakeVeiculo() {
-      const snap = st.impactoSnap;
-      if (!snap || (snap.roll === 0 && snap.pitch === 0 && !snap.impulso)) return;
-      // Direcional (r14): decompõe a direção do impacto no quadro da
-      // câmera. Longitudinal +1 (olhando p/ onde ia) = mergulho de
-      // frente como antes; -1 (ré em 1ª pessoa) inverte p/ pitch de
-      // cabeça p/ trás. Lateral vira viés de roll p/ o lado oposto ao
-      // movimento. Tetos totais preservados por clamp (roll 1,5°,
-      // pitch 1,7° = ruído 1,0° + mergulho 0,7°).
-      let pitch = snap.pitch, roll = snap.roll;
-      const dir = snap.direcaoImpacto;
-      if (dir && snap.impulso > 0) {
-        const { yaw } = orientacaoDaCamera();
-        // Recebida (r15): a direcao e a do agressor empurrando; o
-        // corpo vai com o empurrao (tranco em deslocamentoBobMundo
-        // segue a direcao), mas cabeca/rosto reagem ao contrario do
-        // impacto proprio: batida atras (agressor no mesmo sentido
-        // do olhar) joga a cabeca para tras, nao mergulha. Sinal
-        // invertido so na decomposicao pitch/roll.
-        const sinal = snap.origemImpacto === 'recebido' ? -1 : 1;
-        const longitudinal = sinal * (dir[0] * -Math.sin(yaw) + dir[1] * -Math.cos(yaw));
-        const lateral = sinal * (dir[0] * Math.cos(yaw) + dir[1] * -Math.sin(yaw));
-        pitch = (snap.pitch + snap.mergulhoMagnitude)
-          - snap.mergulhoMagnitude * longitudinal;
-        roll = snap.roll - lateral * 0.017 * snap.impulso;
-      }
-      camera.rotateX(clamp(pitch, -0.03, 0.03));
-      camera.rotateZ(clamp(roll, -0.026, 0.026));
+      const { yaw } = orientacaoDaCamera();
+      const shake = decomposicaoShake(yaw);
+      if (!shake.pitch && !shake.roll) return;
+      camera.rotateX(shake.pitch);
+      camera.rotateZ(shake.roll);
     },
     zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
     setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
@@ -428,6 +460,8 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         impactos: st.impactoSnap.impactos,
         impactosRecebidos: st.impactoSnap.impactosRecebidos ?? 0,
         ultimoRecebidoVel: Math.round((st.impactoSnap.ultimoRecebidoVel ?? 0) * 100) / 100,
+        impactosRecebidosPedestre: st.impactoSnap.impactosRecebidosPedestre ?? 0,
+        ultimoRecebidoPedestreVel: Math.round((st.impactoSnap.ultimoRecebidoPedestreVel ?? 0) * 100) / 100,
         origemImpacto: st.impactoSnap.origemImpacto ?? null,
         ultimoImpactoVel: Math.round(st.impactoSnap.ultimoImpactoVel * 100) / 100,
         impulso: Math.round((st.impactoSnap.impulso ?? 0) * 1000) / 1000,
