@@ -13,7 +13,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const EXCLUDED_NAME = /(terreno|guia|cais|contencao|fundo|areia|water|foam|halo|lamp|semaforo|signal|collision|gameplay|spawn|crossing|travessia|elevador|elevator)/i;
 const EXCLUDED_USERDATA = ['boas_runtime_role', 'ordax_semantic_roles',
   'boas_water_role', 'boas_visual_only', 'boas_ground_cell', 'elevator_id',
-  'elevator_role', 'boas_location_id'];
+  'elevator_role'];
+// r14: detalhe/esquadria com boas_location_id nao fundia (74 meshes de
+// inox/moldura/revestimento visiveis no spawn, 0 fundidos; delta 148 calls
+// no main+reflexo). boas_location_id e identidade, sem consumidor de
+// runtime que mova/leia o mesh (grep r14); fundir so detalhe/esquadria
+// preserva a identidade em sourceNames/sourceBoxes/sourceLocationIds.
+// Fachada/reboco com location segue protegida (tint por predio da lane 3).
+const DETAIL_NAME = /(inox|moldura|revestimento|esquadria)/i;
 const BUCKET_M = 64;
 const MIN_GROUP = 2;
 
@@ -34,6 +41,8 @@ function eligible(mesh) {
   if (EXCLUDED_NAME.test(mesh.name || '')) return false;
   const userData = mesh.userData || {};
   if (EXCLUDED_USERDATA.some((key) => key in userData)) return false;
+  if ('boas_location_id' in userData &&
+      !DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`)) return false;
   // Volumes OSM estaticos: game_role sem consumidor em runtime (grep r11);
   // fundir preserva triangulos e a identidade vai em sourceNames/sourceBoxes.
   // Qualquer outro game_role segue protegido.
@@ -97,6 +106,7 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     const sourceNames = items.slice(0, 50).map(({ mesh }) => mesh.name || '(sem nome)');
     const userData = { boasRuntimeMerged: true, sourceCount: items.length,
       sourceNames, materialName: material.name || null,
+      sourceLocationIds: items.map(({ mesh }) => mesh.userData?.boas_location_id ?? null),
       // Caixas-fonte no espaco da cena do setor: janelas de fachada (lane 3)
       // coletam por predio mesmo depois do merge.
       sourceBoxes: items.map(({ mesh, relative }) => {

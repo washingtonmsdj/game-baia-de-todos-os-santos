@@ -43,5 +43,30 @@ const fundido = osmScene.children.find((o) => o.userData?.sourceCount === 6);
 check('sourceBoxes por predio', fundido?.userData.sourceBoxes?.length === 6 &&
   Math.abs(fundido.userData.sourceBoxes[3].min.x - 32) < 0.001 &&
   Math.abs(fundido.userData.sourceBoxes[3].max.y - 12) < 0.001);
+// r14: detalhe/esquadria com boas_location_id funde (identidade preservada);
+// fachada com location segue protegida (tint por predio).
+const detalheScene = new THREE.Group();
+const inoxMaterial = new THREE.MeshStandardMaterial({ name: 'LAC R30B | inox escovado' });
+for (let i = 0; i < 12; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 0.2), inoxMaterial);
+  m.name = `guarda-corpo ${i}`; m.position.set(i * 2, 1, 0);
+  m.userData.boas_location_id = `loc-inox-${i}`;
+  detalheScene.add(m);
+}
+const fachadaMaterial = new THREE.MeshStandardMaterial({ name: 'reboco marfim' });
+for (let i = 0; i < 4; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), fachadaMaterial);
+  m.name = `predio ${i}`; m.position.set(60 + i * 10, 4, 40);
+  m.userData.boas_location_id = `loc-predio-${i}`;
+  detalheScene.add(m);
+}
+const detalheStats = optimizeSectorScene(detalheScene, { id: 'city-cell-0--1', role: 'visual-cell' });
+check('detalhe location funde 16 -> 5', detalheStats.meshesBefore === 16 && detalheStats.meshesAfter === 5);
+check('fachada location preservada', [0, 1, 2, 3].every((i) =>
+  detalheScene.children.some((o) => o.name === `predio ${i}`)));
+const inoxFundido = detalheScene.children.find((o) => o.userData?.sourceCount === 12);
+check('sourceLocationIds preservados', inoxFundido?.userData.sourceLocationIds?.length === 12 &&
+  inoxFundido.userData.sourceLocationIds[3] === 'loc-inox-3');
+check('triangulos detalhe preservados', detalheStats.trianglesBefore === detalheStats.trianglesAfter);
 console.log(`${passed}/${passed + failed}`);
 process.exit(failed ? 1 : 0);
