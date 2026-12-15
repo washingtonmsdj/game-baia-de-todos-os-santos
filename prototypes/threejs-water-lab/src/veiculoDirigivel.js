@@ -8,6 +8,12 @@ import {criarEstadoFovPitch,passoFovPitch,reiniciarFovPitch} from './cameraFovPi
 // do spawn do jogador na rota 'chile'. Nenhuma posição inventada no código.
 // Chão: sampleGround(x,z)->y|null vindo do main (superfície suportada + altura
 // da rua oficial); sem chão ou degrau >0,9 m o núcleo bloqueia sem chão invisível.
+// Raio de entrada (r14): o spawn do dado fica a 4,85 m do spawn do
+// jogador (centro do carro aos pés; para-choque a ~2,6 m) e o raio
+// antigo de 3,2 m fazia E não entrar no spawn nem o prompt aparecer.
+// 5,2 m cobre o spawn sem inventar posição; entrar continua exigindo
+// carro parado e desocupado (podeEntrar).
+export const RAIO_ENTRAR_VEICULO=5.2;
 export function createDrivableVehicle(scene,{config,simulation,player,camera,controls,dimensions,sampleGround,trafficEnabled=false,roadNetwork=null}) {
   const route=simulation.routes.find(r=>r.id==='chile')||simulation.routes[0];
   const dado=roadNetwork?.resumo?.loaded?roadNetwork.resumo.vehicleSpawn:null;
@@ -55,7 +61,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function toggle() {
     if(!state.ocupado) {
-      if(!podeEntrar(state,player.feet,3.2))return false;
+      if(!podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO))return false;
       entrar(state);controls.unlock();keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
     }
     if(Math.abs(state.velocidade)>0.5)return false;
@@ -123,7 +129,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function reset() {resetVeiculo(state,spawn);lastBlock=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
   function snapshot() {
-    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,3.2),chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
+    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
   }
-  return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,get occupied(){return state.ocupado;}};
+  return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
 }

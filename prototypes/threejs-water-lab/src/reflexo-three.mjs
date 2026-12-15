@@ -31,7 +31,7 @@ export const REFLECTION_AUTO_EXCLUDE_ROOTS = Object.freeze([
 ]);
 // Nome/material de detalhe (janelas da cidade, NPC/trafego lane 4).
 export const REFLECTION_AUTO_EXCLUDE_PATTERN =
-  /janela|window|esquadria|vidro|npc|pedestre|carro-trafego|traffic/i;
+  /janela|window|esquadria|vidro|npc|pedestre|carro-trafego|traffic|inox|moldura|revestimento|telha|cobertura/i;
 // Teto de far so do passe (lane 5 r13): alem de ~450 m o planar ja
 // esta no fade do config (fadeStartM 260) e a textura distorcida nao
 // resolve silhueta distante; frustum corta o resto da cidade do
