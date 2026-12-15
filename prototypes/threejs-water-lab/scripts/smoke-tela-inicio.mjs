@@ -65,6 +65,13 @@ async function main() {
   const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; pendentes.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
   const avaliar = async (expression) => {
     const r = await cdp('Runtime.evaluate', { expression, returnByValue: true });
+    // Rodada 10: excecao na pagina nao vira undefined mudo (smoke r10
+    // morreu em JSON.parse(undefined) sob saturacao sem dizer a causa).
+    if (r.result?.exceptionDetails) {
+      resultado.ultimaExcecaoAvaliar = String(
+        r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text ?? '').slice(0, 300);
+      return undefined;
+    }
     return r.result?.result?.value;
   };
   const foto = async (nome) => {
@@ -118,7 +125,7 @@ async function main() {
   await cdp('Page.navigate', { url: `http://127.0.0.1:${PORTA}/?ruas=1&vehicle=1&water=1&menu=1` });
   // Menu cedo: antes do boot fechar (markup inline).
   let cedo = null;
-  while (Date.now() - t0 < 30000) {
+  while (Date.now() - t0 < 90000) { // r10: entrega do HTML sob saturacao pode passar de 30 s
     await dormir(500);
     const v = await avaliar(exprMenu);
     if (v) { cedo = JSON.parse(v); if (cedo.menuVisivel) break; }
@@ -130,7 +137,11 @@ async function main() {
   // 800x600 sem sobreposicao/corte do painel.
   await cdp('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
   await dormir(800);
-  resultado.menu800 = JSON.parse(await avaliar(exprMenu));
+  for (let i = 0; i < 30 && !resultado.menu800?.menuVisivel; i++) {
+    const v800 = await avaliar(exprMenu);
+    if (v800) resultado.menu800 = JSON.parse(v800);
+    if (!resultado.menu800?.menuVisivel) await dormir(1000);
+  }
   resultado.fotoMenu800 = await foto('menu-800x600.png');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
   gravar();
