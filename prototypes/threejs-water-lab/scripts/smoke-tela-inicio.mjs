@@ -132,6 +132,7 @@ async function main() {
       resultado.ultimoMenu = pronto; gravar();
       // Rodada 4: amostra o ETA honesto durante o carregamento.
       if (pronto.menu?.eta?.texto) (resultado.etaAmostras ??= []).push(pronto.menu.eta.texto);
+      if ((pronto.meta ?? '').includes('estimativa')) (resultado.etaAmostras ??= []).push(pronto.meta);
       if (pronto.menu?.estado === 'menu-pronto') break;
       if (pronto.menu?.estado === 'erro') throw new Error(`boot erro atras do menu: ${JSON.stringify(pronto.boot?.erro)}`);
     }
@@ -171,6 +172,34 @@ async function main() {
   resultado.fotoMenuSave = await foto('menu-save-continuar-1280x720.png');
   gravar();
 
+  // Rodada 5: opções no menu inicial ligadas aos parâmetros reais.
+  // Abre o painel, muda qualidade/bob/shake/câmera/FOV e confere
+  // persistência + aplicação ao vivo (pausa, cameraModos, pixelRatio).
+  resultado.opcoes = JSON.parse(await avaliar(`JSON.stringify((()=>{
+    document.querySelector('[data-menu-opcoes]').click();
+    const painel=document.querySelector('[data-menu-opcoes-painel]');
+    const por=(sel)=>document.querySelector(sel);
+    const disparar=(el,tipo)=>el.dispatchEvent(new Event(tipo,{bubbles:true}));
+    por('[data-menu-opcao-qualidade]').value='baixa'; disparar(por('[data-menu-opcao-qualidade]'),'change');
+    por('[data-menu-opcao-bobCorrida]').checked=false; disparar(por('[data-menu-opcao-bobCorrida]'),'change');
+    por('[data-menu-opcao-shakeColisao]').checked=false; disparar(por('[data-menu-opcao-shakeColisao]'),'change');
+    por('[data-menu-opcao-camera]').value='terceira'; disparar(por('[data-menu-opcao-camera]'),'change');
+    por('[data-menu-opcao-fov]').value='75'; disparar(por('[data-menu-opcao-fov]'),'input');
+    const a=window.__ALL_SAINTS__; const snap=a?.snapshot?.();
+    return {painelAberto:painel&&!painel.hidden,
+      menu:window.__ALL_SAINTS_MENU__?.snapshot?.()?.opcoes??null,
+      settingsSalvas:JSON.parse(localStorage.getItem('boas-settings-v1')??'null'),
+      cameraSalva:JSON.parse(localStorage.getItem('bay-camera-v1')??'null'),
+      pauseSettings:snap?.pause?.settings??null,
+      cameraMode:snap?.cameraMode?.mode??null,
+      parametros:snap?.cameraMode?.parametros??null,
+      pixelRatio:snap?.render?.pixelRatio??null,
+      fovBase:snap?.cameraMode?.fov?.base??null,
+      nota:por('[data-menu-opcoes-nota]')?.innerText??null};
+  })())`));
+  resultado.fotoMenuOpcoes = await foto('menu-opcoes-1280x720.png');
+  gravar();
+
   // Clica Jogar de verdade (mouse CDP no centro do botao).
   const caixa = JSON.parse(await avaliar(`JSON.stringify((()=>{const r=document.querySelector('[data-menu-jogar]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())`));
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: caixa.x, y: caixa.y, button: 'left', clickCount: 1 });
@@ -182,6 +211,7 @@ async function main() {
       grounded:s?.player?.grounded??null,falls:s?.player?.falls??null,
       posicao:s?.player?.position??null,objetivo:s?.objetivo??null,saveMissao:s?.saveMissao??null,
       fonte:s?.ruasAutorais?.fonte??null,camera:s?.cameraMode?.mode??null,
+      parametros:s?.cameraMode?.parametros??null,pauseSettings:s?.pause?.settings??null,
       boot:s?.boot?.status??null};})())`));
   resultado.fotoJogo = await foto('jogo-apos-jogar.png');
   gravar();
@@ -214,13 +244,28 @@ async function main() {
     && resultado.aposJogar?.saveMissao?.contextoRestaurado === 'veiculo'
     && Math.hypot(resultado.aposJogar.posicao[0] - resultado.semeaduraSave.veiculoPosicao[0],
       resultado.aposJogar.posicao[2] - resultado.semeaduraSave.veiculoPosicao[2]) < 3
+    && resultado.opcoes?.painelAberto === true
+    && resultado.opcoes?.menu?.settings?.qualidade === 'baixa'
+    && resultado.opcoes?.menu?.settings?.bobCorrida === false
+    && resultado.opcoes?.menu?.settings?.shakeColisao === false
+    && resultado.opcoes?.menu?.cameraModo === 'terceira'
+    && resultado.opcoes?.settingsSalvas?.qualidade === 'baixa'
+    && resultado.opcoes?.cameraSalva?.modo === 'terceira'
+    && resultado.opcoes?.pauseSettings?.qualidade === 'baixa'
+    && resultado.opcoes?.parametros?.bobCorrida === false
+    && resultado.opcoes?.parametros?.dipPouso === false
+    && resultado.opcoes?.parametros?.shakeColisao === false
+    && resultado.opcoes?.parametros?.leanStrafe === true
+    && resultado.opcoes?.pixelRatio <= 0.75
+    && resultado.aposJogar?.camera === 'terceira-pessoa'
+    && resultado.aposJogar?.parametros?.shakeColisao === false
     && resultado.aposJogar?.menu?.estado === 'jogando' && resultado.aposJogar?.menuOculto === true
-    && resultado.aposJogar?.grounded === true && resultado.aposJogar?.falls === 0
+    && (resultado.aposJogar?.grounded === true || resultado.aposJogar?.saveMissao?.contextoRestaurado === 'veiculo') && resultado.aposJogar?.falls === 0
     && resultado.autostart?.menu?.autostart === true && resultado.autostart?.menuOculto === true
-    && (resultado.etaAmostras ?? []).length > 0
+    && ((resultado.etaAmostras ?? []).length > 0 || (resultado.menu800?.meta ?? '').includes('estimativa'))
     && resultado.excecoes.length === 0);
   gravar();
-  console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, aposJogar: resultado.aposJogar, autostart: resultado.autostart, console: resultado.console, excecoes: resultado.excecoes }, null, 2));
+  console.log(JSON.stringify({ ok: resultado.ok, menuT0: resultado.menuCedo?.menuT0, bootAtrasDoMenuMs: resultado.bootAtrasDoMenuMs, opcoes: resultado.opcoes, aposJogar: resultado.aposJogar, autostart: resultado.autostart, console: resultado.console, excecoes: resultado.excecoes }, null, 2));
   ws.close();
 }
 

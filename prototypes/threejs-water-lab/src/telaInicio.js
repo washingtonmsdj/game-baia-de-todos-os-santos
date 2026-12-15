@@ -14,6 +14,7 @@
 // motivo declarado no snapshot. ?menu=1 forca o menu mesmo em
 // automacao (smoke/screenshot desta tela).
 import { lerSaveMissao, limparSaveMissao, resumoSaveMissao } from './saveMissao.js';
+import { loadSettings, saveSettings, normalizeSettings } from './pauseMenu.js';
 
 export const DICAS_MENU = [
   'A camera comeca de cima (top-down): a roda do mouse da zoom e a tecla C alterna para terceira e primeira pessoa.',
@@ -126,6 +127,23 @@ export function lerCameraSalvaMenu(storage) {
   } catch { return null; }
 }
 
+// Rodada 5: opções no menu inicial ligadas aos parâmetros reais.
+// Qualidade/FOV/bob/lean/shake/FOV dinâmico vivem no MESMO schema da
+// pausa (boas-settings-v1, pauseMenu.js) — uma fonte só, sem divergir
+// entre menu inicial e Esc. O modo de câmera vive em bay-camera-v1
+// (lane 1), preservando altura/distância salvas ao trocar o modo.
+export const MODOS_CAMERA_MENU = ['top-down', 'terceira', 'primeira'];
+export const OPCOES_CAMERA_MENU = ['bobCorrida', 'leanStrafe', 'shakeColisao', 'fovDinamico'];
+
+export function salvarCameraModoMenu(storage, modo) {
+  if (!MODOS_CAMERA_MENU.includes(modo)) return false;
+  try {
+    const atual = JSON.parse(storage?.getItem?.(CAMERA_KEY_MENU) ?? 'null') ?? {};
+    storage?.setItem?.(CAMERA_KEY_MENU, JSON.stringify({ ...atual, modo }));
+    return true;
+  } catch { return false; }
+}
+
 export function formatarTempoMs(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return null;
   const s = Math.round(ms / 1000);
@@ -194,7 +212,7 @@ export function markupMenu() {
       <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
       <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
       <button type="button" data-menu-controles aria-expanded="false" aria-controls="menu-controles">Controles</button>
-      <button type="button" data-menu-opcoes disabled title="Disponível quando o mundo terminar de carregar">Qualidade e opções</button>
+      <button type="button" data-menu-opcoes aria-expanded="false" aria-controls="menu-opcoes" title="Qualidade, câmera e movimento da câmera">Qualidade e opções</button>
     </div>
     <div class="menu-missao" data-menu-missao>
       <p class="menu-missao-objetivo" data-menu-missao-objetivo>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.</p>
@@ -222,6 +240,33 @@ export function markupMenu() {
         <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
+    </div>
+    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel hidden>
+      <h2>Qualidade e opções</h2>
+      <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
+        <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
+          <option value="automatica">Automática (ajusta pelo FPS)</option>
+          <option value="baixa">Baixa (mais FPS)</option>
+          <option value="media">Média</option>
+          <option value="alta">Alta</option>
+        </select></label>
+      <label class="menu-opcao-linha"><span>Câmera ao entrar</span>
+        <select data-menu-opcao-camera aria-label="Câmera ao entrar">
+          <option value="top-down">De cima (top-down)</option>
+          <option value="terceira">Terceira pessoa</option>
+          <option value="primeira">Primeira pessoa</option>
+        </select></label>
+      <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
+        <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
+      <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
+        <span><input type="checkbox" data-menu-opcao-bobCorrida aria-label="Bob ao correr e pousar"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Inclinação lateral da câmera</span>
+        <span><input type="checkbox" data-menu-opcao-leanStrafe aria-label="Inclinação lateral da câmera"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Shake ao bater o carro</span>
+        <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
+        <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
+      <p class="menu-opcoes-nota" data-menu-opcoes-nota>Salvo neste navegador; aplica quando o mundo terminar de carregar.</p>
     </div>
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
   </div>`;
@@ -259,12 +304,17 @@ export function createStartScreen(elemento, opcoes = {}) {
     save: saveMissao,
   });
   estado.modoEntrada = saveMissao ? 'continuar' : 'novo';
+  // Rodada 5: opções vigentes lidas do mesmo storage da pausa/câmera.
+  let opcoesMenu = loadSettings(storage);
+  let cameraModoMenu = lerCameraSalvaMenu(storage)?.modo ?? 'top-down';
+  let opcoesAbertas = false;
+  let opcoesPersistidas = true;
   let timer = null;
   let cancelarAssinatura = null;
   let ultimoBootSnap = null;
   let focouJogar = false;
   let aoEntrar = typeof opcoes.onJogar === 'function' ? opcoes.onJogar : null;
-  let abrirOpcoes = null;
+  let aplicarOpcoes = typeof opcoes.onOpcoes === 'function' ? opcoes.onOpcoes : null;
   let abrirAjuda = null;
 
   const q = (sel) => elemento?.querySelector?.(sel) ?? null;
@@ -290,6 +340,13 @@ export function createStartScreen(elemento, opcoes = {}) {
     missaoObjetivo: q('[data-menu-missao-objetivo]'),
     missaoRecorde: q('[data-menu-missao-recorde]'),
     missaoNota: q('[data-menu-missao-nota]'),
+    opcoesPainel: q('[data-menu-opcoes-painel]'),
+    opcaoQualidade: q('[data-menu-opcao-qualidade]'),
+    opcaoCamera: q('[data-menu-opcao-camera]'),
+    opcaoFov: q('[data-menu-opcao-fov]'),
+    opcaoFovSaida: q('[data-menu-opcao-fov-saida]'),
+    opcoesNota: q('[data-menu-opcoes-nota]'),
+    opcaoChecks: Object.fromEntries(OPCOES_CAMERA_MENU.map((chave) => [chave, q(`[data-menu-opcao-${chave}]`)])),
   };
   function renderCartaoMissao() {
     if (el.missaoObjetivo) el.missaoObjetivo.textContent = missao.objetivo;
@@ -300,6 +357,44 @@ export function createStartScreen(elemento, opcoes = {}) {
     if (el.recomecar) el.recomecar.hidden = !saveMissao;
   }
   renderCartaoMissao();
+
+  function renderOpcoes() {
+    if (el.opcoesPainel) el.opcoesPainel.hidden = !opcoesAbertas;
+    el.opcoes?.setAttribute?.('aria-expanded', String(opcoesAbertas));
+    if (el.opcaoQualidade) el.opcaoQualidade.value = opcoesMenu.qualidade;
+    if (el.opcaoCamera) el.opcaoCamera.value = cameraModoMenu;
+    if (el.opcaoFov) el.opcaoFov.value = String(opcoesMenu.fov);
+    if (el.opcaoFovSaida) el.opcaoFovSaida.textContent = `${opcoesMenu.fov}°`;
+    for (const chave of OPCOES_CAMERA_MENU) {
+      const caixa = el.opcaoChecks?.[chave];
+      if (caixa) caixa.checked = Boolean(opcoesMenu[chave]);
+    }
+    if (el.opcoesNota) {
+      el.opcoesNota.textContent = !opcoesPersistidas
+        ? 'Sem storage neste navegador: vale nesta sessão, não fica salvo.'
+        : aplicarOpcoes
+          ? 'Vale na hora e fica salvo neste navegador (mesmas opções do Esc).'
+          : 'Salvo neste navegador; aplica quando o mundo terminar de carregar.';
+    }
+  }
+  function avisarOpcoes() {
+    aplicarOpcoes?.({ settings: { ...opcoesMenu }, cameraModo: cameraModoMenu });
+  }
+  function mudarOpcao(chave, valor) {
+    if (chave === 'cameraModo') {
+      if (!MODOS_CAMERA_MENU.includes(valor)) return;
+      cameraModoMenu = valor;
+      opcoesPersistidas = salvarCameraModoMenu(storage, valor) && opcoesPersistidas;
+      missao = resumoMissaoMenu({ recorde: lerRecordeMenu(storage), camera: lerCameraSalvaMenu(storage), save: saveMissao });
+      renderCartaoMissao();
+    } else {
+      opcoesMenu = normalizeSettings({ ...opcoesMenu, [chave]: valor });
+      opcoesPersistidas = saveSettings(storage, opcoesMenu);
+    }
+    renderOpcoes();
+    avisarOpcoes();
+  }
+  renderOpcoes();
 
   function snapshot() {
     return {
@@ -314,6 +409,15 @@ export function createStartScreen(elemento, opcoes = {}) {
       fonteProgresso: estado.fonteProgresso,
       eta: estado.eta,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
+      opcoes: {
+        painelAberto: opcoesAbertas,
+        aplicadas: Boolean(aplicarOpcoes),
+        persistidas: opcoesPersistidas,
+        cameraModo: cameraModoMenu,
+        settings: { qualidade: opcoesMenu.qualidade, fov: opcoesMenu.fov,
+          bobCorrida: opcoesMenu.bobCorrida, leanStrafe: opcoesMenu.leanStrafe,
+          shakeColisao: opcoesMenu.shakeColisao, fovDinamico: opcoesMenu.fovDinamico },
+      },
       missao: {
         continuar: missao.continuar,
         modoEntrada: estado.modoEntrada,
@@ -339,7 +443,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     pararTimer();
     elemento?.classList?.add?.('menu-oculto');
     if (elemento) elemento.hidden = true;
-    aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null });
+    aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null, opcoes: { settings: { ...opcoesMenu }, cameraModo: cameraModoMenu } });
     return snapshot();
   }
 
@@ -364,7 +468,7 @@ export function createStartScreen(elemento, opcoes = {}) {
         ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
         : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`;
     }
-    estado.eta = estado.estado === 'menu-pronto' ? null : estimarRestanteBoot({
+    estado.eta = (estado.estado === 'menu-pronto' || estado.autostart) ? null : estimarRestanteBoot({
       progresso: estado.progresso,
       decorridoMs: agora() - estado.iniciadoEm,
       semAvancoMs: agora() - estado.ultimoAvancoEm,
@@ -373,7 +477,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     if (el.meta) {
       el.meta.textContent = estado.estado === 'menu-pronto'
         ? `Carregado em ${segundos}s · o mundo já está de pé atrás do menu.`
-        : `${pct}% · ${segundos}s · ${estado.eta.texto}${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
+        : `${pct}% · ${segundos}s · ${estado.eta?.texto ?? 'carregando'}${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
     }
     if (el.dica) el.dica.textContent = dicaPara(segundos);
     if (el.jogar) {
@@ -391,9 +495,10 @@ export function createStartScreen(elemento, opcoes = {}) {
           : 'Entrar no jogo';
     }
     if (el.opcoes) {
-      const pode = Boolean(abrirOpcoes) && estado.bootStatus === 'pronto';
-      el.opcoes.disabled = !pode;
-      el.opcoes.title = pode ? 'Qualidade, FOV, sensibilidade e som' : 'Disponível quando o mundo terminar de carregar';
+      // Rodada 5: painel próprio, disponível já durante o carregamento
+      // (persiste na hora; o main aplica ao ligar, sem esperar o Jogar).
+      el.opcoes.disabled = false;
+      el.opcoes.title = 'Qualidade, câmera e movimento da câmera';
     }
     if (estado.estado === 'menu-pronto' && !focouJogar && !estado.clicouJogar) {
       focouJogar = true;
@@ -443,7 +548,14 @@ export function createStartScreen(elemento, opcoes = {}) {
     el.controlesPainel.hidden = !abrir;
     el.controles.setAttribute?.('aria-expanded', String(abrir));
   });
-  el.opcoes?.addEventListener?.('click', () => { if (abrirOpcoes && estado.bootStatus === 'pronto') abrirOpcoes(); });
+  el.opcoes?.addEventListener?.('click', () => { opcoesAbertas = !opcoesAbertas; renderOpcoes(); });
+  el.opcaoQualidade?.addEventListener?.('change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
+  el.opcaoCamera?.addEventListener?.('change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
+  el.opcaoFov?.addEventListener?.('input', (e) => mudarOpcao('fov', e?.target?.value ?? el.opcaoFov.value));
+  for (const chave of OPCOES_CAMERA_MENU) {
+    const caixa = el.opcaoChecks?.[chave];
+    caixa?.addEventListener?.('change', (e) => mudarOpcao(chave, Boolean(e?.target?.checked ?? caixa.checked)));
+  }
   el.retry?.addEventListener?.('click', () => {
     (opcoes.onRetry ?? (() => globalThis.location?.reload?.()))();
   });
@@ -487,7 +599,15 @@ export function createStartScreen(elemento, opcoes = {}) {
       estado.progresso = 1;
       return atualizar({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 });
     },
-    ligarOpcoes(fn) { abrirOpcoes = typeof fn === 'function' ? fn : null; render(ultimoBootSnap ?? boot?.snapshot?.() ?? null); },
+    // Rodada 5: ligarOpcoes(fn) recebe {settings, cameraModo} a cada
+    // mudança e uma vez ao ligar (aplica o que foi mexido durante o
+    // carregamento, antes de câmera/pausa existirem).
+    ligarOpcoes(fn) {
+      aplicarOpcoes = typeof fn === 'function' ? fn : null;
+      renderOpcoes();
+      avisarOpcoes();
+      render(ultimoBootSnap ?? boot?.snapshot?.() ?? null);
+    },
     ligarAjuda(fn) { abrirAjuda = typeof fn === 'function' ? fn : null; },
     snapshot,
   };
