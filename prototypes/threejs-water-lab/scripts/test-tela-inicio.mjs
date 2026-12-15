@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, DICAS_MENU,
   lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU,
-  estimarRestanteBoot, aplicarFundoCapturaMenu, FUNDO_CAPTURA_MENU } from '../src/telaInicio.js';
+  estimarRestanteBoot, aplicarFundoCapturaMenu, FUNDO_CAPTURA_MENU,
+  salvarCameraModoMenu, MODOS_CAMERA_MENU } from '../src/telaInicio.js';
+import { SETTINGS_KEY } from '../src/pauseMenu.js';
 import { SAVE_MISSAO_KEY, montarSaveMissao } from '../src/saveMissao.js';
 
 let passou = 0;
@@ -31,7 +33,7 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
   assert.equal(dicaPara(7), DICAS_MENU[1]);
   assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
   const html = markupMenu();
-  for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'role="progressbar"']) {
+  for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"']) {
     assert.ok(html.includes(trecho), trecho);
   }
 });
@@ -39,7 +41,7 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
 function elementoFalso() {
   const filhos = new Map();
   const mk = () => ({
-    hidden: false, disabled: false, textContent: '', title: '', style: {},
+    hidden: false, disabled: false, textContent: '', title: '', style: {}, value: '', checked: false,
     attrs: {}, listeners: {},
     setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(ev, fn) { this.listeners[ev] = fn; },
@@ -49,10 +51,15 @@ function elementoFalso() {
     '[data-menu-opcoes]', '[data-menu-etapa]', '[data-menu-barra]', '[data-menu-barra-fill]',
     '[data-menu-meta]', '[data-menu-dica]', '[data-menu-erro]', '[data-menu-erro-titulo]',
     '[data-menu-erro-dica]', '[data-menu-retry]', '[data-menu-estado]', '[data-menu-progresso]',
-    '[data-menu-missao-objetivo]', '[data-menu-missao-recorde]', '[data-menu-missao-nota]', '[data-menu-recomecar]']) {
+    '[data-menu-missao-objetivo]', '[data-menu-missao-recorde]', '[data-menu-missao-nota]', '[data-menu-recomecar]',
+    '[data-menu-opcoes-painel]', '[data-menu-opcao-qualidade]', '[data-menu-opcao-camera]',
+    '[data-menu-opcao-fov]', '[data-menu-opcao-fov-saida]', '[data-menu-opcoes-nota]',
+    '[data-menu-opcao-bobCorrida]', '[data-menu-opcao-leanStrafe]',
+    '[data-menu-opcao-shakeColisao]', '[data-menu-opcao-fovDinamico]']) {
     filhos.set(sel, mk());
   }
   filhos.get('[data-menu-controles-painel]').hidden = true;
+  filhos.get('[data-menu-opcoes-painel]').hidden = true;
   filhos.get('[data-menu-erro]').hidden = true;
   return {
     hidden: false, innerHTML: '', filhos,
@@ -83,19 +90,19 @@ t('fluxo: menu carrega, clicar antes aguarda e entra ao ficar pronto', () => {
   assert.equal(entrou, 1, 'nao entra duas vezes');
 });
 
-t('fluxo: pronto sem clique foca Jogar; opcoes so apos ligar+pronto', () => {
+t('fluxo: pronto sem clique foca Jogar; opcoes abre ja carregando', () => {
   let bootSnap = { status: 'carregando', etapa: 'manifest', rotulo: 'Manifesto', progresso: 0.1 };
   const el = elementoFalso();
   const menu = createStartScreen(el, { search: '', timer: false, boot: { snapshot: () => bootSnap } });
-  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, true);
-  menu.ligarOpcoes(() => {});
-  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, true, 'ainda carregando');
+  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, false, 'opcoes disponivel durante o boot');
+  el.filhos.get('[data-menu-opcoes]').listeners.click();
+  assert.equal(el.filhos.get('[data-menu-opcoes-painel]').hidden, false);
+  assert.equal(el.filhos.get('[data-menu-opcoes]').attrs['aria-expanded'], 'true');
   bootSnap = { status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 };
   menu.atualizar();
   assert.equal(menu.snapshot().estado, 'menu-pronto');
   assert.equal(el.filhos.get('[data-menu-jogar]').textContent, 'Jogar');
   assert.equal(el.filhos.get('[data-menu-jogar]').focou, true);
-  assert.equal(el.filhos.get('[data-menu-opcoes]').disabled, false);
   el.filhos.get('[data-menu-controles]').listeners.click();
   assert.equal(el.filhos.get('[data-menu-controles-painel]').hidden, false);
   assert.equal(el.filhos.get('[data-menu-controles]').attrs['aria-expanded'], 'true');
@@ -272,6 +279,49 @@ t('fundo captura preparado (rodada 4): sem aprovacao nao aplica', () => {
   assert.equal(aplicarFundoCapturaMenu(el, 'fundo-menu.webp'), true);
   assert.ok(arte.style.backgroundImage.includes('fundo-menu.webp'));
   assert.ok(el.classList._s.has('menu-com-captura'));
+});
+
+t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
+  const mem = new Map([['bay-camera-v1', JSON.stringify({ modo: 'top-down', alturaTopDown: 44, distanciaTp: 8 })]]);
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const el = elementoFalso();
+  const avisos = [];
+  const menu = createStartScreen(el, {
+    search: '', timer: false, storage,
+    boot: { snapshot: () => ({ status: 'carregando', etapa: 'cidade', progresso: 0.5 }) },
+  });
+  assert.equal(menu.snapshot().opcoes.aplicadas, false);
+  assert.equal(menu.snapshot().opcoes.settings.qualidade, 'automatica');
+  assert.equal(el.filhos.get('[data-menu-opcao-bobCorrida]').checked, true);
+  // mexer durante o carregamento, antes de ligar: persiste na hora
+  el.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'baixa' } });
+  el.filhos.get('[data-menu-opcao-bobCorrida]').listeners.change({ target: { checked: false } });
+  el.filhos.get('[data-menu-opcao-shakeColisao]').listeners.change({ target: { checked: false } });
+  el.filhos.get('[data-menu-opcao-camera]').listeners.change({ target: { value: 'terceira' } });
+  el.filhos.get('[data-menu-opcao-fov]').listeners.input({ target: { value: '75' } });
+  const salvas = JSON.parse(mem.get(SETTINGS_KEY));
+  assert.equal(salvas.qualidade, 'baixa');
+  assert.equal(salvas.bobCorrida, false);
+  assert.equal(salvas.shakeColisao, false);
+  assert.equal(salvas.leanStrafe, true);
+  assert.equal(salvas.fov, 75);
+  const cam = JSON.parse(mem.get('bay-camera-v1'));
+  assert.equal(cam.modo, 'terceira');
+  assert.equal(cam.alturaTopDown, 44, 'altura salva preservada');
+  assert.equal(cam.distanciaTp, 8, 'distancia salva preservada');
+  assert.ok(el.filhos.get('[data-menu-missao-nota]').textContent.includes('terceira'));
+  // ligar aplica o que foi mexido no carregamento (1 aviso imediato)
+  menu.ligarOpcoes((o) => avisos.push(o));
+  assert.equal(avisos.length, 1);
+  assert.equal(avisos[0].settings.qualidade, 'baixa');
+  assert.equal(avisos[0].cameraModo, 'terceira');
+  assert.equal(menu.snapshot().opcoes.aplicadas, true);
+  assert.ok(el.filhos.get('[data-menu-opcoes-nota]').textContent.includes('Vale na hora'));
+  // valor invalido nao inventa: qualidade volta ao padrao do schema
+  el.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'ultra' } });
+  assert.equal(JSON.parse(mem.get(SETTINGS_KEY)).qualidade, 'automatica');
+  assert.deepEqual(MODOS_CAMERA_MENU, ['top-down', 'terceira', 'primeira']);
+  assert.equal(salvarCameraModoMenu(storage, 'voando'), false);
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);
