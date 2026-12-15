@@ -1,0 +1,511 @@
+{
+ "fix_nado": true,
+ "colisao": {
+  "terreno": [
+   {
+    "name": "R30A5 | COLLISION | terrain proxy",
+    "kept": 130867,
+    "removed": 559,
+    "cut": 87,
+    "added": 771
+   }
+  ],
+  "chao": [
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "pier-decks",
+   "passarelas",
+   "fundo-candidato",
+   "saidas-da-agua",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "saidas-da-agua",
+   "fundo-candidato",
+   "passarelas",
+   "saidas-da-agua",
+   "fundo-candidato",
+   "saidas-da-agua",
+   "fundo-candidato",
+   "fundo-candidato",
+   "saidas-da-agua",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato",
+   "fundo-candidato"
+  ],
+  "lateral": [
+   "limite-de-dado",
+   "cais-parede",
+   "pier-estacas",
+   "cais-parede",
+   "limite-de-dado",
+   "saidas-da-agua-laterais",
+   "limite-de-dado",
+   "limite-de-dado",
+   "cais-parede",
+   "saidas-da-agua-laterais",
+   "cais-parede",
+   "pier-estacas",
+   "saidas-da-agua-laterais",
+   "cais-parede",
+   "saidas-da-agua-laterais",
+   "limite-de-dado",
+   "cais-parede",
+   "limite-de-dado",
+   "saidas-da-agua-laterais",
+   "limite-de-dado",
+   "limite-de-dado",
+   "limite-de-dado",
+   "limite-de-dado"
+  ],
+  "empilhado_sobre_mar": []
+ },
+ "limite_queda": -21.05,
+ "caminhadas": [
+  {
+   "nome": "saida-0",
+   "concluido": true,
+   "waypoints": "6/6",
+   "tempo_s": 24.5,
+   "distancia_m": 88.7,
+   "quedas_fora_do_mundo": 0,
+   "preso": 0,
+   "atravessou_terra_frames": 0,
+   "y_min": -0.88,
+   "modos": {
+    "A PÉ": 864,
+    "NADANDO": 605
+   },
+   "final": [
+    -246.38,
+    7.28,
+    -74.66
+   ],
+   "log": [
+    {
+     "wp": 0,
+     "t": 3.3,
+     "xyz": [
+      -253.04,
+      7.29,
+      -66.64
+     ]
+    },
+    {
+     "wp": 1,
+     "t": 9.6,
+     "xyz": [
+      -270.91,
+      -0.01,
+      -82.19
+     ]
+    },
+    {
+     "wp": 2,
+     "t": 15.7,
+     "xyz": [
+      -268.31,
+      0.01,
+      -59.09
+     ]
+    },
+    {
+     "wp": 3,
+     "t": 17.8,
+     "xyz": [
+      -262.42,
+      0.61,
+      -63.92
+     ]
+    },
+    {
+     "wp": 4,
+     "t": 23.3,
+     "xyz": [
+      -250.58,
+      7.28,
+      -76.25
+     ]
+    },
+    {
+     "wp": 5,
+     "t": 24.5,
+     "xyz": [
+      -246.38,
+      7.28,
+      -74.66
+     ]
+    }
+   ],
+   "terminou_em_terra": true
+  },
+  {
+   "nome": "saida-1",
+   "concluido": true,
+   "waypoints": "6/6",
+   "tempo_s": 24.6,
+   "distancia_m": 88.7,
+   "quedas_fora_do_mundo": 0,
+   "preso": 0,
+   "atravessou_terra_frames": 0,
+   "y_min": -1.07,
+   "modos": {
+    "A PÉ": 860,
+    "NADANDO": 614
+   },
+   "final": [
+    -239.56,
+    7.28,
+    -269.47
+   ],
+   "log": [
+    {
+     "wp": 0,
+     "t": 3.3,
+     "xyz": [
+      -231.76,
+      7.28,
+      -262.55
+     ]
+    },
+    {
+     "wp": 1,
+     "t": 9.6,
+     "xyz": [
+      -247.91,
+      -0.2,
+      -245.22
+     ]
+    },
+    {
+     "wp": 2,
+     "t": 15.7,
+     "xyz": [
+      -224.73,
+      -0.66,
+      -247.03
+     ]
+    },
+    {
+     "wp": 3,
+     "t": 17.9,
+     "xyz": [
+      -229.38,
+      0.62,
+      -253.12
+     ]
+    },
+    {
+     "wp": 4,
+     "t": 23.4,
+     "xyz": [
+      -241.27,
+      7.28,
+      -265.31
+     ]
+    },
+    {
+     "wp": 5,
+     "t": 24.6,
+     "xyz": [
+      -239.56,
+      7.28,
+      -269.47
+     ]
+    }
+   ],
+   "terminou_em_terra": true
+  },
+  {
+   "nome": "saida-2",
+   "concluido": true,
+   "waypoints": "6/6",
+   "tempo_s": 24.4,
+   "distancia_m": 88.7,
+   "quedas_fora_do_mundo": 0,
+   "preso": 0,
+   "atravessou_terra_frames": 0,
+   "y_min": -0.82,
+   "modos": {
+    "A PÉ": 826,
+    "NADANDO": 638
+   },
+   "final": [
+    -131.94,
+    7.28,
+    -435.28
+   ],
+   "log": [
+    {
+     "wp": 0,
+     "t": 3.3,
+     "xyz": [
+      -138.85,
+      7.28,
+      -427.47
+     ]
+    },
+    {
+     "wp": 1,
+     "t": 9.6,
+     "xyz": [
+      -156.21,
+      -0.12,
+      -443.58
+     ]
+    },
+    {
+     "wp": 2,
+     "t": 15.7,
+     "xyz": [
+      -154.35,
+      -0.7,
+      -420.41
+     ]
+    },
+    {
+     "wp": 3,
+     "t": 17.8,
+     "xyz": [
+      -148.27,
+      0.62,
+      -425.11
+     ]
+    },
+    {
+     "wp": 4,
+     "t": 23.2,
+     "xyz": [
+      -136.09,
+      7.28,
+      -437
+     ]
+    },
+    {
+     "wp": 5,
+     "t": 24.4,
+     "xyz": [
+      -131.94,
+      7.28,
+      -435.28
+     ]
+    }
+   ],
+   "terminou_em_terra": true
+  },
+  {
+   "nome": "saida-3",
+   "concluido": true,
+   "waypoints": "6/6",
+   "tempo_s": 24.5,
+   "distancia_m": 88.7,
+   "quedas_fora_do_mundo": 0,
+   "preso": 0,
+   "atravessou_terra_frames": 0,
+   "y_min": -0.73,
+   "modos": {
+    "A PÉ": 857,
+    "NADANDO": 612
+   },
+   "final": [
+    9.57,
+    7.28,
+    -575.98
+   ],
+   "log": [
+    {
+     "wp": 0,
+     "t": 3.3,
+     "xyz": [
+      2.6,
+      7.28,
+      -568.15
+     ]
+    },
+    {
+     "wp": 1,
+     "t": 9.6,
+     "xyz": [
+      -14.68,
+      -0.34,
+      -584.25
+     ]
+    },
+    {
+     "wp": 2,
+     "t": 15.7,
+     "xyz": [
+      -12.84,
+      -0.04,
+      -561.09
+     ]
+    },
+    {
+     "wp": 3,
+     "t": 17.8,
+     "xyz": [
+      -6.75,
+      0.62,
+      -565.78
+     ]
+    },
+    {
+     "wp": 4,
+     "t": 23.3,
+     "xyz": [
+      5.41,
+      7.28,
+      -577.7
+     ]
+    },
+    {
+     "wp": 5,
+     "t": 24.5,
+     "xyz": [
+      9.57,
+      7.28,
+      -575.98
+     ]
+    }
+   ],
+   "terminou_em_terra": true
+  }
+ ],
+ "mergulho": {
+  "ponto": [
+   -382.5,
+   -398.5
+  ],
+  "fundo_y": -12.17,
+  "y_min_pes": -2.92,
+  "y_max_pes": 0.34,
+  "acima_do_fundo": true,
+  "fases": [
+   {
+    "fase": "nadar",
+    "modo": "NADANDO",
+    "y": -0.85
+   },
+   {
+    "fase": "mergulhar",
+    "modo": "MERGULHO",
+    "y": -2.91
+   },
+   {
+    "fase": "emergir",
+    "modo": "A PÉ",
+    "y": -0.09
+   }
+  ],
+  "modos": {
+   "NADANDO": 339,
+   "A PÉ": 24,
+   "MERGULHO": 479
+  },
+  "quedas": 0
+ },
+ "passarela": {
+  "nome": "passarela-cairu",
+  "concluido": true,
+  "waypoints": "6/6",
+  "tempo_s": 21,
+  "distancia_m": 79.9,
+  "quedas_fora_do_mundo": 0,
+  "preso": 0,
+  "atravessou_terra_frames": 0,
+  "y_min": 7.27,
+  "modos": {
+   "A PÉ": 1262
+  },
+  "final": [
+   -262.94,
+   7.28,
+   -300
+  ],
+  "log": [
+   {
+    "wp": 0,
+    "t": 2.7,
+    "xyz": [
+     -265.99,
+     7.28,
+     -302.63
+    ]
+   },
+   {
+    "wp": 1,
+    "t": 5.9,
+    "xyz": [
+     -275.53,
+     7.28,
+     -310.17
+    ]
+   },
+   {
+    "wp": 2,
+    "t": 11.4,
+    "xyz": [
+     -289.41,
+     7.27,
+     -325.35
+    ]
+   },
+   {
+    "wp": 3,
+    "t": 16.3,
+    "xyz": [
+     -276.79,
+     7.28,
+     -311.36
+    ]
+   },
+   {
+    "wp": 4,
+    "t": 19.5,
+    "xyz": [
+     -267.33,
+     7.28,
+     -303.73
+    ]
+   },
+   {
+    "wp": 5,
+    "t": 21,
+    "xyz": [
+     -262.94,
+     7.28,
+     -300
+    ]
+   }
+  ]
+ },
+ "barco": {
+  "rota_pontos": 11,
+  "concluido": true,
+  "tempo_s": 92.3,
+  "distancia_m": 385.4,
+  "colisoes": 0,
+  "encalhes": 0,
+  "encalhe_log": [],
+  "final": [
+   -278.46,
+   -303.6
+  ],
+  "volta_ao_spawn_m": 3.46
+ }
+}

@@ -1,0 +1,100 @@
+{
+ "0": {
+  "info": {
+   "costa": false,
+   "agua": {
+    "bounds": "padrao",
+    "shore": "segmentos-do-dado",
+    "segmentos": 176
+   }
+  },
+  "views": {
+   "td-cairu": {
+    "draw": 69,
+    "tris": 2324496
+   },
+   "td-cais-saida": {
+    "draw": 65,
+    "tris": 2323928
+   },
+   "td-costa-geral": {
+    "draw": 2442,
+    "tris": 2433280
+   },
+   "tp-cais-saida": {
+    "draw": 57,
+    "tris": 2331332
+   },
+   "tp-passarela-pier": {
+    "draw": 213,
+    "tris": 2208576
+   },
+   "tp-mar-para-cais": {
+    "draw": 1115,
+    "tris": 2359110
+   },
+   "tp-pier-do-mar": {
+    "draw": 487,
+    "tris": 2229096
+   }
+  },
+  "erros": []
+ },
+ "1": {
+  "info": {
+   "costa": true,
+   "recorte": {
+    "malhas": 3,
+    "removidos": 64555,
+    "cortados": 1277,
+    "escondidos": 3
+   },
+   "objeto": {
+    "drawCalls": 52,
+    "materiais": 5,
+    "triangulos": 35914
+   },
+   "agua": {
+    "bounds": {
+     "minX": -1400,
+     "maxX": 640,
+     "minZ": -1580,
+     "maxZ": 900
+    },
+    "shore": "segmentos-do-dado",
+    "segmentos": 1725
+   }
+  },
+  "views": {
+   "td-cairu": {
+    "draw": 106,
+    "tris": 2273139
+   },
+   "td-cais-saida": {
+    "draw": 94,
+    "tris": 2264543
+   },
+   "td-costa-geral": {
+    "draw": 2504,
+    "tris": 2404656
+   },
+   "tp-cais-saida": {
+    "draw": 106,
+    "tris": 2293749
+   },
+   "tp-passarela-pier": {
+    "draw": 257,
+    "tris": 2176382
+   },
+   "tp-mar-para-cais": {
+    "draw": 1174,
+    "tris": 2316351
+   },
+   "tp-pier-do-mar": {
+    "draw": 545,
+    "tris": 2190280
+   }
+  },
+  "erros": []
+ }
+}

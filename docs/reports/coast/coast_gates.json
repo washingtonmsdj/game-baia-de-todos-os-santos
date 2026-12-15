@@ -1,0 +1,108 @@
+{
+ "borda_cais_topo_vs_colisao": {
+  "amostras": 1057,
+  "max_diferenca_m": 0.018,
+  "sem_chao": 0,
+  "limite_m": 0.05,
+  "ok": true
+ },
+ "fundo_sob_agua": {
+  "pontos_10m": 33213,
+  "furos": 0,
+  "ok": true
+ },
+ "terreno_sobre_mar_depois_m2": {
+  "valor": 0,
+  "ok": true
+ },
+ "niveis_empilhados": {
+  "itens": [],
+  "decididos": [
+   "pier-decks",
+   "passarelas",
+   "saidas-da-agua"
+  ],
+  "ok": true
+ },
+ "saida_da_agua_mais_distante_m": {
+  "valor": 140.4,
+  "limite_m": 250,
+  "saidas": 4,
+  "ok": true
+ },
+ "saidas": [
+  {
+   "inclinacao": 0.4,
+   "base_y": -1.25,
+   "topo_y": 7.256,
+   "ok": true
+  },
+  {
+   "inclinacao": 0.4,
+   "base_y": -1.25,
+   "topo_y": 7.256,
+   "ok": true
+  },
+  {
+   "inclinacao": 0.4,
+   "base_y": -1.25,
+   "topo_y": 7.256,
+   "ok": true
+  },
+  {
+   "inclinacao": 0.4,
+   "base_y": -1.25,
+   "topo_y": 7.256,
+   "ok": true
+  }
+ ],
+ "pieres": [
+  {
+   "osm_id": 1321682676,
+   "kind": "eixo_sem_largura",
+   "classificacao": "NEEDS_REVIEW"
+  },
+  {
+   "osm_id": 1321682677,
+   "kind": "eixo_sem_largura",
+   "classificacao": "NEEDS_REVIEW"
+  },
+  {
+   "osm_id": 1426173139,
+   "kind": "footprint",
+   "classificacao": "footprint"
+  },
+  {
+   "osm_id": 1426173140,
+   "kind": "footprint",
+   "classificacao": "footprint"
+  }
+ ],
+ "barco_rota": {
+  "encontrada": true,
+  "spawn_livre": true,
+  "rota_m": 189.2,
+  "folga_min_m": 2.37,
+  "ok": true
+ },
+ "oceano_visual_ate_costa": {
+  "pontos": 9516,
+  "fora_do_oceano": 0,
+  "ok": true
+ },
+ "margem_sem_listra": {
+  "pontos": 1609,
+  "pontos_soltos_no_mar": 0,
+  "ok": true
+ },
+ "resumo": {
+  "borda_cais_topo_vs_colisao": true,
+  "fundo_sob_agua": true,
+  "terreno_sobre_mar_depois_m2": true,
+  "niveis_empilhados": true,
+  "saida_da_agua_mais_distante_m": true,
+  "barco_rota": true,
+  "oceano_visual_ate_costa": true,
+  "margem_sem_listra": true
+ }
+}
