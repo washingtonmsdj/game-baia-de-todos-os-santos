@@ -553,7 +553,9 @@ function recortarPorCelulas(tri, cob, yAt) {
       pc = clipHalf(pc, [x1, z1], [x0, z1], true); if (pc.length < 3) continue;
       pc = clipHalf(pc, [x0, z1], [x0, z0], true); if (pc.length < 3) continue;
       let local = [pc], tocou = false;
-      const bucket = (cob.cells.get(gx + ',' + gz) || []).slice().sort((a, b) => a - b);
+      // bucket ja nasce ordenado (k crescente em criarCoberturaExata):
+      // slice().sort() por celula/triangulo era o custo dominante do recorte (pente fino r10)
+      const bucket = cob.cells.get(gx + ',' + gz) || [];
       for (const k of bucket) {
         if (cob.aabbs && (cob.aabbs[k * 4] > x1 || cob.aabbs[k * 4 + 1] < x0 ||
             cob.aabbs[k * 4 + 2] > z1 || cob.aabbs[k * 4 + 3] < z0)) continue;
