@@ -431,3 +431,61 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.match(fonteVida, /copasFamilias/);
   console.log(`rodada11 OK familias=${[...familias].join('/')} sombras=${sombras.length} pocas=${pocas.length}`);
 }
+
+// Rodada 12: brilho molhado do asfalto + sombra de contato de predio.
+{
+  const THREE = await import('three');
+  const { molhadoPorClima, superficieMolhavel, aplicarMolhadoMaterial,
+    sombrasPredioContato } = await import('../src/visualLife.js');
+  // Chuva molha mais que nevoa/crepusculo; dia nao mexe.
+  assert.ok(molhadoPorClima('chuva').roughness < molhadoPorClima('nevoa').roughness);
+  assert.ok(molhadoPorClima('nevoa').roughness < molhadoPorClima('dia').roughness);
+  assert.equal(molhadoPorClima('dia').escurecer, 0);
+  assert.deepEqual(molhadoPorClima('inventado'), molhadoPorClima('dia'),
+    'clima invalido nao inventa molhado');
+  // So superficie de rua entra; fachada/terreno/agua ficam fora.
+  const meshFalso = (name, role = null, matName = '') => ({ isMesh: true, name,
+    userData: { role }, material: { name: matName } });
+  assert.ok(superficieMolhavel(meshFalso('AUTHORED_STREETS | pista', 'pista')));
+  assert.ok(superficieMolhavel(meshFalso('x', 'calcada')));
+  assert.ok(superficieMolhavel(meshFalso('rua', null, 'asfalto gasto')));
+  assert.ok(!superficieMolhavel(meshFalso('predio', null, 'reboco fachada')));
+  assert.ok(!superficieMolhavel(meshFalso('terreno asfalto', null, 'asfalto')));
+  assert.ok(!superficieMolhavel({ isMesh: false, name: 'pista' }));
+  // Aplicar na chuva baixa roughness/escurece; voltar ao dia restaura.
+  const mat = new THREE.MeshStandardMaterial({ color: 0x5b5752, roughness: 0.92 });
+  const corOriginal = mat.color.getHex();
+  const original = aplicarMolhadoMaterial(mat, 'chuva');
+  assert.ok(Math.abs(mat.roughness - 0.92 * 0.42) < 0.001, `roughness chuva=${mat.roughness}`);
+  assert.notEqual(mat.color.getHex(), corOriginal, 'chuva nao escureceu');
+  aplicarMolhadoMaterial(mat, 'dia', original);
+  assert.equal(mat.roughness, 0.92, 'dia nao restaurou roughness');
+  assert.equal(mat.color.getHex(), corOriginal, 'dia nao restaurou cor');
+  // Sombra de predio: pegada deslocada p/ +x/+z, deslocamento pela
+  // altura com teto, pegada pequena/baixa fora, teto deterministico.
+  const docPredios = { building_collision: { obstacles: [
+    { bounds: [[0, 50, 0], [20, 74, 14]],
+      vertices: [0, 50, 0, 20, 50, 0, 20, 50, 14, 0, 50, 14] },
+    { bounds: [[40, 50, 0], [52, 56, 10]] },
+    { bounds: [[70, 50, 0], [72, 52, 2]] },
+    { bounds: [[90, 50, 0], [110, 51, 14]] },
+  ] } };
+  const sombras = sombrasPredioContato(docPredios);
+  assert.equal(sombras.total, 2, `elegiveis=${sombras.total}`);
+  assert.equal(sombras.lista.length, 2);
+  const alta = sombras.lista[0];
+  assert.equal(alta.deslocamento, 6, 'deslocamento sem teto');
+  assert.ok(alta.centro[0] === 10 && alta.pontos.every(([x, z]) => x > -1 && z > 1),
+    'sombra de predio nao deslocada do sol');
+  assert.deepEqual(sombrasPredioContato(docPredios), sombras, 'sombra predio nao deterministica');
+  assert.equal(sombrasPredioContato(docPredios, { teto: 1 }).lista.length, 1);
+  assert.equal(sombrasPredioContato(null).total, 0);
+  assert.equal(sombrasPredioContato({}).total, 0);
+  // Fonte: mesh mesclada fora do reflexo, molhado no setClima/snapshot.
+  assert.match(fonteVida, /sombras-contato-predios/);
+  assert.match(fonteVida, /building_collision-candidate/);
+  assert.match(fonteVida, /registrarMolhaveis\(scene\)/);
+  assert.match(fonteVida, /aplicarMolhadoMaterial\(registro\.material, climaAtual/);
+  assert.match(fonteVida, /asfaltoRoughness/);
+  console.log(`rodada12 OK molhadoChuva=${molhadoPorClima('chuva').roughness} sombrasPredio=${sombras.lista.length}/${sombras.total}`);
+}

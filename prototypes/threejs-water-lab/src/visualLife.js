@@ -616,20 +616,107 @@ export function pocasChuvaProps(placements) {
   return lista;
 }
 
+
+// Brilho molhado (rodada 12): chuva escurece e baixa a rugosidade
+// das superficies de rua (pista/sarjeta/calcada/meio-fio/decal do
+// dado autoral + asfalto da cidade por nome), entao o sol/luz da
+// cena desenha o brilho especular de asfalto molhado. Sem material
+// novo alem do clone de registro, nenhum draw call novo; voltar ao
+// dia restaura roughness/cor originais exatos. Nevoa/crepusculo
+// molham de leve (umidade declarada), nada finge clima real.
+export const MOLHADO_CLIMA = {
+  dia: { roughness: 1, escurecer: 0 },
+  crepusculo: { roughness: 0.94, escurecer: 0.02 },
+  nevoa: { roughness: 0.82, escurecer: 0.05 },
+  chuva: { roughness: 0.42, escurecer: 0.2 },
+};
+export function molhadoPorClima(clima) {
+  return MOLHADO_CLIMA[clima] ?? MOLHADO_CLIMA.dia;
+}
+const ROLE_MOLHAVEL = new Set(['pista', 'sarjeta', 'calcada', 'meio_fio', 'decal']);
+export function superficieMolhavel(object) {
+  if (!object?.isMesh) return false;
+  if (ROLE_MOLHAVEL.has(object.userData?.role)) return true;
+  const mats = Array.isArray(object.material) ? object.material : [object.material];
+  const nome = `${object.name || ''} ${mats.map((m) => m?.name || '').join(' ')}`;
+  if (/(terreno|ground|chao|chão|water|agua|água|mar-baia|fachada|reboco|vidro|telha)/i.test(nome)) return false;
+  return /(asfalto|paralelep|pista|calcada|calçada)/i.test(nome);
+}
+export function aplicarMolhadoMaterial(material, clima, original = null) {
+  if (!material) return original;
+  const orig = original ?? { roughness: material.roughness ?? 0.9,
+    color: material.color?.clone?.() ?? null };
+  const m = molhadoPorClima(clima);
+  material.roughness = Math.min(1, Math.max(0.16, orig.roughness * m.roughness));
+  if (material.color && orig.color) {
+    material.color.copy(orig.color).lerp(new THREE.Color(0x2c3840), m.escurecer);
+  }
+  return orig;
+}
+// Sombra de contato dos predios (rodada 12): pegada candidata do
+// building_collision (approved=false, declarada) deslocada p/ o lado
+// oposto ao sol, deslocamento pela altura (teto 6 m), escala 1,03
+// sobre o centro. Sem pegada no dado = sem sombra inventada; teto
+// de 400 maiores pegadas, resto declarado no snapshot.
+export function sombrasPredioContato(doc, { teto = 400 } = {}) {
+  const obstaculos = doc?.building_collision?.obstacles ?? [];
+  const lista = [];
+  for (const o of obstaculos) {
+    const b = o?.bounds;
+    if (!Array.isArray(b) || !Array.isArray(b[0]) || !Array.isArray(b[1])) continue;
+    const altura = b[1][1] - b[0][1];
+    if (!Number.isFinite(altura) || altura < 2.5) continue;
+    let pontos = [];
+    const v = o.vertices;
+    if (Array.isArray(v) && v.length >= 9) {
+      for (let i = 0; i + 2 < v.length; i += 3) {
+        const x = v[i], z = v[i + 2];
+        if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+        const ult = pontos[pontos.length - 1];
+        if (!ult || Math.hypot(x - ult[0], z - ult[1]) > 0.01) pontos.push([x, z]);
+      }
+      if (pontos.length > 1) {
+        const [fx, fz] = pontos[0], [lx, lz] = pontos[pontos.length - 1];
+        if (Math.hypot(fx - lx, fz - lz) <= 0.01) pontos.pop();
+      }
+    }
+    if (pontos.length < 3) {
+      pontos = [[b[0][0], b[0][2]], [b[1][0], b[0][2]],
+        [b[1][0], b[1][2]], [b[0][0], b[1][2]]];
+    }
+    let area2 = 0;
+    for (let i = 0, j = pontos.length - 1; i < pontos.length; j = i++) {
+      area2 += (pontos[j][0] + pontos[i][0]) * (pontos[j][1] - pontos[i][1]);
+    }
+    const area = Math.abs(area2) / 2;
+    if (!Number.isFinite(area) || area < 12) continue;
+    const centro = [pontos.reduce((a, q) => a + q[0], 0) / pontos.length,
+      pontos.reduce((a, q) => a + q[1], 0) / pontos.length];
+    const deslocamento = Math.min(6, Math.max(0.8, altura * 0.28));
+    lista.push({ altura, area, centro, baseY: b[0][1], deslocamento,
+      pontos: pontos.map(([x, z]) => [
+        centro[0] + (x - centro[0]) * 1.03 + SOMBRA_DIR[0] * deslocamento,
+        centro[1] + (z - centro[1]) * 1.03 + SOMBRA_DIR[1] * deslocamento]) });
+  }
+  lista.sort((a, b2) => (b2.area - a.area)
+    || (a.centro[0] - b2.centro[0]) || (a.centro[1] - b2.centro[1]));
+  return { lista: lista.slice(0, teto), total: lista.length, teto };
+}
+
 export const CLIMAS_VIDA = ['dia', 'crepusculo', 'nevoa', 'chuva'];
 const PALETAS_CLIMA = {
   dia: { bg: 0x9fd3e8, fog: 0xc7e3ee, fogNear: 220, fogFar: 900, top: 0x3f8fd2, horizon: 0xd9f0f7, warm: 0xffd9a0,
     sun: 0xffe9a8, sunY: 330, sunScale: 1, sunOpacity: 0.95, cloud: 0xffffff, cloudOpacity: 0.82,
-    sea: 0x147d9e, seaEmissive: 0x06394d, seaEmissiveI: 0.55, lampI: 1.5, bollardI: 0.55, sombraI: 0.34 },
+    sea: 0x147d9e, seaEmissive: 0x06394d, seaEmissiveI: 0.55, lampI: 1.5, bollardI: 0.55, sombraI: 0.34, sombraPredioI: 0.26 },
   crepusculo: { bg: 0x5b6fa6, fog: 0xd9a37e, fogNear: 220, fogFar: 900, top: 0x2e4370, horizon: 0xf2b27d, warm: 0xff9a4d,
     sun: 0xffb35c, sunY: 95, sunScale: 46 / 34, sunOpacity: 0.95, cloud: 0xf6c9a8, cloudOpacity: 0.7,
-    sea: 0x1a5f7d, seaEmissive: 0x8a4a1d, seaEmissiveI: 0.35, lampI: 2.6, bollardI: 1.1, sombraI: 0.3 },
+    sea: 0x1a5f7d, seaEmissive: 0x8a4a1d, seaEmissiveI: 0.35, lampI: 2.6, bollardI: 1.1, sombraI: 0.3, sombraPredioI: 0.24 },
   nevoa: { bg: 0xc9d6da, fog: 0xd4dee0, fogNear: 55, fogFar: 430, top: 0x8fb2c4, horizon: 0xe6eeee, warm: 0xf2e3c2,
     sun: 0xfff2d0, sunY: 240, sunScale: 1.2, sunOpacity: 0.35, cloud: 0xe8eeee, cloudOpacity: 0.9,
-    sea: 0x4d7d8c, seaEmissive: 0x2c4a52, seaEmissiveI: 0.3, lampI: 2.2, bollardI: 0.9, sombraI: 0.16 },
+    sea: 0x4d7d8c, seaEmissive: 0x2c4a52, seaEmissiveI: 0.3, lampI: 2.2, bollardI: 0.9, sombraI: 0.16, sombraPredioI: 0.12 },
   chuva: { bg: 0x7e939e, fog: 0x9db2ba, fogNear: 90, fogFar: 620, top: 0x4d6a7d, horizon: 0xb9c8cc, warm: 0xc9bfa8,
     sun: 0xe8e2cc, sunY: 260, sunScale: 1, sunOpacity: 0.18, cloud: 0x9fb2b8, cloudOpacity: 0.95,
-    sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0, sombraI: 0.12 },
+    sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0, sombraI: 0.12, sombraPredioI: 0.09 },
 };
 
 export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false, clima = null } = {}) {
@@ -801,6 +888,69 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     'pocas-chuva');
   if (pocas) pocas.visible = climaAtual === 'chuva';
 
+  // Sombra de contato dos predios: 1 malha mesclada das pegadas
+  // candidatas deslocadas do sol (+1 draw call declarado), y
+  // amostrado no chao autoral (calcada/pista) com clamp na base do
+  // predio; fora do reflexo planar.
+  const sombrasPredioInfo = authoredDoc
+    ? sombrasPredioContato(authoredDoc) : { lista: [], total: 0, teto: 400 };
+  let sombrasPredio = null;
+  if (sombrasPredioInfo.lista.length) {
+    const amostraChaoAutoral = amostradorMalhas((authoredDoc.meshes ?? [])
+      .filter((m) => m.layer === 'visual'
+        && ['carriageway', 'intersection', 'gutter', 'sidewalk', 'ramp', 'transition'].includes(m.role)));
+    const posicoes = [], indices = [];
+    for (const sombra of sombrasPredioInfo.lista) {
+      const contorno = sombra.pontos.map(([x, z]) => new THREE.Vector2(x, z));
+      let faces = [];
+      try { faces = THREE.ShapeUtils.triangulateShape(contorno, []); } catch { faces = []; }
+      if (!faces.length) continue;
+      const base = posicoes.length / 3;
+      for (const [x, z] of sombra.pontos) {
+        const yAmostrado = amostraChaoAutoral(x, z);
+        const y = Number.isFinite(yAmostrado)
+          ? Math.min(sombra.baseY + 2, Math.max(sombra.baseY - 1.5, yAmostrado))
+          : sombra.baseY;
+        posicoes.push(x, y + 0.04, z);
+      }
+      for (const face of faces) indices.push(base + face[0], base + face[1], base + face[2]);
+    }
+    if (indices.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(posicoes, 3));
+      geo.setIndex(indices);
+      sombrasPredio = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0x10202a, transparent: true, opacity: paleta().sombraPredioI,
+        depthWrite: false, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1 }));
+      sombrasPredio.name = 'sombras-contato-predios';
+      sombrasPredio.renderOrder = 1;
+      sombrasPredio.userData.boasSemReflexo = true;
+      group.add(sombrasPredio);
+    }
+  }
+  // Superficies molhaveis registradas (clone por material p/ nao
+  // vazar o molhado p/ material compartilhado de fachada/terreno).
+  const superficiesMolhaveis = new Map();
+  const registrarMolhaveis = (root) => {
+    root?.traverse?.((object) => {
+      if (!superficieMolhavel(object)) return;
+      const eraArray = Array.isArray(object.material);
+      const mats = eraArray ? object.material : [object.material];
+      const mapeados = mats.map((material) => {
+        if (!material || superficiesMolhaveis.has(material.uuid)) return material;
+        const clone = material.clone ? material.clone() : material;
+        if (clone.userData) clone.userData.boasMolhavel = true;
+        const registro = { material: clone, role: object.userData?.role ?? null,
+          original: aplicarMolhadoMaterial(clone, climaAtual) };
+        superficiesMolhaveis.set(clone.uuid, registro);
+        return clone;
+      });
+      object.material = eraArray ? mapeados : mapeados[0];
+    });
+  };
+  registrarMolhaveis(scene);
+
   const birdPositions = new Float32Array(36 * 3);
   const birdGeometry = new THREE.BufferGeometry();
   birdGeometry.setAttribute('position', new THREE.BufferAttribute(birdPositions, 3));
@@ -854,6 +1004,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     object: group,
     tintSector(sectorScene) {
       tintedMaterials += tintFacadeMaterials(sectorScene);
+      registrarMolhaveis(sectorScene);
       addWindows(sectorScene, sectorScene);
       return tintedMaterials;
     },
@@ -900,11 +1051,23 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       chuva.visible = climaAtual === 'chuva';
       if (sombrasContato) sombrasContato.material.opacity = p.sombraI;
       if (pocas) pocas.visible = climaAtual === 'chuva';
+      if (sombrasPredio) sombrasPredio.material.opacity = p.sombraPredioI;
+      for (const registro of superficiesMolhaveis.values())
+        aplicarMolhadoMaterial(registro.material, climaAtual, registro.original);
       return climaAtual;
     },
     snapshot: () => ({ enabled: true, clima: climaAtual, crepusculo: climaAtual === 'crepusculo', chuvaPontos: chuva.visible ? CHUVA_PONTOS : 0,
       sombrasContato: sombrasLista.length, sombraOpacidade: paleta().sombraI,
       copasFamilias, pocasChuva: pocasLista.length,
+      sombrasPredio: sombrasPredioInfo.lista.length,
+      sombrasPredioTotal: sombrasPredioInfo.total,
+      sombraPredioOpacidade: paleta().sombraPredioI,
+      sombrasPredioFonte: authoredDoc ? 'building_collision-candidate' : 'sem-doc-autoral',
+      superficiesMolhaveis: superficiesMolhaveis.size,
+      molhado: molhadoPorClima(climaAtual),
+      asfaltoRoughness: (() => { const pista = [...superficiesMolhaveis.values()]
+        .find((r) => r.role === 'pista');
+        return pista ? Math.round(pista.material.roughness * 1000) / 1000 : null; })(),
       pocasVisiveis: pocas?.visible ? pocasLista.length : 0,
       tintedMaterials, propsSource,
       propsStats: usaAutoral ? autoral.stats : null,
