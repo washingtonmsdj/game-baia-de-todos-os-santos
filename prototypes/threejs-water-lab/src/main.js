@@ -30,6 +30,7 @@ import {carregarCurbAuthoring,aplicarCurbCollision,criarMeshesCurb} from './curb
 import {carregarRuasAutorais,carregarRecortePreparado,aplicarRecortePreparado,aplicarAuthoredStreets,criarObjetoAuthoredStreets,amostradorPista,amostradorMalhas,camadasFisicas} from './authoredStreets.js';
 import {createBootScreen} from './bootScreen.js';
 import {createStartScreen} from './telaInicio.js';
+import {lerSaveMissao,gravarSaveMissao,limparSaveMissao,montarSaveMissao,resumoSaveMissao} from './saveMissao.js';
 import {createHelpScreen} from './helpScreen.js';
 import {createPauseMenu,defaultSettings} from './pauseMenu.js';
 import {createAdaptiveQuality} from './qualidadeAdaptativa.js';
@@ -54,7 +55,7 @@ window.__ALL_SAINTS_BOOT__=boot;
 // anda depois do Jogar. ?autostart=1/webdriver pula (smokes), com
 // motivo no snapshot; ?menu=1 forca o menu.
 let menuAberto=true,entrarNoJogo=()=>{};
-const menu=createStartScreen(document.querySelector('#tela-inicio'),{boot,onRetry:()=>location.reload(),onJogar:()=>entrarNoJogo()});
+const menu=createStartScreen(document.querySelector('#tela-inicio'),{boot,onRetry:()=>location.reload(),onJogar:(entrada)=>entrarNoJogo(entrada)});
 menuAberto=!menu.snapshot().autostart;
 window.__ALL_SAINTS_MENU__=menu;
 try {
@@ -236,6 +237,27 @@ try {
   // Objetivo/tutorial: ida e volta so com marcos reais do dado
   // (Inicio/Juncao/Sinal), O alterna, mostrarHud liga junto.
   const objetivo=criarObjetivoTutorial(document.querySelector('#objetivo-tutorial'),{corredor:minimapa.corredor});
+  // Save de missao (lane 7 rodada 3): grava etapa/pontos/posicao a pe
+  // a cada troca de etapa ou 2 s, limpa ao concluir; Continuar no menu
+  // restaura. Autostart nao restaura (smokes nascem no spawn).
+  const saveStorage=(()=>{try{return localStorage;}catch{return null;}})();
+  let missaoSavePronto=false,ultimoSaveMs=0,ultimaEtapaSave=null;
+  let ultimoSaveMissao=(()=>{const r=resumoSaveMissao(lerSaveMissao(saveStorage));return r?{presente:true,...r,restaurado:false}:{presente:false};})();
+  const salvarMissaoAgora=()=>{
+    if(!missaoSavePronto||menuAberto||vehicle?.occupied)return;
+    const snap=objetivo.snapshot();
+    if(!snap?.enabled)return;
+    if(snap.concluido){if(ultimoSaveMissao.presente){limparSaveMissao(saveStorage);ultimoSaveMissao={presente:false,concluida:true};}return;}
+    const save=montarSaveMissao({concluidas:snap.concluidas??[],pontos:snap.missao?.pontos??0,posicao:player.feet,duracaoMs:snap.duracaoMs??0});
+    if(save&&gravarSaveMissao(saveStorage,save)){ultimoSaveMs=Date.now();ultimaEtapaSave=snap.etapa?.id??null;ultimoSaveMissao={presente:true,...resumoSaveMissao(save),restaurado:ultimoSaveMissao.restaurado??false};}
+  };
+  const salvarMissaoThrottled=()=>{
+    if(!missaoSavePronto||menuAberto)return;
+    const etapa=objetivo.snapshot()?.etapa?.id??null;
+    if(etapa!==ultimaEtapaSave||Date.now()-ultimoSaveMs>=2000)salvarMissaoAgora();
+  };
+  addEventListener('beforeunload',salvarMissaoAgora);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)salvarMissaoAgora();});
   let minimapaTimer=0;const direcaoCamera=new THREE.Vector3();
   // Zebra/rampas drapadas (?crossings=1 ou junto de ?npc=calcada):
   // zebra vira decalque na grade drapada; rampa sem meio-fio medido e
@@ -289,7 +311,20 @@ try {
   let lastModoAPe='terceira-pessoa';
   const capturarMouse=()=>{if(document.pointerLockElement||overview||topDown.active||vehicle?.occupied)return;try{const p=renderer.domElement.requestPointerLock?.();p?.catch?.(()=>{});}catch{}};
   // Jogar no menu libera a simulacao; mouse so captura fora do top-down.
-  entrarNoJogo=()=>{menuAberto=false;accumulator=0;last=performance.now();if(cameraModos.mode!=='top-down')capturarMouse();};
+  entrarNoJogo=(entrada)=>{
+    missaoSavePronto=true;
+    if(entrada?.modo==='continuar'&&entrada.save){
+      const restaurado=objetivo.restaurar(entrada.save);
+      if(restaurado){
+        const [sx,sy,sz]=entrada.save.posicao;
+        player.physics.body.setTranslation({x:sx,y:sy+.82,z:sz},true);
+        player.physics.body.setNextKinematicTranslation({x:sx,y:sy+.82,z:sz});
+        player.velocityY=0;player.keys?.clear?.();player.syncCamera();
+        ultimaEtapaSave=restaurado.etapa?.id??null;
+        ultimoSaveMissao={presente:true,...resumoSaveMissao(entrada.save),restaurado:true};
+      }
+    }
+    menuAberto=false;accumulator=0;last=performance.now();if(cameraModos.mode!=='top-down')capturarMouse();};
   const toggleCamera=()=>{if(overview){overview=false;orbit.enabled=false;}const modo=aplicarModoCamera(cameraModos.cycle(alvoCamera()));salvarCamera();if(modo!=='top-down')capturarMouse();return modo;};
   // sair do top-down por outros caminhos (Jogar, visao geral) volta ao ultimo modo a pe
   const sairTopDown=()=>aplicarModoCamera(cameraModos.set(lastModoAPe,alvoCamera()));
@@ -337,7 +372,7 @@ try {
   const pauseMenu=createPauseMenu(document.querySelector('#pause-menu'),{button:document.querySelector('#pause-btn'),defaults:defaultSettings({maxFps:manifest.settings.render.max_fps}),storage:(()=>{try{return localStorage;}catch{return null;}})(),audioLigado:audioEnabled,isBlocked:()=>helpOpen,onSettings:aplicarConfiguracoes,onRestart:()=>{overview=false;orbit.enabled=false;if(vehicle?.occupied)vehicle.reset();else player.reset();},onHelp:()=>help.open(),onToggle:open=>{pauseOpen=open;if(open){if(controls.isLocked)wasLockedBeforePause=true;controls.unlock();accumulator=0;last=performance.now();}else if(wasLockedBeforePause&&!overview&&!topDown.active&&!vehicle?.occupied){wasLockedBeforePause=false;controls.lock();}else wasLockedBeforePause=false;}});
   const helpScreen=createHelpScreen(document.querySelector('#help-screen'),{button:document.querySelector('#help-btn'),modes:{terrainReview,traffic:trafficEnabled,vehicle:vehicleEnabled,water:waterEnabled,audio:audioEnabled,npcReal:npcRealEnabled,npcCalcada:npcCalcadaEnabled,viagem:viagemOptIn},onToggle:open=>{helpOpen=open;if(open)controls.unlock();}});
   help=helpScreen;
-  menu.ligarOpcoes(()=>pauseMenu.open());menu.ligarAjuda(()=>help.open());
+  missaoSavePronto=true;menu.ligarOpcoes(()=>pauseMenu.open());menu.ligarAjuda(()=>help.open());
   // Esc com o mouse capturado nao chega como keydown (o navegador sai
   // do pointer lock): a perda do lock abre a pausa. Desbloqueios
   // intencionais (ajuda aberta, vista do circuito, pausa ja aberta)
@@ -354,7 +389,7 @@ try {
   boot.pronto();
   // carAsset no snapshot: smoke distingue asset real (loaded:true) de
   // fallback declarado (ex.: ponteiro LFS); trafego desligado declara motivo.
-  const stats=()=>({...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,ruasAutorais:ruasResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),pixelRatioAtual:pixelRatioAtual.snapshot(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,cameraMode:cameraModos.snapshot(),visualLife:visualLife?visualLife.snapshot():{enabled:false},marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot(),menu:menu.snapshot()});
+  const stats=()=>({...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,ruasAutorais:ruasResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),pixelRatioAtual:pixelRatioAtual.snapshot(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,cameraMode:cameraModos.snapshot(),visualLife:visualLife?visualLife.snapshot():{enabled:false},marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot(),menu:menu.snapshot(),saveMissao:ultimoSaveMissao});
   window.__ALL_SAINTS__={version:'urban-slice-v1',costa:costaResumo,camera,cameraModos,player,traffic:simulation,simulation,physics,config,roadNetwork,rotasIa,viagensIa,renderer,officialCity:city,groundSurface,view,crossingGeometry,curbCollision,ruasAutorais:{doc:ruasDoc,objeto:ruasObjeto,resumo:ruasResumo},water,waterRuntime,vehicle,help,pauseMenu,menu,minimapa,bussola,objetivo,marcosReais,topDown,visualLife,avatarJogador,toggleCamera,enterOnFoot,reset:()=>enterOnFoot(),snapshot:stats};
   function animate(now) {
     requestAnimationFrame(animate);verificarDpr();const elapsed=(now-last)/1000;last=now;if(paused||menuAberto||helpOpen||pauseOpen||contextLost)return;
@@ -364,9 +399,9 @@ try {
       if(trafficEnabled){simulation.update(1/60,overview?null:player.feet);physics.updateCars(simulation);}physics.world.step();accumulator-=1/60;
     }
     if(maxFpsAtual>0&&now-lastRender<1000/maxFpsAtual)return;
-    const dt=Math.min((now-lastRender)/1000,.25);lastRender=now;const cpuStart=performance.now();visualLife?.update(dt);if(overview)orbit.update();else if(!cameraModos.update(dt,alvoCamera(),{veiculoOcupado:Boolean(vehicle?.occupied),posAvatar:player.feet})){if(vehicle?.occupied)vehicle.syncCamera(dt);else player.syncCamera();}view.update(dt);
+    const dt=Math.min((now-lastRender)/1000,.25);lastRender=now;const cpuStart=performance.now();visualLife?.update(dt);if(overview)orbit.update();else if(!cameraModos.update(dt,alvoCamera(),{veiculoOcupado:Boolean(vehicle?.occupied),posAvatar:player.feet})){if(vehicle?.occupied)vehicle.syncCamera(dt);else{player.syncCamera();const bob=cameraModos.deslocamentoBobMundo();camera.position.x+=bob[0];camera.position.y+=bob[1];camera.position.z+=bob[2];}}view.update(dt);
     streamTimer-=dt;if(streamTimer<=0){const interesse=topDown.active?new THREE.Vector3(...alvoCamera()):camera.position;city.controller.update(interesse);streamTimer=.5;}
-    minimapaTimer-=dt;if(minimapaTimer<=0){minimapaTimer=.1;camera.getWorldDirection(direcaoCamera);const posHud=vehicle?.occupied?vehicle.snapshot().position:player.feet,rumoHud=Math.atan2(direcaoCamera.x,-direcaoCamera.z);minimapa.update({jogador:posHud,headingRad:rumoHud,objetivo:objetivo.snapshot()?.etapa??null});bussola.update({jogador:posHud,headingRad:rumoHud});objetivo.update({jogador:posHud,headingRad:rumoHud,trafego:trafficEnabled,sinalPedestre:simulation.pedestrianGreen});}
+    minimapaTimer-=dt;if(minimapaTimer<=0){minimapaTimer=.1;camera.getWorldDirection(direcaoCamera);const posHud=vehicle?.occupied?vehicle.snapshot().position:player.feet,rumoHud=Math.atan2(direcaoCamera.x,-direcaoCamera.z);minimapa.update({jogador:posHud,headingRad:rumoHud,objetivo:objetivo.snapshot()?.etapa??null});bussola.update({jogador:posHud,headingRad:rumoHud});objetivo.update({jogador:posHud,headingRad:rumoHud,trafego:trafficEnabled,sinalPedestre:simulation.pedestrianGreen});salvarMissaoThrottled();}
     renderInfo.beginFrame(renderer.info);renderer.render(scene,camera);renderInfo.endFrame(renderer.info);perf.push(dt*1000,performance.now()-cpuStart);frames++;frameSeconds+=dt;
     const decisaoQualidade=qualidadeAdaptativa.push(dt*1000,now);if(decisaoQualidade.changed)aplicarPixelRatio(decisaoQualidade.escala);
     if(frameSeconds>=1) {
