@@ -51,6 +51,15 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   scene.add(mesh);
 
   const keys=new Set();let lastBlock=null,collisions=0,distance=0;
+  // Batida recebida (r15): overlap NOVO com carro IA enquanto o
+  // jogador esta parado/devagar (<3 m/s, limiar do impacto proprio
+  // no cameraImpactoCore) vira evento p/ o shake da camera, com
+  // velocidade/direcao do agressor. Edge-trigger por id do carro:
+  // overlap persistente nao repete; saiu e voltou, repete. O nucleo
+  // ainda tem cooldown/limiar proprios. Fila de 1 (o mais recente).
+  let overlapIaAntes=new Set(),batidaPendente=null,batidasRecebidas=0,ultimaBatida=null;
+  function consumirBatidaRecebida(){const b=batidaPendente;batidaPendente=null;
+    return b?{...b,idadeMs:performance.now()-b.quandoMs}:null;}
   const syncMesh=()=>{mesh.position.set(state.pos.x,state.pos.y,state.pos.z);mesh.rotation.set(0,state.heading,0);};
   syncMesh();
 
@@ -62,7 +71,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   function toggle() {
     if(!state.ocupado) {
       if(!podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO)){lastBlock='longe-do-carro';return false;}
-      entrar(state);controls.unlock();keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
+      entrar(state);controls.unlock();keys.clear();overlapIaAntes=new Set();batidaPendente=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
     }
     if(Math.abs(state.velocidade)>0.5)return false;
     const exit=sair(state);if(!exit)return false;
@@ -91,7 +100,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function update(dt) {
     if(!state.ocupado)return;
-    const prev={...state.pos},prevHeading=state.heading;
+    const prev={...state.pos},prevHeading=state.heading,prevVel=state.velocidade;
     const result=passoVeiculo(state,{
       acelerar:keys.has('KeyW')||keys.has('ArrowUp'),
       frear:keys.has('KeyS')||keys.has('ArrowDown'),
@@ -101,7 +110,21 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     },dt,sampleGround);
     if(!result.ok){lastBlock=result.motivo;syncMesh();return;}
     const hitObstacle=blockedByObstacle(state.pos.x,state.pos.y,state.pos.z);
-    const hitCar=trafficEnabled&&simulation.cars.some(car=>Math.hypot(car.p[0]-state.pos.x,car.p[2]-state.pos.z)<comprimento*.82&&Math.abs(car.p[1]-state.pos.y)<2);
+    const carrosOverlap=trafficEnabled?simulation.cars.filter(car=>Math.hypot(car.p[0]-state.pos.x,car.p[2]-state.pos.z)<comprimento*.82&&Math.abs(car.p[1]-state.pos.y)<2):[];
+    const hitCar=carrosOverlap.length>0;
+    // batida recebida: so com velocidade propria abaixo do limiar do
+    // impacto proprio; acima disso quem sacode e o stop (nucleo)
+    if(Math.abs(prevVel)<3)for(const car of carrosOverlap){
+      if(overlapIaAntes.has(car.id))continue;
+      const dirBruta=Array.isArray(car.direction)?[car.direction[0],car.direction[2]]
+        :[state.pos.x-car.p[0],state.pos.z-car.p[2]];
+      const dl=Math.hypot(dirBruta[0],dirBruta[1]);
+      const evento={velocidade:Math.abs(car.speed??0),
+        direcao:dl>0.001?[dirBruta[0]/dl,dirBruta[1]/dl]:null,
+        carroId:car.id,quandoMs:performance.now()};
+      batidaPendente=evento;ultimaBatida=evento;batidasRecebidas++;
+    }
+    overlapIaAntes=new Set(carrosOverlap.map(car=>car.id));
     if(hitObstacle||hitCar) {
       state.pos=prev;state.heading=prevHeading;state.velocidade=0;collisions++;lastBlock=hitObstacle?'obstaculo':'carro-ia';
     } else {
@@ -129,7 +152,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function reset() {resetVeiculo(state,spawn);lastBlock=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
   function snapshot() {
-    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
+    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,batidasRecebidas,ultimaBatidaRecebida:ultimaBatida?{velocidade:Math.round(ultimaBatida.velocidade*100)/100,direcao:ultimaBatida.direcao?ultimaBatida.direcao.map(v=>Math.round(v*1000)/1000):null,carroId:ultimaBatida.carroId}:null,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
   }
-  return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
+  return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,consumirBatidaRecebida,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
 }
