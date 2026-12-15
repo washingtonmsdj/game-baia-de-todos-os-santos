@@ -256,6 +256,13 @@ export function markupMenu() {
           <option value="terceira">Terceira pessoa</option>
           <option value="primeira">Primeira pessoa</option>
         </select></label>
+      <label class="menu-opcao-linha"><span>Clima (visual)</span>
+        <select data-menu-opcao-clima aria-label="Clima visual">
+          <option value="dia">Dia</option>
+          <option value="crepusculo">Crepúsculo</option>
+          <option value="nevoa">Névoa da manhã</option>
+          <option value="chuva">Chuva leve</option>
+        </select></label>
       <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
         <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
       <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
@@ -343,6 +350,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     opcoesPainel: q('[data-menu-opcoes-painel]'),
     opcaoQualidade: q('[data-menu-opcao-qualidade]'),
     opcaoCamera: q('[data-menu-opcao-camera]'),
+    opcaoClima: q('[data-menu-opcao-clima]'),
     opcaoFov: q('[data-menu-opcao-fov]'),
     opcaoFovSaida: q('[data-menu-opcao-fov-saida]'),
     opcoesNota: q('[data-menu-opcoes-nota]'),
@@ -363,6 +371,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     el.opcoes?.setAttribute?.('aria-expanded', String(opcoesAbertas));
     if (el.opcaoQualidade) el.opcaoQualidade.value = opcoesMenu.qualidade;
     if (el.opcaoCamera) el.opcaoCamera.value = cameraModoMenu;
+    if (el.opcaoClima) el.opcaoClima.value = opcoesMenu.clima;
     if (el.opcaoFov) el.opcaoFov.value = String(opcoesMenu.fov);
     if (el.opcaoFovSaida) el.opcaoFovSaida.textContent = `${opcoesMenu.fov}°`;
     for (const chave of OPCOES_CAMERA_MENU) {
@@ -414,7 +423,7 @@ export function createStartScreen(elemento, opcoes = {}) {
         aplicadas: Boolean(aplicarOpcoes),
         persistidas: opcoesPersistidas,
         cameraModo: cameraModoMenu,
-        settings: { qualidade: opcoesMenu.qualidade, fov: opcoesMenu.fov,
+        settings: { qualidade: opcoesMenu.qualidade, clima: opcoesMenu.clima, fov: opcoesMenu.fov,
           bobCorrida: opcoesMenu.bobCorrida, leanStrafe: opcoesMenu.leanStrafe,
           shakeColisao: opcoesMenu.shakeColisao, fovDinamico: opcoesMenu.fovDinamico },
       },
@@ -551,6 +560,7 @@ export function createStartScreen(elemento, opcoes = {}) {
   el.opcoes?.addEventListener?.('click', () => { opcoesAbertas = !opcoesAbertas; renderOpcoes(); });
   el.opcaoQualidade?.addEventListener?.('change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
   el.opcaoCamera?.addEventListener?.('change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
+  el.opcaoClima?.addEventListener?.('change', (e) => mudarOpcao('clima', e?.target?.value ?? el.opcaoClima.value));
   el.opcaoFov?.addEventListener?.('input', (e) => mudarOpcao('fov', e?.target?.value ?? el.opcaoFov.value));
   for (const chave of OPCOES_CAMERA_MENU) {
     const caixa = el.opcaoChecks?.[chave];

@@ -52,7 +52,7 @@ function elementoFalso() {
     '[data-menu-meta]', '[data-menu-dica]', '[data-menu-erro]', '[data-menu-erro-titulo]',
     '[data-menu-erro-dica]', '[data-menu-retry]', '[data-menu-estado]', '[data-menu-progresso]',
     '[data-menu-missao-objetivo]', '[data-menu-missao-recorde]', '[data-menu-missao-nota]', '[data-menu-recomecar]',
-    '[data-menu-opcoes-painel]', '[data-menu-opcao-qualidade]', '[data-menu-opcao-camera]',
+    '[data-menu-opcoes-painel]', '[data-menu-opcao-qualidade]', '[data-menu-opcao-camera]', '[data-menu-opcao-clima]',
     '[data-menu-opcao-fov]', '[data-menu-opcao-fov-saida]', '[data-menu-opcoes-nota]',
     '[data-menu-opcao-bobCorrida]', '[data-menu-opcao-leanStrafe]',
     '[data-menu-opcao-shakeColisao]', '[data-menu-opcao-fovDinamico]']) {
@@ -298,6 +298,7 @@ t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
   el.filhos.get('[data-menu-opcao-bobCorrida]').listeners.change({ target: { checked: false } });
   el.filhos.get('[data-menu-opcao-shakeColisao]').listeners.change({ target: { checked: false } });
   el.filhos.get('[data-menu-opcao-camera]').listeners.change({ target: { value: 'terceira' } });
+  el.filhos.get('[data-menu-opcao-clima]').listeners.change({ target: { value: 'crepusculo' } });
   el.filhos.get('[data-menu-opcao-fov]').listeners.input({ target: { value: '75' } });
   const salvas = JSON.parse(mem.get(SETTINGS_KEY));
   assert.equal(salvas.qualidade, 'baixa');
@@ -305,6 +306,7 @@ t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
   assert.equal(salvas.shakeColisao, false);
   assert.equal(salvas.leanStrafe, true);
   assert.equal(salvas.fov, 75);
+  assert.equal(salvas.clima, 'crepusculo');
   const cam = JSON.parse(mem.get('bay-camera-v1'));
   assert.equal(cam.modo, 'terceira');
   assert.equal(cam.alturaTopDown, 44, 'altura salva preservada');
@@ -314,6 +316,7 @@ t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
   menu.ligarOpcoes((o) => avisos.push(o));
   assert.equal(avisos.length, 1);
   assert.equal(avisos[0].settings.qualidade, 'baixa');
+  assert.equal(avisos[0].settings.clima, 'crepusculo');
   assert.equal(avisos[0].cameraModo, 'terceira');
   assert.equal(menu.snapshot().opcoes.aplicadas, true);
   assert.ok(el.filhos.get('[data-menu-opcoes-nota]').textContent.includes('Vale na hora'));
