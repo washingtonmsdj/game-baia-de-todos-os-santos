@@ -377,3 +377,57 @@ assert.match(fonteVida, /setClima\(novo\)/);
 assert.match(fonteVida, /chuva\.visible = climaAtual === 'chuva'/);
 assert.match(fonteVida, /clima: climaAtual/);
 console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra} bocasSemZebra=${rSemZebra.stats.bocasSemZebraConfirmadas}/${rSemZebra.stats.bocasSemZebra} teto=${rTeto.stats.bocasSemZebraConfirmadas}/${rTeto.stats.bocasSemZebraCandidatas} foco=${rFoco.stats.bocasSemZebraPertoCorredor}@${rFoco.stats.bocasSemZebraDistFocoMax}m`);
+
+// Rodada 11: copa por trecho, sombra de contato, pocas da chuva.
+{
+  const { familiaCopaArvore, corCopaArvore, sombrasContatoProps, pocasChuvaProps } =
+    await import('../src/visualLife.js');
+  // Mesmo trecho (celula 70 m) = mesma familia; tom varia por arvore
+  // mas sempre dentro da familia; deterministico.
+  const a = { x: 10, y: 50, z: 12 }, b = { x: 28, y: 50, z: 20 };
+  assert.equal(familiaCopaArvore(a).nome, familiaCopaArvore(b).nome,
+    'trecho nao compartilha familia de copa');
+  assert.ok(familiaCopaArvore(a).tons.includes(corCopaArvore(a)));
+  assert.equal(corCopaArvore(a), corCopaArvore({ ...a }), 'copa nao deterministica');
+  // Rede larga usa mais de uma familia (variacao real, nao monocultura).
+  const familias = new Set();
+  for (let x = -400; x <= 500; x += 37) for (let z = -600; z <= 300; z += 41)
+    familias.add(familiaCopaArvore({ x, z }).nome);
+  assert.ok(familias.size >= 3, `familias de copa=${[...familias]}`);
+  // Sombra: 1 por prop, deslocada p/ +x/+z (oposto ao sol), raio da
+  // arvore > poste > balizador, y logo acima do chao do placement.
+  const pl = { trees: [{ x: 0, y: 50, z: 0, scale: 1 }],
+    lamps: [{ x: 10, y: 50, z: 0 }], planters: [{ x: 20, y: 50, z: 0, scale: 1 }],
+    bollards: [{ x: 30, y: 50, z: 0, travessia: true }] };
+  const sombras = sombrasContatoProps(pl);
+  assert.equal(sombras.length, 4);
+  for (const s of sombras) {
+    assert.ok(s.x > [0, 10, 20, 30][sombras.indexOf(s)] && s.z > 0,
+      `sombra nao deslocada do sol ${JSON.stringify(s)}`);
+    assert.ok(Math.abs(s.y - 50.03) < 0.001 && s.raio > 0);
+  }
+  assert.ok(sombras[0].raio > sombras[1].raio
+    && sombras[1].raio > sombras[3].raio, 'raio de sombra sem hierarquia');
+  assert.equal(sombrasContatoProps(null).length, 0);
+  assert.equal(sombrasContatoProps({}).length, 0);
+  // Pocas: subconjunto deterministico de floreira/balizador, teto
+  // 140, perto do prop de origem (calcada confirmada), raio saneado.
+  const muitos = { planters: [], bollards: [] };
+  for (let i = 0; i < 400; i++) muitos.bollards.push({ x: i * 3, y: 50, z: i });
+  const pocas = pocasChuvaProps(muitos);
+  assert.ok(pocas.length > 0 && pocas.length <= 140, `pocas=${pocas.length}`);
+  assert.deepEqual(pocas, pocasChuvaProps(muitos), 'pocas nao deterministicas');
+  for (const poca of pocas) {
+    assert.ok(poca.raio >= 0.7 && poca.raio <= 1.43, `raio poca ${poca.raio}`);
+    assert.ok(Math.abs(poca.y - 50.035) < 0.001);
+  }
+  assert.equal(pocasChuvaProps(null).length, 0);
+  // Fonte: sombra/poca fora do reflexo, pocas so na chuva, snapshot.
+  assert.match(fonteVida, /sombras-contato-props/);
+  assert.match(fonteVida, /pocas-chuva/);
+  assert.match(fonteVida, /boasSemReflexo = true/);
+  assert.match(fonteVida, /pocas\.visible = climaAtual === 'chuva'/);
+  assert.match(fonteVida, /sombrasContato: sombrasLista\.length/);
+  assert.match(fonteVida, /copasFamilias/);
+  console.log(`rodada11 OK familias=${[...familias].join('/')} sombras=${sombras.length} pocas=${pocas.length}`);
+}
