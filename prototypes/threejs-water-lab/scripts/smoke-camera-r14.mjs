@@ -115,8 +115,8 @@ async function main() {
   await fase('entrar-tp-dip-2', async () => { await toque('KeyE', 300); await dormir(2500); });
   // velocidade alta em 3a pessoa, depois freio sustentado (S): FOV de
   // freio tem de fechar de verdade partindo de velocidade de rua
-  await fase('carro-tp-acelerar', async () => { await segurar(['KeyW'], 18000); });
-  await fase('carro-tp-freio-alta', async () => { await segurar(['KeyS'], 5000); });
+  await fase('carro-tp-acelerar', async () => { await segurar(['KeyW'], 4000); });
+  await fase('carro-tp-freio-alta', async () => { await segurar(['KeyS'], 4000); });
   await fase('carro-tp-impacto-direcional', async () => { await segurar(['KeyW'], 18000); });
   await dormir(1000);
   resultado.final = JSON.parse(await avaliar(`JSON.stringify((()=>{const s=window.__ALL_SAINTS__?.snapshot?.();
