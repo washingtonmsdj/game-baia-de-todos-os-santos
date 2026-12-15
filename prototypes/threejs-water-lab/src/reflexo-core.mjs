@@ -217,7 +217,9 @@ export function shouldRenderReflection({
 // 1º render; dt gigante (aba voltando) rende 1 due só, sem rajada
 // (resto é módulo do intervalo). dt inválido não rende nem zera.
 export function stepReflectionTimeGate(accS, dtS, quality = 'medium') {
-  const preset = qualityPreset(quality);
+  // quality pode ser nome do preset ou {planar,updateHz} (gate
+  // adaptativo da rodada 11 troca o Hz sem trocar o preset).
+  const preset = quality && typeof quality === 'object' ? quality : qualityPreset(quality);
   if (!preset?.planar || !(preset.updateHz > 0)) {
     return { accS: 0, due: false, intervalS: Infinity };
   }
@@ -258,4 +260,53 @@ export function sampleAnalyticReflection({
   const glitter = sunGlitter({ normal: n, viewDir: v, sunDirection, roughness: config.roughness });
   const w = weights.planarWeight + weights.skyWeight;
   return [0, 1, 2].map((i) => clamp01(sky[i] * w + config.sunColor[i] * glitter * w));
+}
+
+// Qualidade adaptativa do passe (rodada 11): degraus em volta do
+// preset medium (384/15 Hz). O teto de FPS do jogo no PC do dono e
+// 30, entao "sobra" = encostar no teto (>=29), nao 60. Desce rapido
+// (2 avaliacoes <24 FPS), sobe devagar (3 avaliacoes >=29), com
+// cooldown entre trocas p/ nao oscilar; degrau alto sobe so a
+// resolucao (512, mesmo gate 15 Hz — A/B da r10 mostrou 384~512 no
+// spawn; orla decide no playtest), degrau baixo corta resolucao E
+// gate (256/10 Hz = preset low). Nucleo puro: quem chama alimenta
+// FPS medio da janela; amostra invalida nao move nada.
+export const REFLECTION_ADAPTIVE_LEVELS = Object.freeze([
+  Object.freeze({ nome: 'baixo', resolution: 256, updateHz: 10 }),
+  Object.freeze({ nome: 'base', resolution: 384, updateHz: 15 }),
+  Object.freeze({ nome: 'alto', resolution: 512, updateHz: 15 }),
+]);
+export const REFLECTION_ADAPTIVE = Object.freeze({
+  desceAbaixoFps: 24, sobeAcimaFps: 29,
+  avaliacoesPDescer: 2, avaliacoesPSubir: 3, cooldownAvaliacoes: 3,
+});
+export function createAdaptiveReflectionState(nivel = 1) {
+  const n = Number.isInteger(nivel)
+    ? Math.min(REFLECTION_ADAPTIVE_LEVELS.length - 1, Math.max(0, nivel)) : 1;
+  return { nivel: n, streakBaixo: 0, streakAlto: 0, cooldown: 0, trocas: 0 };
+}
+export function stepAdaptiveReflection(state, fps, cfg = REFLECTION_ADAPTIVE) {
+  const s = state && Number.isInteger(state.nivel)
+    ? { ...createAdaptiveReflectionState(state.nivel), ...state }
+    : createAdaptiveReflectionState();
+  const nivelAtual = REFLECTION_ADAPTIVE_LEVELS[s.nivel];
+  if (!finite(fps) || fps <= 0) return { state: s, mudou: false, nivel: nivelAtual };
+  // Durante o cooldown a janela e ignorada (streak nao acumula):
+  // senao streak+cooldown expirando juntos sobem na 3a janela.
+  if (s.cooldown > 0) { s.cooldown -= 1; return { state: s, mudou: false, nivel: nivelAtual }; }
+  if (fps < cfg.desceAbaixoFps) { s.streakBaixo += 1; s.streakAlto = 0; }
+  else if (fps >= cfg.sobeAcimaFps) { s.streakAlto += 1; s.streakBaixo = 0; }
+  else { s.streakBaixo = 0; s.streakAlto = 0; }
+  let mudou = false;
+  if (s.cooldown === 0 && s.streakBaixo >= cfg.avaliacoesPDescer && s.nivel > 0) {
+    s.nivel -= 1; mudou = true;
+  } else if (s.cooldown === 0 && s.streakAlto >= cfg.avaliacoesPSubir
+      && s.nivel < REFLECTION_ADAPTIVE_LEVELS.length - 1) {
+    s.nivel += 1; mudou = true;
+  }
+  if (mudou) {
+    s.trocas += 1; s.streakBaixo = 0; s.streakAlto = 0;
+    s.cooldown = cfg.cooldownAvaliacoes;
+  }
+  return { state: s, mudou, nivel: REFLECTION_ADAPTIVE_LEVELS[s.nivel] };
 }

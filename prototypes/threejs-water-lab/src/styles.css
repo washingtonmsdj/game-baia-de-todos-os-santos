@@ -150,3 +150,10 @@ details#details{display:none}
 .menu-opcoes{backdrop-filter:blur(2px)}
 .menu-opcao-linha select:focus-visible,.menu-opcao-linha input:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
 @media(max-height:640px){.menu-opcao-linha{padding:5px 0}}
+
+/* Rodada 6 (lane 7): acessibilidade do menu inicial — foco visivel
+   tambem no painel de controles (tabindex=-1) e alvos de toque
+   maiores nas opcoes; o CSS critico do index ja traz o essencial
+   para o primeiro paint, aqui fica o refinamento pos-boot. */
+.menu-controles:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+.menu-opcao-linha{min-height:36px}

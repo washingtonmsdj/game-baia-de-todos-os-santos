@@ -121,7 +121,7 @@ export function createPlanarReflection({
   if (!valid) {
     return {
       enabled: false, uniforms: null,
-      update: () => false, dispose: () => {},
+      update: () => false, dispose: () => {}, setResolution: () => false, setUpdateHz: () => false,
       snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1, excludedLayer: excludeLayer, excludedObjects: 0 },
     };
   }
@@ -157,10 +157,13 @@ export function createPlanarReflection({
   // Gate por tempo (lane 5 r8/r10): o runtime chama update() em cada
   // substep de 1/60; sem gate temporal o passe saía várias vezes por
   // frame exibido. Acumulador nasce cheio p/ o 1º render ser imediato.
-  let gateAccS = preset.updateHz > 0 ? 1 / preset.updateHz : 0;
+  // Hz efetivo do gate: nasce o do preset; qualidade adaptativa
+  // (rodada 11) troca via setUpdateHz sem recriar o controlador.
+  let effectiveHz = preset.updateHz;
+  let gateAccS = effectiveHz > 0 ? 1 / effectiveHz : 0;
   const capGateAcc = (dt) => {
-    if (typeof dt === 'number' && Number.isFinite(dt) && dt > 0 && preset.updateHz > 0) {
-      gateAccS = Math.min(gateAccS + dt, 1 / preset.updateHz);
+    if (typeof dt === 'number' && Number.isFinite(dt) && dt > 0 && effectiveHz > 0) {
+      gateAccS = Math.min(gateAccS + dt, 1 / effectiveHz);
     }
   };
 
@@ -190,7 +193,7 @@ export function createPlanarReflection({
       return false;
     }
     if (comDt) {
-      const gate = stepReflectionTimeGate(gateAccS, dt, quality);
+      const gate = stepReflectionTimeGate(gateAccS, dt, { planar: preset.planar, updateHz: effectiveHz });
       gateAccS = gate.accS;
       if (!gate.due) {
         skipped++;
@@ -280,6 +283,15 @@ export function createPlanarReflection({
     update,
     // Troca a resolucao do alvo sem recriar o controlador (A/B
     // visual e qualidade adaptativa). Invalida = recusa sem tocar.
+    // Gate adaptativo: Hz valido 1..60; trocar p/ mais lento nao
+    // rende rajada (acumulador limitado ao novo intervalo).
+    setUpdateHz(hz) {
+      if (disposed || typeof hz !== 'number' || !Number.isFinite(hz)
+          || hz < 1 || hz > 60 || hz === effectiveHz) return false;
+      effectiveHz = hz;
+      gateAccS = Math.min(gateAccS, 1 / effectiveHz);
+      return true;
+    },
     setResolution(px) {
       if (disposed || !validResolution(px) || px === size) return false;
       const next = new THREE.WebGLRenderTarget(px, px, {
@@ -299,7 +311,7 @@ export function createPlanarReflection({
     get snapshot() {
       return {
         enabled: applied && !disposed, quality, resolution: size,
-        updateEvery: preset.updateEvery, updateHz: preset.updateHz,
+        updateEvery: preset.updateEvery, updateHz: effectiveHz, presetUpdateHz: preset.updateHz,
         gateAccMs: Math.round(gateAccS * 1000),
         renders, skipped, skippedTopDown, skippedGate,
         excludedLayer: excludeLayer, excludedObjects, farReflexoM: REFLECTION_FAR_M,

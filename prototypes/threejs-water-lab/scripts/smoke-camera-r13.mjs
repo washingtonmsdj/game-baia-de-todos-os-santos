@@ -80,7 +80,7 @@ async function main() {
       const d=C.dados[C.fase]??={amostras:0,modos:{},extremos:{},velMaxKmh:0,ocupado:false};
       d.amostras++; const cm=a.cameraModos?.snapshot?.()??{};
       d.modos[cm.mode]=(d.modos[cm.mode]??0)+1;
-      const campos={}; achatar(cm,'cm',campos); achatar(a.topDown?.snapshot?.()??{},'td',campos);
+      const campos={}; achatar(cm,'cm',campos); achatar(a.topDown?.snapshot?.()??{},'td',campos); achatar(a.vehicle?.snapshot?.()?.chase??{},'veh.chase',campos);
       for(const[k,v]of Object.entries(campos)){const e=d.extremos[k]??={min:v,max:v};
         e.min=Math.min(e.min,v);e.max=Math.max(e.max,v);d.extremos[k]=e;}
       const vs=a.vehicle?.snapshot?.(); if(vs){d.velMaxKmh=Math.max(d.velMaxKmh,Math.abs(vs.speedKmh??0));d.ocupado=d.ocupado||!!vs.occupied;}
@@ -107,7 +107,17 @@ async function main() {
   await toque('KeyC'); await dormir(1200);
   // veiculo: E (spawn perto); se nao ocupar, registra e segue
   await toque('KeyR', 300); await dormir(2000);
-  resultado.antesVeiculo = JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()??null)`));
+  resultado.antesVeiculo = JSON.parse(await avaliar(`JSON.stringify((()=>{const a=window.__ALL_SAINTS__;
+    return {veiculo:a?.vehicle?.snapshot?.()??null,playerFeet:a?.player?.feet??null,spawn:a?.config?.spawn??null};})())`));
+  if (!resultado.antesVeiculo?.veiculo?.nearPlayer) {
+    // harness declarado: aproxima o jogador do carro pelo corpo fisico
+    // exposto (spawn do veiculo longe do spawn do jogador no dado atual)
+    resultado.teleporteHarness = JSON.parse(await avaliar(`JSON.stringify((()=>{const a=window.__ALL_SAINTS__;
+      const v=a.vehicle.snapshot().position; const b=a.player?.physics?.body??a.physics?.body;
+      if(!b) return {ok:false}; b.setTranslation({x:v[0]+2,y:v[1]+0.82,z:v[2]},true);
+      b.setNextKinematicTranslation({x:v[0]+2,y:v[1]+0.82,z:v[2]}); return {ok:true,para:[v[0]+2,v[1],v[2]]};})())`));
+    await dormir(2000);
+  }
   await toque('KeyE', 300); await dormir(1500);
   if (!(JSON.parse(await avaliar(`JSON.stringify(window.__ALL_SAINTS__?.vehicle?.snapshot?.()?.occupied??false)`)))) {
     await toque('KeyE', 300); await dormir(1500); }
