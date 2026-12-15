@@ -110,10 +110,14 @@ async function main() {
     return { assentado: estavel >= 2, esperaMs: Date.now() - t0, streaming: e?.streaming ?? null };
   };
   const esperarRenders = async (n) => {
-    const r0 = (await estado()).reflexo.renders; const fim = Date.now() + 60000;
-    while (Date.now() < fim) { await dormir(700);
-      if ((await estado()).reflexo.renders - r0 >= n) break; }
+    const e0 = await estado();
+    const r0 = e0.reflexo?.renders ?? 0; const fim = Date.now() + 60000;
+    let e = e0;
+    while (Date.now() < fim) { await dormir(700); e = await estado();
+      if ((e.reflexo?.renders ?? 0) - r0 >= n) break; }
     await dormir(600);
+    return { r0, r1: e.reflexo?.renders ?? null, cameraMode: e.cameraMode,
+      reflexoNulo: !e.reflexo };
   };
   const fotoDe = async (nome) => {
     const foto = await cdp('Page.captureScreenshot', { format: 'png' });
@@ -154,6 +158,10 @@ async function main() {
     if (ponto.nome === 'oceano') {
       registro.topDown = { estado: await estado(), medida: await medir(4000) };
       await teclaC(); // top-down -> terceira pessoa
+      registro.cameraAposC = (await estado()).cameraMode;
+      if (registro.cameraAposC === 'top-down' || registro.cameraAposC === 'td') {
+        await teclaC(); registro.cameraAposC2 = (await estado()).cameraMode;
+      }
     }
     resultado.pontos[ponto.nome] = registro; gravar();
     registro.congelado = JSON.parse(await avaliar(
@@ -219,8 +227,8 @@ async function main() {
   const ad = resultado.adaptativo;
   resultado.ok = Boolean(boot.fonte === 'rede' && boot.waterEnabled === true
     && pts.length === 2 && pts.every((p) => p.assentado
-      && p.medida384.rendersDelta > 0 && p.medida512.rendersDelta > 0
-      && p.medida384.reflexo.resolution === 384 && p.medida512.reflexo.resolution === 512
+      && p.medida384?.rendersDelta > 0 && p.medida512?.rendersDelta > 0
+      && p.medida384?.reflexo.resolution === 384 && p.medida512?.reflexo.resolution === 512
       && p.foto384.bytes > 10000 && p.foto512.bytes > 10000
       && p.foto384b.bytes > 10000 && p.congelado.frozen === true
       && p.congelado.time === 42 && p.descongelado.frozen === false)
@@ -250,7 +258,7 @@ console.log(JSON.stringify({ ok: resultado.ok, erro: resultado.erro, bootMs: res
   pontos: Object.fromEntries(Object.entries(resultado.pontos).map(([k, p]) => [k, {
     assentado: p.assentado, esperaMs: p.esperaMs, streaming: p.streaming,
     topDown: p.topDown ? { calls: p.topDown.medida.callsMediana, renders: p.topDown.medida.rendersDelta } : null,
-    m384: { calls: p.medida384.callsMediana, callsMax: p.medida384.callsMax, renders: p.medida384.rendersDelta, fps: p.medida384.fps, reflexo: p.medida384.reflexo },
-    m512: { calls: p.medida512.callsMediana, callsMax: p.medida512.callsMax, renders: p.medida512.rendersDelta, fps: p.medida512.fps, reflexo: p.medida512.reflexo },
+    m384: { calls: p.medida384?.callsMediana, callsMax: p.medida384?.callsMax, renders: p.medida384?.rendersDelta, fps: p.medida384?.fps, reflexo: p.medida384?.reflexo },
+    m512: { calls: p.medida512?.callsMediana, callsMax: p.medida512?.callsMax, renders: p.medida512?.rendersDelta, fps: p.medida512?.fps, reflexo: p.medida512?.reflexo },
     foto384: p.foto384, foto512: p.foto512, foto384b: p.foto384b, congelado: p.congelado }])) }));
 process.exit(resultado.ok ? 0 : 1);

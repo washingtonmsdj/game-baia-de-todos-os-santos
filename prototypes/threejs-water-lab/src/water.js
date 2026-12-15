@@ -186,7 +186,8 @@ void main() {
   // longe, corpo fundo quase opaco.
   vec3 body = mix(uDeepColor, uShallowColor,
     clamp(.16 + N.y * .36 + micro * .10 + shoreBand * .45, 0.0, 1.0));
-  vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0)) * uReflectTint;
+  vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0));
+  reflected *= uReflectTint;
   float foamNoise = noise(vWorldPos.xz * .72 + vec2(uTime * .06, -uTime * .04));
   float crestFoam = smoothstep(.82, 1.04, vCrest + foamNoise * .22);
   // Halo oficial (meshes foam do water-core) já cobre a faixa
