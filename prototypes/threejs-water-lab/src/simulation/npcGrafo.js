@@ -153,8 +153,9 @@ export function travessiaLivreDeCarros(from,to,cars=[]){
 
 // Gap acceptance: alem do corredor livre agora, nenhum carro em
 // movimento pode alcancar o corredor da travessia antes de
-// tempoMinimoS (crossing_time_min_s declarado: tempo do pedestre lento
-// atravessar + folga). Com heading/direction do carro, o ETA e ate o
+// tempoMinimoS (crossing_time_min_s declarado: brecha recalibrada
+// pos-cedencia do carro -- entrar, ser reconhecido ocupante e o carro
+// frear com margem; nao e mais a travessia inteira do pedestre lento). Com heading/direction do carro, o ETA e ate o
 // ponto de conflito (raio do carro x segmento); carro que ja passou ou
 // nao cruza o corredor nao bloqueia. Sem heading nao da para provar a
 // brecha: conservador num raio imediato de 30 m. Carro parado cede.
@@ -278,7 +279,12 @@ export class NPCGrafo{
       const nextT=Math.max(0,this.t-dt*speed/length);
       const dir=[from[0]-to[0],0,from[2]-to[2]],l=Math.hypot(dir[0],dir[2]);
       if(l>.0001)this.heading=[dir[0]/l,0,dir[2]/l];
-      const next=this._comLane(from.map((v,i)=>v+(to[i]-v)*nextT));
+      let next=this._comLane(from.map((v,i)=>v+(to[i]-v)*nextT));
+      // Mesmo teto de passo do ramo normal: ao inverter o sentido a lane
+      // troca de lado (2*lane) e sem teto o NPC saltava ~0,72 m num tick
+      // (medido no smoke calcada 2026-12-14, npc1/sw-20).
+      const saltoV=dist3(this.p,next),tetoV=speed*dt;
+      if(saltoV>tetoV&&saltoV>0)next=this.p.map((v,i)=>v+(next[i]-v)*tetoV/saltoV);
       this.walked+=dist3(this.p,next);this.p=next;this.t=nextT;this.crossing=false;
       if(this.groundY){const y=this.groundY(this.p);if(Number.isFinite(y))this.p[1]=y;}
       if(this.t<=0){this.voltando=false;
@@ -349,7 +355,10 @@ export class NPCGrafo{
     // continua esperando. Jogador nunca e espremido.
     const meuProgresso=euNaTravessia?this.t:-1;
     const tenhoPrioridade=o=>{
-      if(o.estado!=='aguardando-passagem'||this.esperaAcumulada<2)return false;
+      // Bloqueador parado em qualquer espera (passagem/trafego/observacao/
+      // sem-rota) entra no desempate; quem anda ou volta, nao e espremido.
+      const parado=o.estado==='sem-rota'||String(o.estado??'').startsWith('aguardando-');
+      if(!parado||this.esperaAcumulada<2)return false;
       const progressoO=o.progressoTravessia??-1;
       if(meuProgresso!==progressoO)return meuProgresso>progressoO;
       return this.id<(o.id??Infinity);
@@ -362,7 +371,12 @@ export class NPCGrafo{
       // Congestionamento longo fora de travessia: evita esta aresta por um tempo e replaneja.
       if(this.esperaAcumulada>=this.esperaReplanejar&&edge.kind!=='crossing'){
         this.bloqueioLocal.set(edge.id,this.clock+15);this.esperaAcumulada=0;
-        if(this.t>0)this.voltando=true;
+        // Sem rota alternativa evitando a aresta (acesso unico, ex. sw-20
+        // ate a parada), voltar so gera ciclo voltando->sem-rota->reentra
+        // (medido npc1/sw-20). Continua esperando o desempate liberar.
+        if(!this.graph.rota(fromId,this.destino,{bloqueadas:this._fora()}))
+          this.bloqueioLocal.delete(edge.id);
+        else if(this.t>0)this.voltando=true;
         else if(this.replanejar(fromId,{forcar:true}))this.estado='andando';
         else this.bloqueioLocal.delete(edge.id); // sem alternativa: continua esperando, sem fingir rota
       }

@@ -65,21 +65,34 @@ export async function createUrbanView(scene,simulation,config) {
   const group=new THREE.Group();scene.add(group);
   const {batches,carAsset}=await loadCarBatches(group,simulation.cars.length);
   const cars=simulation.cars.map(()=>new THREE.Object3D());
-  const pedestrians=simulation.pedestrians.map(p=>{const o=new THREE.Group();o.name='Pedestre '+p.id;
-    const clothes=new THREE.MeshStandardMaterial({color:[0x346a83,0xa34c40,0xe4be55,0x47614a,0x665581,0xddd6be][p.id]});
-    const body=new THREE.Mesh(new THREE.CapsuleGeometry(.22,.52,3,6),clothes);body.position.y=1.12;o.add(body);
-    const head=new THREE.Mesh(new THREE.SphereGeometry(.14,8,6),new THREE.MeshStandardMaterial({color:0xa9714f}));head.position.y=1.69;o.add(head);
-    for(const sign of [-1,1]){const leg=new THREE.Mesh(new THREE.BoxGeometry(.14,.64,.17),new THREE.MeshStandardMaterial({color:0x243344}));leg.position.set(sign*.13,.4,0);o.add(leg);}
-    group.add(o);return o;});
+  // NPC instanciado por parte (corpo/cabeca/pernas): 6 pedestres x 4 meshes
+  // = 24 draw calls (48 com o passe de reflexo da agua) viram 3 batches.
+  // Cor da roupa vai em instanceColor; pernas mantem o swing via matriz.
+  const pedestrians=simulation.pedestrians.map(p=>{const o=new THREE.Object3D();o.name='Pedestre '+p.id;return o;});
+  const pedCount=simulation.pedestrians.length;
+  const pedBodyGeo=new THREE.CapsuleGeometry(.22,.52,3,6);pedBodyGeo.translate(0,1.12,0);
+  const pedHeadGeo=new THREE.SphereGeometry(.14,8,6);pedHeadGeo.translate(0,1.69,0);
+  const pedBatches=[
+    ['NPC_BODY',pedBodyGeo,new THREE.MeshStandardMaterial({color:0xffffff}),pedCount],
+    ['NPC_HEAD',pedHeadGeo,new THREE.MeshStandardMaterial({color:0xa9714f}),pedCount],
+    ['NPC_LEGS',new THREE.BoxGeometry(.14,.64,.17),new THREE.MeshStandardMaterial({color:0x243344}),pedCount*2],
+  ].map(([name,geometry,material,count])=>{const mesh=new THREE.InstancedMesh(geometry,material,count);mesh.name=name;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.frustumCulled=false;group.add(mesh);return mesh;});
+  simulation.pedestrians.forEach((p,i)=>pedBatches[0].setColorAt(i,new THREE.Color([0x346a83,0xa34c40,0xe4be55,0x47614a,0x665581,0xddd6be][p.id%6])));
+  if(pedBatches[0].instanceColor)pedBatches[0].instanceColor.needsUpdate=true;
+  const legDummy=new THREE.Object3D();
   const lamps=[];const known=new Set();
   function bindSignals() {scene.traverse(o=>{if(!o.isMesh||!o.name.startsWith('SLICE_LAMP')||known.has(o.uuid))return;const match=o.name.match(/SLICE_LAMP_(main|side|ped)_(red|amber|green)/);if(!match)return;o.material=o.material.clone();known.add(o.uuid);lamps.push({o,group:match[1],color:match[2]});});}
   let timer=0;
   function update(dt) {
     simulation.cars.forEach((car,i)=>{const o=cars[i];o.position.fromArray(car.p);o.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(...car.direction));o.updateMatrix();for(const mesh of batches)mesh.setMatrixAt(i,o.matrix);});
     for(const mesh of batches)mesh.instanceMatrix.needsUpdate=true;
-    simulation.pedestrians.forEach((p,i)=>{const o=pedestrians[i];o.position.fromArray(p.p);if(p.heading)o.rotation.y=Math.atan2(p.heading[0],p.heading[2]);const swing=p.estado==='andando'?Math.sin(p.walked*8)*.34:0;o.children[2].rotation.x=swing;o.children[3].rotation.x=-swing;});
+    simulation.pedestrians.forEach((p,i)=>{const o=pedestrians[i];o.position.fromArray(p.p);if(p.heading)o.rotation.y=Math.atan2(p.heading[0],p.heading[2]);o.updateMatrix();
+      pedBatches[0].setMatrixAt(i,o.matrix);pedBatches[1].setMatrixAt(i,o.matrix);
+      const swing=p.estado==='andando'?Math.sin(p.walked*8)*.34:0;
+      for(const [k,sign] of [[0,-1],[1,1]]){legDummy.position.set(sign*.13,.4,0);legDummy.rotation.set(k? -swing:swing,0,0);legDummy.updateMatrix();legDummy.matrix.premultiply(o.matrix);pedBatches[2].setMatrixAt(i*2+k,legDummy.matrix);}});
+    for(const mesh of pedBatches)mesh.instanceMatrix.needsUpdate=true;
     timer-=dt;if(timer<=0){bindSignals();timer=.5;}
     for(const {o,group,color} of lamps){const phase=simulation.phase.group;const active=color==='red'?!(phase===group||phase===group+'Amber'):color==='amber'?phase===group+'Amber':phase===group;o.material.emissive.copy(o.material.color);o.material.emissiveIntensity=active?3:.025;}
   }
-  return {group,update,cars,pedestrians,lamps,batches,carAsset};
+  return {group,update,cars,pedestrians,pedestrianBatches:pedBatches,lamps,batches,carAsset};
 }

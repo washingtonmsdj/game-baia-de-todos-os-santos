@@ -106,7 +106,11 @@ export function resolverSpawnsAutorais({
   // Expande para a quantidade pedida ciclando os autorais SEM inverter:
   // o destino autoral pode estar longe do jogador (rota longa), inverter
   // nasceria NPC longe — o oposto do spawn perto. Ciclo seguinte repete a
-  // origem perto com lane oposta e delay maior; a volta é andando (urban.js).
+  // origem perto com delay maior; a volta e andando (urban.js). Lane e
+  // relativa ao heading (npcGrafo._comLane): sinal igual para todos =
+  // keep-right, sentidos opostos passam em lados fisicos opostos.
+  // Alternar +-0,48 punha quem volta no mesmo lado fisico de quem vai
+  // (frente a frente na volta; mesmo bug da sw-20, 2026-12-14).
   const pares = [];
   for (let i = 0; aceitos.length && pares.length < quantidade; i++) {
     const a = aceitos[i % aceitos.length];
@@ -117,7 +121,7 @@ export function resolverSpawnsAutorais({
       cost_m: a.cost_m, spawn_id: a.id,
       dist_jogador_m: a.dist_jogador_m,
       delay_s: (a.delay_s ?? (i % aceitos.length) * 2) + ciclo * 12,
-      lane: (i + ciclo) % 2 === 0 ? 0.48 : -0.48,
+      lane: 0.48,
     });
   }
   const motivo = aceitos.length ? null

@@ -14,7 +14,10 @@
 import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,
   regraControleTravessia} from './npcGrafo.js';
 
-export const ESPERA_OBSERVACAO_S=2;
+// Padrao declarado p/ dado antigo sem o campo; o gerador declara
+// espera_observacao_s=1 nas gap_acceptance (A/B 2026-12-15:
+// 0/1/2 s -> espera ped 152,2/163,2/186,4 s, seguranca igual).
+export const ESPERA_OBSERVACAO_S=1;
 
 const finite3=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
 
@@ -44,6 +47,11 @@ export function validarRedeCalcada(doc){
       else{
         porRegra[regra.rule]++;
         if(regra.rule==='wait_signal_phase')sinalizadas++;
+        if(regra.rule==='gap_acceptance'&&e.espera_observacao_s!=null&&
+           !(Number.isFinite(e.espera_observacao_s)&&e.espera_observacao_s>=0))
+          erros.push(`espera_observacao_s invalida: ${e.crossing_id??e.id}`);
+        if(regra.rule==='gap_acceptance'&&e.espera_observacao_s==null)
+          avisos.push(`travessia sem espera_observacao_s declarada (padrao ${ESPERA_OBSERVACAO_S} s): ${e.crossing_id??e.id}`);
         if(regra.rule==='gap_acceptance'&&e.ped_phase_min_s!=null)
           erros.push(`travessia gap_acceptance com ped_phase_min_s: ${e.crossing_id??e.id}`);
         if(regra.rule==='do_not_cross')
@@ -89,7 +97,8 @@ export function grafoNPCDaCalcada(doc){
     if(regra.rule==='wait_signal_phase')return {...comum,espera:'sinal'};
     if(regra.rule==='gap_acceptance')
       return {...comum,espera:'observacao-trafego',
-        espera_observacao_s:ESPERA_OBSERVACAO_S,exige_trafego_livre:true};
+        espera_observacao_s:e.espera_observacao_s??ESPERA_OBSERVACAO_S,
+        exige_trafego_livre:true};
     return {...comum,espera:'bloqueada-controle'};
   });
   return {schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
@@ -104,7 +113,11 @@ export function grafoNPCDaCalcada(doc){
 }
 
 // Pares parada->parada determinísticos: ciclo pelas paradas na ordem do
-// dado, alternando lane para sentidos opostos não se bloquearem.
+// dado. Lane e relativa ao heading (npcGrafo._comLane): sinal igual =
+// todos encostam no mesmo lado do sentido de marcha, entao sentidos
+// opostos passam em lados fisicos opostos. Alternar o sinal colocava
+// opostos no MESMO lado fisico e gerava o frente a frente da sw-20
+// (medido 2026-12-14: npc1 sem-rota ~86 s de sim).
 // Rota é conferida no grafo; par sem rota não entra (sem spawn inventado).
 export function paresParadasCalcada(doc,quantidade=6){
   const grafo=grafoNPCDaCalcada(doc);
@@ -122,7 +135,7 @@ export function paresParadasCalcada(doc,quantidade=6){
       travessias:rota.edges.filter(e=>e.kind==='crossing').length,
       travessias_sinalizadas:rota.edges.filter(e=>regraControleTravessia(e).rule==='wait_signal_phase').length,
       travessias_brecha:rota.edges.filter(e=>regraControleTravessia(e).rule==='gap_acceptance').length,
-      lane:pares.length%2===0?.35:-.35,delay_s:pares.length*2});
+      lane:.35,delay_s:pares.length*2});
   }
   return {pares,grafo};
 }

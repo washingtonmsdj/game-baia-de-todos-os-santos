@@ -62,6 +62,7 @@ await ok('validar/converter preserva candidate e separa sinal de observação',(
   assert.equal(sinal.espera,'sinal');assert.equal(sinal.signal_group,'ped');
   assert.equal(cand.espera,'observacao-trafego');
   assert.equal(cand.signal_group,null);
+  assert.equal(ESPERA_OBSERVACAO_S,1); // A/B 0/1/2 s 2026-12-15
   assert.equal(cand.espera_observacao_s,ESPERA_OBSERVACAO_S);
   assert.equal(cand.exige_trafego_livre,true);
   assert.equal(cand.approved,false);

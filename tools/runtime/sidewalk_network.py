@@ -48,6 +48,13 @@ SUPPORT_ROLES = {"walkable", "terrain", "crossing", "curb", "steps",
                  "sidewalk", "platform", "ground", "pier", "deck"}
 ROAD_ROLES = {"road", "street", "asphalt"}
 CELL = 4.0
+# Espera de observacao no meio-fio (gap_acceptance): NPC para, olha
+# e so entao confere a brecha. A/B rede real 240 s (2026-12-15):
+# 0 s espera ped total 152,2 s; 1 s 163,2 s; 2 s 186,4 s;
+# travessias 14 e overlaps/red 0 nos tres, viagens 30/29/29,
+# min dist carro-ped cruzando 2,15 m nos tres. 1 s observa sem o
+# custo de brecha perdida do 2 s; 0 s entra sem olhar (robo).
+ESPERA_OBSERVACAO_S = 1
 FALLBACK_OFFSET_M = 2.75  # regra antiga lane/2+0,15+1,0; só sem medição
 
 
@@ -308,7 +315,21 @@ def declare_crossings(rede, out_nodes, out_edges, add_edge):
         # de gameplay, sem afirmar semáforo real).
         control = decide_crossing_control(
             extra.get("classification"), extra.get("signal_group"))
-        crossing_time_min_s = math.ceil(length / 1.0 + 2)
+        # Fase ped (sinalizada): pedestre lento atravessa inteiro a
+        # 1,0 m/s + 2 s de folga.
+        tempo_travessia_s = math.ceil(length / 1.0 + 2)
+        # Brecha (gap_acceptance) recalibrada em 2026-12-15, depois que
+        # o carro passou a ceder a pedestre dentro da travessia
+        # (vehicle_rule=yield_to_pedestrian_in_crossing, parada antes
+        # do corredor com movimento capado): o NPC nao precisa mais
+        # de brecha para atravessar inteiro, so para entrar, ser
+        # reconhecido ocupante e o carro frear com margem. Formula:
+        # metade da travessia a 1,35 m/s (velocidade do NPC) + 2 s.
+        # A/B rede real 240 s: espera max ped 14,9->9,1 s, total
+        # 61,8->36,3 s, viagens/travessias iguais, overlaps/red 0.
+        brecha_min_s = math.ceil(length / 2.7) + 2
+        sinalizada = control["control_type"] in SIGNALIZED_TYPES
+        crossing_time_min_s = tempo_travessia_s if sinalizada else brecha_min_s
         requirements = dict(CROSSING_REQUIREMENTS)
         if control["control_type"] not in SIGNALIZED_TYPES:
             requirements["semaforo"] = "verificar_ausencia_ou_presenca_semaforo"
@@ -317,9 +338,10 @@ def declare_crossings(rede, out_nodes, out_edges, add_edge):
                 "width_status": "unverified",
                 "support": "pending", "drape_required": True,
                 "crossing_time_min_s": crossing_time_min_s,
-                "ped_phase_min_s": (crossing_time_min_s
-                                    if control["control_type"]
-                                    in SIGNALIZED_TYPES else None),
+                "ped_phase_min_s": (tempo_travessia_s
+                                    if sinalizada else None),
+                "espera_observacao_s": (None if sinalizada
+                                        else ESPERA_OBSERVACAO_S),
                 "control": control,
                 "requirements": requirements, **extra}
         erros = validate_crossing_control(meta)

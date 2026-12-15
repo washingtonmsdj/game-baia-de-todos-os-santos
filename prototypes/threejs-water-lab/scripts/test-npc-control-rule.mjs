@@ -158,7 +158,7 @@ if(existsSync(realUrl)){
     .map(e=>regraControleTravessia(e));
   assert.ok(regras.every(r=>r.source==='control'&&r.valido));
   assert.ok(regras.filter(r=>r.rule==='gap_acceptance')
-    .every(r=>r.crossing_time_min_s>=8&&r.crossing_time_min_s<=14));
+    .every(r=>r.crossing_time_min_s>=5&&r.crossing_time_min_s<=7)); // brecha recalibrada c/ cedencia do carro
   console.log('rede real regras',JSON.stringify(v.travessias_por_regra),
     'brechas_s',regras.filter(r=>r.rule==='gap_acceptance')
       .map(r=>r.crossing_time_min_s).join(','));

@@ -48,10 +48,10 @@ ok('grafo.spawns é fonte quando config não declara', () => {
   const r = resolverSpawnsAutorais({ grafo: g2, config, quantidade: 2 });
   assert.equal(r.pares.length, 2); assert.equal(r.aceitos[0].rate_per_min, 2);
 });
-ok('expansão repete origem perto (sem inverter p/ longe), lane oposta e delay maior', () => {
+ok('expansão repete origem perto (sem inverter p/ longe), lane mesmo sinal e delay maior', () => {
   const r = resolverSpawnsAutorais({ grafo, config: { ...config, spawns: { npc: [{ node_id: 'perto-0' }, { node_id: 'perto-2' }] } }, quantidade: 4 });
   assert.deepEqual(r.pares.map(p => p.delay_s), [0, 2, 12, 14]);
-  assert.deepEqual(r.pares.map(p => p.lane), [0.48, -0.48, -0.48, 0.48]);
+  assert.deepEqual(r.pares.map(p => p.lane), [0.48, 0.48, 0.48, 0.48]); // keep-right: opostos em lados fisicos opostos
   assert.equal(r.pares[2].origem, r.aceitos[0].origem); // nunca nasce no destino longe
   assert.ok(r.pares.every(p => p.dist_jogador_m <= 120));
 });

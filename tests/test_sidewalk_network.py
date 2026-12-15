@@ -123,10 +123,13 @@ def check_travessia_declarada_liga_componentes():
     c = crossings[0]
     assert c["approved"] is False and c["signal_group"] is None
     assert c["crossing_road_edge_id"] == "e1" and c["road_node_id"] == "a"
-    # Não semaforizada candidata: sem fase ped; tempo de travessia
-    # (brecha mínima) vai em crossing_time_min_s: 8 m a 1,0 m/s + 2 s.
+    # Não semaforizada candidata: sem fase ped; brecha mínima
+    # recalibrada (carro cede dentro da travessia): metade de 8 m a
+    # 1,35 m/s + 2 s = ceil(8/2,7)+2 = 5 s, não a travessia inteira.
     assert c["ped_phase_min_s"] is None
-    assert c["crossing_time_min_s"] == 10
+    assert c["crossing_time_min_s"] == 5
+    # Observacao no meio-fio declarada no dado (A/B 0/1/2 s).
+    assert c["espera_observacao_s"] == 1
     assert c["control"]["control_type"] == "unsignalized_candidate"
     assert c["control"]["npc_rule"] == "gap_acceptance"
     assert c["control"]["fidelity_claim"] is False
@@ -149,3 +152,4 @@ def check_travessia_existente_tem_prioridade_e_snap():
     assert c["control"]["location_verified"] is False
     assert c["control"]["fidelity_claim"] is False
     assert c["ped_phase_min_s"] == c["crossing_time_min_s"]
+    assert c["espera_observacao_s"] is None  # sinalizada nao observa

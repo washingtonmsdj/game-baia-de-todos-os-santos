@@ -4,6 +4,7 @@
 // no destino, espera, e a próxima viagem nasce do destino (sem teleporte).
 import {NPCGrafo,GrafoNPC,RegistroBloqueios,regraControleTravessia} from './npcGrafo.js';
 import {prepararFontePedonal} from './pedestrianSource.js';
+import {criarRotinasNPC,RotinaNPC} from './npcRotinas.js';
 import {prepararSignalNodes,estadoDosFocos} from './signalNodes.js';
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
@@ -169,6 +170,12 @@ export class UrbanSimulation {
     this.pedestrianGraph=new GrafoNPC(this.pedestrianSource.grafo);
     this.pedestrianBlockages=new RegistroBloqueios();
     this.travessiasCedencia=travessiasDeCedencia(this.pedestrianSource.grafo);
+    // Vida da cidade: no grafo real, 4 dos 6 NPCs tem rotina com sentido
+    // (praca/mercado/elevador, dwell com atividade); os outros 2 seguem nos
+    // pares perto do jogador. Outras fontes (slice/calcada) nao mudam.
+    this.rotinasNPC=this.pedestrianSource.fonte==='real-drapeado'
+      ?criarRotinasNPC(this.pedestrianGraph,4)
+      :{ok:false,motivo:'fonte-sem-rotina:'+this.pedestrianSource.fonte,rotinas:[]};
     this.cedenciasAtivas=[];
     this.routes=(this.modoViagem?config.viagens:config.routes).map(r=>this.prepararRota(r));
     this.time=0;this.phaseIndex=0;this.phaseTime=0;this.reservation=null;this.platoon=null;
@@ -180,7 +187,26 @@ export class UrbanSimulation {
     // ===false volta ao tempo fixo (A/B e fallback declarado).
     this.pedSobDemanda=config.pedSobDemanda!==false;
     this.pedCall=null;this.pedSemDemandaDesde=null;this.pedVazioDesde=null;this.pedDemandaAtual=null;
-    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0,clearanceBlocks:0,clearanceWaitSeconds:0,clearanceTravessiaSeconds:0,clearanceVeiculoSeconds:0,platoonJoins:0,platoonMax:0,platoonFollowersEntered:0,headwayDescargaCount:0,headwayDescargaMeanS:0,headwayDescargaMinS:null,minGapBumperM:null,viagensConcluidas:0,viagensSemDestino:0,distanciaViagensM:0,pedPhaseSkips:0,pedPhaseSkippedSeconds:0,pedPhaseGapOuts:0,pedPhaseSavedSeconds:0,pedCalls:0,pedCallExpiradas:0,pedDemandWaitMaxS:0,cedenciaStops:0,cedenciaWaitSeconds:0,cedenciaAtivasMax:0};
+    // Verde veicular sob demanda (actuated, espelho da fase ped): verde
+    // main/side sem carro na aproximacao (detector de 20 m antes da linha
+    // de parada, mesmo alcance da admissao de seguidores do platoon) por
+    // 2 s apos o minimo de 5 s, com demanda conflitante esperando,
+    // termina cedo no amarelo -- amarelo/allRed/clearance rodam inteiros.
+    // Diagnostico 240 s viagens tempo fixo: verde main 65,5 s, 43,6 s sem
+    // carro proprio e 36,6 s disso com fila side esperando; parado max
+    // 43,6 s era vermelho esperando verde vazio, nao fila de descarga
+    // (verde proprio parado ~0 nos piores episodios). A/B 240 s viagens:
+    // parado max 43,6->28,2 s, espera total 480->300 s, viagens 29->32,
+    // travessias 14=14, espera ped max 41,5->36,2 s, overlaps/red 0.
+    // Detector 35 m/min 6/gap 3 rendeu pouco (37,8 s): carro longe
+    // estendia o verde. config.veiculoSobDemanda===false volta ao tempo
+    // fixo (A/B e fallback declarado).
+    this.veiculoSobDemanda=config.veiculoSobDemanda!==false;
+    this.veiculoVazioDesde=null;
+    this.veiculoDetectorM=config.veiculoDetectorM??20;
+    this.veiculoVerdeMinS=config.veiculoVerdeMinS??5;
+    this.veiculoGapS=config.veiculoGapS??2;
+    this.metrics={steps:0,laps:0,stoppedRed:0,releasedGreen:0,pedestrianCrossings:0,overlaps:0,redViolations:0,maxQueue:0,phaseChanges:0,clearanceBlocks:0,clearanceWaitSeconds:0,clearanceTravessiaSeconds:0,clearanceVeiculoSeconds:0,platoonJoins:0,platoonMax:0,platoonFollowersEntered:0,headwayDescargaCount:0,headwayDescargaMeanS:0,headwayDescargaMinS:null,minGapBumperM:null,viagensConcluidas:0,viagensSemDestino:0,distanciaViagensM:0,pedPhaseSkips:0,pedPhaseSkippedSeconds:0,pedPhaseGapOuts:0,pedPhaseSavedSeconds:0,pedCalls:0,pedCallExpiradas:0,pedDemandWaitMaxS:0,cedenciaStops:0,cedenciaWaitSeconds:0,cedenciaAtivasMax:0,veiculoGapOuts:0,veiculoSavedSeconds:0};
     this.cars=Array.from({length:8},(_,i)=>{
       const route=this.routes[i%this.routes.length];
       const s=this.modoViagem?0:26+i*34;
@@ -191,8 +217,14 @@ export class UrbanSimulation {
     });
     this.pedestrians=Array.from({length:6},(_,i)=>{
       const par=this.pedestrianSource.pares[i%this.pedestrianSource.pares.length];
-      const {origem,destino}=par;
       const lane=par.lane??.48;
+      const defRotina=this.rotinasNPC.ok?this.rotinasNPC.rotinas[i]:null;
+      if(defRotina){
+        const rotina=new RotinaNPC(defRotina);const passo=rotina.comecar();
+        const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem:passo.node,destino:rotina.proximoPasso().node,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane:.35});
+        return {id:i,npc,rotina,dwell:passo.dwell_s*(0.35+0.15*i),atividade:passo.atividade,wait:0,side:i%2===0?0:1,lane:.35,p:npc.p.slice(),heading:npc.heading.slice(),crossing:false,walked:0,estado:passo.atividade};
+      }
+      const {origem,destino}=par;
       const npc=new NPCGrafo(this.pedestrianGraph,{id:i,origem,destino,speed:1.25+(i%3)*.1,bloqueios:this.pedestrianBlockages,lane});
       return {id:i,npc,wait:par.delay_s??i*2,side:i%2===0?0:1,lane,p:npc.p.slice(),heading:npc.heading.slice(),crossing:false,walked:0,estado:'aguardando-spawn'};
     });
@@ -361,6 +393,19 @@ export class UrbanSimulation {
     const gateOk=this.signalGate.fonte!=='signal-nodes'||this.signalGate.pedPhaseOk;
     return {demanda:esperando+aproximando+cruzando>0||jogador,esperando,aproximando,cruzando,jogador,gateOk};
   }
+  // Demanda veicular detectavel de um grupo: carro da aproximacao a
+  // <=20 m da linha de parada sem ter passado dela (fila ou chegando).
+  // Quem ja passou esta no conflito: amarelo/allRed/clearance protegem.
+  demandaVeiculo(group) {
+    let n=0;
+    for(const c of this.cars) {
+      if(c.estadoViagem==='espera-destino'||c.estadoViagem==='sem-destino')continue;
+      if(c.route.signal_group!==group||c.route.stop===null)continue;
+      const gap=c.route.ahead(c.s,c.route.stop);
+      if(gap>=0&&gap<this.veiculoDetectorM&&!this.passouParada(c))n++;
+    }
+    return n;
+  }
   // Chamada latched (botoeira): demanda durante as fases veiculares fica
   // registrada ate a fase ped servir; se a demanda some por >5 s antes
   // (jogador foi embora, NPC replanejou), a chamada expira declarada em
@@ -386,7 +431,17 @@ export class UrbanSimulation {
     }
     return d;
   }
+  // Passo fixo interno: dt de render variavel (FPS baixo/headless) nao pode
+  // mudar a fisica do trafego/NPC -- reserva, headway e fases so enxergam o
+  // inicio do passo. dt<=1/60 roda identico ao deterministico; dt maior e
+  // fatiado em subpassos <=1/60 (teto de 30 subpassos por chamada).
   update(dt,player=null) {
+    if(!(dt>0))return;
+    const subpassos=Math.min(30,Math.max(1,Math.ceil(dt*60)));
+    const passo=dt/subpassos;
+    for(let i=0;i<subpassos;i++)this._updatePasso(passo,player);
+  }
+  _updatePasso(dt,player=null) {
     this.time+=dt;this.metrics.steps++;this.phaseTime+=dt;
     const demandaPed=this.atualizarChamadaPed(player);
     // Gap-out do verde ped: minimo de 7 s (intervalo de entrada) e
@@ -404,6 +459,24 @@ export class UrbanSimulation {
         }
       } else this.pedVazioDesde=null;
     } else this.pedVazioDesde=null;
+    // Gap-out do verde veicular: minimo de 5 s e aproximacao vazia por
+    // 2 s seguidos com demanda conflitante (outro grupo ou pedestre)
+    // terminam o verde cedo; sem conflito esperando, o verde roda
+    // inteiro (nao ha quem beneficiar com a troca).
+    if(this.veiculoSobDemanda&&(this.phase.group==='main'||this.phase.group==='side')&&this.phaseTime<this.phase.seconds) {
+      const outro=this.phase.group==='main'?'side':'main';
+      const propria=this.demandaVeiculo(this.phase.group);
+      const conflitante=this.demandaVeiculo(outro)>0||!!this.pedCall||demandaPed.demanda;
+      if(propria===0&&conflitante) {
+        if(this.veiculoVazioDesde===null)this.veiculoVazioDesde=this.time;
+        if(this.phaseTime>=this.veiculoVerdeMinS&&this.time-this.veiculoVazioDesde>=this.veiculoGapS) {
+          this.metrics.veiculoGapOuts++;
+          this.metrics.veiculoSavedSeconds+=this.phase.seconds-this.phaseTime;
+          this.phaseIndex=(this.phaseIndex+1)%this.config.phases.length;
+          this.phaseTime=0;this.metrics.phaseChanges++;this.clearanceBlocked=null;this.ultimaDescarga={};this.veiculoVazioDesde=null;
+        }
+      } else this.veiculoVazioDesde=null;
+    } else this.veiculoVazioDesde=null;
     if(this.phaseTime>=this.phase.seconds) {
       let next=(this.phaseIndex+1)%this.config.phases.length,group=this.config.phases[next].group;
       // Skip sob demanda: a proxima fase e ped mas nao ha chamada nem
@@ -515,8 +588,13 @@ export class UrbanSimulation {
       }
       const desired=Math.min(car.route.speed_m_s,Math.sqrt(2*HEADWAY.frenagem*Math.max(0,remainingStatic)),desiredFollow);
       car.speed=Math.max(0,car.speed+Math.max(-5*dt,Math.min(2*dt,desired-car.speed)));
-      const move=Math.max(0,Math.min(car.speed*dt,remainingStatic,remainingMove));
-      if(Math.min(remainingStatic,remainingMove)<.015) {car.speed=0;car.wait+=dt;if(!car.wasStopped && !this.permits(car.route.signal_group) && stopGap>=0&&stopGap<1){this.metrics.stoppedRed++;car.wasStopped=true;}}
+      let move=Math.max(0,Math.min(car.speed*dt,remainingStatic,remainingMove));
+      // Parado na restricao (linha de parada/cedencia/fila): move=0, senao
+      // a aceleracao de um passo (2*dt) vira creep constante -- a velocidade
+      // era zerada DEPOIS do move e o carro atravessava a linha milimetro a
+      // milimetro; em rota fechada o gap da a volta no modulo, a restricao
+      // some e ele entra no cruzamento na fase conflitante (overlap medido).
+      if(Math.min(remainingStatic,remainingMove)<.015) {move=0;car.speed=0;car.wait+=dt;if(!car.wasStopped && !this.permits(car.route.signal_group) && stopGap>=0&&stopGap<1){this.metrics.stoppedRed++;car.wasStopped=true;}}
       else {if(car.wasStopped){this.metrics.releasedGreen++;car.wasStopped=false;}car.wait=0;}
       const s=car.s+move;
       if(car.route.fechada) {
@@ -564,11 +642,18 @@ export class UrbanSimulation {
     // travessia (control.npc_rule), nao so distancia radial.
     const carsNPC=this.cars.map(c=>({p:c.p,speed:c.speed,heading:c.route.at(c.s).direction}));
     for(const ped of this.pedestrians) {
+      if(ped.dwell>0){ped.dwell-=dt;ped.rotina.dwellRestante=Math.max(0,ped.dwell);ped.estado=ped.atividade;ped.p=laneP(ped);
+        if(ped.dwell<=0){const {de,para}=ped.rotina.avancar();ped.npc.definirRota(de.node,para.node);ped.estado='andando';ped.p=laneP(ped);}
+        continue;}
       if(ped.wait>0){ped.wait-=dt;ped.estado='aguardando-spawn';ped.p=laneP(ped);continue;}
       const others=this.pedestrians.filter(o=>o!==ped&&o.wait<=0).map(o=>({id:o.id,p:o.p,estado:o.estado,crossing:o.crossing,progressoTravessia:o.npc.route.edges[o.npc.edgeIndex]?.kind==='crossing'?o.npc.t:-1,esperaAcumulada:o.npc.esperaAcumulada}));
       const snap=ped.npc.update(dt,{signalGreen:g=>this.permits(g),others,player,cars:carsNPC});
       ped.heading=snap.heading;ped.crossing=snap.crossing;ped.walked=snap.walked;ped.estado=snap.estado;ped.motivoEspera=snap.motivoEspera;ped.regraControle=snap.regraControle;ped.brechaMinima_s=snap.brechaMinima_s;ped.edge=snap.edge;ped.p=laneP(ped);
-      if(snap.done){
+      if(snap.done&&ped.rotina){
+        this.metrics.pedestrianCrossings++;
+        const passo=ped.rotina.chegou();ped.dwell=passo.dwell_s;ped.atividade=passo.atividade;
+        ped.estado=passo.atividade;ped.crossing=false;ped.p=laneP(ped);
+      }else if(snap.done){
         this.metrics.pedestrianCrossings++;
         const origem=ped.npc.destino,destino=ped.npc.origem;
         ped.side=1-ped.side;ped.wait=1+ped.id*.3;
@@ -576,5 +661,5 @@ export class UrbanSimulation {
       }
     }
   }
-  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,clearance:{blocked:!!this.clearanceBlocked,reason:this.clearanceBlocked,overrunSeconds:Math.max(0,this.phaseTime-this.phase.seconds),nextGroup:this.config.phases[(this.phaseIndex+1)%this.config.phases.length].group},reservation:this.reservation,fila:{porAproximacao:{...(this.filaPorAproximacao??{})},maxima:Math.max(0,...Object.values(this.filaPorAproximacao??{}))},platoon:this.platoon?{leader:this.platoon.leader,group:this.platoon.group,approach:this.platoon.approach,members:[...this.platoon.members],size:this.platoon.members.length}:null,modoViagem:this.modoViagem,pedDemand:{sobDemanda:this.pedSobDemanda,chamada:!!this.pedCall,chamadaDesde:this.pedCall?.desde??null,...(this.pedDemandaAtual??{demanda:false,esperando:0,aproximando:0,cruzando:0,jogador:false,gateOk:true})},pedestrianGraph:this.pedestrianSource.resumo,cedencia:{travessias:this.travessiasCedencia.map(c=>c.id),ativas:this.cedenciasAtivas.map(a=>({crossingId:a.crossing.id,ocupantes:a.ocupantes}))},signalNodes:{...this.signalGate.resumo,focos:estadoDosFocos(this.signalGate,this.clearanceBlocked?'allRed':this.phase.group)},metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait,platoon:c.platoonRole,approach:c.route.approach,cedencia:c.cedencia?{crossingId:c.cedencia.crossingId,rule:c.cedencia.rule,gapM:Math.round(c.cedencia.gapM*100)/100,ocupantes:c.cedencia.ocupantes}:null,cedendo:!!c.cedendo,viagem:c.route.fechada?null:{origem:c.route.origem,destino:c.route.destino,estado:c.estadoViagem,sequencia:c.viagemSequencia,concluidas:c.viagensConcluidas,restanteM:Math.max(0,c.route.length-c.s),signal_group:c.route.signal_group}})),pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),heading:p.heading.slice(),crossing:p.crossing,walked:p.walked,estado:p.estado,motivoEspera:p.motivoEspera??null,regraControle:p.regraControle??null,brechaMinima_s:p.brechaMinima_s??null,edge:p.edge??null,destino:p.npc.destino,replans:p.npc.replans}))};}
+  snapshot() {return {time:this.time,phase:this.phase.name,group:this.phase.group,phaseTime:this.phaseTime,clearance:{blocked:!!this.clearanceBlocked,reason:this.clearanceBlocked,overrunSeconds:Math.max(0,this.phaseTime-this.phase.seconds),nextGroup:this.config.phases[(this.phaseIndex+1)%this.config.phases.length].group},reservation:this.reservation,fila:{porAproximacao:{...(this.filaPorAproximacao??{})},maxima:Math.max(0,...Object.values(this.filaPorAproximacao??{}))},platoon:this.platoon?{leader:this.platoon.leader,group:this.platoon.group,approach:this.platoon.approach,members:[...this.platoon.members],size:this.platoon.members.length}:null,modoViagem:this.modoViagem,veiculoDemand:{sobDemanda:this.veiculoSobDemanda,main:this.demandaVeiculo('main'),side:this.demandaVeiculo('side')},pedDemand:{sobDemanda:this.pedSobDemanda,chamada:!!this.pedCall,chamadaDesde:this.pedCall?.desde??null,...(this.pedDemandaAtual??{demanda:false,esperando:0,aproximando:0,cruzando:0,jogador:false,gateOk:true})},pedestrianGraph:this.pedestrianSource.resumo,cedencia:{travessias:this.travessiasCedencia.map(c=>c.id),ativas:this.cedenciasAtivas.map(a=>({crossingId:a.crossing.id,ocupantes:a.ocupantes}))},signalNodes:{...this.signalGate.resumo,focos:estadoDosFocos(this.signalGate,this.clearanceBlocked?'allRed':this.phase.group)},metrics:{...this.metrics},cars:this.cars.map(c=>({id:c.id,route:c.route.id,s:c.s,speed:c.speed,position:c.p.slice(),laps:c.laps,wait:c.wait,platoon:c.platoonRole,approach:c.route.approach,cedencia:c.cedencia?{crossingId:c.cedencia.crossingId,rule:c.cedencia.rule,gapM:Math.round(c.cedencia.gapM*100)/100,ocupantes:c.cedencia.ocupantes}:null,cedendo:!!c.cedendo,viagem:c.route.fechada?null:{origem:c.route.origem,destino:c.route.destino,estado:c.estadoViagem,sequencia:c.viagemSequencia,concluidas:c.viagensConcluidas,restanteM:Math.max(0,c.route.length-c.s),signal_group:c.route.signal_group}})),rotinasNPC:this.rotinasNPC.ok?this.rotinasNPC.resumo:{ok:false,motivo:this.rotinasNPC.motivo},pedestrians:this.pedestrians.map(p=>({id:p.id,position:p.p.slice(),heading:p.heading.slice(),crossing:p.crossing,walked:p.walked,estado:p.estado,atividade:p.atividade??null,rotina:p.rotina?p.rotina.snapshot():null,motivoEspera:p.motivoEspera??null,regraControle:p.regraControle??null,brechaMinima_s:p.brechaMinima_s??null,edge:p.edge??null,destino:p.npc.destino,replans:p.npc.replans}))};}
 }
