@@ -344,4 +344,33 @@ const estObjSemNome = objetivoRua.update({ jogador: [2, 50, 12], headingRad: 0 }
 assert.equal(estObjSemNome.ruaAtual.nome, null);
 assert.equal(elObj.dataset.ruaMotivo, 'via-sem-nome-no-dado');
 assert.match(elObj.attrs['aria-label'], /Sem nome de rua \(via-sem-nome-no-dado\)/);
-console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra} bocasSemZebra=${rSemZebra.stats.bocasSemZebraConfirmadas}/${rSemZebra.stats.bocasSemZebra} teto=${rTeto.stats.bocasSemZebraConfirmadas}/${rTeto.stats.bocasSemZebraCandidatas}`);
+
+// Rodada 8: foco do corredor prioriza metade do teto perto do foco,
+// metade segue espalhada; sem foco, stride puro (perto=0 declarado).
+const docTeto = { id: 'teto', meshes: [
+  ...segLongoN, ...segLongoS,
+  { layer: 'visual', role: 'carriageway', ...quad(-420, 420, -8, 8, 49.85) }],
+  building_collision: { obstacles: [] },
+  navigation: { nodes: nosTeto, edges: arestasTeto } };
+const rFoco = authoredSidewalkPlacements(docTeto,
+  { focoPontos: [[-400, 50, 0]] });
+assert.equal(rFoco.stats.focoCorredorPontos, 1);
+assert.equal(rFoco.stats.bocasSemZebraPertoCorredor, 12,
+  `perto=${rFoco.stats.bocasSemZebraPertoCorredor}`);
+assert.equal(rFoco.stats.bocasSemZebraConfirmadas, 24);
+assert.ok(rFoco.stats.bocasSemZebraDistFocoMax <= 160,
+  `distFocoMax=${rFoco.stats.bocasSemZebraDistFocoMax}`);
+const bocaFoco = rFoco.placements.bollards.filter((b) => b.bocaSemZebra);
+assert.ok(bocaFoco.some((b) => b.x < -360), 'sem par perto do foco oeste');
+assert.ok(bocaFoco.some((b) => b.x > 200), 'metade espalhada sumiu');
+const bocaStride = rTeto.placements.bollards.filter((b) => b.bocaSemZebra);
+assert.equal(rTeto.stats.bocasSemZebraPertoCorredor, 0);
+assert.equal(rTeto.stats.bocasSemZebraDistFocoMax, null);
+const pertoDoFoco = (lista) => lista.filter((b) => b.x < -200).length;
+assert.ok(pertoDoFoco(bocaFoco) > pertoDoFoco(bocaStride),
+  `foco nao priorizou: ${pertoDoFoco(bocaFoco)} vs stride ${pertoDoFoco(bocaStride)}`);
+// Crepusculo opt-in declarado: padrao dia, sem fingir hora real.
+assert.match(fonteVida, /crepusculo = false/);
+assert.match(fonteVida, /const dusk = crepusculo === true/);
+assert.match(fonteVida, /crepusculo: dusk/);
+console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia} bocasZebra=${rZebra.stats.bocasZebraConfirmadas}/${rZebra.stats.bocasZebra} boca=${rZebra.stats.balizadoresBocaZebra} bocasSemZebra=${rSemZebra.stats.bocasSemZebraConfirmadas}/${rSemZebra.stats.bocasSemZebra} teto=${rTeto.stats.bocasSemZebraConfirmadas}/${rTeto.stats.bocasSemZebraCandidatas} foco=${rFoco.stats.bocasSemZebraPertoCorredor}@${rFoco.stats.bocasSemZebraDistFocoMax}m`);

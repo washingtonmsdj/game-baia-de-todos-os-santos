@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   SETTINGS_KEY, defaultSettings, normalizeSettings, loadSettings,
-  saveSettings, htmlPausa, createPauseMenu,
+  saveSettings, htmlPausa, createPauseMenu, parametrosCameraDeSettings,
 } from '../src/pauseMenu.js';
 
 let passed = 0;
@@ -31,13 +31,15 @@ function fakeStorage(initial = {}) {
 
 check('padrões: automática, FPS do manifesto, FOV 68, sensibilidade 1', () => {
   assert.deepEqual(defaultSettings({ maxFps: 30 }),
-    { qualidade: 'automatica', maxFps: 30, fov: 68, sensibilidade: 1, mudo: false, mostrarHud: true });
+    { qualidade: 'automatica', maxFps: 30, fov: 68, sensibilidade: 1, mudo: false, mostrarHud: true,
+      bobCorrida: true, leanStrafe: true, shakeColisao: true, fovDinamico: true });
   assert.equal(defaultSettings({ maxFps: 999 }).maxFps, 30);
 });
 
 check('normalização limita faixas e recusa valor inventado', () => {
-  const s = normalizeSettings({ qualidade: 'ultra', maxFps: 144, fov: 200, sensibilidade: 9, mudo: 'sim', mostrarHud: false });
-  assert.deepEqual(s, { qualidade: 'automatica', maxFps: 30, fov: 90, sensibilidade: 2, mudo: false, mostrarHud: false });
+  const s = normalizeSettings({ qualidade: 'ultra', maxFps: 144, fov: 200, sensibilidade: 9, mudo: 'sim', mostrarHud: false, bobCorrida: false, shakeColisao: 'nao' });
+  assert.deepEqual(s, { qualidade: 'automatica', maxFps: 30, fov: 90, sensibilidade: 2, mudo: false, mostrarHud: false,
+    bobCorrida: false, leanStrafe: true, shakeColisao: true, fovDinamico: true });
   assert.equal(normalizeSettings({ fov: 10 }).fov, 60);
   assert.equal(normalizeSettings(null).fov, 68);
   assert.equal(normalizeSettings({ maxFps: 0 }).maxFps, 0);
@@ -59,6 +61,7 @@ check('HTML: ações, controles com valores vigentes e áudio honesto', () => {
   for (const trecho of ['Pausado', 'Continuar · Esc', 'Reiniciar · R', 'Ajuda · H',
     'data-setting="qualidade"', 'data-setting="maxFps"', 'data-setting="fov"',
     'data-setting="sensibilidade"', 'data-setting="mudo"', 'data-setting="mostrarHud"',
+    'data-setting="bobCorrida"', 'data-setting="leanStrafe"', 'data-setting="shakeColisao"', 'data-setting="fovDinamico"',
     'Restaurar padrões', 'role="dialog"']) assert.ok(html.includes(trecho), trecho);
   assert.ok(html.includes('value="baixa" selected'));
   assert.ok(html.includes('value="60" selected'));
@@ -139,6 +142,7 @@ check('contrato main/index/css: pausa ligada de verdade', () => {
   for (const trecho of ['createPauseMenu', "querySelector('#pause-menu')", 'aplicarConfiguracoes',
     'renderer.setPixelRatio', 'controls.pointerSpeed', 'camera.fov=s.fov',
     'setAudioMuted', 'pauseOpen', 'pointerlockchange', 'pause:pauseMenu.snapshot()',
+    'parametrosCameraDeSettings', 'cameraModos.setParametros', 'menu.ligarOpcoes',
     'maxFpsAtual>0']) assert.ok(main.includes(trecho), trecho);
   // Pausa registrada antes da ajuda: Esc com ajuda aberta não alterna a pausa.
   assert.ok(main.indexOf('createPauseMenu(document') < main.indexOf('createHelpScreen(document'));
@@ -148,4 +152,17 @@ check('contrato main/index/css: pausa ligada de verdade', () => {
   assert.ok(help.includes('Esc ou P'));
 });
 
-console.log(`\n${passed}/9 testes do menu de pausa verdes`);
+check('movimento da câmera (rodada 5): settings viram parâmetros da lane 1', () => {
+  assert.deepEqual(parametrosCameraDeSettings({ bobCorrida: false, shakeColisao: false }),
+    { bobCorrida: false, dipPouso: false, leanStrafe: true, dipVeiculo: true,
+      shakeColisao: false, fovKick: true, fovFreio: true });
+  assert.deepEqual(parametrosCameraDeSettings({ leanStrafe: false, fovDinamico: false }),
+    { bobCorrida: true, dipPouso: true, leanStrafe: false, dipVeiculo: false,
+      shakeColisao: true, fovKick: false, fovFreio: false });
+  // storage velho sem os campos novos: padrão ligado, sem quebrar
+  const velho = fakeStorage({ [SETTINGS_KEY]: JSON.stringify({ qualidade: 'media', fov: 70 }) });
+  assert.equal(loadSettings(velho).bobCorrida, true);
+  assert.equal(loadSettings(velho).qualidade, 'media');
+});
+
+console.log(`\n${passed}/10 testes do menu de pausa verdes`);
