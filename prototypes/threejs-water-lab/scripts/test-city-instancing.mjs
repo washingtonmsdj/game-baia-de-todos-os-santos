@@ -37,10 +37,10 @@ const dinamico = new THREE.Mesh(shared, material);
 dinamico.name = 'porta movel'; dinamico.userData.game_role = 'dynamic_door';
 osmScene.add(dinamico);
 const osmStats = optimizeSectorScene(osmScene, { id: 'city-cell-0-0', role: 'visual-cell' });
-check('OSM estatico funde por balde 11 -> 3', osmStats.meshesBefore === 11 && osmStats.meshesAfter === 3);
+check('OSM estatico funde balde 256 11 -> 2', osmStats.meshesBefore === 11 && osmStats.meshesAfter === 2);
 check('game_role dinamico preservado', osmScene.children.some((o) => o.name === 'porta movel'));
-const fundido = osmScene.children.find((o) => o.userData?.sourceCount === 6);
-check('sourceBoxes por predio', fundido?.userData.sourceBoxes?.length === 6 &&
+const fundido = osmScene.children.find((o) => o.userData?.sourceCount === 10);
+check('sourceBoxes por predio', fundido?.userData.sourceBoxes?.length === 10 &&
   Math.abs(fundido.userData.sourceBoxes[3].min.x - 32) < 0.001 &&
   Math.abs(fundido.userData.sourceBoxes[3].max.y - 12) < 0.001);
 // r14: detalhe/esquadria com boas_location_id funde (identidade preservada);
@@ -68,5 +68,46 @@ const inoxFundido = detalheScene.children.find((o) => o.userData?.sourceCount ==
 check('sourceLocationIds preservados', inoxFundido?.userData.sourceLocationIds?.length === 12 &&
   inoxFundido.userData.sourceLocationIds[3] === 'loc-inox-3');
 check('triangulos detalhe preservados', detalheStats.trianglesBefore === detalheStats.trianglesAfter);
+// r16: vidro transparente de detalhe funde (com location); transparente
+// nao-detalhe e peca de elevador seguem preservados; volumes OSM usam
+// balde de 256 m, fachada segue em 64 m.
+const vidroScene = new THREE.Group();
+const vidroMaterial = new THREE.MeshStandardMaterial({ name: 'LAC | vidro fachada', transparent: true, opacity: 0.5 });
+for (let i = 0; i < 10; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 0.05), vidroMaterial);
+  m.name = `janela_lateral${i}`; m.position.set(i * 3, 4, 0);
+  m.userData.boas_location_id = `loc-vidro-${i}`;
+  vidroScene.add(m);
+}
+const aguaMaterial = new THREE.MeshStandardMaterial({ name: 'superficie translucida', transparent: true, opacity: 0.6 });
+for (let i = 0; i < 3; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 4), aguaMaterial);
+  m.name = `lamina ${i}`; m.position.set(i * 5, 0, 30);
+  vidroScene.add(m);
+}
+const batente = new THREE.Mesh(shared, inoxMaterial);
+batente.name = 'FUNCIONAL batente'; batente.userData.elevator_id = 'lacerda';
+batente.userData.elevator_role = 'batente'; batente.position.set(0, 2, 50);
+vidroScene.add(batente);
+const vidroStats = optimizeSectorScene(vidroScene, { id: 'city-cell-0--1', role: 'visual-cell' });
+check('vidro detalhe funde 14 -> 5', vidroStats.meshesBefore === 14 && vidroStats.meshesAfter === 5);
+check('transparente nao-detalhe preservado', [0, 1, 2].every((i) =>
+  vidroScene.children.some((o) => o.name === `lamina ${i}`)));
+check('batente elevador preservado', vidroScene.children.some((o) => o.name === 'FUNCIONAL batente'));
+check('triangulos vidro preservados', vidroStats.trianglesBefore === vidroStats.trianglesAfter);
+const baldeScene = new THREE.Group();
+for (let i = 0; i < 4; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 8), osmMaterial);
+  m.name = `OSM | longe ${i}`; m.position.set(10 + i * 70, 6, 10);
+  m.userData.game_role = 'static_building_blockout';
+  baldeScene.add(m);
+}
+for (let i = 0; i < 4; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), fachadaMaterial);
+  m.name = `fachada longe ${i}`; m.position.set(10 + i * 70, 4, 120);
+  baldeScene.add(m);
+}
+const baldeStats = optimizeSectorScene(baldeScene, { id: 'city-cell-0-0', role: 'visual-cell' });
+check('volumes balde 256 funde longe 8 -> 5', baldeStats.meshesBefore === 8 && baldeStats.meshesAfter === 5);
 console.log(`${passed}/${passed + failed}`);
 process.exit(failed ? 1 : 0);

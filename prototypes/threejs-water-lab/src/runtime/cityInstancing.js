@@ -20,8 +20,18 @@ const EXCLUDED_USERDATA = ['boas_runtime_role', 'ordax_semantic_roles',
 // runtime que mova/leia o mesh (grep r14); fundir so detalhe/esquadria
 // preserva a identidade em sourceNames/sourceBoxes/sourceLocationIds.
 // Fachada/reboco com location segue protegida (tint por predio da lane 3).
-const DETAIL_NAME = /(inox|moldura|revestimento|esquadria)/i;
+const DETAIL_NAME = /(inox|moldura|revestimento|esquadria|vidro)/i;
+// r16: o inox que sobrou (56 meshes) e peca do elevador
+// (elevator_id/elevator_role, identidade p/ sistema futuro no contrato do
+// merge_sector.py) - nao funde. O corte vem de: (a) vidro transparente de
+// detalhe funde por material/balde (mesma cor/alfa; ordenacao entre panes
+// identicas nao muda o resultado, contra agua/outro vidro o centro do
+// balde decide - risco declarado, foto no probe); (b) volumes OSM em
+// balde de 256 m (blockout de poucos triangulos; tint por balde fica mais
+// grosso, como ja era em 64 m - declarar p/ lane 3).
+const OSM_NAME = /(volumes osm|edificios identificados|edifícios identificados)/i;
 const BUCKET_M = 64;
+const OSM_BUCKET_M = 256;
 const MIN_GROUP = 2;
 
 function attributeSignature(geometry) {
@@ -33,7 +43,9 @@ function attributeSignature(geometry) {
 
 function eligible(mesh) {
   if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh) return false;
-  if (Array.isArray(mesh.material) || !mesh.material || mesh.material.transparent) return false;
+  if (Array.isArray(mesh.material) || !mesh.material) return false;
+  if (mesh.material.transparent &&
+      !DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`)) return false;
   const geometry = mesh.geometry;
   if (!geometry?.attributes?.position) return false;
   if (Object.keys(geometry.morphAttributes || {}).length) return false;
@@ -89,7 +101,8 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     const relative = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
     const center = mesh.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(relative);
-    const bucket = `${Math.floor(center.x / bucketM)},${Math.floor(center.z / bucketM)}`;
+    const meshBucketM = OSM_NAME.test(mesh.material.name || '') ? OSM_BUCKET_M : bucketM;
+    const bucket = `${meshBucketM}:${Math.floor(center.x / meshBucketM)},${Math.floor(center.z / meshBucketM)}`;
     const key = [mesh.material.uuid, attributeSignature(mesh.geometry), bucket,
       mesh.renderOrder, mesh.layers.mask, mesh.castShadow ? 1 : 0,
       mesh.receiveShadow ? 1 : 0].join('|');
