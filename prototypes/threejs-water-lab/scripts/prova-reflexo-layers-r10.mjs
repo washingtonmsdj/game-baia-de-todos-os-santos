@@ -129,27 +129,27 @@ async function main() {
     writeFileSync(caminho, Buffer.from(foto.result.data, 'base64'));
     return { caminho, bytes: statSync(caminho).size };
   };
+  resultado.fases.terceiraPadrao = { estado: await estado(), medida: await medir(8000) };
+  resultado.fotoPadrao = await fotoDe('terceira-padrao.png');
+  gravar();
+  resultado.troca512 = await avaliar(`window.__ALL_SAINTS__.waterRuntime.setReflectionResolution(512)`);
+  await dormir(4000); // gate 15 Hz renderiza alvo novo
   resultado.fases.terceira512 = { estado: await estado(), medida: await medir(8000) };
   resultado.foto512 = await fotoDe('terceira-512.png');
-  gravar();
-  resultado.troca384 = await avaliar(`window.__ALL_SAINTS__.waterRuntime.setReflectionResolution(384)`);
-  await dormir(4000); // gate 15 Hz renderiza alvo novo
-  resultado.fases.terceira384 = { estado: await estado(), medida: await medir(8000) };
-  resultado.foto384 = await fotoDe('terceira-384.png');
   gravar();
   await teclaC(); await teclaC(); // terceira -> primeira -> top-down
   resultado.fases.voltaTopDown = { estado: await estado(), medida: await medir(4000) };
   const td = resultado.fases.topDown.medida;
-  const tp = resultado.fases.terceira512.medida;
-  const tp384 = resultado.fases.terceira384.medida;
+  const tp = resultado.fases.terceiraPadrao.medida;
+  const tp512 = resultado.fases.terceira512.medida;
   const volta = resultado.fases.voltaTopDown.medida;
   resultado.ok = Boolean(boot.fonte === 'rede' && boot.waterEnabled === true
     && td.rendersDelta === 0 && volta.rendersDelta === 0
-    && tp.rendersDelta > 0 && tp384.rendersDelta > 0
-    && tp.reflexo.resolution === 512 && tp384.reflexo.resolution === 384
-    && resultado.troca384 === true
-    && (tp.reflexo.excludedObjects ?? 0) > 0
-    && resultado.foto512.bytes > 10000 && resultado.foto384.bytes > 10000
+    && tp.rendersDelta > 0 && tp512.rendersDelta > 0
+    && tp.reflexo.resolution === 384 && tp512.reflexo.resolution === 512
+    && resultado.troca512 === true
+    && (tp.reflexo.excludedObjects ?? 0) > 8
+    && resultado.fotoPadrao.bytes > 10000 && resultado.foto512.bytes > 10000
     && resultado.console.every((c) => c.texto.includes('fallback declarado') || c.texto.includes('Pointer Lock'))
     && resultado.excecoes.length === 0);
   try { ws.close(); } catch {}
@@ -163,7 +163,7 @@ for (const f of filhos) {
   } catch {}
 }
 console.log(JSON.stringify({ ok: resultado.ok, erro: resultado.erro, bootMs: resultado.bootMs ?? null,
-  console: resultado.console, excecoes: resultado.excecoes, foto512: resultado.foto512 ?? null, foto384: resultado.foto384 ?? null, nomesCena: resultado.nomesCena ?? null, troca384: resultado.troca384 ?? null,
+  console: resultado.console, excecoes: resultado.excecoes, fotoPadrao: resultado.fotoPadrao ?? null, foto512: resultado.foto512 ?? null, nomesCena: resultado.nomesCena ?? null, troca512: resultado.troca512 ?? null,
   fases: Object.fromEntries(Object.entries(resultado.fases).map(([k, f]) => [k,
     { cameraMode: f.estado.cameraMode, medida: f.medida }])) }));
 process.exit(resultado.ok ? 0 : 1);
