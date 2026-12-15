@@ -2,13 +2,14 @@
 // mede draw calls/triangulos (mediana de 3 amostras), snapshot visualLife/
 // minimapa/bussola, rotulos do DOM e screenshot comparavel 1280x720.
 // Uso: node scripts/smoke-hud-vida-visual.mjs --rotulo antes [--extra &luzvida=0]
+// Portas proprias 5294/9394 (5293/9393 colidia com smoke-camera-r13; pente fino r10).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
-const PORTA = Number(opt('--porta', 5293)), CDP = Number(opt('--cdp', 9393));
+const PORTA = Number(opt('--porta', 5294)), CDP = Number(opt('--cdp', 9394));
 const ROTULO = opt('--rotulo', 'smoke'), EXTRA = opt('--extra', '');
 const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(LAB, 'artifacts', 'hud-agente3-rodada2');
