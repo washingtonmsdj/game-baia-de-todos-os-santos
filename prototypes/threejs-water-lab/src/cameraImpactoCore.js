@@ -124,9 +124,13 @@ export function passoImpacto(estado, { alvo, dt, contexto = 'neutro',
   estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
 
   if (!ativo || trocouContexto) {
-    // fora do veículo (ou quadro da troca): só decai, sem disparar;
-    // velocidade acompanha p/ não gerar falso impacto ao entrar
-    estado.velSuave = velInst; estado.velAnterior = velInst;
+    // fora do veículo (ou quadro da troca): só decai, sem disparar.
+    // Na troca de contexto a base de velocidade zera: entrar/sair
+    // teleporta o alvo (placePlayer) e, com dt grande de headless,
+    // o salto não passa do guarda de teleporte — sem zerar, o quadro
+    // seguinte lia a queda do salto como impacto fantasma (r14).
+    estado.velSuave = trocouContexto ? 0 : velInst;
+    estado.velAnterior = trocouContexto ? 0 : velInst;
     estado.desaceleracao = ema(estado.desaceleracao, 0, passo, P.tauDesaceleracao);
     estado.fovFreio = ema(estado.fovFreio, 0, passo, P.tauFovVolta);
     if (Math.abs(estado.fovFreio) < 0.05) estado.fovFreio = 0;

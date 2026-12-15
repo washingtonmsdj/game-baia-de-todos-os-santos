@@ -166,6 +166,14 @@ check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impact
   check('direcional ré atualiza direção', r.impactos === 2
     && Math.abs(r.direcaoImpacto[0] + 0.6) < 0.01
     && Math.abs(r.direcaoImpacto[1] - 0.8) < 0.01, `dir=${r.direcaoImpacto} impactos=${r.impactos}`);
+  // troca de contexto com salto do alvo (entrar no carro, dt grande
+  // de headless) não vira impacto fantasma no quadro seguinte
+  e = criarEstadoImpacto();
+  passoImpacto(e, { alvo: [0, 0, 0], dt: 0.25, contexto: 'neutro' });
+  passoImpacto(e, { alvo: [4.85, 0, 0], dt: 0.25, contexto: 'veiculo' });
+  r = passoImpacto(e, { alvo: [4.85, 0, 0], dt: 0.25, contexto: 'veiculo' });
+  check('entrar no carro sem impacto fantasma', r.impactos === 0 && r.trauma === 0,
+    `impactos=${r.impactos} trauma=${r.trauma}`);
   // desligado: conta impacto, impulso zero
   e = criarEstadoImpacto();
   dirigirDir(e, [1, 0], 10, 1);
