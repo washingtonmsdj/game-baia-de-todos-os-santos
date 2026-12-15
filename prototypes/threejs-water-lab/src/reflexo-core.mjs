@@ -29,13 +29,17 @@ export const CANDIDATE_WATER_REFLECTION = Object.freeze({
   sunColor: [1.0, 0.95, 0.81],
 });
 
-// Planar é o custo: resolução do alvo + de quantos em quantos frames
-// re-renderiza a cena espelhada. `off` = só céu analítico (atual).
+// Planar é o custo: resolução do alvo + frequência máxima do passe.
+// `updateHz` é o gate vigente (por TEMPO, ver stepReflectionTimeGate):
+// o runtime chama update() dentro de cada substep fixo de 1/60, então
+// paridade por frame (updateEvery, legado p/ chamadores sem dt)
+// renderizava várias vezes por frame exibido (lane 5 r8: ~7,3x/frame
+// no headless, 2x no PC a 30 FPS). `off` = só céu analítico.
 export const REFLECTION_QUALITY = Object.freeze({
-  off:    Object.freeze({ planar: false, resolution: 0,    updateEvery: 0 }),
-  low:    Object.freeze({ planar: true,  resolution: 256,  updateEvery: 3 }),
-  medium: Object.freeze({ planar: true,  resolution: 512,  updateEvery: 2 }),
-  high:   Object.freeze({ planar: true,  resolution: 1024, updateEvery: 1 }),
+  off:    Object.freeze({ planar: false, resolution: 0,    updateEvery: 0, updateHz: 0 }),
+  low:    Object.freeze({ planar: true,  resolution: 256,  updateEvery: 3, updateHz: 10 }),
+  medium: Object.freeze({ planar: true,  resolution: 512,  updateEvery: 2, updateHz: 15 }),
+  high:   Object.freeze({ planar: true,  resolution: 1024, updateEvery: 1, updateHz: 30 }),
 });
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -193,6 +197,34 @@ export function shouldRenderReflection({
   if (finite(cameraY) && finite(waterLevel) && cameraY <= waterLevel + 0.05) return false;
   if (reflectionViewFactor(viewCos) <= 0) return false;
   return Math.floor(frame) % preset.updateEvery === 0;
+}
+
+// Gate do passe planar por tempo acumulado (patch lane 5 r10).
+// Quem chama avança o acumulador com o dt de cada substep; `due`
+// sai no máximo 1x por intervalo, independente de quantos substeps
+// couberam no frame exibido — a frequência real vira updateHz, não
+// updateHz x substeps/frame. Acumulador inicial = intervalo força o
+// 1º render; dt gigante (aba voltando) rende 1 due só, sem rajada
+// (resto é módulo do intervalo). dt inválido não rende nem zera.
+export function stepReflectionTimeGate(accS, dtS, quality = 'medium') {
+  const preset = qualityPreset(quality);
+  if (!preset?.planar || !(preset.updateHz > 0)) {
+    return { accS: 0, due: false, intervalS: Infinity };
+  }
+  const intervalS = 1 / preset.updateHz;
+  const acc = finite(accS) && accS >= 0 ? accS : intervalS;
+  if (!finite(dtS) || dtS < 0) return { accS: acc, due: false, intervalS };
+  const total = acc + dtS;
+  if (total + 1e-9 >= intervalS) {
+    // Resto sem o modulo cru: total a um epsilon abaixo do intervalo
+    // (4 substeps de 1/60 vs 1/15) daria resto ~intervalo e um due
+    // duplicado na chamada seguinte.
+    let rest = total - intervalS;
+    if (rest >= intervalS) rest %= intervalS;
+    if (rest < 0 || rest > intervalS - 1e-9) rest = 0;
+    return { accS: rest, due: true, intervalS };
+  }
+  return { accS: total, due: false, intervalS };
 }
 
 // Amostra analítica completa (sem textura): cor refletida do céu+sol

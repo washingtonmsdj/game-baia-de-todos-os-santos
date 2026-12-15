@@ -38,11 +38,29 @@ t = Date.now();
 const cob = criarCoberturaExata(doc);
 console.log('cobertura', cob.tris.length, 'tris,', cob.cells.size, 'celulas 2m,', Date.now() - t, 'ms');
 
-// Terreno sintetico 4 m sobre todos os bounds da rede (pior caso de area).
+// Terreno sintetico 4 m sobre todos os bounds da rede (pior caso de area),
+// seguindo a cota do chao autoral: o recorte so atua na faixa de altura
+// RECORTE (-2/+5 m), entao y=0 fixo nao recortava a Cidade Alta e o teste
+// media a diferenca de cota, nao a equivalencia do recorte. Vertice fora
+// do chao herda a media dos vizinhos (superficie continua, sem degrau).
 const B = cob.bounds, step = 4;
 const nx = Math.round((B.maxX - B.minX) / step), nz = Math.round((B.maxZ - B.minZ) / step);
+const chao = amostradorMalhas(camadasFisicas(doc).ground);
+const alt = [];
+for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++)
+  alt.push(chao(B.minX + i * step, B.minZ + j * step));
+for (let volta = 0; volta < Math.max(nx, nz); volta++) {
+  let faltam = 0;
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+    const k = j * (nx + 1) + i; if (alt[k] != null) continue;
+    const viz = [alt[k - 1], alt[k + 1], alt[k - nx - 1], alt[k + nx + 1]].filter(v => v != null);
+    if (viz.length) alt[k] = viz.reduce((a, v) => a + v, 0) / viz.length; else faltam++;
+  }
+  if (!faltam) break;
+}
 const tp = [], ti = [];
-for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) tp.push(B.minX + i * step, 0, B.minZ + j * step);
+for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++)
+  tp.push(B.minX + i * step, alt[j * (nx + 1) + i] ?? 0, B.minZ + j * step);
 for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
   const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
   ti.push(a, c, b, b, c, d);
@@ -55,7 +73,6 @@ ok(msRecorte < 20000, 'recorte da rede inteira em segundos, nao minutos');
 
 // Equivalencia: 20 mil pontos deterministicos; dentro da cobertura autoral
 // <=> fora do terreno recortado (discordancia so na faixa de fronteira).
-const chao = amostradorMalhas(camadasFisicas(doc).ground);
 const terreno = amostradorMalhas([r.mesh]);
 let disc = 0;
 for (let i = 0; i < 200; i++) for (let j = 0; j < 100; j++) {

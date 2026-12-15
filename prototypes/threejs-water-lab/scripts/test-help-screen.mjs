@@ -102,8 +102,8 @@ test('contrato main/index/css: H nao abre mais o details e ajuda pausa o jogo', 
   assert.ok(main.includes("from './helpScreen.js'"));
   assert.ok(main.includes("createHelpScreen(document.querySelector('#help-screen')"));
   assert.ok(main.includes('help:help.snapshot()'));
-  assert.ok(main.includes('if(paused||helpOpen||pauseOpen||contextLost)return;'));
-  assert.ok(main.includes('if(helpOpen||pauseOpen)return;'));
+  assert.ok(main.includes('if(paused||menuAberto||helpOpen||pauseOpen||contextLost)return;'));
+  assert.ok(main.includes('if(menuAberto||helpOpen||pauseOpen)return;'));
   assert.ok(!main.includes("querySelector('#details').open"));
   assert.ok(index.includes('id="help-screen"'));
   assert.ok(index.includes('id="help-btn"'));

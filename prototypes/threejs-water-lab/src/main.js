@@ -244,11 +244,12 @@ try {
   let missaoSavePronto=false,ultimoSaveMs=0,ultimaEtapaSave=null;
   let ultimoSaveMissao=(()=>{const r=resumoSaveMissao(lerSaveMissao(saveStorage));return r?{presente:true,...r,restaurado:false}:{presente:false};})();
   const salvarMissaoAgora=()=>{
-    if(!missaoSavePronto||menuAberto||vehicle?.occupied)return;
+    if(!missaoSavePronto||menuAberto)return;
     const snap=objetivo.snapshot();
     if(!snap?.enabled)return;
     if(snap.concluido){if(ultimoSaveMissao.presente){limparSaveMissao(saveStorage);ultimoSaveMissao={presente:false,concluida:true};}return;}
-    const save=montarSaveMissao({concluidas:snap.concluidas??[],pontos:snap.missao?.pontos??0,posicao:player.feet,duracaoMs:snap.duracaoMs??0});
+    const vsnap=vehicle?.occupied?vehicle.snapshot():null;
+    const save=montarSaveMissao({concluidas:snap.concluidas??[],pontos:snap.missao?.pontos??0,posicao:player.feet,duracaoMs:snap.duracaoMs??0,contexto:vsnap?'veiculo':'ape',veiculoPosicao:vsnap?.position??null,veiculoHeadingRad:vsnap?.heading??null});
     if(save&&gravarSaveMissao(saveStorage,save)){ultimoSaveMs=Date.now();ultimaEtapaSave=snap.etapa?.id??null;ultimoSaveMissao={presente:true,...resumoSaveMissao(save),restaurado:ultimoSaveMissao.restaurado??false};}
   };
   const salvarMissaoThrottled=()=>{
@@ -316,12 +317,30 @@ try {
     if(entrada?.modo==='continuar'&&entrada.save){
       const restaurado=objetivo.restaurar(entrada.save);
       if(restaurado){
-        const [sx,sy,sz]=entrada.save.posicao;
-        player.physics.body.setTranslation({x:sx,y:sy+.82,z:sz},true);
-        player.physics.body.setNextKinematicTranslation({x:sx,y:sy+.82,z:sz});
-        player.velocityY=0;player.keys?.clear?.();player.syncCamera();
+        // Rodada 4: save dirigindo retoma dentro do carro (posicao/
+        // rumo salvos, velocidade zero); sem veiculo no mundo ou se
+        // entrar falhar, cai para a posicao a pe declarando no snapshot.
+        let contextoRestaurado='ape';
+        const sv=entrada.save;
+        if(sv.contexto==='veiculo'&&vehicle&&Array.isArray(sv.veiculoPosicao)){
+          const [vx,vy,vz]=sv.veiculoPosicao;
+          vehicle.state.pos={x:vx,y:vy,z:vz};
+          if(Number.isFinite(sv.veiculoHeadingRad))vehicle.state.heading=sv.veiculoHeadingRad;
+          vehicle.state.velocidade=0;
+          player.physics.body.setTranslation({x:vx,y:vy+.82,z:vz},true);
+          player.physics.body.setNextKinematicTranslation({x:vx,y:vy+.82,z:vz});
+          player.velocityY=0;player.keys?.clear?.();
+          contextoRestaurado=vehicle.toggle()?'veiculo':'ape-fallback';
+        }
+        if(contextoRestaurado!=='veiculo'){
+          const [sx,sy,sz]=sv.posicao;
+          player.physics.body.setTranslation({x:sx,y:sy+.82,z:sz},true);
+          player.physics.body.setNextKinematicTranslation({x:sx,y:sy+.82,z:sz});
+          player.velocityY=0;player.keys?.clear?.();player.syncCamera();
+          if(sv.contexto==='veiculo'&&contextoRestaurado==='ape')contextoRestaurado='ape-sem-veiculo';
+        }
         ultimaEtapaSave=restaurado.etapa?.id??null;
-        ultimoSaveMissao={presente:true,...resumoSaveMissao(entrada.save),restaurado:true};
+        ultimoSaveMissao={presente:true,...resumoSaveMissao(entrada.save),restaurado:true,contextoRestaurado};
       }
     }
     menuAberto=false;accumulator=0;last=performance.now();if(cameraModos.mode!=='top-down')capturarMouse();};
@@ -399,7 +418,7 @@ try {
       if(trafficEnabled){simulation.update(1/60,overview?null:player.feet);physics.updateCars(simulation);}physics.world.step();accumulator-=1/60;
     }
     if(maxFpsAtual>0&&now-lastRender<1000/maxFpsAtual)return;
-    const dt=Math.min((now-lastRender)/1000,.25);lastRender=now;const cpuStart=performance.now();visualLife?.update(dt);if(overview)orbit.update();else if(!cameraModos.update(dt,alvoCamera(),{veiculoOcupado:Boolean(vehicle?.occupied),posAvatar:player.feet})){if(vehicle?.occupied){vehicle.syncCamera(dt);camera.position.y+=cameraModos.deslocamentoBobMundo()[1];}else{player.syncCamera();const bob=cameraModos.deslocamentoBobMundo();camera.position.x+=bob[0];camera.position.y+=bob[1];camera.position.z+=bob[2];}}view.update(dt);
+    const dt=Math.min((now-lastRender)/1000,.25);lastRender=now;const cpuStart=performance.now();visualLife?.update(dt);if(overview)orbit.update();else if(!cameraModos.update(dt,alvoCamera(),{veiculoOcupado:Boolean(vehicle?.occupied),posAvatar:player.feet})){if(vehicle?.occupied){vehicle.syncCamera(dt);const shakeOff=cameraModos.deslocamentoBobMundo();camera.position.x+=shakeOff[0];camera.position.y+=shakeOff[1];camera.position.z+=shakeOff[2];cameraModos.aplicarShakeVeiculo();}else{player.syncCamera();const bob=cameraModos.deslocamentoBobMundo();camera.position.x+=bob[0];camera.position.y+=bob[1];camera.position.z+=bob[2];}}view.update(dt);
     streamTimer-=dt;if(streamTimer<=0){const interesse=topDown.active?new THREE.Vector3(...alvoCamera()):camera.position;city.controller.update(interesse);streamTimer=.5;}
     minimapaTimer-=dt;if(minimapaTimer<=0){minimapaTimer=.1;camera.getWorldDirection(direcaoCamera);const posHud=vehicle?.occupied?vehicle.snapshot().position:player.feet,rumoHud=Math.atan2(direcaoCamera.x,-direcaoCamera.z);minimapa.update({jogador:posHud,headingRad:rumoHud,objetivo:objetivo.snapshot()?.etapa??null});bussola.update({jogador:posHud,headingRad:rumoHud});objetivo.update({jogador:posHud,headingRad:rumoHud,trafego:trafficEnabled,sinalPedestre:simulation.pedestrianGreen});salvarMissaoThrottled();}
     renderInfo.beginFrame(renderer.info);renderer.render(scene,camera);renderInfo.endFrame(renderer.info);perf.push(dt*1000,performance.now()-cpuStart);frames++;frameSeconds+=dt;

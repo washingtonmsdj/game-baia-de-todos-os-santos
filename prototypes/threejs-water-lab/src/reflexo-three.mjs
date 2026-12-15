@@ -8,7 +8,7 @@
 // shader segue sozinho — nada de reflexo fingido.
 import {
   CANDIDATE_WATER_REFLECTION, qualityPreset, reflectionViewFactor,
-  shouldRenderReflection, validateWaterReflection,
+  shouldRenderReflection, stepReflectionTimeGate, validateWaterReflection,
 } from './reflexo-core.mjs';
 
 const FRAGMENT_ANCHOR = 'uniform vec3 uSunColor;';
@@ -79,7 +79,7 @@ export function createPlanarReflection({
     return {
       enabled: false, uniforms: null,
       update: () => false, dispose: () => {},
-      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, viewFactor: 1 },
+      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1 },
     };
   }
 
@@ -99,26 +99,52 @@ export function createPlanarReflection({
   let renders = 0;
   let skipped = 0;
   let skippedTopDown = 0;
+  let skippedGate = 0;
   let viewFactor = 1;
   let disposed = false;
+  // Gate por tempo (lane 5 r8/r10): o runtime chama update() em cada
+  // substep de 1/60; sem gate temporal o passe saía várias vezes por
+  // frame exibido. Acumulador nasce cheio p/ o 1º render ser imediato.
+  let gateAccS = preset.updateHz > 0 ? 1 / preset.updateHz : 0;
+  const capGateAcc = (dt) => {
+    if (typeof dt === 'number' && Number.isFinite(dt) && dt > 0 && preset.updateHz > 0) {
+      gateAccS = Math.min(gateAccS + dt, 1 / preset.updateHz);
+    }
+  };
 
-  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null } = {}) {
+  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null, dt = null } = {}) {
     // Top-down: reflexo vale ~2% da cor (Fresnel de cima) e o passe
     // dobra os draw calls — pula o passe e zera a força (textura
     // velha com matriz velha não pode ser amostrada). No fade entre
-    // modos a força acompanha o fator, sem pop.
+    // modos a força acompanha o fator, sem pop. O gate acumula até o
+    // teto (sem consumir o due) p/ voltar da vista de cima já com
+    // render fresco, não com textura velha.
     viewFactor = reflectionViewFactor(viewCos);
     if (viewFactor <= 0) {
       uniforms.uReflectionStrength.value = 0;
+      capGateAcc(dt);
       skipped++;
       skippedTopDown++;
       return false;
     }
     if (renders > 0) uniforms.uReflectionStrength.value = config.strength * viewFactor;
+    // Com dt, quem manda é o gate por tempo (frame=0 neutraliza a
+    // paridade legada); sem dt, comportamento anterior por frame.
+    const comDt = typeof dt === 'number' && Number.isFinite(dt);
     if (disposed || !applied
-        || !shouldRenderReflection({ frame, quality, cameraY, waterLevel, underwaterBlend, viewCos })) {
+        || !shouldRenderReflection({ frame: comDt ? 0 : frame, quality, cameraY, waterLevel, underwaterBlend, viewCos })) {
+      capGateAcc(dt);
       skipped++;
       return false;
+    }
+    if (comDt) {
+      const gate = stepReflectionTimeGate(gateAccS, dt, quality);
+      gateAccS = gate.accS;
+      if (!gate.due) {
+        skipped++;
+        skippedGate++;
+        return false;
+      }
     }
     // Câmera espelhada: posição/olhar/up refletidos no plano da água.
     const pos = camera.position;
@@ -194,7 +220,9 @@ export function createPlanarReflection({
     get snapshot() {
       return {
         enabled: applied && !disposed, quality, resolution: size,
-        updateEvery: preset.updateEvery, renders, skipped, skippedTopDown,
+        updateEvery: preset.updateEvery, updateHz: preset.updateHz,
+        gateAccMs: Math.round(gateAccS * 1000),
+        renders, skipped, skippedTopDown, skippedGate,
         viewFactor, strength: uniforms.uReflectionStrength.value,
       };
     },
