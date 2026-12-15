@@ -25,6 +25,10 @@ const URL_JOGO = `http://127.0.0.1:${PORTA}/?ruas=1&traffic=1&npc=calcada&vehicl
 const TODOS_PONTOS = [
   { nome: 'pier', x: -267, y: 8.1, z: -304 },
   { nome: 'canal', x: -310, y: 2.0, z: -304 },
+  // Oceano de verdade: malha termina em maxX=-365 (R2); pier -267 e
+  // canal -310 estao a leste dela — o cinza da foto do pier e terreno
+  // placeholder, nao agua (variantes identicas provaram na R8).
+  { nome: 'oceano', x: -420, y: 3.0, z: -304 },
 ];
 const PONTOS = TODOS_PONTOS.filter((p) => opt('--pontos', 'pier,canal').split(',').includes(p.nome));
 const SEM_GIRO = args.includes('--sem-giro');
