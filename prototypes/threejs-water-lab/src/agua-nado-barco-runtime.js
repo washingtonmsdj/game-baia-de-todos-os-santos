@@ -129,7 +129,9 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const reflection=createPlanarReflection({THREE,renderer,scene,camera,
     waterMesh:mesh,waterLevel,config:reflectionConfig,
     quality:world?.reflection_quality??world?.caustics_quality??'medium'});
-  let reflectionFrame=0;
+  // Sem contador de frame: o passe planar é gateado por tempo (dt)
+  // dentro do controlador — update() roda em cada substep de 1/60 e
+  // paridade por substep renderizava várias vezes por frame exibido.
   // |forward.y| da câmera: 1 = top-down reto p/ baixo (reflexo planar
   // vale ~2% da cor e dobra draw calls — controlador pula o passe),
   // 0 = horizontal. Sem câmera/direção, null = comportamento anterior.
@@ -242,7 +244,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     if(currentsDoc){const bc=sampleCurrent(currentsDoc,boat.x,boat.z,time);const bd=driftForMode('boat',bc,dt);boat.x+=bd.dx;boat.z+=bd.dz;}
     boatMesh.position.set(boat.x,boat.y,boat.z); boatMesh.rotation.set(boat.pitch,boat.heading,boat.roll);
     if(!player){caustics.update({time,sunElevationDeg:57});foam.update({time,sunElevationDeg:57});
-      reflection.update(reflectionFrame++,{cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
+      reflection.update(0,{dt,cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
       return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio()};}
     const [x,feetY,z]=player.feet, surfaceY=sampleWaterHeight(x,z,time,waterLevel); heightAtPlayer=surfaceY;
     const overWater=isWaterAt(x,z);
@@ -259,7 +261,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     // Sol fixo do water.js ~= 57°; com ciclo dia/noite, passar elevação real.
     caustics.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
     foam.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
-    reflection.update(reflectionFrame++,{cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
+    reflection.update(0,{dt,cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
     mode=aboard?'BARCO':classifyPlayer({feetY,groundY:sampleGameplayGround(x,z),surfaceY,overWater,diveKey:keys.has('KeyQ')});
     player.mode=mode;
     current=currentsDoc?sampleCurrent(currentsDoc,aboard?boat.x:x,aboard?boat.z:z,time):{vx:0,vz:0,speed:0};
