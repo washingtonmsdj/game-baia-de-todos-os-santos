@@ -77,6 +77,47 @@ export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
   return dicas[indice];
 }
 
+// Rodada 8: marcos do boot p/ leitor de tela SEM inundar. Antes a
+// etapa visual era role=status/aria-live e o render (timer de 1 s +
+// eventos do boot.assinar) reescrevia o texto a cada detalhe novo
+// ("10/25 setores", "11/25"...) — leitor de tela anunciava a fila
+// inteira. Agora a etapa visual nao e live; um anunciador oculto
+// (aria-live=polite, atomico) fala SO marcos: pedido registrado,
+// 25/50/75%, demorando (1x), pronto e erro. Salto de progresso
+// anuncia so o marco mais alto cruzado, nunca os tres de uma vez.
+// Funcao pura: recebe o que ja foi anunciado e devolve o que falar.
+export const MARCOS_ANUNCIO_BOOT = [0.25, 0.5, 0.75];
+export function decidirAnunciosBoot({ estado = '', progresso = 0, atrasado = false,
+  semAvancoMs = 0, verbo = 'Jogar', jaAnunciados = [] } = {}) {
+  const ja = new Set(jaAnunciados);
+  const falar = [];
+  const pedir = (id, texto) => { if (!ja.has(id)) falar.push({ id, texto }); };
+  if (estado === 'erro') {
+    pedir('erro', 'Falha ao carregar a cidade. Veja a mensagem de erro no menu e tente de novo.');
+    return falar;
+  }
+  if (estado === 'menu-pronto') {
+    pedir('pronto', `Cidade pronta. Aperte ${verbo} para entrar.`);
+    return falar;
+  }
+  if (estado === 'aguardando') {
+    pedir('aguardando', 'Pedido registrado. Entra sozinho quando a cidade ficar pronta.');
+  }
+  if (estado === 'menu-carregando' || estado === 'aguardando') {
+    const cruzados = MARCOS_ANUNCIO_BOOT.filter((m) => progresso >= m && !ja.has(`marco-${Math.round(m * 100)}`));
+    if (cruzados.length) {
+      const maior = cruzados[cruzados.length - 1];
+      // marca os menores como anunciados p/ nao falar atrasado depois
+      for (const m of cruzados.slice(0, -1)) falar.push({ id: `marco-${Math.round(m * 100)}`, texto: null });
+      pedir(`marco-${Math.round(maior * 100)}`, `Carregando a cidade: ${Math.round(maior * 100)}%.`);
+    }
+    if (atrasado || semAvancoMs > 10000) {
+      pedir('demorando', 'O carregamento está demorando, mas continua tentando.');
+    }
+  }
+  return falar;
+}
+
 // Rodada 2: "Continuar"/recorde/objetivo a partir do loop real.
 // O que existe de save neste jogo: o recorde da missao do corredor
 // (objetivoTutorial.js grava {pontos, duracaoMs} nesta chave ao
@@ -220,12 +261,13 @@ export function markupMenu() {
       <p class="menu-missao-nota" data-menu-missao-nota></p>
     </div>
     <div class="menu-progresso" data-menu-progresso>
-      <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
+      <div class="menu-etapa" data-menu-etapa>Preparando o menu…</div>
+      <div class="menu-anuncio-sr" data-menu-anuncio role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
       <div class="menu-meta" id="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
       <p class="menu-dica" data-menu-dica></p>
     </div>
-    <div class="menu-erro" data-menu-erro hidden>
+    <div class="menu-erro" data-menu-erro role="alert" hidden>
       <strong data-menu-erro-titulo>Falha ao carregar</strong>
       <p data-menu-erro-dica></p>
       <button type="button" data-menu-retry>Tentar de novo</button>
@@ -315,6 +357,8 @@ export function createStartScreen(elemento, opcoes = {}) {
     fonteProgresso: 'polling',
     ultimoAvancoEm: agora(),
     eta: null,
+    // Rodada 8: marcos ja falados ao leitor de tela (dedupe).
+    anuncios: { ids: [], ultimo: null, total: 0 },
   };
   const storage = opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
   let saveMissao = lerSaveMissao(storage);
@@ -334,6 +378,7 @@ export function createStartScreen(elemento, opcoes = {}) {
   let cancelarAssinatura = null;
   let ultimoBootSnap = null;
   let focouJogar = false;
+  let ultimoPctBarra = null;
   let aoEntrar = typeof opcoes.onJogar === 'function' ? opcoes.onJogar : null;
   let aplicarOpcoes = typeof opcoes.onOpcoes === 'function' ? opcoes.onOpcoes : null;
   let abrirAjuda = null;
@@ -348,6 +393,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     controlesPainel: q('[data-menu-controles-painel]'),
     opcoes: q('[data-menu-opcoes]'),
     etapa: q('[data-menu-etapa]'),
+    anuncio: q('[data-menu-anuncio]'),
     barra: q('[data-menu-barra]'),
     barraFill: q('[data-menu-barra-fill]'),
     meta: q('[data-menu-meta]'),
@@ -445,6 +491,8 @@ export function createStartScreen(elemento, opcoes = {}) {
     if ((preMenu.fila ?? []).includes('jogar')) {
       estado.clicouJogar = true;
       estado.filaPreMenuAplicada.push('jogar');
+      // Rodada 8: o shim ja anunciou o pedido; nao repetir ao adotar.
+      estado.anuncios.ids.push('aguardando');
     }
   }
 
@@ -466,7 +514,9 @@ export function createStartScreen(elemento, opcoes = {}) {
       tempoVisivelAtePreInterativoMs: (estado.menuVisivelEmMs != null && estado.menuPreInterativoEmMs != null)
         ? Math.max(0, Math.round(estado.menuPreInterativoEmMs - estado.menuVisivelEmMs)) : null,
       filaPreMenuAplicada: [...estado.filaPreMenuAplicada],
-      acessibilidade: { painelAberto: estado.painelAberto, focoAtual: estado.focoAtual },
+      acessibilidade: { painelAberto: estado.painelAberto, focoAtual: estado.focoAtual,
+        anuncios: { total: estado.anuncios.total, ultimo: estado.anuncios.ultimo,
+          marcos: [...estado.anuncios.ids] } },
       fonteProgresso: estado.fonteProgresso,
       eta: estado.eta,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
@@ -508,27 +558,51 @@ export function createStartScreen(elemento, opcoes = {}) {
     return snapshot();
   }
 
+  // Rodada 8: so escreve no DOM quando o texto muda (render roda a
+  // cada 1 s + evento do boot; reescrever igual gera churn e, em
+  // regiao live, anuncio repetido).
+  function setTexto(elm, texto) {
+    if (elm && elm.textContent !== texto) elm.textContent = texto;
+  }
+  function anunciarMarcos(bootSnap) {
+    if (estado.autostart) return;
+    const verbo = missao.continuar ? 'Continuar' : 'Jogar';
+    for (const { id, texto } of decidirAnunciosBoot({
+      estado: estado.estado, progresso: estado.progresso,
+      atrasado: Boolean(bootSnap?.atrasado),
+      semAvancoMs: agora() - estado.ultimoAvancoEm,
+      verbo, jaAnunciados: estado.anuncios.ids,
+    })) {
+      estado.anuncios.ids.push(id);
+      if (!texto) continue; // marco pulado no salto: marca sem falar
+      estado.anuncios.ultimo = texto;
+      estado.anuncios.total++;
+      // limpa antes p/ o leitor perceber a troca mesmo com texto igual
+      if (el.anuncio) { el.anuncio.textContent = ''; el.anuncio.textContent = texto; }
+    }
+  }
+
   function render(bootSnap) {
     const pct = Math.round((estado.progresso ?? 0) * 100);
     const segundos = Math.max(0, Math.round((agora() - estado.iniciadoEm) / 1000));
     if (el.barraFill) el.barraFill.style.width = `${pct}%`;
-    el.barra?.setAttribute?.('aria-valuenow', String(pct));
-    if (el.estadoRotulo) el.estadoRotulo.textContent = estado.estado;
+    if (ultimoPctBarra !== pct) { ultimoPctBarra = pct; el.barra?.setAttribute?.('aria-valuenow', String(pct)); }
+    setTexto(el.estadoRotulo, estado.estado);
     if (estado.estado === 'erro') {
       if (el.erro) el.erro.hidden = false;
       if (el.progressoBox) el.progressoBox.hidden = true;
-      if (el.erroTitulo) el.erroTitulo.textContent = bootSnap?.erro?.titulo ?? 'Falha ao carregar';
-      if (el.erroDica) el.erroDica.textContent = bootSnap?.erro?.dica ?? 'Veja o console do navegador e tente de novo.';
-      if (el.jogar) { el.jogar.disabled = true; el.jogar.textContent = 'Não foi possível carregar'; }
+      setTexto(el.erroTitulo, bootSnap?.erro?.titulo ?? 'Falha ao carregar');
+      setTexto(el.erroDica, bootSnap?.erro?.dica ?? 'Veja o console do navegador e tente de novo.');
+      if (el.jogar) { el.jogar.disabled = true; setTexto(el.jogar, 'Não foi possível carregar'); }
+      anunciarMarcos(bootSnap);
       return;
     }
     if (el.erro) el.erro.hidden = true;
     if (el.progressoBox) el.progressoBox.hidden = false;
-    if (el.etapa) {
-      el.etapa.textContent = estado.estado === 'menu-pronto'
-        ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
-        : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`;
-    }
+    setTexto(el.etapa, estado.estado === 'menu-pronto'
+      ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
+      : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`);
+    anunciarMarcos(bootSnap);
     estado.eta = (estado.estado === 'menu-pronto' || estado.autostart) ? null : estimarRestanteBoot({
       progresso: estado.progresso,
       decorridoMs: agora() - estado.iniciadoEm,
@@ -536,19 +610,20 @@ export function createStartScreen(elemento, opcoes = {}) {
       atrasado: Boolean(bootSnap?.atrasado),
     });
     if (el.meta) {
-      el.meta.textContent = estado.estado === 'menu-pronto'
+      const metaTexto = estado.estado === 'menu-pronto'
         ? `Carregado em ${segundos}s · o mundo já está de pé atrás do menu.`
         : `${pct}% · ${segundos}s · ${estado.eta?.texto ?? 'carregando'}${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
+      setTexto(el.meta, metaTexto);
     }
-    if (el.dica) el.dica.textContent = dicaPara(segundos);
+    setTexto(el.dica, dicaPara(segundos));
     if (el.jogar) {
       el.jogar.disabled = false;
       const verbo = missao.continuar ? 'Continuar' : 'Jogar';
-      el.jogar.textContent = estado.estado === 'menu-pronto'
+      setTexto(el.jogar, estado.estado === 'menu-pronto'
         ? verbo
         : estado.estado === 'aguardando'
           ? `Preparando a cidade… ${pct}%`
-          : `${verbo} · ${pct}%`;
+          : `${verbo} · ${pct}%`);
       el.jogar.title = saveMissao
         ? 'Retoma a missão na etapa e na posição salvas'
         : missao.continuar

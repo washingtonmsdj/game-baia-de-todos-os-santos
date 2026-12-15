@@ -26,6 +26,7 @@
 .menu-missao-recorde{margin-top:6px!important;color:#e5be57!important;font-weight:700}
 .menu-missao-nota{margin-top:6px!important;color:#9db8c2!important;font-size:12px!important}
 .menu-progresso{margin-top:20px}.menu-etapa{font-size:13px;color:#dae8ed}
+.menu-anuncio-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .menu-barra{height:9px;margin-top:9px;background:#ffffff22;border-radius:99px;overflow:hidden}
 .menu-barra span{display:block;height:100%;background:#e5be57;border-radius:99px;transition:width .25s ease}
 .menu-meta{margin-top:8px;color:#bdd5dc;font-size:12px}
@@ -97,12 +98,13 @@
       <p class="menu-missao-nota" data-menu-missao-nota></p>
     </div>
     <div class="menu-progresso" data-menu-progresso>
-      <div class="menu-etapa" data-menu-etapa role="status" aria-live="polite">Preparando o menu…</div>
+      <div class="menu-etapa" data-menu-etapa>Preparando o menu…</div>
+      <div class="menu-anuncio-sr" data-menu-anuncio role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
       <div class="menu-meta" id="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
       <p class="menu-dica" data-menu-dica></p>
     </div>
-    <div class="menu-erro" data-menu-erro hidden>
+    <div class="menu-erro" data-menu-erro role="alert" hidden>
       <strong data-menu-erro-titulo>Falha ao carregar</strong>
       <p data-menu-erro-dica></p>
       <button type="button" data-menu-retry>Tentar de novo</button>
@@ -201,6 +203,7 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
       b.setAttribute('aria-describedby','menu-etapa-pre');
       var et=q('[data-menu-etapa]'); if(et){et.id='menu-etapa-pre';
         et.textContent='Pedido registrado — entra sozinho quando a cidade ficar pronta.';}
+      var an=q('[data-menu-anuncio]'); if(an)an.textContent='Pedido registrado. Entra sozinho quando a cidade ficar pronta.';
     }
   });
   m.addEventListener('change',function(e){

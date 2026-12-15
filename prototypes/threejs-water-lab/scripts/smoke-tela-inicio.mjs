@@ -93,6 +93,10 @@ async function main() {
       missaoRecorde:document.querySelector('[data-menu-missao-recorde]')?.innerText??null,
       missaoNota:document.querySelector('[data-menu-missao-nota]')?.innerText??null,
       etapa:document.querySelector('[data-menu-etapa]')?.innerText??null,
+      etapaLive:document.querySelector('[data-menu-etapa]')?.getAttribute('aria-live')??null,
+      anuncio:document.querySelector('[data-menu-anuncio]')?.textContent??null,
+      anuncioLive:document.querySelector('[data-menu-anuncio]')?.getAttribute('aria-live')??null,
+      preMenu:window.__ALL_SAINTS_MENU_PRE__?{emMs:window.__ALL_SAINTS_MENU_PRE__.emMs,fila:window.__ALL_SAINTS_MENU_PRE__.fila}:null,
       meta:document.querySelector('[data-menu-meta]')?.innerText??null,
       menuT0:window.__ALL_SAINTS_MENU_T0__??null,
       menu:window.__ALL_SAINTS_MENU__?.snapshot?.()??null,
@@ -133,6 +137,11 @@ async function main() {
       // Rodada 4: amostra o ETA honesto durante o carregamento.
       if (pronto.menu?.eta?.texto) (resultado.etaAmostras ??= []).push(pronto.menu.eta.texto);
       if ((pronto.meta ?? '').includes('estimativa')) (resultado.etaAmostras ??= []).push(pronto.meta);
+      // Rodada 8: anuncios ao leitor de tela durante o boot (marcos).
+      const an = pronto.menu?.acessibilidade?.anuncios;
+      if (an && (resultado.anuncioAmostras ??= []).at(-1)?.total !== an.total) {
+        resultado.anuncioAmostras.push({ total: an.total, ultimo: an.ultimo, marcos: an.marcos, progresso: pronto.menu?.progresso });
+      }
       if (pronto.menu?.estado === 'menu-pronto') break;
       if (pronto.menu?.estado === 'erro') throw new Error(`boot erro atras do menu: ${JSON.stringify(pronto.boot?.erro)}`);
     }
@@ -169,6 +178,12 @@ async function main() {
   }
   resultado.bootComSaveMs = Date.now() - tSave;
   if (prontoSave?.menu?.estado !== 'menu-pronto') throw new Error(`menu com save nao ficou pronto: ${JSON.stringify(prontoSave?.menu)}`);
+  // Rodada 8: tempos visivel/pre-interativo/interativo nas 2 navegacoes
+  // (medicao sob a saturacao real do PC no momento do smoke).
+  const temposDe = (m) => m ? { menuVisivelEmMs: m.menuVisivelEmMs, menuPreInterativoEmMs: m.menuPreInterativoEmMs,
+    menuInterativoEmMs: m.menuInterativoEmMs, tempoVisivelAtePreInterativoMs: m.tempoVisivelAtePreInterativoMs,
+    tempoVisivelAteInterativoMs: m.tempoVisivelAteInterativoMs } : null;
+  resultado.temposMenu = { primeira: temposDe(resultado.ultimoMenu?.menu), comSave: temposDe(prontoSave?.menu) };
   resultado.fotoMenuSave = await foto('menu-save-continuar-1280x720.png');
   gravar();
 
@@ -300,6 +315,11 @@ async function main() {
     && Number.isFinite(resultado.setaBaixo?.menu?.tempoVisivelAtePreInterativoMs)
     && resultado.setaBaixo.menu.tempoVisivelAtePreInterativoMs <= resultado.setaBaixo.menu.tempoVisivelAteInterativoMs
     && Array.isArray(resultado.setaBaixo?.menu?.filaPreMenuAplicada)
+    && resultado.ultimoMenu?.etapaLive === null
+    && resultado.ultimoMenu?.anuncioLive === 'polite'
+    && (resultado.ultimoMenu?.anuncio ?? '').includes('Cidade pronta')
+    && (resultado.ultimoMenu?.menu?.acessibilidade?.anuncios?.total ?? 99) <= 6
+    && (resultado.anuncioAmostras ?? []).length <= 6
     && resultado.opcoes?.menu?.settings?.qualidade === 'baixa'
     && resultado.opcoes?.menu?.settings?.bobCorrida === false
     && resultado.opcoes?.menu?.settings?.shakeColisao === false

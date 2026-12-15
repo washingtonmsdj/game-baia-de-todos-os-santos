@@ -123,6 +123,7 @@ details#details{display:none}
    pausa (z19) e da ajuda (z20), para qualidade/ajuda abrirem do menu. */
 #tela-inicio{font-family:system-ui,sans-serif}
 .menu-painel{backdrop-filter:blur(3px)}
+.menu-anuncio-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .menu-jogar:hover:not(:disabled){filter:brightness(1.07)}
 .menu-acoes button:hover:not(:disabled){border-color:#e5be57}
 @media(max-height:640px){.menu-titulo{font-size:38px}.menu-painel{padding:18px 22px}.menu-dica{min-height:0}.menu-acoes{margin-top:14px}.menu-progresso{margin-top:12px}}

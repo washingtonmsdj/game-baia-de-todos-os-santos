@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, DICAS_MENU,
   lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU,
   estimarRestanteBoot, aplicarFundoCapturaMenu, FUNDO_CAPTURA_MENU,
-  salvarCameraModoMenu, MODOS_CAMERA_MENU } from '../src/telaInicio.js';
+  salvarCameraModoMenu, MODOS_CAMERA_MENU, decidirAnunciosBoot } from '../src/telaInicio.js';
 import { SETTINGS_KEY } from '../src/pauseMenu.js';
 import { SAVE_MISSAO_KEY, montarSaveMissao } from '../src/saveMissao.js';
 
@@ -34,7 +34,7 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
   assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
   const html = markupMenu();
   for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"',
-    'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel', 'id="menu-titulo"', 'id="menu-tagline"', 'navegam entre as ações']) {
+    'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel', 'id="menu-titulo"', 'id="menu-tagline"', 'navegam entre as ações', 'data-menu-anuncio', 'aria-atomic="true"', 'role="alert"']) {
     assert.ok(html.includes(trecho), trecho);
   }
 });
@@ -49,7 +49,7 @@ function elementoFalso() {
     focus() { this.focou = true; },
   });
   for (const sel of ['[data-menu-jogar]', '[data-menu-controles]', '[data-menu-controles-painel]',
-    '[data-menu-opcoes]', '[data-menu-etapa]', '[data-menu-barra]', '[data-menu-barra-fill]',
+    '[data-menu-opcoes]', '[data-menu-etapa]', '[data-menu-anuncio]', '[data-menu-barra]', '[data-menu-barra-fill]',
     '[data-menu-meta]', '[data-menu-dica]', '[data-menu-erro]', '[data-menu-erro-titulo]',
     '[data-menu-erro-dica]', '[data-menu-retry]', '[data-menu-estado]', '[data-menu-progresso]',
     '[data-menu-missao-objetivo]', '[data-menu-missao-recorde]', '[data-menu-missao-nota]', '[data-menu-recomecar]',
@@ -426,6 +426,42 @@ t('pre-interativo + setas (rodada 7): fila adotada, painel nao fecha, seta naveg
   preveniu = false;
   el2.listeners.keydown({ key: 'ArrowDown', target: select, preventDefault: () => { preveniu = true; } });
   assert.equal(preveniu, false, 'seta no select ajusta o select');
+});
+
+t('anuncios boot (rodada 8): marcos sem inundar leitor de tela', () => {
+  // puro: salto 0->80% fala so 75; ja anunciado nao repete; demorando 1x
+  const salto = decidirAnunciosBoot({ estado: 'menu-carregando', progresso: 0.8 });
+  assert.deepEqual(salto.filter((a) => a.texto).map((a) => a.id), ['marco-75']);
+  assert.deepEqual(decidirAnunciosBoot({ estado: 'menu-carregando', progresso: 0.8,
+    jaAnunciados: salto.map((a) => a.id) }), []);
+  assert.equal(decidirAnunciosBoot({ estado: 'menu-carregando', progresso: 0.3, atrasado: true })
+    .filter((a) => a.id === 'demorando').length, 1);
+  assert.equal(decidirAnunciosBoot({ estado: 'menu-pronto', verbo: 'Continuar' })[0].texto,
+    'Cidade pronta. Aperte Continuar para entrar.');
+  assert.equal(decidirAnunciosBoot({ estado: 'erro' })[0].id, 'erro');
+  assert.deepEqual(decidirAnunciosBoot({ estado: 'menu-carregando', progresso: 0.1 }), [],
+    'inicio nao anuncia (dialogo ja descrito)');
+
+  // fiacao: detalhe da etapa muda a cada render, anuncio so nos marcos
+  let bootSnap = { status: 'carregando', etapa: 'cidade', rotulo: 'Cidade', detalhe: '10/25 setores', progresso: 0.4 };
+  const el = elementoFalso();
+  const menu = createStartScreen(el, { search: '', timer: false, boot: { snapshot: () => bootSnap } });
+  const anuncio = el.filhos.get('[data-menu-anuncio]');
+  assert.equal(anuncio.textContent, 'Carregando a cidade: 25%.');
+  for (const d of ['11/25 setores', '12/25 setores', '13/25 setores']) {
+    bootSnap = { ...bootSnap, detalhe: d, progresso: 0.45 };
+    menu.atualizar();
+  }
+  assert.equal(menu.snapshot().acessibilidade.anuncios.total, 1, 'detalhe nao inunda');
+  bootSnap = { ...bootSnap, detalhe: '20/25 setores', progresso: 0.8 };
+  menu.atualizar();
+  assert.equal(anuncio.textContent, 'Carregando a cidade: 75%.');
+  assert.equal(menu.snapshot().acessibilidade.anuncios.total, 2, 'salto fala um marco so');
+  bootSnap = { status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 };
+  menu.atualizar(); menu.atualizar();
+  assert.equal(anuncio.textContent, 'Cidade pronta. Aperte Jogar para entrar.');
+  assert.equal(menu.snapshot().acessibilidade.anuncios.total, 3, 'pronto uma vez so');
+  assert.ok(!markupMenu().includes('data-menu-etapa role="status"'), 'etapa visual nao e live');
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);
