@@ -63,3 +63,82 @@ html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}body{background:#
 .objetivo-trilho{height:5px;margin-top:7px;background:#ffffff22;border-radius:99px;overflow:hidden}
 .objetivo-trilho span{display:block;height:100%;width:0;background:#7fb069;border-radius:99px;transition:width .25s ease}
 @media(max-width:700px){#objetivo-tutorial{left:12px;bottom:176px;width:min(280px,calc(100vw - 24px))}}
+
+/* Limpeza HUD (missao visual): paineis compactos, sem sobrepor o centro. */
+.brand{top:12px;left:16px;text-shadow:0 1px 8px #0009}
+#status{top:12px;right:16px;padding:7px 10px;font-size:12px;max-width:300px}
+.actions{left:16px;top:50px;transform:scale(.92);transform-origin:top left}
+details#details{left:16px;top:94px;max-width:300px;opacity:.92}
+#runtime-hud{right:16px;bottom:48px;width:300px;max-width:300px;max-height:112px;overflow:hidden;font-size:10px;line-height:1.45;opacity:.88}
+#minimapa-corredor{right:16px;top:54px;width:150px;padding:6px}
+#minimapa-corredor canvas{width:150px;height:150px}
+#bussola-marcos{top:10px;width:min(340px,calc(100vw - 560px));min-width:240px;padding:5px 7px}
+#bussola-marcos canvas{height:40px}
+#objetivo-tutorial{left:16px;bottom:48px;width:min(270px,calc(100vw - 32px));padding:8px 10px}
+.help{bottom:10px;padding:7px 10px;font-size:11px;opacity:.94}
+.hud details:last-of-type{display:none}
+@media(max-width:900px){#bussola-marcos{top:54px;width:min(320px,calc(100vw - 220px))}#runtime-hud{display:none}}
+@media(max-width:700px){#minimapa-corredor{right:10px;top:54px;width:112px}#minimapa-corredor canvas{width:112px;height:112px}#objetivo-tutorial{left:10px;bottom:44px;width:min(240px,calc(100vw - 20px))}.actions{left:10px}.brand{left:10px}details#details{display:none}}
+
+/* Agente7 HUD/UI: diagnostico nao estica (top generico + bottom inline
+   cobria o objetivo), paineis em zonas sem sobrepor centro/ajuda. */
+.hud details:has(>#diagnostics){display:block;top:auto;bottom:178px;left:16px;max-width:min(340px,calc(100vw - 32px));z-index:6;opacity:.94}
+.hud details:has(>#diagnostics) summary{font-size:11px;white-space:nowrap}
+#diagnostics{max-height:170px;overflow:auto}
+#objetivo-tutorial{z-index:5;overflow:hidden}
+#objetivo-tutorial [data-objetivo-titulo]{white-space:normal;line-height:1.35}
+#objetivo-tutorial [data-objetivo-texto],#objetivo-tutorial [data-objetivo-dica]{overflow-wrap:break-word}
+#bussola-marcos{z-index:5;max-width:calc(100vw - 560px)}
+#minimapa-corredor{z-index:5;box-sizing:border-box}
+.minimapa-titulo,#minimapa-corredor [data-minimapa-rotulo]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#runtime-hud{z-index:5;max-height:calc(100vh - 330px);overflow:auto;pointer-events:auto}
+#status{z-index:5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.help{max-width:calc(100vw - 660px);overflow:hidden;text-overflow:ellipsis;z-index:4}
+@media(max-width:1180px){.help{display:none}#bussola-marcos{max-width:calc(100vw - 420px)}}
+@media(max-width:900px){#bussola-marcos{max-width:calc(100vw - 220px)}.hud details:has(>#diagnostics){bottom:168px}}
+@media(max-width:700px){.hud details:has(>#diagnostics){left:10px;bottom:158px;max-width:calc(100vw - 20px)}#status{max-width:calc(100vw - 150px)}}
+/* Agente3 rodada1 (2026-12-15): pente fino HUD.
+   - details#details duplicava ajuda(H)+objetivo+barra .help: some.
+   - diagnostico sai de cima do objetivo (bottom:178) p/ coluna esquerda livre.
+   - bussola nao cobre botoes .actions (~400px) nem status/minimapa em telas medias.
+   - status pode quebrar linha sem invadir o minimapa; runtime-hud com teto. */
+details#details{display:none}
+.hud details:has(>#diagnostics){top:94px;bottom:auto;left:16px}
+#bussola-marcos{width:min(340px,calc(100vw - 880px));min-width:200px}
+#status{white-space:normal;line-height:1.35;max-width:min(320px,38vw);text-align:right}
+#minimapa-corredor{top:68px}
+#runtime-hud{max-height:160px}
+#objetivo-tutorial{max-height:190px}
+@media(max-width:900px){#bussola-marcos{top:96px;width:min(320px,calc(100vw - 200px));min-width:200px}.hud details:has(>#diagnostics){top:94px;bottom:auto}}
+@media(max-width:700px){#minimapa-corredor{top:54px}#status{max-width:calc(100vw - 150px);text-align:left}.hud details:has(>#diagnostics){top:auto;bottom:158px;left:10px}}
+
+/* Agente3 rodada1b: diagnostico tem bottom inline (55px) que vencia o
+   bottom:auto e esticava o painel de top:94 ate o objetivo (h=571 no smoke).
+   !important devolve altura natural. border-box torna larguras previsiveis. */
+.hud details:has(>#diagnostics){bottom:auto!important;height:auto;max-height:calc(100vh - 280px);overflow:auto}
+#status,#runtime-hud,#bussola-marcos{box-sizing:border-box}
+
+/* Lane 7 tela de inicio (2026-12-15): refinamento sobre o CSS critico
+   inline do index.html. Menu z15: acima do #loading (z10), abaixo da
+   pausa (z19) e da ajuda (z20), para qualidade/ajuda abrirem do menu. */
+#tela-inicio{font-family:system-ui,sans-serif}
+.menu-painel{backdrop-filter:blur(3px)}
+.menu-jogar:hover:not(:disabled){filter:brightness(1.07)}
+.menu-acoes button:hover:not(:disabled){border-color:#e5be57}
+@media(max-height:640px){.menu-titulo{font-size:38px}.menu-painel{padding:18px 22px}.menu-dica{min-height:0}.menu-acoes{margin-top:14px}.menu-progresso{margin-top:12px}}
+
+
+/* Lane 7 tela de inicio rodada 2 (2026-12-15): cartao de missao
+   (Continuar/recorde/objetivo reais) + polimento visual do menu.
+   Fundo segue ilustracao SVG: captura real so com aprovacao do dono
+   (FUNDO_CAPTURA_MENU em telaInicio.js), sem asset pesado. */
+#tela-inicio::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 78% 18%,transparent 40%,#06141d66 100%),linear-gradient(90deg,#06141d55,transparent 55%)}
+.menu-painel{z-index:1;border-color:#e5be5766;box-shadow:0 24px 70px #000c,0 0 0 1px #0006}
+.menu-titulo{text-shadow:0 2px 18px #0009}
+.menu-tagline{text-shadow:0 1px 10px #000a}
+.menu-acoes button{transition:border-color .15s ease,filter .15s ease,transform .15s ease}
+.menu-acoes button:hover:not(:disabled){transform:translateY(-1px)}
+.menu-jogar{box-shadow:0 6px 22px #e5be5744}
+.menu-missao{backdrop-filter:blur(2px)}
+@media(prefers-reduced-motion:reduce){.menu-acoes button{transition:none}.menu-acoes button:hover:not(:disabled){transform:none}.menu-barra span{transition:none}}
+@media(max-height:640px){.menu-missao{margin-top:12px;padding:10px 12px}.menu-missao-nota{display:none}}

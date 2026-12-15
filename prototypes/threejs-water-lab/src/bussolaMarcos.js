@@ -1,4 +1,5 @@
-// Bussola de marcos do corredor: faixa superior com pontos cardeais e
+// Bussola de marcos (rede inteira quando ela esta carregada; senao
+// corredor): faixa superior com pontos cardeais e
 // os marcos reais do dado carregado (os mesmos do minimapa: Inicio,
 // Juncao e sinais com coordenada, mais os marcos distantes validados
 // de marcos.json — Lacerda/Cairu/Mercado quando o dado traz a
@@ -63,7 +64,8 @@ export function estadoBussola(corredor,{jogador=null,headingRad=null,visivel=tru
   }).sort((a,b)=>(a.distanciaM??Infinity)-(b.distanciaM??Infinity));
   const enabled=Boolean(p&&rumo!==null&&marcos.length);
   return {enabled,visible:Boolean(visivel),fonte:corredor?.fonte??null,
-    status:corredor?.status??null,rumoGraus:rumo,cardeal:pontoCardeal(rumo),
+    status:corredor?.status??null,escopo:corredor?.escopo??'corredor',
+    rumoGraus:rumo,cardeal:pontoCardeal(rumo),
     meiaJanelaGraus:janela,marcos,
     naVista:marcos.filter(m=>m.naVista).map(m=>m.id),
     foraDaVista:marcos.filter(m=>!m.naVista).map(m=>m.id),
@@ -93,17 +95,26 @@ export function desenharBussola(ctx,estado,largura,altura){
   // Fora da janela nao
   // aparece na faixa (o rotulo textual declara quantos ficaram fora).
   ctx.font='10px system-ui,sans-serif';
-  for(const m of estado.marcos){
-    if(!m.naVista)continue;
+  // Rotulos sem sobreposicao: desenha todos os losangos, mas so rotula
+  // quem nao colide com rotulo ja desenhado (o mais proximo tem prioridade).
+  const rotulados=[];
+  const naVista=estado.marcos.filter(m=>m.naVista)
+    .sort((a,b)=>(a.id===estado.maisProximo?-1:b.id===estado.maisProximo?1:0));
+  for(const m of naVista){
     const x=px(m.relativoGraus),y=altura-24;
     ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
     ctx.fillStyle=m.id===estado.maisProximo?'#e4572e'
       :m.tipo==='distante'?'#b388eb'
       :String(m.id).startsWith('sinal-')?'#e5be57':'#e8f2f5';
     ctx.fillRect(-4,-4,8,8);ctx.restore();
-    ctx.fillStyle='#e8f2f5';
-    ctx.fillText(`${m.label} ${Math.round(m.distanciaM)}m`,
-      Math.max(34,Math.min(largura-34,x)),y-9);
+    const rotulo=`${m.label} ${Math.round(m.distanciaM)}m`;
+    const meia=Math.min(largura/2-4,rotulo.length*2.9+4);
+    const rx=Math.max(meia,Math.min(largura-meia,x));
+    // Colidiu na fileira de baixo: tenta a de cima antes de omitir.
+    let fileira=[y-9,y-20].find(ry=>!rotulados.some(r=>r.y===ry&&Math.abs(r.x-rx)<r.meia+meia));
+    if(fileira===undefined)continue;
+    rotulados.push({x:rx,y:fileira,meia});
+    ctx.fillStyle='#e8f2f5';ctx.fillText(rotulo,rx,fileira);
   }
   // Marcador central: para onde a camera aponta.
   ctx.beginPath();ctx.moveTo(cx-6,2);ctx.lineTo(cx+6,2);ctx.lineTo(cx,10);ctx.closePath();
@@ -128,7 +139,7 @@ export function criarBussolaMarcos(el,{config=null,rede=null,corredor=null}={}){
       el.dataset.marcosDistantes=ultimo.marcos.filter(m=>m.tipo==='distante').map(m=>m.id).join(',')||'nenhum';
       const perto=ultimo.marcos[0];
       const texto=ultimo.enabled
-        ?`Bússola · rumo ${Math.round(ultimo.rumoGraus)}° ${ultimo.cardeal} · `
+        ?`Bússola${ultimo.escopo==='rede-inteira'?' da rede inteira':''} · rumo ${Math.round(ultimo.rumoGraus)}° ${ultimo.cardeal} · `
           +`${perto.label} a ${Math.round(perto.distanciaM)} m ${perto.direcao}`
           +(ultimo.foraDaVista.length?` · ${ultimo.foraDaVista.length} marco(s) fora da vista`:'')
         :`Bússola · ${ultimo.motivo}`;

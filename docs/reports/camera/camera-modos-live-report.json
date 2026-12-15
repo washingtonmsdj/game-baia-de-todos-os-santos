@@ -1,0 +1,356 @@
+{
+ "capturas": {
+  "topdown": "1-top-down.png",
+  "terceira-pessoa": "2-terceira-pessoa.png",
+  "primeira-pessoa": "2-primeira-pessoa.png",
+  "top-down": "2-top-down.png",
+  "tp_andando": "3-tp-andando.png",
+  "tp_giro": "4-tp-parado.png",
+  "tp_cruzamento": "5-tp-cruzamento.png"
+ },
+ "modos": {
+  "terceira-pessoa": {
+   "modo": "terceira-pessoa",
+   "pes": [
+    -16.269,
+    68.378,
+    84.778
+   ],
+   "cam": [
+    -14.052,
+    70.917,
+    82.378
+   ],
+   "snap": {
+    "mode": "terceira-pessoa",
+    "trocas": 2,
+    "distancia": 3.4,
+    "distanciaEfetiva": 3.4,
+    "colidiu": false,
+    "yawAjustadoGraus": -45,
+    "emTransicao": false,
+    "topDown": {
+     "mode": "primeira-pessoa",
+     "active": false,
+     "height": 72,
+     "yaw": -3.102,
+     "transition": 0,
+     "target": [
+      -16.3,
+      68.4,
+      84.8
+     ]
+    }
+   },
+   "livre": {
+    "dist": 3.4,
+    "bloqueio": false,
+    "hit": null
+   }
+  },
+  "primeira-pessoa": {
+   "modo": "primeira-pessoa",
+   "pes": [
+    -16.265,
+    68.387,
+    84.786
+   ],
+   "cam": [
+    -16.265,
+    70.107,
+    84.786
+   ],
+   "snap": {
+    "mode": "primeira-pessoa",
+    "trocas": 3,
+    "distancia": 3.4,
+    "distanciaEfetiva": 3.4,
+    "colidiu": false,
+    "yawAjustadoGraus": 0,
+    "emTransicao": false,
+    "topDown": {
+     "mode": "primeira-pessoa",
+     "active": false,
+     "height": 72,
+     "yaw": -3.102,
+     "transition": 0,
+     "target": [
+      -16.3,
+      68.4,
+      84.8
+     ]
+    }
+   },
+   "livre": {
+    "dist": 0.12,
+    "bloqueio": false,
+    "hit": null
+   }
+  },
+  "top-down": {
+   "modo": "top-down",
+   "pes": [
+    -16.26,
+    68.395,
+    84.795
+   ],
+   "cam": [
+    11.842,
+    139.813,
+    54.369
+   ],
+   "snap": {
+    "mode": "top-down",
+    "trocas": 4,
+    "distancia": 3.4,
+    "distanciaEfetiva": 3.4,
+    "colidiu": false,
+    "yawAjustadoGraus": 0,
+    "emTransicao": false,
+    "topDown": {
+     "mode": "top-down",
+     "active": true,
+     "height": 72,
+     "yaw": 2.396,
+     "transition": 1,
+     "target": [
+      -16.3,
+      68.4,
+      84.8
+     ]
+    }
+   },
+   "livre": {
+    "dist": 81.179,
+    "bloqueio": false,
+    "hit": null
+   }
+  }
+ },
+ "spawn": [
+  -16.28045,
+  68.359228,
+  84.75884
+ ],
+ "padrao": {
+  "modo": "top-down",
+  "pes": [
+   -16.274,
+   68.37,
+   84.77
+  ],
+  "cam": [
+   -17.928,
+   140.25,
+   43.109
+  ],
+  "snap": {
+   "mode": "top-down",
+   "trocas": 1,
+   "distancia": 3.4,
+   "distanciaEfetiva": 3.4,
+   "colidiu": false,
+   "yawAjustadoGraus": 0,
+   "emTransicao": false,
+   "topDown": {
+    "mode": "top-down",
+    "active": true,
+    "height": 72,
+    "yaw": -3.102,
+    "transition": 1,
+    "target": [
+     -16.3,
+     68.4,
+     84.8
+    ]
+   }
+  }
+ },
+ "andar_tp": {
+  "metros": 30.33,
+  "quedas": 0,
+  "bloqueios": 0,
+  "quadros": 480,
+  "distMin": 0.528,
+  "dotMedio": 0.999
+ },
+ "andar_tp_giro": {
+  "metros": 22.77,
+  "quedas": 0,
+  "bloqueios": 0,
+  "quadros": 360,
+  "distMin": 3.439,
+  "dotMedio": 1
+ },
+ "andar_fp": {
+  "metros": 22.61,
+  "quedas": 0,
+  "bloqueios": 0,
+  "quadros": 360,
+  "distMin": 0.12,
+  "dotMedio": 1
+ },
+ "andar_td": {
+  "metros": 6.87,
+  "quedas": 0,
+  "bloqueios": 0,
+  "quadros": 360,
+  "distMin": 66.24,
+  "dotMedio": 0.33
+ },
+ "giro360": [
+  {
+   "dist": 0.177,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": true,
+   "efetiva": 0.18
+  },
+  {
+   "dist": 0.511,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": true,
+   "efetiva": 0.51
+  },
+  {
+   "dist": 0.607,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 0.61
+  },
+  {
+   "dist": 0.95,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 0.95
+  },
+  {
+   "dist": 3.183,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.18
+  },
+  {
+   "dist": 3.435,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.43
+  },
+  {
+   "dist": 3.444,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.44
+  },
+  {
+   "dist": 3.444,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.44
+  },
+  {
+   "dist": 3.444,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.44
+  },
+  {
+   "dist": 3.406,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.41
+  },
+  {
+   "dist": 3.401,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": false,
+   "efetiva": 3.4
+  },
+  {
+   "dist": 0.702,
+   "bloqueio": false,
+   "hit": null,
+   "colidiu": true,
+   "efetiva": 0.7
+  }
+ ],
+ "pontos": {
+  "spawn": {
+   "direcoes": 24,
+   "camera_encurtou_em": 10,
+   "bloqueios": 0,
+   "distancia_min_m": 0.05
+  },
+  "cruzamento": {
+   "direcoes": 24,
+   "camera_encurtou_em": 0,
+   "bloqueios": 0,
+   "distancia_min_m": 3.444
+  },
+  "faixa_a": {
+   "direcoes": 24,
+   "camera_encurtou_em": 12,
+   "bloqueios": 0,
+   "distancia_min_m": 0
+  },
+  "faixa_b": {
+   "direcoes": 24,
+   "camera_encurtou_em": 12,
+   "bloqueios": 0,
+   "distancia_min_m": 0
+  }
+ },
+ "erros": [],
+ "resumo": {
+  "padrao_top_down": true,
+  "ciclo": "terceira-pessoa → primeira-pessoa → top-down",
+  "camera_livre_3a_pessoa": true,
+  "pontos_de_aperto": {
+   "spawn": {
+    "direcoes": 24,
+    "camera_encurtou_em": 10,
+    "bloqueios": 0,
+    "distancia_min_m": 0.05
+   },
+   "cruzamento": {
+    "direcoes": 24,
+    "camera_encurtou_em": 0,
+    "bloqueios": 0,
+    "distancia_min_m": 3.444
+   },
+   "faixa_a": {
+    "direcoes": 24,
+    "camera_encurtou_em": 12,
+    "bloqueios": 0,
+    "distancia_min_m": 0
+   },
+   "faixa_b": {
+    "direcoes": 24,
+    "camera_encurtou_em": 12,
+    "bloqueios": 0,
+    "distancia_min_m": 0
+   }
+  },
+  "tp_andar": "30.33 m, 0 quedas, 0/480 quadros com câmera bloqueada",
+  "tp_andar_giro": "22.77 m, 0 quedas, 0 bloqueios",
+  "w_anda_para_onde_a_camera_olha": {
+   "tp": 0.999,
+   "tp_giro": 1,
+   "fp": 1,
+   "td": 0.33
+  },
+  "giro360_bloqueios": 0,
+  "giro360_camera_encurtou": true,
+  "erros": 0
+ }
+}

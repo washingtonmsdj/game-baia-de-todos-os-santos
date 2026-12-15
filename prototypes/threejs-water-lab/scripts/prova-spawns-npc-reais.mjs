@@ -1,3 +1,6 @@
+// VERMELHO CONHECIDO (pente fino r7, 2026-12-15): assert de NPC inicial
+// perto do jogador falha com dist_inicial [270.9, 205.9, 160.5, 205.9, 11, 49.2] m.
+// Sinal para a lane NPC/tráfego decidir (dado ou regra); assert nao afrouxada aqui.
 // Prova spawns NPC reais perto do jogador: node scripts/prova-spawns-npc-reais.mjs
 // Lê grafo real + urban_slice (spawns.npc autoral), prepara a fonte e simula
 // headless: NPC nasce a <=120 m do spawn do jogador, anda sem teleporte.

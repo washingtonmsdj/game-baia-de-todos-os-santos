@@ -1,4 +1,4 @@
-import { WORLD } from './worldConfig.js';
+import { WORLD, exigirWorldConfig } from './worldConfig.js';
 let officialGround = null;
 let coastlineSamples = [];
 export function configureGroundSurface(surface) { officialGround = surface; }
@@ -18,15 +18,28 @@ export function coastlineX(z) {
   const a=coastlineSamples[lo],b=coastlineSamples[hi];
   return a.x+(b.x-a.x)*(z-a.z)/Math.max(0.001,b.z-a.z);
 }
-export function isWaterAt(x,z) { return x<coastlineX(z); }
+// Costa autoral (?costa=1): ponto-no-polígono da mesma coastline (coastCore);
+// sem ela, a busca antiga por z continua (diverge ~0,5% da grade junto à costa).
+let waterQuery = null;
+export function configureWaterQuery(fn) { waterQuery = typeof fn === 'function' ? fn : null; }
+export function isWaterAt(x,z) { return waterQuery ? waterQuery(x,z) : x<coastlineX(z); }
 export function sampleTerrainHeight(x,z) { return officialGround?.sample(x,z) ?? null; }
 export function sampleGameplayGround(x,z,ceiling=Infinity) { return officialGround?.sample(x,z,ceiling) ?? null; }
 export function sampleRoadSurface(x,z) { return officialGround?.sample(x,z,Infinity,true) ?? null; }
 export function sampleRoadHeight(x,z) { return sampleRoadSurface(x,z) ?? sampleTerrainHeight(x,z); }
 export function terrainSourceAt() { return officialGround?.source ?? 'pending'; }
-export const WORLD_BOUNDS=Object.freeze({
-  minX:Math.min(WORLD.cityBounds.minX,WORLD.oceanBounds.minX),
-  maxX:Math.max(WORLD.cityBounds.maxX,WORLD.oceanBounds.maxX),
-  minZ:Math.min(WORLD.cityBounds.minZ,WORLD.oceanBounds.minZ),
-  maxZ:Math.max(WORLD.cityBounds.maxZ,WORLD.oceanBounds.maxZ),
-});
+// Bounds derivados do WORLD: funcao com cache, calculada no 1o uso apos a
+// inicializacao do worldConfig (antes era const de top-level, o que forcava
+// o manifesto a carregar na avaliacao do grafo de imports).
+let worldBoundsCache=null;
+export function worldBounds() {
+  if (worldBoundsCache) return worldBoundsCache;
+  exigirWorldConfig();
+  worldBoundsCache=Object.freeze({
+    minX:Math.min(WORLD.cityBounds.minX,WORLD.oceanBounds.minX),
+    maxX:Math.max(WORLD.cityBounds.maxX,WORLD.oceanBounds.maxX),
+    minZ:Math.min(WORLD.cityBounds.minZ,WORLD.oceanBounds.minZ),
+    maxZ:Math.max(WORLD.cityBounds.maxZ,WORLD.oceanBounds.maxZ),
+  });
+  return worldBoundsCache;
+}

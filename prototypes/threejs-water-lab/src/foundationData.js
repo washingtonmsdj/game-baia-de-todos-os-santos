@@ -1,3 +1,7 @@
+// ORFAO conhecido (pente fino r6, 2026-12-15): 0 importadores no repo,
+// limpo no git desde 2026-09-29 (7a05920). Mantido sem apagar trabalho
+// alheio: quem religar a foundation (coastline/agua) usa este loader ou
+// remove com a lane dona. Sem top-level await: so busca quando chamado.
 import { loadRuntimeManifest, loadJsonAsset } from './runtime/assets.js';
 let cachedFoundation = null;
 

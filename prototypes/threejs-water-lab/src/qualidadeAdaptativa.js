@@ -12,7 +12,9 @@
 // - abaixo de 85% do alvo desce 1 degrau, abaixo de 70% desce 2;
 // - só sobe com 2 janelas seguidas a >=97% do alvo e após o
 //   resfriamento da última descida;
-// - frame absurdo (>500 ms: pausa, aba oculta, carga) é ignorado.
+// - frame longo (>500 ms) conta capado em 100 ms na janela: pausa
+//   isolada não derruba (janela exige 20 frames), mas FPS baixo
+//   sustentado desce a escala em vez de ficar invisivel para sempre.
 
 export const ESCALAS_QUALIDADE = [1, 0.85, 0.7, 0.55, 0.4];
 export const NIVEIS_QUALIDADE = ['alta', 'media-alta', 'media', 'baixa', 'minima'];
@@ -91,8 +93,8 @@ export function createAdaptiveQuality({
       if (!ativo) return decisao(false, 'qualidade manual');
       const frame = Number(frameMs);
       const agora = Number(agoraMs);
-      if (!Number.isFinite(frame) || !Number.isFinite(agora) || frame <= 0 || frame > 500) {
-        return decisao(false, 'amostra ignorada (pausa/carga)');
+      if (!Number.isFinite(frame) || !Number.isFinite(agora) || frame <= 0) {
+        return decisao(false, 'amostra ignorada (invalida)');
       }
       if (inicioMs === null) { inicioMs = agora; limparJanela(agora); }
       if (agora - inicioMs < warmupMs) {

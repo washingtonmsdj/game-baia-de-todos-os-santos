@@ -17,7 +17,7 @@ export const SECOES_AJUDA = [
     titulo: 'A pé',
     linhas: [
       ['W A S D', 'mover'],
-      ['Mouse', 'olhar (clique em Jogar ou na cena para capturar; Esc solta)'],
+      ['Mouse', 'olhar (capturado ao sair do top-down com C, ao sair do carro e ao clicar em Jogar/na cena; se soltar, clique na cena; Esc solta)'],
       ['Setas', 'olhar sem mouse'],
       ['Shift esquerdo', 'correr'],
       ['Espaço', 'pular'],
@@ -25,6 +25,15 @@ export const SECOES_AJUDA = [
       ['H', 'abrir/fechar esta ajuda (o jogo pausa com ela aberta)'],
       ['Esc ou P', 'menu de pausa e configurações (qualidade, FPS, FOV, sensibilidade, som, HUD)'],
       ['Esc', 'fechar a ajuda / fechar a pausa e continuar'],
+    ],
+  },
+  {
+    titulo: 'Câmera',
+    linhas: [
+      ['C', 'alternar câmera: top-down (padrão ao abrir) → terceira pessoa → primeira pessoa (sair do top-down captura o mouse)'],
+      ['Roda do mouse', 'zoom: altura no top-down, distância na terceira pessoa'],
+      ['Arrastar / Q E', 'girar a vista no top-down (E só fora do carro)'],
+      ['—', 'o modo e o zoom escolhidos ficam salvos para a próxima abertura'],
     ],
   },
   {

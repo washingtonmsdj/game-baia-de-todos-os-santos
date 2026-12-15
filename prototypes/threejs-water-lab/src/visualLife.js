@@ -1,0 +1,526 @@
+import * as THREE from 'three';
+import { createFacadeWindows } from './facadeWindows.js';
+import { amostradorMalhas, amostradorPista } from './authoredStreets.js';
+
+// Passe de vida visual barato (padrão ligado, ?vida=0 desliga): céu em
+// gradiente + sol + nuvens instanciadas, névoa quente, mar visível a oeste,
+// cor determinística nas fachadas e props instanciados (árvores, postes,
+// floreiras, balizadores) ao longo das rotas. Tudo somado são ~10 draw
+// calls; nada aqui aprova terreno/fachada — é vida de protótipo declarada.
+const FACADE_PALETTE = [0xf6c453, 0xef8354, 0x7fb069, 0x4ea8de, 0xf28482,
+  0xffd6a5, 0x90be6d, 0x43aa8b, 0xf9c74f, 0xe07a5f, 0x81b29a, 0xf2cc8f];
+const FACADE_NAME = /(reboco|fachada|volumes osm|edificios identificados|edifícios identificados|predio|prédio|building|mercado|casarao|casarão)/i;
+const PROTECTED_NAME = /(terreno|asfalto|guia|cais|contencao|fundo|areia|water|foam|halo|escada|inox|vidro|telha|madeira)/i;
+
+function hashText(text) {
+  let hash = 2166136261;
+  for (const char of String(text || '')) { hash ^= char.codePointAt(0); hash = Math.imul(hash, 16777619); }
+  return (hash >>> 0) / 4294967295;
+}
+function seeded(seed) {
+  let value = seed >>> 0;
+  return () => { value = (Math.imul(value, 1664525) + 1013904223) >>> 0; return value / 4294967296; };
+}
+
+export function tintFacadeMaterials(root) {
+  let tinted = 0;
+  const seen = new Set();
+  root?.traverse?.((object) => {
+    if (!object.isMesh) return;
+    const wasArray = Array.isArray(object.material);
+    const materials = wasArray ? object.material : [object.material];
+    const mapped = materials.map((material) => {
+      if (!material?.color || seen.has(material.uuid)) return material;
+      seen.add(material.uuid);
+      const name = `${material.name || ''} ${object.name || ''}`;
+      if (!FACADE_NAME.test(name) || PROTECTED_NAME.test(material.name || '')) return material;
+      const clone = material.clone();
+      const palette = new THREE.Color(FACADE_PALETTE[Math.floor(hashText(name) * FACADE_PALETTE.length)]);
+      // Mistura com a cor autoral: ganha vida sem apagar o material do Blender.
+      clone.color.lerp(palette, 0.55);
+      clone.roughness = Math.min(0.92, (clone.roughness ?? 0.85));
+      tinted++;
+      return clone;
+    });
+    object.material = wasArray ? mapped : mapped[0];
+  });
+  return tinted;
+}
+
+function routePoints(config, roadNetwork) {
+  const points = [];
+  const routes = config?.routes || [];
+  for (const route of routes) {
+    const pts = route.points || route.path || route.waypoints || [];
+    for (const point of pts) {
+      if (Array.isArray(point) && point.length >= 3) points.push(point);
+      else if (point && Number.isFinite(point.x)) points.push([point.x, point.y || 0, point.z]);
+    }
+  }
+  const edges = roadNetwork?.edges || roadNetwork?.arestas || [];
+  for (const edge of edges) {
+    const pts = edge.points || edge.geometry || edge.path || [];
+    for (const point of pts) {
+      if (Array.isArray(point) && point.length >= 3) points.push(point);
+      else if (Array.isArray(point) && point.length === 2) points.push([point[0], 0, point[1]]);
+    }
+  }
+  if (config?.spawn) points.push(config.spawn);
+  if (config?.junction) points.push(config.junction);
+  if (config?.crossing?.points) points.push(...config.crossing.points);
+  return points;
+}
+
+function propPlacements(config, roadNetwork, sampleGround) {
+  const random = seeded(20261214);
+  const anchors = routePoints(config, roadNetwork);
+  const placements = { trees: [], lamps: [], planters: [], bollards: [] };
+  if (!anchors.length) return placements;
+  const seen = new Set();
+  let cursor = 0;
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i];
+    const b = anchors[(i + 1) % anchors.length];
+    const dx = b[0] - a[0], dz = b[2] - a[2];
+    const length = Math.hypot(dx, dz);
+    if (!Number.isFinite(length) || length < 4 || length > 260) continue;
+    const steps = Math.max(1, Math.floor(length / 16));
+    for (let step = 0; step < steps; step++) {
+      cursor++;
+      const t = (step + 0.5) / steps;
+      const side = cursor % 2 ? 1 : -1;
+      const offset = 5.2 + random() * 1.6;
+      const x = a[0] + dx * t + (-dz / length) * offset * side;
+      const z = a[2] + dz * t + (dx / length) * offset * side;
+      const key = `${Math.round(x / 7)},${Math.round(z / 7)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ground = sampleGround ? sampleGround(x, z) : a[1];
+      const y = Number.isFinite(ground) ? ground : a[1];
+      if (!Number.isFinite(y) || y < 2 || y > 95) continue;
+      const item = { x, y, z, scale: 0.85 + random() * 0.45, rotation: random() * Math.PI * 2 };
+      if (cursor % 3 === 0) placements.lamps.push(item);
+      else if (cursor % 5 === 0) placements.planters.push(item);
+      else placements.trees.push(item);
+      if (cursor % 4 === 0) placements.bollards.push({ ...item, x: x - (-dz / length) * 2.2 * side, z: z - (dx / length) * 2.2 * side });
+    }
+  }
+  placements.trees = placements.trees.slice(0, 110);
+  placements.lamps = placements.lamps.slice(0, 70);
+  placements.planters = placements.planters.slice(0, 50);
+  placements.bollards = placements.bollards.slice(0, 80);
+  return placements;
+}
+
+// Props nas calcadas REAIS da rede autoral (rev.5): grade deterministica
+// sobre os bounds da malha visual role=sidewalk; ponto so entra se o
+// amostrador de calcada confirmar chao ali, longe da pista (>=1,1 m),
+// fora de rampa de travessia, fora de pegada de predio candidata e sem
+// degrau forte ao redor. Sem calcada no dado = sem prop (nada inventado).
+export function authoredSidewalkPlacements(doc, { spacing = 15 } = {}) {
+  const meshes = doc?.meshes || [];
+  const calcadas = meshes.filter((m) => m.layer === 'visual' && m.role === 'sidewalk');
+  if (!calcadas.length) return null;
+  const rampas = meshes.filter((m) => m.layer === 'visual' && m.role === 'ramp');
+  const amostraCalcada = amostradorMalhas(calcadas);
+  const amostraRampa = rampas.length ? amostradorMalhas(rampas) : () => null;
+  const amostraPista = amostradorPista(doc);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const m of calcadas) { const p = m.positions;
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      if (p[i] < minX) minX = p[i]; if (p[i] > maxX) maxX = p[i];
+      if (p[i + 2] < minZ) minZ = p[i + 2]; if (p[i + 2] > maxZ) maxZ = p[i + 2]; } }
+  // Pegadas candidatas de predio (building_collision) indexadas em grade.
+  const obstaculos = doc.building_collision?.obstacles || [];
+  const gradeObs = new Map(); const csObs = 32;
+  obstaculos.forEach((o, idx) => { const b = o.bounds; if (!b) return;
+    for (let gx = Math.floor(b[0][0] / csObs); gx <= Math.floor(b[1][0] / csObs); gx++)
+      for (let gz = Math.floor(b[0][2] / csObs); gz <= Math.floor(b[1][2] / csObs); gz++) {
+        const k = gx + ',' + gz; if (!gradeObs.has(k)) gradeObs.set(k, []); gradeObs.get(k).push(idx); } });
+  const dentroDePredio = (x, y, z) => {
+    for (const idx of gradeObs.get(Math.floor(x / csObs) + ',' + Math.floor(z / csObs)) || []) {
+      const b = obstaculos[idx].bounds;
+      if (x >= b[0][0] - 0.6 && x <= b[1][0] + 0.6 && z >= b[0][2] - 0.6 && z <= b[1][2] + 0.6
+        && y >= b[0][1] - 1 && y <= b[1][1]) return true; }
+    return false; };
+  const random = seeded(20261215);
+  const placements = { trees: [], lamps: [], planters: [], bollards: [] };
+  const stats = { candidatos: 0, aceitos: 0, semCalcada: 0, pertoDaPista: 0,
+    emRampa: 0, emPredio: 0, degrau: 0, respiro: 0, bounds: { minX, maxX, minZ, maxZ } };
+  // Candidatos = centroides dos triangulos da calcada (dentro dela por
+  // construcao), deduplicados em grade de `spacing` m e embaralhados com
+  // semente fixa p/ nao enviesar p/ os primeiros setores do pacote.
+  const celulas = new Map();
+  for (const m of calcadas) { const p = m.positions, idx = m.indices;
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
+      const x = (p[a] + p[b] + p[c]) / 3, z = (p[a + 2] + p[b + 2] + p[c + 2]) / 3;
+      const k = Math.round(x / spacing) + ',' + Math.round(z / spacing);
+      if (!celulas.has(k)) celulas.set(k, [x, z]); } }
+  const candidatos = [...celulas.values()];
+  for (let i = candidatos.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [candidatos[i], candidatos[j]] = [candidatos[j], candidatos[i]]; }
+  for (const [x, z] of candidatos) {
+      stats.candidatos++;
+      const y = amostraCalcada(x, z);
+      if (!Number.isFinite(y) || y < 2 || y > 95) { stats.semCalcada++; continue; }
+      const yr = amostraRampa(x, z);
+      if (Number.isFinite(yr) && Math.abs(yr - y) < 0.35) { stats.emRampa++; continue; }
+      let rejeita = false;
+      for (const [dx, dz] of [[1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1]]) {
+        const yp = amostraPista(x + dx, z + dz);
+        if (Number.isFinite(yp) && yp > y - 0.45) { rejeita = true; break; } }
+      if (rejeita) { stats.pertoDaPista++; continue; }
+      if (dentroDePredio(x, y, z)) { stats.emPredio++; continue; }
+      for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) {
+        const yc = amostraCalcada(x + dx, z + dz);
+        if (Number.isFinite(yc) && Math.abs(yc - y) > 0.4) { rejeita = true; break; } }
+      if (rejeita) { stats.degrau++; continue; }
+      const r = random();
+      if (r < 0.18) { stats.respiro++; continue; }
+      const item = { x, y, z, scale: 0.85 + random() * 0.45, rotation: random() * Math.PI * 2 };
+      if (r < 0.62) placements.trees.push(item);
+      else if (r < 0.86) placements.lamps.push(item);
+      else placements.planters.push(item);
+      stats.aceitos++;
+  }
+  // Balizadores na borda calcada/pista derivada da geometria: aresta de
+  // fronteira da malha de calcada (usada por 1 triangulo) com pista
+  // confirmada do outro lado e abaixo do meio-fio. Sem borda com pista
+  // no dado = sem balizador (nada inventado); direcao = angulo da aresta.
+  const contagemAresta = new Map(); const arestas = new Map();
+  const chaveVertice = (x, z) => Math.round(x * 20) + ',' + Math.round(z * 20);
+  for (const m of calcadas) { const p = m.positions, idx = m.indices;
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      const vs = [idx[i], idx[i + 1], idx[i + 2]].map((v) => [p[v * 3], p[v * 3 + 2]]);
+      for (let e = 0; e < 3; e++) {
+        const a = vs[e], b = vs[(e + 1) % 3];
+        const ka = chaveVertice(a[0], a[1]), kb = chaveVertice(b[0], b[1]);
+        if (ka === kb) continue;
+        const k = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+        contagemAresta.set(k, (contagemAresta.get(k) || 0) + 1);
+        if (!arestas.has(k)) arestas.set(k, [a, b]);
+      } } }
+  stats.bordasCalcada = 0; stats.bordaSemPista = 0;
+  const celulaBalizador = new Set();
+  for (const [k, [a, b]] of arestas) {
+    if (contagemAresta.get(k) !== 1) continue;
+    const dx = b[0] - a[0], dz = b[1] - a[1], comp = Math.hypot(dx, dz);
+    if (comp < 0.3) continue;
+    stats.bordasCalcada++;
+    const nx = -dz / comp, nz = dx / comp;
+    const passos = Math.max(1, Math.floor(comp / 12));
+    for (let s = 0; s < passos; s++) {
+      const t = (s + 0.5) / passos, mx = a[0] + dx * t, mz = a[1] + dz * t;
+      const celula = Math.round(mx / 9) + ',' + Math.round(mz / 9);
+      if (celulaBalizador.has(celula)) continue;
+      let colocado = false;
+      for (const lado of [1, -1]) {
+        const x = mx + nx * lado * 0.45, z = mz + nz * lado * 0.45;
+        const y = amostraCalcada(x, z);
+        if (!Number.isFinite(y) || y < 2 || y > 95) continue;
+        // Pista do outro lado da borda, abaixo do meio-fio (sonda a
+        // 1,6 m e 2,6 m p/ atravessar a guia); sem pista, nao e borda
+        // de rua (pode ser fundo de lote/setor) e nao entra.
+        let pistaAbaixo = false;
+        for (const d of [1.6, 2.6]) {
+          const yp = amostraPista(mx - nx * lado * d, mz - nz * lado * d);
+          if (Number.isFinite(yp) && yp <= y - 0.05) { pistaAbaixo = true; break; } }
+        if (!pistaAbaixo) continue;
+        const ypDentro = amostraPista(x, z);
+        if (Number.isFinite(ypDentro) && ypDentro > y - 0.45) continue;
+        const yr = amostraRampa(x, z);
+        if (Number.isFinite(yr) && Math.abs(yr - y) < 0.35) continue;
+        if (dentroDePredio(x, y, z)) continue;
+        placements.bollards.push({ x, y, z, scale: 1, rotation: Math.atan2(dz, dx) });
+        celulaBalizador.add(celula); colocado = true; break;
+      }
+      if (!colocado) stats.bordaSemPista++;
+    }
+  }
+  // Braco do poste voltado p/ a pista: sonda radial no amostrador de
+  // pista (dado real) em 16 direcoes e raios crescentes; a media das
+  // direcoes com pista confirmada abaixo da calcada define o rumo do
+  // braco. Sem pista em ate 6,4 m = poste simetrico, sem braco
+  // inventado (rotation segue aleatoria e a luz fica sobre o poste).
+  stats.postesComBraco = 0; stats.postesSemPistaPerto = 0;
+  for (const lamp of placements.lamps) {
+    let dir = null;
+    for (const raio of [2.2, 3.4, 4.8, 6.4]) {
+      let somaX = 0, somaZ = 0, achados = 0;
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+        const yp = amostraPista(lamp.x + dx * raio, lamp.z + dz * raio);
+        if (Number.isFinite(yp) && yp <= lamp.y - 0.05) { somaX += dx; somaZ += dz; achados++; }
+      }
+      if (achados) { const m = Math.hypot(somaX, somaZ);
+        if (m > 0.01) dir = [somaX / m, somaZ / m]; break; }
+    }
+    if (dir) { lamp.braco = true; lamp.rotation = Math.atan2(-dir[1], dir[0]);
+      stats.postesComBraco++; }
+    else stats.postesSemPistaPerto++;
+  }
+  // Travessias reais do dado autoral: zebra dos decals + centroides
+  // das rampas de travessia (malha role=ramp) + arestas de travessia
+  // da navegacao pedestre, deduplicados em grade de 14 m. Balizador a
+  // <=11 m de uma travessia vira REFORCADO (mais alto, emissivo) em
+  // mesh proprio; sem travessia no dado, nenhum reforco inventado.
+  const pontosTravessia=[];const celTravessia=new Set();
+  const fontesTravessia={zebra:0,rampas:0,navegacao:0};
+  const addTravessia=(x,z,fonte)=>{
+    if(!Number.isFinite(x)||!Number.isFinite(z))return;
+    const k=Math.round(x/14)+','+Math.round(z/14);
+    if(celTravessia.has(k))return;
+    celTravessia.add(k);pontosTravessia.push([x,z]);fontesTravessia[fonte]++;};
+  for(const item of doc.decals?.items??[]){
+    if(item.kind!=='zebra'||!item.quad?.length)continue;
+    addTravessia(item.quad.reduce((a,p)=>a+p[0],0)/item.quad.length,
+      item.quad.reduce((a,p)=>a+p[2],0)/item.quad.length,'zebra');}
+  for(const m of rampas){const p=m.positions,idx=m.indices??[];
+    for(let i=0;i+2<idx.length;i+=3){
+      const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
+      addTravessia((p[a]+p[b]+p[c])/3,(p[a+2]+p[b+2]+p[c+2])/3,'rampas');}}
+  const nosNav=new Map((doc.navigation?.nodes??[])
+    .map(n=>[n.id,n.position]).filter(([,p])=>Array.isArray(p)));
+  for(const e of doc.navigation?.edges??[]){
+    if(!/cross|travess/i.test(e.kind??''))continue;
+    const a=nosNav.get(e.from),b=nosNav.get(e.to);
+    if(a&&b)addTravessia((a[0]+b[0])/2,(a[2]+b[2])/2,'navegacao');}
+  stats.travessiasDetectadas=pontosTravessia.length;
+  stats.fontesTravessia=fontesTravessia;
+  if(pontosTravessia.length){
+    const gradeTrav=new Map();
+    for(const [x,z] of pontosTravessia){
+      const k=Math.floor(x/22)+','+Math.floor(z/22);
+      if(!gradeTrav.has(k))gradeTrav.set(k,[]);gradeTrav.get(k).push([x,z]);}
+    for(const b of placements.bollards){
+      let perto=false;
+      for(let gx=Math.floor(b.x/22)-1;gx<=Math.floor(b.x/22)+1&&!perto;gx++)
+        for(let gz=Math.floor(b.z/22)-1;gz<=Math.floor(b.z/22)+1&&!perto;gz++)
+          for(const [x,z] of gradeTrav.get(gx+','+gz)??[])
+            if(Math.hypot(b.x-x,b.z-z)<=11){perto=true;break;}
+      if(perto)b.travessia=true;
+    }
+    // Reforcado sobrevive ao teto: ordena travessia primeiro (estavel).
+    placements.bollards.sort((a,b)=>(b.travessia?1:0)-(a.travessia?1:0));
+  }
+  const cap = (lista, teto) => lista.length <= teto ? lista
+    : lista.filter((_, i) => i % Math.ceil(lista.length / teto) === 0).slice(0, teto);
+  placements.trees = cap(placements.trees, 420);
+  placements.lamps = cap(placements.lamps, 300);
+  placements.planters = cap(placements.planters, 160);
+  placements.bollards = cap(placements.bollards, 260);
+  stats.balizadores = placements.bollards.length;
+  stats.balizadoresTravessia = placements.bollards.filter((b) => b.travessia).length;
+  stats.postesComBraco = placements.lamps.filter((l) => l.braco).length;
+  return { placements, stats };
+}
+
+function instanced(geometry, material, items, place) {
+  if (!items.length) return null;
+  const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+  const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(),
+    euler = new THREE.Euler(), scale = new THREE.Vector3(), position = new THREE.Vector3();
+  items.forEach((item, index) => {
+    place(item, position, euler, scale);
+    quaternion.setFromEuler(euler);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(index, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere?.();
+  mesh.frustumCulled = true;
+  return mesh;
+}
+
+export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0 } = {}) {
+  const group = new THREE.Group();
+  group.name = 'vida-visual';
+  const random = seeded(731);
+  let tintedMaterials = tintFacadeMaterials(cityObject);
+
+  scene.background = new THREE.Color(0x9fd3e8);
+  scene.fog = new THREE.Fog(0xc7e3ee, 220, 900);
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(980, 24, 12),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: new THREE.Color(0x3f8fd2) },
+        horizon: { value: new THREE.Color(0xd9f0f7) },
+        warm: { value: new THREE.Color(0xffd9a0) } },
+      vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+      // Includes de tonemapping/colorspace: sem eles o ShaderMaterial
+      // escreve linear cru no framebuffer sRGB/ACES e o ceu fica mais
+      // escuro que a cidade (mesmo defeito corrigido na agua, lane 6).
+      fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 horizon; uniform vec3 warm;
+        void main(){ float h=normalize(vP).y; vec3 c=mix(horizon,top,smoothstep(0.02,0.55,h));
+        c=mix(warm,c,smoothstep(-0.08,0.16,h)); gl_FragColor=vec4(c,1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        }`,
+    }));
+  sky.name = 'ceu-gradiente';
+  sky.frustumCulled = false;
+  group.add(sky);
+
+  const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffe9a8, fog: false, transparent: true, opacity: 0.95 }));
+  sun.position.set(-520, 330, -620);
+  sun.lookAt(0, 70, 0);
+  group.add(sun);
+  // Luz: o main ja tem hemi 2.5 + sol 2.8; somar hemi 0.55 + sol 1.15 aqui
+  // lavava a cena (A/B rodada 2). Padrao sem luz duplicada; ?luzvida=1
+  // religa na intensidade antiga, ?luzvida=0.5 metade (escala declarada).
+  const escalaLuz = Number.isFinite(lightScale) ? Math.max(0, lightScale) : 0;
+  if (escalaLuz > 0) {
+    const sunLight = new THREE.DirectionalLight(0xffe3b3, 1.15 * escalaLuz);
+    sunLight.position.set(-180, 260, -140);
+    group.add(sunLight);
+    group.add(new THREE.HemisphereLight(0xcfeaff, 0x8a7a5c, 0.55 * escalaLuz));
+  }
+
+  const clouds = [];
+  for (let i = 0; i < 42; i++) clouds.push({ x: -650 + random() * 1300, y: 190 + random() * 130,
+    z: -650 + random() * 1300, scale: 18 + random() * 34, rotation: random() * Math.PI });
+  const cloudMesh = instanced(new THREE.SphereGeometry(1, 10, 7),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.82 }),
+    clouds, (item, position, euler, scale) => {
+      position.set(item.x, item.y, item.z); euler.set(0, item.rotation, 0);
+      scale.set(item.scale, item.scale * 0.24, item.scale * 0.55);
+    });
+  if (cloudMesh) { cloudMesh.name = 'nuvens-instanciadas'; group.add(cloudMesh); }
+
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(620, 1050, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x147d9e, roughness: 0.28, metalness: 0.05,
+      emissive: 0x06394d, emissiveIntensity: 0.55, transparent: true, opacity: 0.96 }));
+  sea.rotation.x = -Math.PI / 2;
+  sea.position.set(-575, 0.3, -90);
+  sea.name = 'mar-baia-visivel';
+  group.add(sea);
+
+  const autoral = authoredDoc ? authoredSidewalkPlacements(authoredDoc) : null;
+  const usaAutoral = Boolean(autoral && autoral.stats.aceitos >= 20);
+  const placements = usaAutoral ? autoral.placements
+    : propPlacements(config, roadNetwork, sampleGround);
+  const propsSource = usaAutoral
+    ? (authoredFonte === 'rede' ? 'rede-autoral-calcadas' : 'corredor-autoral-calcadas')
+    : 'rotas-corredor';
+  const trunk = instanced(new THREE.CylinderGeometry(0.14, 0.22, 2.6, 7),
+    new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.95 }), placements.trees,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 1.3 * item.scale, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(item.scale); });
+  const canopyColors = [0x2e7d32, 0x43a047, 0x66bb6a, 0x1b5e20];
+  const canopy = instanced(new THREE.IcosahedronGeometry(1.55, 1),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), placements.trees,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 3.55 * item.scale, item.z);
+      euler.set(0, item.rotation, 0); scale.set(item.scale, item.scale * 1.18, item.scale); });
+  if (canopy) placements.trees.forEach((item, index) =>
+    canopy.setColorAt(index, new THREE.Color(canopyColors[index % canopyColors.length])));
+  if (canopy?.instanceColor) canopy.instanceColor.needsUpdate = true;
+  const pole = instanced(new THREE.CylinderGeometry(0.07, 0.1, 4.6, 7),
+    new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.65 }), placements.lamps,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 2.3, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(1); });
+  // Braco (1 InstancedMesh) so p/ poste com pista confirmada na sonda;
+  // geometria ao longo de +X local, rotation mira a pista, luz na ponta.
+  const lampsComBraco = placements.lamps.filter((item) => item.braco);
+  const lampArm = instanced(new THREE.BoxGeometry(1.7, 0.09, 0.09).translate(0.85, 0, 0),
+    new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.65 }), lampsComBraco,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 4.58, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(1); });
+  const lampHead = instanced(new THREE.SphereGeometry(0.24, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffc95c, emissiveIntensity: 1.5 }),
+    placements.lamps,
+    (item, position, euler, scale) => {
+      const dx = item.braco ? Math.cos(item.rotation) * 1.65 : 0;
+      const dz = item.braco ? -Math.sin(item.rotation) * 1.65 : 0;
+      position.set(item.x + dx, item.y + (item.braco ? 4.62 : 4.72), item.z + dz);
+      euler.set(0, 0, 0); scale.setScalar(1); });
+  const planter = instanced(new THREE.BoxGeometry(1.5, 0.55, 0.65),
+    new THREE.MeshStandardMaterial({ color: 0xb5542d, roughness: 0.85 }), placements.planters,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 0.3, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(item.scale); });
+  const bollardsComuns = placements.bollards.filter((item) => !item.travessia);
+  const bollardsTravessia = placements.bollards.filter((item) => item.travessia);
+  const bollard = instanced(new THREE.CylinderGeometry(0.13, 0.13, 0.75, 9),
+    new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.55 }), bollardsComuns,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 0.38, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(1); });
+  // Reforcado de travessia: mais alto/grosso e emissivo laranja p/
+  // marcar a boca da travessia de longe (1 draw call a mais, so se
+  // houver travessia real perto de balizador no dado).
+  const bollardTravessia = instanced(new THREE.CylinderGeometry(0.16, 0.16, 1.05, 9),
+    new THREE.MeshStandardMaterial({ color: 0xff8c1a, roughness: 0.45,
+      emissive: 0xcc5500, emissiveIntensity: 0.55 }), bollardsTravessia,
+    (item, position, euler, scale) => { position.set(item.x, item.y + 0.53, item.z);
+      euler.set(0, item.rotation, 0); scale.setScalar(1); });
+  for (const [mesh, name] of [[trunk, 'arvores-troncos'], [canopy, 'arvores-copas'],
+    [pole, 'postes'], [lampArm, 'postes-bracos'], [lampHead, 'postes-luzes'], [planter, 'floreiras'], [bollard, 'balizadores'], [bollardTravessia, 'balizadores-travessia']]) {
+    if (mesh) { mesh.name = name; group.add(mesh); }
+  }
+
+  const birdPositions = new Float32Array(36 * 3);
+  const birdGeometry = new THREE.BufferGeometry();
+  birdGeometry.setAttribute('position', new THREE.BufferAttribute(birdPositions, 3));
+  const birds = new THREE.Points(birdGeometry,
+    new THREE.PointsMaterial({ color: 0x17323f, size: 1.7, sizeAttenuation: true }));
+  birds.name = 'passaros';
+  birds.frustumCulled = false;
+  group.add(birds);
+  scene.add(group);
+
+  // Janelas de fachada (agente3): vidro+moldura instanciados, orcamento total
+  // compartilhado entre cidade inicial e setores que entram no streaming.
+  let windowCount = 0, litWindows = 0, windowGroups = 0;
+  const windowedRoots = new Set();
+  const addWindows = (root, parent) => {
+    const remaining = 3000 - windowCount;
+    if (!root || remaining <= 0 || windowedRoots.has(root.uuid)) return;
+    windowedRoots.add(root.uuid);
+    const made = createFacadeWindows(root, { maxTotal: Math.min(900, remaining) });
+    if (!made.object) return;
+    if (parent && parent !== group) {
+      const origin = new THREE.Vector3();
+      parent.getWorldPosition?.(origin);
+      made.object.position.copy(origin).multiplyScalar(-1);
+    }
+    (parent || group).add(made.object);
+    windowCount += made.count; litWindows += made.lit; windowGroups++;
+  };
+  addWindows(cityObject, group);
+
+  let elapsed = 0;
+  return {
+    object: group,
+    tintSector(sectorScene) {
+      tintedMaterials += tintFacadeMaterials(sectorScene);
+      addWindows(sectorScene, sectorScene);
+      return tintedMaterials;
+    },
+    update(dt) {
+      elapsed += dt;
+      if (cloudMesh) cloudMesh.position.x = Math.sin(elapsed * 0.008) * 18;
+      sea.position.y = 0.3 + Math.sin(elapsed * 0.55) * 0.035;
+      for (let i = 0; i < 36; i++) {
+        const phase = elapsed * 0.16 + i * 0.55;
+        birdPositions[i * 3] = -190 + Math.cos(phase) * (70 + (i % 5) * 9);
+        birdPositions[i * 3 + 1] = 96 + Math.sin(elapsed * 0.9 + i) * 4 + (i % 4) * 2;
+        birdPositions[i * 3 + 2] = -130 + Math.sin(phase) * 85;
+      }
+      birdGeometry.attributes.position.needsUpdate = true;
+    },
+    snapshot: () => ({ enabled: true, tintedMaterials, propsSource,
+      propsStats: usaAutoral ? autoral.stats : null,
+      lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,
+      trees: placements.trees.length, lamps: placements.lamps.length,
+      lampsComBraco: lampsComBraco.length,
+      planters: placements.planters.length, bollards: placements.bollards.length,
+      bollardsTravessia: bollardsTravessia.length,
+      travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
+      clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
+      windows: windowCount, litWindows,
+      drawCallsEstimate: group.children.filter((child) => child.isMesh || child.isPoints).length
+        + windowGroups * 2 }),
+  };
+}

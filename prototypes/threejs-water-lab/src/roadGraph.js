@@ -1,3 +1,7 @@
+// ORFAO conhecido (pente fino r6, 2026-12-15): 0 importadores no repo
+// (worldConfig so cita o nome em comentario), limpo desde 2026-09-29.
+// Mantido sem apagar: grafo viario atual vive em simulation/ + dado
+// road-network; quem religar este modulo remove o aviso. Sem TLA.
 import * as THREE from 'three';
 import { ROAD_WIDTHS } from './worldConfig.js';
 import { sampleRoadHeight } from './terrain.js';

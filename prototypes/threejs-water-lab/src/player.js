@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WORLD } from './worldConfig.js';
-import { isWaterAt, sampleGameplayGround, WORLD_BOUNDS } from './terrain.js';
+import { isWaterAt, sampleGameplayGround, worldBounds } from './terrain.js';
 import { sampleWaterHeight } from './water.js';
 
 export const PlayerMode = Object.freeze({
@@ -59,15 +59,16 @@ export class PlayerController {
 
   _clampWorld() {
     const margin = 8;
+    const bounds = worldBounds();
     this.camera.position.x = THREE.MathUtils.clamp(
       this.camera.position.x,
-      WORLD_BOUNDS.minX + margin,
-      WORLD_BOUNDS.maxX - margin,
+      bounds.minX + margin,
+      bounds.maxX - margin,
     );
     this.camera.position.z = THREE.MathUtils.clamp(
       this.camera.position.z,
-      WORLD_BOUNDS.minZ + margin,
-      WORLD_BOUNDS.maxZ - margin,
+      bounds.minZ + margin,
+      bounds.maxZ - margin,
     );
   }
 

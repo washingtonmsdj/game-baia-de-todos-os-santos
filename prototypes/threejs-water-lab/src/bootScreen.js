@@ -95,7 +95,7 @@ export function classificarErroBoot(error) {
       mensagem,
     };
   }
-  if (/\b404\b|not found|não encontrado|nao encontrado/i.test(mensagem)) {
+  if (/\b404\b|not found|não encontrado|nao encontrado|pacote de runtime ausente|manifesto incompleto|contrato de runtime/i.test(mensagem)) {
     return {
       tipo: 'asset-ausente',
       titulo: 'Arquivo do mundo não encontrado',
@@ -143,8 +143,21 @@ export function createBootScreen(elemento, opcoes = {}) {
     atualizadoEm: agora(),
     historico: [],
     timeout: null,
+    erroRuntime: null,
   };
   let timer = null;
+  // Contrato p/ quem espelha o boot (tela de inicio, lane 7): assinar(fn)
+  // recebe o snapshot a cada mudanca real (etapa/progresso/atraso/erro/
+  // pronto) e devolve a funcao de cancelar; opcoes.onChange e o atalho
+  // de um assinante so. Sem assinante, custo zero. Polling de snapshot()
+  // continua valendo (compatibilidade), mas nao e mais necessario.
+  const assinantes = new Set();
+  function notificar() {
+    if (!assinantes.size && typeof opcoes.onChange !== 'function') return;
+    const snap = api.snapshot();
+    try { opcoes.onChange?.(snap); } catch { /* assinante nao derruba o boot */ }
+    for (const fn of [...assinantes]) { try { fn(snap); } catch { /* idem */ } }
+  }
   let execucaoAtiva = null; // {id, timeoutMs, controller, reiniciarPrazo}
 
   function render() {
@@ -195,6 +208,7 @@ export function createBootScreen(elemento, opcoes = {}) {
       estado.historico.push({ etapa: id, detalhe, em: estado.atualizadoEm });
       elemento?.classList?.remove?.('hidden');
       render();
+      notificar();
       return api.snapshot();
     },
     // Atalho da etapa pesada: setores da cidade oficial.
@@ -264,7 +278,7 @@ export function createBootScreen(elemento, opcoes = {}) {
     verificarAtraso() {
       if (estado.status !== 'carregando') return false;
       const atrasado = agora() - estado.atualizadoEm >= avisoAposMs;
-      if (atrasado !== estado.atrasado) { estado.atrasado = atrasado; render(); }
+      if (atrasado !== estado.atrasado) { estado.atrasado = atrasado; render(); notificar(); }
       return estado.atrasado;
     },
     falhar(error) {
@@ -279,6 +293,7 @@ export function createBootScreen(elemento, opcoes = {}) {
       pararTimer();
       elemento?.classList?.remove?.('hidden');
       render();
+      notificar();
       return api.snapshot();
     },
     pronto() {
@@ -290,7 +305,13 @@ export function createBootScreen(elemento, opcoes = {}) {
       estado.atualizadoEm = agora();
       pararTimer();
       elemento?.classList?.add?.('hidden');
+      notificar();
       return api.snapshot();
+    },
+    assinar(fn) {
+      if (typeof fn !== 'function') return () => {};
+      assinantes.add(fn);
+      return () => assinantes.delete(fn);
     },
     snapshot() {
       return {
@@ -301,12 +322,15 @@ export function createBootScreen(elemento, opcoes = {}) {
         progresso: estado.progresso,
         atrasado: estado.atrasado,
         erro: estado.erro ? { ...estado.erro } : null,
+        erroRuntime: estado.erroRuntime ? { ...estado.erroRuntime } : null,
         timeout: estado.timeout ? {
           etapa: estado.timeout.etapa,
           timeoutMs: estado.timeout.timeoutMs,
           restanteMs: Math.max(0, estado.timeout.prazoEm - agora()),
         } : null,
         duracaoMs: Math.max(0, estado.atualizadoEm - estado.iniciadoEm),
+        // Vivo (nao congela entre etapas): relogio real p/ menu/progresso.
+        decorridoMs: Math.max(0, agora() - estado.iniciadoEm),
         historico: estado.historico.map((item) => ({ ...item })),
       };
     },
@@ -318,6 +342,18 @@ export function createBootScreen(elemento, opcoes = {}) {
   if (opcoes.timer !== false && typeof setInterval === 'function') {
     timer = setInterval(() => api.verificarAtraso(), 1000);
     timer?.unref?.();
+  }
+  // Rede de seguranca: erro fora do try do boot (animate, tecla, promise
+  // solta) nao pode morrer so no console. Carregando -> tela de erro;
+  // ja pronto -> registra no snapshot sem derrubar o jogo.
+  if (opcoes.capturarErrosGlobais !== false && typeof globalThis.addEventListener === 'function') {
+    const registrar = (erro) => {
+      const e = erro instanceof Error ? erro : new Error(String(erro?.message ?? erro));
+      if (estado.status === 'carregando') api.falhar(e);
+      else if (!estado.erroRuntime) estado.erroRuntime = { mensagem: e.message, em: agora() };
+    };
+    globalThis.addEventListener('error', (evento) => registrar(evento?.error ?? evento?.message));
+    globalThis.addEventListener('unhandledrejection', (evento) => registrar(evento?.reason));
   }
   render();
   return api;

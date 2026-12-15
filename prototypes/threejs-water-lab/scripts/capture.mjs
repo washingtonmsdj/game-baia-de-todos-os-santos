@@ -1,3 +1,6 @@
+// Captura PNG de uma pagina Chrome via CDP (ferramenta generica, 2026-11-30).
+// Uso: node scripts/capture.mjs [saida.png]  (env CDP_ENDPOINT, TARGET_URL;
+// padroes 127.0.0.1:9223 e :5173 -- para o jogo atual use TARGET_URL da 5230).
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 

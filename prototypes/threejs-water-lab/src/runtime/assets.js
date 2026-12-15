@@ -14,6 +14,7 @@ export function loadRuntimeManifest() {
       }
       return data;
     }).catch(error => {
+      manifestPromise = undefined; // nao cachear rejeicao: retry busca de novo
       const loading = document.querySelector('#loading');
       if (loading) loading.textContent = error.message;
       throw error;

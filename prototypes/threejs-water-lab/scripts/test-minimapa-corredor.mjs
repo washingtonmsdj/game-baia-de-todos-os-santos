@@ -55,8 +55,12 @@ ok('componente atualiza dataset/rotulo e alterna visibilidade',()=>{
   const e=m.update({jogador:config.spawn,headingRad:-2.31});
   assert.equal(e.jogador.dentro,true);assert.equal(el.dataset.dentro,'true');
   assert.match(rotulo.textContent,/dentro do circuito/);
+  // M cicla geral -> perto (segue jogador) -> oculto -> geral.
+  m.toggle();assert.equal(el.hidden,false);assert.equal(m.snapshot().modoZoom,'perto');
+  assert.equal(el.dataset.modoZoom,'perto');
+  assert.ok(m.snapshot().boundsVisao.maxX-m.snapshot().boundsVisao.minX<=280);
   m.toggle();assert.equal(el.hidden,true);assert.equal(m.snapshot().visible,false);
-  m.toggle();assert.equal(el.hidden,false);
+  m.toggle();assert.equal(el.hidden,false);assert.equal(m.snapshot().modoZoom,'geral');
 });
 ok('contrato main/index/css',()=>{
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');

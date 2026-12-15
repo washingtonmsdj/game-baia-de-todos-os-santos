@@ -1,6 +1,6 @@
 // Auditoria de superfícies autorais do slice urbano (Bay of All Saints).
 // Engine-neutro, sem Three/Rapier. Uso:
-//   node auditar-superficies-slice.mjs <urban_slice.json|runtime.json>
+//   node scripts/audit-slice-surfaces.mjs <urban_slice.json|runtime.json>
 // Responde: quais roles chegam ao runtime, há mesh `steps` (escada autoral)?
 // Se não há, lista candidatas a escada por geometria (malha com muitos
 // triângulos verticais + pisos em níveis discretos) para promoção autoral
@@ -60,6 +60,10 @@ export function auditSurfaces(surfaces) {
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('audit-slice-surfaces.mjs') ||
     process.argv[1]?.endsWith('auditar-superficies-slice.mjs')) {
+  if (!process.argv[2]) {
+    console.error('Uso: node scripts/audit-slice-surfaces.mjs <urban_slice.json|runtime.json>');
+    process.exit(2);
+  }
   const data = JSON.parse(readFileSync(process.argv[2], 'utf8'));
   const surfaces = data.surfaces || data.meshes || data.config?.surfaces ||
                    data.urban_slice?.surfaces || [];

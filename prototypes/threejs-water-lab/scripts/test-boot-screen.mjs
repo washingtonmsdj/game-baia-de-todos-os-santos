@@ -192,7 +192,7 @@ teste('main liga etapas via executar, expoe __ALL_SAINTS_BOOT__ e catch usa boot
     assert.ok(main.includes(`boot.executar('${etapa}'`), etapa);
   }
   assert.ok(!main.includes("boot.etapa('"), 'nenhuma etapa sem timeout');
-  assert.match(main, /onProgress:p=>boot\.progressoCidade\(p\.loaded,p\.total\)/);
+  assert.match(main, /boot\.progressoCidade\(p\.loaded,p\.total\)/); // prefetch (lane 5) ou direto
   assert.match(main, /boot\.pronto\(\)/);
   assert.match(main, /catch\(error\) \{boot\.falhar\(error\)/);
   assert.ok(!main.includes("loading.textContent=`Falha ao abrir"));

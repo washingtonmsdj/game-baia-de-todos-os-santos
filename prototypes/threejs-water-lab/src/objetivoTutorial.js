@@ -14,6 +14,32 @@ const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 export const RAIO_CHEGADA_PADRAO_M=4;
 export const GIRO_TUTORIAL_RAD=0.5; // ~29 graus de mouse/setas
 export const ANDAR_TUTORIAL_M=3;
+// Loop de gameplay: cada etapa paga pontos (recompensa visivel no
+// painel), concluir a ida e volta paga bonus e grava recorde local
+// (tempo + pontos) via storage injetavel; marcos reais extras do
+// dado (Lacerda/Cairu/Mercado...) viram a proxima missao desbloqueada,
+// sem inventar destino: sem marco extra, proximaMissao=null declarado.
+export const PONTOS_ETAPA={olhar:10,juncao:50,sinal:50,retorno:100};
+export const BONUS_CONCLUSAO=100;
+export const RECORDE_KEY='boas-missao-corredor-recorde-v1';
+export function proximaMissaoDe(corredor){
+  const usados=new Set(['spawn','juncao']);
+  const extras=(corredor?.marcos??[]).filter(m=>finito(m?.x)&&finito(m?.z)
+    &&!usados.has(m.id)&&!String(m.id).startsWith('sinal-'));
+  if(!extras.length)return null;
+  const m=extras[0];
+  return {id:`missao-${m.id}`,titulo:`Chegue ao marco ${m.label}`,
+    marcoId:m.id,label:m.label,x:m.x,z:m.z,raioM:8,
+    recompensa:200,desbloqueada:false};
+}
+export function lerRecorde(storage){
+  try{const r=JSON.parse(storage?.getItem?.(RECORDE_KEY)??'null');
+    return r&&finito(r.pontos)&&finito(r.duracaoMs)?r:null;}catch{return null;}
+}
+export function gravarRecorde(storage,recorde){
+  try{storage?.setItem?.(RECORDE_KEY,JSON.stringify(recorde));return true;}
+  catch{return false;}
+}
 
 // Etapas derivadas dos marcos: olhar (tutorial) -> Juncao -> Sinal ->
 // voltar ao Inicio. Marco ausente pula a etapa e fica declarado em
@@ -55,7 +81,8 @@ export function criarEstadoObjetivo(corredor){
   const {etapas,omitidas,motivo}=extrairEtapas(corredor);
   return {etapas,omitidas,motivo,indice:0,concluidas:[],
     inicioPos:null,inicioRumo:null,ultimaPos:null,distanciaPercorridaM:0,
-    comecouEm:null,concluidoEm:null};
+    comecouEm:null,concluidoEm:null,pontos:0,ultimaRecompensa:null,
+    proximaMissao:proximaMissaoDe(corredor)};
 }
 
 function dicaDaEtapa(etapa,{trafego=false,sinalPedestre=null}={}){
@@ -95,7 +122,11 @@ export function avancarObjetivo(estado,{jogador=null,headingRad=null,
       concluiuAgora='chegou';
     }
     if(concluiuAgora){
-      estado.concluidas.push({id:etapa.id,como:concluiuAgora,emMs:agora});
+      const paga=(PONTOS_ETAPA[etapa.id]??25)
+        +(estado.indice+1>=estado.etapas.length?BONUS_CONCLUSAO:0);
+      estado.pontos+=paga;
+      estado.ultimaRecompensa={etapaId:etapa.id,pontos:paga,emMs:agora};
+      estado.concluidas.push({id:etapa.id,como:concluiuAgora,emMs:agora,pontos:paga});
       estado.indice+=1;
       if(estado.indice>=estado.etapas.length&&agora!==null)
         estado.concluidoEm=agora;
@@ -115,7 +146,7 @@ export function avancarObjetivo(estado,{jogador=null,headingRad=null,
   return {enabled,visible:Boolean(visivel),concluido,
     fonte:estado.etapas.length?'marcos-do-dado':null,
     etapa:atual?{id:atual.id,titulo:atual.titulo,marcoId:atual.marcoId,
-      label:atual.label,raioM:atual.raioM}:null,
+      label:atual.label,raioM:atual.raioM,x:atual.x,z:atual.z}:null,
     indice:Math.min(estado.indice+1,Math.max(estado.etapas.length,1)),
     total:estado.etapas.length,
     progresso:estado.etapas.length
@@ -125,15 +156,21 @@ export function avancarObjetivo(estado,{jogador=null,headingRad=null,
     dica:concluido
       ?'Ida e volta concluídas. Explore o corredor ou aperte O para esconder o objetivo.'
       :dicaDaEtapa(atual,{trafego,sinalPedestre}),
+    missao:{pontos:estado.pontos,ultimaRecompensa:estado.ultimaRecompensa,
+      bonusConclusao:BONUS_CONCLUSAO,
+      proximaMissao:estado.proximaMissao?{...estado.proximaMissao,
+        desbloqueada:concluido}:null},
     distanciaPercorridaM:estado.distanciaPercorridaM,
     duracaoMs:estado.comecouEm!==null&&agora!==null
       ?(estado.concluidoEm??agora)-estado.comecouEm:null,
     motivo:enabled?null:(estado.motivo??'sem posição do jogador')};
 }
 
-export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null}={}){
+export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null,storage=null}={}){
   const dados=corredor??extrairCorredor(config,rede);
   let estado=criarEstadoObjetivo(dados),visivel=true,ultimaEntrada={};
+  const cofre=storage??(typeof localStorage!=='undefined'?localStorage:null);
+  let recorde=lerRecorde(cofre),novoRecorde=false,recordeGravado=false;
   let ultimo=avancarObjetivo(estado,{visivel});
   const titulo=el?.querySelector?.('[data-objetivo-titulo]')??null;
   const texto=el?.querySelector?.('[data-objetivo-texto]')??null;
@@ -143,6 +180,17 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null}={
     ultimaEntrada=entrada;
     ultimo=avancarObjetivo(estado,{...entrada,visivel,
       agoraMs:entrada.agoraMs??Date.now()});
+    if(ultimo.concluido&&!recordeGravado&&ultimo.duracaoMs!==null){
+      recordeGravado=true;
+      novoRecorde=!recorde||ultimo.missao.pontos>recorde.pontos
+        ||(ultimo.missao.pontos===recorde.pontos
+          &&ultimo.duracaoMs<recorde.duracaoMs);
+      if(novoRecorde){recorde={pontos:ultimo.missao.pontos,
+        duracaoMs:ultimo.duracaoMs,
+        distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM)};
+        gravarRecorde(cofre,recorde);}
+    }
+    ultimo={...ultimo,missao:{...ultimo.missao,recorde,novoRecorde}};
     if(el){
       el.hidden=!visivel||!ultimo.enabled;
       el.dataset.etapa=ultimo.concluido?'concluido':(ultimo.etapa?.id??'sem-objetivo');
@@ -153,7 +201,12 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null}={
         :String(Math.round(ultimo.distanciaM));
       const cabeca=ultimo.concluido?'Objetivo concluído'
         :`Objetivo · etapa ${ultimo.indice}/${ultimo.total}`;
-      const corpo=ultimo.concluido?'Ida e volta pelo corredor'
+      const corpo=ultimo.concluido
+        ?`Ida e volta pelo corredor · +${ultimo.missao.pontos} pontos`
+          +(novoRecorde?' · novo recorde!':'')
+          +(ultimo.missao.proximaMissao
+            ?` · Próxima missão: ${ultimo.missao.proximaMissao.titulo}`
+              +` (+${ultimo.missao.proximaMissao.recompensa})`:'')
         :ultimo.etapa.titulo
           +(ultimo.distanciaM!==null
             ?` — ${Math.round(ultimo.distanciaM)} m${ultimo.direcao?` ${ultimo.direcao}`:''}`:'');
@@ -168,6 +221,6 @@ export function criarObjetivoTutorial(el,{config=null,rede=null,corredor=null}={
   return {corredor:dados,update,
     setVisible(v){visivel=Boolean(v);return update(ultimaEntrada);},
     toggle(){return this.setVisible(!visivel);},
-    reset(){estado=criarEstadoObjetivo(dados);return update(ultimaEntrada);},
+    reset(){estado=criarEstadoObjetivo(dados);novoRecorde=false;recordeGravado=false;return update(ultimaEntrada);},
     snapshot:()=>ultimo};
 }

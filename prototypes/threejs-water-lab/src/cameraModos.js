@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import { criarEstadoChaseAuto, passoChaseAuto, reiniciarChaseAuto } from './cameraChaseCore.js';
+import { criarEstadoFovPitch, passoFovPitch } from './cameraFovPitchCore.js';
+
+// Modos de câmera do jogo: top-down (padrão atual), terceira pessoa (estilo
+// GTA, o modo final) e primeira pessoa. Este módulo não substitui o
+// cameraTopDown.js: ele o compõe (o top-down continua sendo dele) e acrescenta
+// a terceira pessoa e a troca entre os três modos.
+//
+// Convenções (as mesmas do runtime): X, Y altura, Z; yaw = camera.rotation.y
+// com ordem 'YXZ', direção de olhar = (-sin yaw cos pitch, sin pitch,
+// -cos yaw cos pitch); pitch > 0 olha para cima.
+//
+// A terceira pessoa NÃO usa lookAt: a orientação continua vindo do
+// PointerLockControls (mouse) / setas do UrbanPlayer, e o módulo só posiciona a
+// câmera atrás do jogador. Assim o "para frente" do UrbanPlayer (direção da
+// câmera projetada no plano) continua certo sem mexer nele.
+
+export const MODOS = Object.freeze(['top-down', 'terceira-pessoa', 'primeira-pessoa']);
+export const ALIASES = Object.freeze({
+  td: 'top-down', 'top-down': 'top-down', topdown: 'top-down',
+  tp: 'terceira-pessoa', '3p': 'terceira-pessoa', 'terceira-pessoa': 'terceira-pessoa',
+  fp: 'primeira-pessoa', '1p': 'primeira-pessoa', 'primeira-pessoa': 'primeira-pessoa',
+});
+export const PARAMETROS_TP = Object.freeze({
+  distancia: 3.4,        // m atrás do ombro (a pé)
+  distanciaMin: 1.8,
+  distanciaMax: 7.5,
+  ombro: 0.55,           // m para a direita (câmera "over the shoulder")
+  alturaPivo: 1.6,       // m acima dos pés (altura da cabeça da cápsula)
+  margem: 0.28,          // folga entre a câmera e a geometria
+  distanciaMinColisao: 0,   // encostado de costas a câmera pode colapsar na cabeça
+  distanciaAvatar: 0.9,     // abaixo disso a câmera está dentro do corpo: esconde o avatar
+  pitchMin: -1.1,        // olhando para baixo
+  pitchMax: 0.4,         // olhando para cima (limitado: a câmera desce)
+  pitchInicial: -0.28,
+  transicaoS: 0.45,
+  fovKick: true,         // FOV abre leve correndo/dirigindo rápido (cameraFovPitchCore)
+  pitchLadeira: true,    // vista antecipa a inclinação subindo/descendo a pé
+  fovMaxTotal: 92,       // teto do FOV base do usuário + kick
+});
+
+export function modoPorNome(nome, padrao = 'top-down') {
+  return ALIASES[String(nome ?? '').toLowerCase()] ?? padrao;
+}
+
+const suave = (t) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x); };
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Resolve a posição da câmera de terceira pessoa. `raycast(origem, direcao,
+// alcance)` devolve a distância até a primeira geometria sólida ou null; sem
+// ele a câmera não colide (testes e modo de depuração).
+export function resolverTerceiraPessoa({ alvo, yaw, pitch, distancia, ombro = PARAMETROS_TP.ombro,
+  alturaPivo = PARAMETROS_TP.alturaPivo, margem = PARAMETROS_TP.margem,
+  distanciaMinColisao = PARAMETROS_TP.distanciaMinColisao, raycast = null }) {
+  const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
+  const direita = [cy, 0, -sy];
+  const frente = [-sy * cp, sp, -cy * cp];
+  const cabeca = [alvo[0], alvo[1] + alturaPivo, alvo[2]];
+  // 1) ombro: a câmera só desloca para o lado até onde há espaço livre
+  let lado = ombro;
+  if (raycast && ombro !== 0) {
+    const sinal = Math.sign(ombro);
+    const hit = raycast(cabeca, [direita[0] * sinal, 0, direita[2] * sinal], Math.abs(ombro) + margem);
+    if (hit != null) lado = sinal * Math.max(0, hit - margem);
+  }
+  const pivo = [cabeca[0] + direita[0] * lado, cabeca[1], cabeca[2] + direita[2] * lado];
+  // 2) recuo: encurta até a primeira parede/chão/prédio atrás do pivô
+  const atras = [-frente[0], -frente[1], -frente[2]];
+  let d = distancia, colidiu = false;
+  if (raycast) {
+    const hit = raycast(pivo, atras, distancia + margem);
+    if (hit != null) { d = Math.max(distanciaMinColisao, hit - Math.min(margem, hit * 0.5)); colidiu = d < distancia - 1e-6; }
+  }
+  let pos = [pivo[0] + atras[0] * d, pivo[1] + atras[1] * d, pivo[2] + atras[2] * d];
+  // 3) segurança: o segmento cabeça → câmera também precisa estar livre (canto
+  // entre o ombro e a parede). Se não estiver, recolhe a câmera por esse raio.
+  if (raycast) {
+    const v = [pos[0] - cabeca[0], pos[1] - cabeca[1], pos[2] - cabeca[2]], L = Math.hypot(v[0], v[1], v[2]);
+    if (L > 1e-6) {
+      const u = [v[0] / L, v[1] / L, v[2] / L], hit = raycast(cabeca, u, L + margem);
+      if (hit != null && hit < L + Math.min(margem, hit * 0.5)) {
+        const nl = Math.max(0, hit - Math.min(margem, hit * 0.5));
+        pos = [cabeca[0] + u[0] * nl, cabeca[1] + u[1] * nl, cabeca[2] + u[2] * nl];
+        d = Math.hypot(pos[0] - pivo[0], pos[1] - pivo[1], pos[2] - pivo[2]); colidiu = true;
+      }
+    }
+  }
+  return { pos, pivo, distancia: d, ombro: lado, colidiu, frente, ate_cabeca: Math.hypot(pos[0] - cabeca[0], pos[1] - cabeca[1], pos[2] - cabeca[2]) };
+}
+
+// Adaptador de raycast para o Rapier do jogo (physics.world). Ignora o corpo do
+// jogador. RAPIER é passado para o módulo não importar o vendor (testável).
+export function criarRaycastRapier(world, RAPIER, { ignorarCorpo = null } = {}) {
+  return (origem, direcao, alcance) => {
+    const ray = new RAPIER.Ray({ x: origem[0], y: origem[1], z: origem[2] }, { x: direcao[0], y: direcao[1], z: direcao[2] });
+    const hit = world.castRay(ray, alcance, true, undefined, undefined, undefined, ignorarCorpo ?? undefined);
+    return hit ? hit.timeOfImpact ?? hit.toi ?? null : null;
+  };
+}
+
+export function criarCameraModos({ camera, topDown, avatar = null, raycast = null, domElement = null, parametros = {} } = {}) {
+  if (!camera || !topDown) throw new Error('criarCameraModos exige camera e topDown (cameraTopDown.js)');
+  const P = { ...PARAMETROS_TP, ...parametros };
+  const st = {
+    modo: topDown.active ? 'top-down' : 'primeira-pessoa', distancia: P.distancia, distSuave: P.distancia, alvoSuave: null,
+    blend: null, yawAjustado: 0, colidiu: false, ultimoResolvido: null, trocas: 0, chaseAuto: criarEstadoChaseAuto(), chase: null,
+    fovPitch: criarEstadoFovPitch(), fovSnap: null, fovBase: null, fovAplicado: null, pitchExtraAplicado: 0,
+  };
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+  const toArr = (t) => (Array.isArray(t) ? t : [t.x, t.y, t.z]);
+
+  // roda do mouse = zoom da 3ª pessoa (no top-down o cameraTopDown.js já trata)
+  domElement?.addEventListener('wheel', (e) => {
+    if (st.modo !== 'terceira-pessoa') return;
+    e.preventDefault(); st.distancia = clamp(st.distancia * Math.exp(e.deltaY * 0.0011), P.distanciaMin, P.distanciaMax);
+  }, { passive: false });
+
+  function orientacaoDaCamera() { euler.setFromQuaternion(camera.quaternion, 'YXZ'); return { yaw: euler.y, pitch: euler.x }; }
+  function aplicarOrientacao(yaw, pitch) { camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, 0); }
+
+  // FOV kick + pitch de ladeira (cameraFovPitchCore). Escritor único do
+  // camera.fov em todos os contextos (a pé, dirigindo, top-down): o FOV
+  // base é do usuário (configurações escrevem camera.fov direto no main;
+  // mudança externa é adotada como novo base) e o kick é extra temporário
+  // com teto total. No top-down o contexto é neutro: o kick fecha e o
+  // enquadramento volta ao base.
+  function atualizarFovPitch(dt, alvo, contexto) {
+    const snap = passoFovPitch(st.fovPitch, { alvo, dt, contexto });
+    if (st.fovBase == null || Math.abs(camera.fov - st.fovAplicado) > 0.05) st.fovBase = camera.fov;
+    const extraEfetivo = P.fovKick ? Math.min(snap.fovExtra, Math.max(0, P.fovMaxTotal - st.fovBase)) : 0;
+    const fovAlvo = st.fovBase + extraEfetivo;
+    if (Math.abs(fovAlvo - camera.fov) > 0.01) { camera.fov = fovAlvo; camera.updateProjectionMatrix(); }
+    st.fovAplicado = camera.fov;
+    st.fovSnap = { ...snap, fovBase: st.fovBase, fovExtraEfetivo: extraEfetivo };
+    return st.fovSnap;
+  }
+
+  function ir(destino, alvo) {
+    const novo = modoPorNome(destino, null);
+    if (!novo || !MODOS.includes(novo)) throw new Error(`modo de câmera desconhecido: ${destino}`);
+    if (novo === st.modo) return st.modo;
+    const antes = st.modo;
+    const from = camera.position.clone(), fromQ = camera.quaternion.clone();
+    const yawTopDown = topDown.snapshot().yaw;
+    // fronteira do top-down: delega ao cameraTopDown.js (guarda/restaura a orientação)
+    if (antes === 'top-down') topDown.toggle(alvo);
+    if (novo === 'top-down') topDown.toggle(alvo);
+    st.modo = novo; st.trocas++; reiniciarChaseAuto(st.chaseAuto); st.chase = null; st.pitchExtraAplicado = 0;
+    if (novo === 'top-down') { st.blend = null; }
+    else {
+      // saindo do top-down mantém o rumo que o jogador estava vendo
+      let yaw, pitch;
+      if (antes === 'top-down') { yaw = yawTopDown; pitch = novo === 'terceira-pessoa' ? P.pitchInicial : 0; }
+      else { ({ yaw, pitch } = orientacaoDaCamera()); if (novo === 'primeira-pessoa') pitch = clamp(pitch, -1.2, 1.2); }
+      let yawAjustado = 0;
+      if (novo === 'terceira-pessoa' && raycast && alvo) {
+        // entrar com um prédio colado atrás deixaria a câmera colapsada na cabeça:
+        // procura o rumo livre mais próximo (±90°, passo 15°) e avisa no snapshot
+        const a = toArr(alvo), p0 = clamp(pitch, P.pitchMin, P.pitchMax), meta = Math.min(P.distancia, 2.6) * 0.9;
+        const livre = (y) => resolverTerceiraPessoa({ alvo: a, yaw: y, pitch: p0, distancia: P.distancia, raycast, ombro: P.ombro,
+          alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao }).ate_cabeca >= meta;
+        if (!livre(yaw)) {
+          for (let k = 1; k <= 6; k++) for (const sg of [1, -1]) { const y = yaw + sg * k * (Math.PI / 12); if (livre(y)) { yawAjustado = y - yaw; yaw = y; k = 99; break; } }
+        }
+      }
+      st.yawAjustado = yawAjustado;
+      aplicarOrientacao(yaw, novo === 'terceira-pessoa' ? clamp(pitch, P.pitchMin, P.pitchMax) : pitch);
+      st.blend = { t: 0, from, fromQ, yaw, pitch: novo === 'terceira-pessoa' ? clamp(pitch, P.pitchMin, P.pitchMax) : pitch };
+      st.alvoSuave = null; st.distSuave = P.distancia;
+    }
+    return st.modo;
+  }
+
+  function alvoSuavizado(alvo, dt) {
+    if (!st.alvoSuave || st.blend) { st.alvoSuave = alvo.slice(); return st.alvoSuave; }
+    // XZ cola no jogador (sem atraso: a câmera nunca fica atrás de uma quina que
+    // o jogador já passou); só o Y é suavizado, para o autostep de 0,24 m e as
+    // escadas não sacudirem a imagem
+    st.alvoSuave[0] = alvo[0]; st.alvoSuave[2] = alvo[2];
+    st.alvoSuave[1] += (alvo[1] - st.alvoSuave[1]) * (1 - Math.exp(-dt * 9));
+    return st.alvoSuave;
+  }
+
+  // Retorna true se o módulo posicionou a câmera neste quadro (top-down ou 3ª
+  // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
+  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null } = {}) {
+    const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
+    if (st.modo === 'top-down') {
+      atualizarFovPitch(dt, a, 'neutro'); st.pitchExtraAplicado = 0;
+      topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
+    }
+    if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
+      const snap = atualizarFovPitch(dt, a, veiculoOcupado ? 'veiculo' : 'pe');
+      if (veiculoOcupado) st.pitchExtraAplicado = 0; // pitch dirigindo é o lift do alvo no veiculoDirigivel
+      else {
+        // 1ª pessoa: pitch do mouse + antecipação da ladeira, sem
+        // realimentar (desconta o extra aplicado no quadro anterior)
+        const ori = orientacaoDaCamera();
+        const pitchBase = ori.pitch - st.pitchExtraAplicado;
+        const pitchEfetivo = clamp(pitchBase + (P.pitchLadeira ? snap.pitchExtra : 0), -1.45, 1.45);
+        aplicarOrientacao(ori.yaw, pitchEfetivo);
+        st.pitchExtraAplicado = pitchEfetivo - pitchBase;
+      }
+      avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt);
+      if (st.blend && (st.modo === 'primeira-pessoa' || veiculoOcupado)) st.blend = null;
+      return false;
+    }
+    // terceira pessoa a pé
+    const ori = st.blend ? { yaw: st.blend.yaw, pitch: st.blend.pitch } : orientacaoDaCamera();
+    // pitch base = mouse (desconta o extra de ladeira do quadro anterior);
+    // o efetivo soma a antecipação e pode passar um fio dos limites
+    const pitchBase = st.blend ? ori.pitch : ori.pitch - st.pitchExtraAplicado;
+    const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
+    const snapFov = atualizarFovPitch(dt, a, 'pe');
+    const pitchEfetivo = st.blend ? pitch
+      : clamp(pitch + (P.pitchLadeira ? snapFov.pitchExtra : 0), P.pitchMin - 0.07, P.pitchMax + 0.07);
+    const centro = alvoSuavizado(a, Math.max(dt, 0.001));
+    // zoom auto correndo + antecipação lateral em curva (cameraChaseCore):
+    // fator temporário sobre a distância manual, que nunca é escrita aqui
+    st.chase = passoChaseAuto(st.chaseAuto, { alvo: a, yaw: ori.yaw, dt });
+    const distManual = Math.min(P.distanciaMax, st.distancia * st.chase.fatorZoom);
+    const ombroEfetivo = P.ombro + st.chase.ombroExtra;
+    const r = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: st.distSuave, raycast,
+      ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
+    // aproxima instantâneo (nunca atravessar), afasta suave
+    const alvoDist = Math.min(distManual, r.colidiu ? r.distancia : distManual);
+    if (alvoDist < st.distSuave) st.distSuave = alvoDist;
+    else st.distSuave += (alvoDist - st.distSuave) * (1 - Math.exp(-dt * 5));
+    const final = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: Math.min(st.distSuave, distManual), raycast,
+      ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
+    st.colidiu = final.colidiu; st.ultimoResolvido = final;
+    if (st.blend) {
+      st.blend.t += dt / P.transicaoS;
+      const k = suave(st.blend.t);
+      camera.position.copy(st.blend.from).lerp(v3(final.pos), k);
+      euler.set(st.blend.pitch, st.blend.yaw, 0, 'YXZ');
+      camera.quaternion.copy(st.blend.fromQ).slerp(new THREE.Quaternion().setFromEuler(euler), k);
+      if (st.blend.t >= 1) { st.blend = null; aplicarOrientacao(ori.yaw, pitch); st.pitchExtraAplicado = 0; }
+    } else {
+      camera.position.set(final.pos[0], final.pos[1], final.pos[2]);
+      aplicarOrientacao(ori.yaw, pitchEfetivo);
+      st.pitchExtraAplicado = pitchEfetivo - pitch;
+    }
+    avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt);
+    return true;
+  }
+
+  return {
+    update,
+    set: (modo, alvo) => ir(modo, alvo),
+    cycle: (alvo) => ir(MODOS[(MODOS.indexOf(st.modo) + 1) % MODOS.length], alvo),
+    get mode() { return st.modo; },
+    get topDownActive() { return st.modo === 'top-down'; },
+    get terceiraPessoa() { return st.modo === 'terceira-pessoa'; },
+    get primeiraPessoa() { return st.modo === 'primeira-pessoa'; },
+    zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
+    setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
+    snapshot: () => ({ mode: st.modo, active: st.modo === 'top-down', trocas: st.trocas, distancia: Math.round(st.distancia * 100) / 100,
+      distanciaEfetiva: Math.round((st.ultimoResolvido?.ate_cabeca ?? st.distSuave) * 100) / 100, colidiu: st.colidiu, yawAjustadoGraus: Math.round(st.yawAjustado * 57.2958), emTransicao: Boolean(st.blend),
+      chase: st.chase ? { fatorZoom: Math.round(st.chase.fatorZoom * 1000) / 1000,
+        ombroExtra: Math.round(st.chase.ombroExtra * 1000) / 1000,
+        velocidade: Math.round(st.chase.velocidade * 100) / 100,
+        yawRate: Math.round(st.chase.yawRate * 1000) / 1000 } : null,
+      fov: st.fovSnap ? { base: Math.round(st.fovSnap.fovBase * 10) / 10,
+        extra: Math.round(st.fovSnap.fovExtraEfetivo * 100) / 100,
+        atual: Math.round(camera.fov * 100) / 100,
+        pitchExtraGraus: Math.round(st.fovSnap.pitchExtra * 57.2958 * 100) / 100,
+        inclinacao: Math.round(st.fovSnap.inclinacao * 1000) / 1000,
+        velocidade: Math.round(st.fovSnap.velocidade * 100) / 100 } : null,
+      topDown: topDown.snapshot() }),
+  };
+}

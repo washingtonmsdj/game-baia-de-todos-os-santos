@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadGlbAsset, disposeScene } from './assets.js';
 import { readinessAt, sortSectorsForLoad } from './streamingGate.mjs';
+import { optimizeSectorScene, aggregateInstancingStats } from './cityInstancing.js';
 
 function distanceToBounds(position,bounds) {
   const dx=Math.max(bounds[0][0]-position.x,0,position.x-bounds[1][0]);
@@ -9,7 +10,8 @@ function distanceToBounds(position,bounds) {
 }
 
 export class StreamingCity {
-  constructor(manifest,onProgress=()=>{}) {
+  constructor(manifest,onProgress=()=>{},options={}) {
+    this.instancingEnabled=options.instancing!==false;
     this.manifest=manifest;
     this.object=new THREE.Group();
     this.object.name='Cidade oficial | setores de runtime';
@@ -49,6 +51,9 @@ export class StreamingCity {
           // Mantém sidedness e materiais definidos no Blender.
         });
         gltf.scene.name=entry.id;
+        // Instancing/merge visual antes dos hooks: hooks de ruas/agua
+        // veem a cena final; ground/water nao sao otimizados aqui.
+        if(this.instancingEnabled) optimizeSectorScene(gltf.scene,entry);
         this.object.add(gltf.scene);
         this.loaded.set(entry.id,gltf.scene);
         this.errors.delete(entry.id);
@@ -114,7 +119,7 @@ export class StreamingCity {
       if(this.loaded.has(entry.id)) byRole[role].loaded++;
     }
     const readiness=this.readinessAt(position);
-    return {loaded:this.loaded.size,total:this.manifest.sectors.length,pending:this.active,
+    return {loaded:this.loaded.size,total:this.manifest.sectors.length,pending:this.active,instancing:aggregateInstancingStats([...this.loaded.values()].map(scene=>scene.userData.instancing)),
       errors:[...this.errors.entries()],byRole,ready:readiness.ready,
       groundReady:readiness.groundReady,readiness};
   }

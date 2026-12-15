@@ -1,0 +1,180 @@
+// Props na rede autoral + minimapa/bussola rede inteira (agente 3 rodada 2).
+import assert from 'node:assert/strict';
+import { authoredSidewalkPlacements } from '../src/visualLife.js';
+import { extrairRedeAutoral, criarMinimapaCorredor, janelaZoom, estadoMinimapa, ruaMaisProxima } from '../src/minimapaCorredor.js';
+import { readFileSync } from 'node:fs';
+import { criarBussolaMarcos } from '../src/bussolaMarcos.js';
+
+// Faixa de calcada x[-60,60] z[10,16] y=50; pista z[-6,8]; rampa x[-4,4]
+// z[8,16]; predio candidato cobrindo x[30,44] z[9,17].
+const quad = (x0, x1, z0, z1, y) => ({
+  positions: [x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1], indices: [0, 1, 2, 0, 2, 3] });
+const segmentos = [];
+for (let x = -60; x < 60; x += 10) segmentos.push({ layer: 'visual', role: 'sidewalk', ...quad(x, x + 10, 10, 16, 50) });
+const doc = { id: 'teste', meshes: [
+  ...segmentos,
+  { layer: 'visual', role: 'carriageway', ...quad(-60, 60, -6, 8, 49.85) },
+  { layer: 'visual', role: 'ramp', ...quad(-4, 4, 8, 16, 50) },
+], building_collision: { obstacles: [
+  { bounds: [[30, 50, 9], [44, 62, 17]], name: 'predio-teste' }] } };
+const r1 = authoredSidewalkPlacements(doc);
+const r2 = authoredSidewalkPlacements(doc);
+assert.ok(r1.stats.aceitos >= 3, `aceitos=${r1.stats.aceitos}`);
+assert.deepEqual(r1.placements, r2.placements, 'deterministico');
+const todos = [...r1.placements.trees, ...r1.placements.lamps, ...r1.placements.planters];
+for (const p of todos) {
+  assert.ok(p.z >= 10 && p.z <= 16 && Math.abs(p.y - 50) < 0.01, `fora da calcada ${JSON.stringify(p)}`);
+  assert.ok(!(p.x >= -4 && p.x <= 4), `em rampa ${p.x}`);
+  assert.ok(!(p.x >= 29.4 && p.x <= 44.6), `em predio ${p.x}`);
+  assert.ok(p.z - 8 >= 1.0, `perto da pista z=${p.z}`);
+}
+assert.equal(authoredSidewalkPlacements({ meshes: [] }), null, 'sem calcada = null');
+// Balizadores: borda calcada z=10 com pista z<=8 abaixo -> fileira em
+// z~10,45 com direcao da aresta (ao longo de x, rotacao ~0), fora de
+// rampa/predio; borda de fundo z=16 (sem pista) nao gera balizador.
+assert.ok(r1.placements.bollards.length >= 3, `balizadores=${r1.placements.bollards.length}`);
+for (const b of r1.placements.bollards) {
+  assert.ok(Math.abs(b.z - 10.45) < 0.01, `balizador fora da borda z=${b.z}`);
+  assert.ok(Math.abs(b.rotation) < 0.01 || Math.abs(Math.abs(b.rotation) - Math.PI) < 0.01,
+    `direcao da borda ${b.rotation}`);
+  assert.ok(!(b.x >= -4 && b.x <= 4), `balizador em rampa ${b.x}`);
+  assert.ok(!(b.x >= 29.4 && b.x <= 44.6), `balizador em predio ${b.x}`);
+}
+assert.ok(r1.stats.bordasCalcada > 0 && r1.stats.balizadores === r1.placements.bollards.length);
+// Braco do poste: pista em z<=8, calcada z[10,16] -> todo poste com
+// braco mira -Z (dir=(cos rot,-sin rot), dirZ<-0.3); stats confere.
+assert.ok(r1.placements.lamps.length >= 1, `postes=${r1.placements.lamps.length}`);
+assert.equal(r1.stats.postesComBraco, r1.placements.lamps.filter((l) => l.braco).length);
+assert.ok(r1.stats.postesComBraco >= 1, 'nenhum poste com braco na fixture');
+for (const l of r1.placements.lamps.filter((p) => p.braco))
+  assert.ok(-Math.sin(l.rotation) < -0.3, `braco nao mira a pista rot=${l.rotation}`);
+// Sem pista perto (calcada isolada) = poste simetrico, sem braco.
+const docSemPista = { id: 'sem-pista', meshes: segmentos, building_collision: { obstacles: [] } };
+const rSem = authoredSidewalkPlacements(docSemPista);
+assert.ok(rSem.placements.lamps.every((l) => !l.braco), 'braco sem pista no dado');
+assert.equal(rSem.stats.postesComBraco, 0);
+// Ceu no pipeline ACES/sRGB (achado lane 6): includes presentes.
+const fonteVida = readFileSync(new URL('../src/visualLife.js', import.meta.url), 'utf8');
+assert.match(fonteVida, /#include <tonemapping_fragment>/);
+assert.match(fonteVida, /#include <colorspace_fragment>/);
+// Zoom perto: janela 280m centrada e presa nos bounds; geral intacta.
+const boundsRede = { minX: -292, maxX: 550, minZ: -631, maxZ: 294 };
+const janela = janelaZoom(boundsRede, 0, 12, 280);
+assert.equal(janela.maxX - janela.minX, 280);
+assert.ok(janela.minX <= 0 && janela.maxX >= 0 && janela.minZ <= 12 && janela.maxZ >= 12);
+const janelaBorda = janelaZoom(boundsRede, -290, 290, 280);
+assert.equal(janelaBorda.minX, -292); assert.equal(janelaBorda.maxZ, 294);
+assert.ok(r1.stats.emPredio + r1.stats.emRampa + r1.stats.pertoDaPista >= 0);
+
+// Minimapa rede inteira: pontos/bounds do dado, titulo e aria declaram escopo.
+const rede = extrairRedeAutoral({ meshes: [
+  { layer: 'visual', role: 'carriageway', positions: Array.from({ length: 300 }, (_, i) =>
+    [Math.floor(i / 3) * 20 - 500, 50, (i % 3) * 200 - 200]).flat(), indices: [] }] });
+assert.ok(rede.pontosRede.length >= 50 && rede.boundsRede.maxX > 400, 'rede extraida');
+const elFalso = () => { const filhos = { canvas: null, '[data-minimapa-rotulo]': { textContent: '' },
+    '.minimapa-titulo': { innerHTML: '' }, '[data-bussola-rotulo]': { textContent: '' } };
+  return { dataset: {}, hidden: false, attrs: {}, filhos,
+    querySelector: (s) => filhos[s] ?? null,
+    setAttribute(k, v) { this.attrs[k] = v; } }; };
+const elMapa = elFalso();
+const mapa = criarMinimapaCorredor(elMapa, { config: { spawn: [0, 50, 12], routes: [] },
+  authoredDoc: { meshes: [
+    { layer: 'visual', role: 'carriageway', positions: Array.from({ length: 300 }, (_, i) =>
+      [Math.floor(i / 3) * 20 - 500, 50, (i % 3) * 200 - 200]).flat(), indices: [] }] } });
+// Segmentos da rede: conectividade real das arestas entre celulas.
+const grade = { meshes: [{ layer: 'visual', role: 'carriageway',
+  positions: [], indices: [] }] };
+for (let gx = 0; gx < 10; gx++) for (let gz = 0; gz < 10; gz++) {
+  const base = grade.meshes[0].positions.length / 3;
+  grade.meshes[0].positions.push(gx * 14, 50, gz * 14, gx * 14 + 14, 50, gz * 14,
+    gx * 14 + 14, 50, gz * 14 + 14, gx * 14, 50, gz * 14 + 14);
+  grade.meshes[0].indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+const redeGrade = extrairRedeAutoral(grade);
+assert.ok(redeGrade.segmentosRede.length >= 50,
+  `segmentos=${redeGrade.segmentosRede.length}`);
+for (const [a, b] of redeGrade.segmentosRede)
+  assert.ok(Math.hypot(b[0] - a[0], b[1] - a[1]) <= 30, 'segmento longo demais');
+assert.equal(extrairRedeAutoral({ meshes: [] }).segmentosRede.length, 0);
+const est = mapa.update({ jogador: [0, 50, 12], headingRad: 0 });
+assert.equal(est.escopo, 'rede-inteira'); assert.ok(est.pontosRede >= 50);
+assert.match(elMapa.filhos['.minimapa-titulo'].innerHTML, /Rede inteira/);
+assert.match(elMapa.attrs['aria-label'], /Minimapa da rede inteira/);
+mapa.toggle();
+assert.equal(mapa.snapshot().modoZoom, 'perto');
+assert.match(elMapa.filhos['.minimapa-titulo'].innerHTML, /perto de você/);
+assert.match(elMapa.attrs['aria-label'], /zoom perto 280m/);
+mapa.toggle(); assert.equal(elMapa.hidden, true);
+mapa.toggle(); assert.equal(mapa.snapshot().modoZoom, 'geral');
+// Objetivo: na vista geral anel (naVista), no perto fora da janela
+// vira seta de borda declarada; sem x/z (etapa olhar) nao inventa.
+const comObj = mapa.update({ jogador: [0, 50, 12], headingRad: 0,
+  objetivo: { x: 400, z: -200, label: 'Junção' } });
+assert.equal(comObj.objetivo.naVista, true);
+assert.ok(Math.abs(comObj.objetivo.distanciaM - Math.hypot(400, 212)) < 0.01);
+assert.equal(elMapa.dataset.objetivo, 'na-vista');
+mapa.toggle(); // perto: janela 280m nao alcanca o objetivo
+assert.equal(mapa.snapshot().objetivo.naVista, false);
+assert.equal(elMapa.dataset.objetivo, 'seta-borda');
+assert.match(elMapa.attrs['aria-label'], /objetivo Junção a \d+m \(seta na borda\)/);
+mapa.toggle(); mapa.toggle(); // oculto -> geral
+const semObj = mapa.update({ jogador: [0, 50, 12], headingRad: 0,
+  objetivo: { x: null, z: null, label: null } });
+assert.equal(semObj.objetivo, null);
+assert.equal(elMapa.dataset.objetivo, 'sem-objetivo');
+const elBussola = elFalso();
+const bussola = criarBussolaMarcos(elBussola, { corredor: mapa.corredor });
+bussola.update({ jogador: [0, 50, 12], headingRad: 0 });
+assert.match(elBussola.filhos['[data-bussola-rotulo]'].textContent, /Bússola da rede inteira/);
+// Balizadores reforçados perto de travessia: rampa da fixture em
+// x[-4,4] z[8,16] e zebra declarada perto de x=40; balizador a <=11 m
+// de travessia real ganha travessia=true, longe nao ganha.
+const docTrav = { ...doc, decals: { items: [{ kind: 'zebra',
+  quad: [[39, 49.9, 6], [41, 49.9, 6], [41, 49.9, 8], [39, 49.9, 8]] }] } };
+const rTrav = authoredSidewalkPlacements(docTrav);
+assert.ok(rTrav.stats.travessiasDetectadas >= 2,
+  `travessias=${rTrav.stats.travessiasDetectadas} fontes=${JSON.stringify(rTrav.stats.fontesTravessia)}`);
+assert.ok(rTrav.stats.balizadoresTravessia >= 1,
+  `reforcados=${rTrav.stats.balizadoresTravessia}`);
+assert.equal(rTrav.stats.balizadoresTravessia,
+  rTrav.placements.bollards.filter((b) => b.travessia).length);
+for (const b of rTrav.placements.bollards.filter((b) => b.travessia))
+  assert.ok(Math.hypot(b.x - 0, b.z - 12) <= 11.5 || Math.hypot(b.x - 40, b.z - 7) <= 11.5,
+    `reforcado longe de travessia ${JSON.stringify(b)}`);
+assert.ok(rTrav.placements.bollards.some((b) => !b.travessia && Math.abs(b.x) > 25),
+  'balizador longe de travessia nao reforca');
+// Sem rampa/zebra/nav no dado = nenhuma travessia detectada.
+const rSemTrav = authoredSidewalkPlacements({ ...docSemPista,
+  meshes: segmentos });
+assert.equal(rSemTrav.stats.travessiasDetectadas, 0);
+assert.equal(rSemTrav.stats.balizadoresTravessia, 0);
+
+// Nome da rua atual: lanes autorais (osm_way_id) + mapa de nomes do
+// road_graph candidato. Via nomeada perto = nome; via sem nome bem
+// mais perto = motivo declarado; longe/sem mapa = motivo, sem inventar.
+const gradeVias = { meshes: grade.meshes, road_network: { lanes: [
+  { osm_way_id: 111, points: [[0, 50, -100], [0, 50, 0], [0, 50, 100]] },
+  { osm_way_id: 222, points: [[60, 50, -100], [60, 50, 100]] }] } };
+const redeVias = extrairRedeAutoral(gradeVias);
+assert.equal(redeVias.vias.length, 2);
+assert.equal(ruaMaisProxima(redeVias.vias, { 111: 'Rua Teste Real' }, 2, 12).nome,
+  'Rua Teste Real');
+assert.equal(ruaMaisProxima(redeVias.vias, { 111: 'Rua Teste Real' }, 58, 12).motivo,
+  'via-sem-nome-no-dado');
+assert.equal(ruaMaisProxima(redeVias.vias, { 111: 'Rua Teste Real' }, 400, 400).motivo,
+  'longe-da-rede');
+assert.equal(ruaMaisProxima(redeVias.vias, null, 2, 12).motivo, 'nomes-carregando');
+const elRua = elFalso();
+const mapaRua = criarMinimapaCorredor(elRua,
+  { config: { spawn: [0, 50, 12], routes: [] }, authoredDoc: gradeVias,
+    nomesRuas: { nomes: { 111: 'Rua Teste Real' } } });
+const estRua = mapaRua.update({ jogador: [2, 50, 12], headingRad: 0 });
+assert.equal(estRua.ruaAtual.nome, 'Rua Teste Real');
+assert.equal(elRua.dataset.ruaAtual, 'Rua Teste Real');
+mapaRua.toggle();
+assert.match(elRua.filhos['.minimapa-titulo'].innerHTML, /Perto · Rua Teste Real/);
+assert.match(elRua.attrs['aria-label'], /rua atual Rua Teste Real/);
+const estSemNome = mapaRua.update({ jogador: [58, 50, 12], headingRad: 0 });
+assert.equal(estSemNome.ruaAtual.nome, null);
+assert.equal(elRua.dataset.ruaMotivo, 'via-sem-nome-no-dado');
+console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r1.stats.candidatos} pontosRede=${est.pontosRede} travessias=${rTrav.stats.travessiasDetectadas} reforcados=${rTrav.stats.balizadoresTravessia}`);

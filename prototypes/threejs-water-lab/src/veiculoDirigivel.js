@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {criarVeiculo,podeEntrar,entrar,sair,passoVeiculo,cameraChase,resetVeiculo} from './veiculoCore.js';
+import {criarEstadoFovPitch,passoFovPitch,reiniciarFovPitch} from './cameraFovPitchCore.js';
 
 // Veículo dirigível mínimo do slice urbano (experimental, opt-in ?vehicle=1).
 // Spawn vindo do dado: road-network.json (spawns.vehicle, gerado pelo
@@ -55,7 +56,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   function toggle() {
     if(!state.ocupado) {
       if(!podeEntrar(state,player.feet,3.2))return false;
-      entrar(state);controls.unlock();keys.clear();placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
+      entrar(state);controls.unlock();keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
     }
     if(Math.abs(state.velocidade)>0.5)return false;
     const exit=sair(state);if(!exit)return false;
@@ -64,7 +65,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     const mirror=[2*state.pos.x-exit[0],exit[1],2*state.pos.z-exit[2]];
     const spot=player.supported(exit[0],exit[2])?exit:player.supported(mirror[0],mirror[2])?mirror:null;
     if(!spot){state.ocupado=true;lastBlock='saida-sem-chao';return false;}
-    keys.clear();placePlayer(spot[0],spot[1],spot[2]);return true;
+    keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(spot[0],spot[1],spot[2]);return true;
   }
   addEventListener('keydown',e=>{
     if(e.code==='KeyE'&&!e.repeat)toggle();
@@ -106,14 +107,23 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     player.physics.body.setNextKinematicTranslation({x:state.pos.x,y:state.pos.y+.82,z:state.pos.z});
     syncMesh();
   }
-  function syncCamera() {
-    const chase=cameraChase(state);
-    camera.position.lerp(new THREE.Vector3(...chase.pos),.18);
-    camera.lookAt(...chase.alvo);
+  let headingCam=null,chaseDistancia=null,reCam=0,reLadoCam=0,cameraRe=false;const fovPitchVeiculo=criarEstadoFovPitch();let pitchExtraVeiculo=0,inclinacaoVeiculo=0;
+  function syncCamera(dt=1/60) {
+    const chase=cameraChase(state,8.5,3.2,{headingCam,dt,re:reCam,ladoRe:reLadoCam});
+    headingCam=chase.headingCam;reCam=chase.re;reLadoCam=chase.ladoRe;cameraRe=chase.cameraRe;chaseDistancia=Math.round(chase.distancia*100)/100;
+    camera.position.lerp(new THREE.Vector3(...chase.pos),1-Math.exp(-Math.max(dt,.001)*10));
+    // Antecipação de pitch em ladeira: o alvo de olhar sobe/desce com a
+    // inclinação derivada do movimento (cameraFovPitchCore); o FOV kick
+    // dirigindo é do cameraModos (escritor único do camera.fov).
+    const snapPitch=passoFovPitch(fovPitchVeiculo,{alvo:[state.pos.x,state.pos.y,state.pos.z],dt,contexto:'veiculo'});
+    pitchExtraVeiculo=snapPitch.pitchExtra;inclinacaoVeiculo=snapPitch.inclinacao;
+    const alvoOlhar=[...chase.alvo];
+    alvoOlhar[1]+=Math.tan(pitchExtraVeiculo)*(chase.distancia+2);
+    camera.lookAt(...alvoOlhar);
   }
-  function reset() {resetVeiculo(state,spawn);lastBlock=null;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
+  function reset() {resetVeiculo(state,spawn);lastBlock=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
   function snapshot() {
-    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,3.2)};
+    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,nearPlayer:podeEntrar(state,player.feet,3.2),chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
   }
   return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,get occupied(){return state.ocupado;}};
 }
