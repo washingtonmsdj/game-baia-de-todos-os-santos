@@ -119,13 +119,13 @@ async function main() {
   // barco; tenta offsets ate cair em agua de verdade (modo nado).
   resultado.tentativasEntrada = [];
   await fase('entrada-agua', async () => {
-    const offsets = [[-8, 0], [8, 0], [0, -8], [0, 8], [-14, 0], [0, -14], [14, 0], [0, 14]];
+    const offsets = [[0, -14], [-8, 0], [8, 0], [0, -8], [0, 8], [-14, 0], [14, 0], [0, 14]];
     for (const [ox, oz] of offsets) {
       const bp = (await estado()).boatPos;
       if (!bp) break;
       const x = bp[0] + ox, z = bp[2] + oz;
       const sup = await avaliar(`window.__ALL_SAINTS__.waterRuntime.sampleWaterHeight(${x},${z})`);
-      await teleportar(x, (sup ?? 0.35) + 3.2, z);
+      await teleportar(x, (sup ?? 0.35) + 5, z);
       await dormir(2600);
       const e = await estado();
       resultado.tentativasEntrada.push({ offset: [ox, oz], x, z, superficieY: sup,
@@ -167,17 +167,22 @@ async function main() {
     // harness declarado se o casco nao parou sozinho: congela o
     // update da agua com o barco em velocidade (alvo para num quadro)
     const e = await estado();
+    await tecla('KeyW', false);
     if ((e.impacto?.impactosBarco ?? 0) < 1) {
-      resultado.harnessBarco = 'congelar waterRuntime.update em velocidade';
+      // congela agua + player: sem isso o WASD do UrbanPlayer move
+      // os pes com o barco congelado e a gravidade derruba o corpo
+      // a bordo (velocityY -20, pinado pelo runtime da agua)
+      resultado.harnessBarco = 'congelar waterRuntime.update+player.update em velocidade';
       await avaliar(`(()=>{const a=window.__ALL_SAINTS__;
         a.__waterUpdateOriginal=a.waterRuntime.update;
-        a.waterRuntime.update=()=>{}; return true;})()`);
+        a.__playerUpdateOriginal=a.player.update;
+        a.waterRuntime.update=()=>{}; a.player.update=()=>{}; return true;})()`);
       await dormir(2200);
       await avaliar(`(()=>{const a=window.__ALL_SAINTS__;
         if(a.__waterUpdateOriginal)a.waterRuntime.update=a.__waterUpdateOriginal;
+        if(a.__playerUpdateOriginal)a.player.update=a.__playerUpdateOriginal;
         return true;})()`);
     } else resultado.harnessBarco = 'casco parou no boatResolve (natural)';
-    await tecla('KeyW', false);
     await dormir(1200);
   });
   await foto('4-barco.png');
