@@ -110,7 +110,7 @@ async function main() {
         return n?{responseStart:Math.round(n.responseStart),responseEnd:Math.round(n.responseEnd),
           domInteractive:Math.round(n.domInteractive),transferSize:n.transferSize}:null;})(),
       recursosGrafo:performance.getEntriesByType('resource')
-        .filter(r=>/\/src\/(main|telaInicio|bootScreen|pauseMenu|saveMissao)\.js/.test(r.name))
+        .filter(r=>['main.js','telaInicio.js','bootScreen.js','pauseMenu.js','saveMissao.js'].some(n=>r.name.includes('/src/'+n)))
         .map(r=>({nome:r.name.split('/').pop(),inicio:Math.round(r.startTime),
           fim:Math.round(r.responseEnd),duracao:Math.round(r.duration)})),
       preloads:[...document.querySelectorAll('link[rel="modulepreload"]')]
