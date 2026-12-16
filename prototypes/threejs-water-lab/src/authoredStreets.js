@@ -407,6 +407,42 @@ function satOverlap(P, Q, eps = 1e-3) {
   }
   return true;
 }
+// pente fino r16: eixos SAT de Q com as projecoes de Q e L, uma vez por
+// candidato (antes satOverlap recalculava por peca). Mesma aritmetica e
+// mesma ordem de vertices do satOverlap; aresta degenerada fora, como la.
+function eixosSat(Q) {
+  const eixos = [];
+  for (let i = 0; i < Q.length; i++) {
+    const a = Q[i], b = Q[(i + 1) % Q.length]; const ax = b[2] - a[2], az = -(b[0] - a[0]);
+    if (Math.abs(ax) < 1e-9 && Math.abs(az) < 1e-9) continue;
+    let q0 = Infinity, q1 = -Infinity;
+    for (const v of Q) { const d = ax * v[0] + az * v[2]; if (d < q0) q0 = d; if (d > q1) q1 = d; }
+    eixos.push([ax, az, q0, q1, Math.hypot(ax, az)]);
+  }
+  return eixos;
+}
+// satOverlap(P, Q) com os eixos de Q cacheados (r16): eixos de P como
+// antes, depois os de Q so projetando P. Mesma ordem, mesmo resultado.
+function satOverlapEixos(P, Q, eixos, eps = 1e-3) {
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length]; const ax = b[2] - a[2], az = -(b[0] - a[0]);
+    if (Math.abs(ax) < 1e-9 && Math.abs(az) < 1e-9) continue;
+    let p0 = Infinity, p1 = -Infinity, q0 = Infinity, q1 = -Infinity;
+    for (const v of P) { const d = ax * v[0] + az * v[2]; if (d < p0) p0 = d; if (d > p1) p1 = d; }
+    for (const v of Q) { const d = ax * v[0] + az * v[2]; if (d < q0) q0 = d; if (d > q1) q1 = d; }
+    if (p1 <= q0 || q1 <= p0) return false;
+    const L = Math.hypot(ax, az);
+    if (p1 <= q0 + eps * L || q1 <= p0 + eps * L) return false;
+  }
+  for (const e of eixos) {
+    const ax = e[0], az = e[1], q0 = e[2], q1 = e[3];
+    let p0 = Infinity, p1 = -Infinity;
+    for (const v of P) { const d = ax * v[0] + az * v[2]; if (d < p0) p0 = d; if (d > p1) p1 = d; }
+    if (p1 <= q0 || q1 <= p0) return false;
+    if (p1 <= q0 + eps * e[4] || q1 <= p0 + eps * e[4]) return false;
+  }
+  return true;
+}
 // pente fino r13: AABB XZ p/ rejeitar antes do SAT. Gap >= eps (o eps do
 // satOverlap) num eixo => satOverlap retornaria false (equivalencia provada
 // na VM: 400 mil poligonos convexos/nao-convexos, 0 diffs); sem gap, o SAT
@@ -496,12 +532,20 @@ function pontoCobertoFaixa(cob, x, z, y) {
 // area ~0, sem piece nas arestas seguintes. Pular o subtractTri nessas
 // pecas nao muda fragmentacao, ordem nem o filtro de lasca; AABB longe
 // sozinho fragmentaria nas extensoes das outras arestas.
-function primeiraAresta(tri) {
+// pente fino r16: t normalizado (planta, area >= 0) calculado uma vez
+// por candidato e reusado pela primeira aresta e por todas as pecas no
+// subtractTriT -- antes primeiraAresta e subtractTri recalculavam o
+// mesmo map+area+reverse a cada encontro/peca. Prefixo identico ao dos
+// dois; t nunca e mutado depois (clipBoth so le a/b).
+function arestasNormalizadas(tri) {
   let t = tri.map(v => [v[0], v[2]]);
   const n = t.length;
   let ar = 0;
   for (let i = 0; i < n; i++) ar += t[i][0] * t[(i + 1) % n][1] - t[(i + 1) % n][0] * t[i][1];
   if (ar < 0) t = t.slice().reverse();
+  return t;
+}
+function primeiraArestaDe(t) {
   const a = t[0], b = t[1], dx = b[0] - a[0], dz = b[1] - a[1];
   return dx === 0 && dz === 0 ? null : [a[0], a[1], dx, dz];
 }
@@ -518,12 +562,8 @@ function foraDaPrimeiraAresta(poly, aresta) {
   return Math.abs(s) / 2 > 2e-5;
 }
 // poly menos polígono convexo (triângulo ou n-gon), em planta.
-function subtractTri(poly, tri) {
-  let t = tri.map(v => [v[0], v[2]]);
+function subtractTriT(poly, t) {   // t = arestasNormalizadas(tri), cacheado por candidato (r16)
   const n = t.length;
-  let ar = 0;
-  for (let i = 0; i < n; i++) ar += t[i][0] * t[(i + 1) % n][1] - t[(i + 1) % n][0] * t[i][1];
-  if (ar < 0) t = t.slice().reverse();
   const pieces = []; let rest = poly;
   for (let i = 0; i < n; i++) {
     const a = t[i], b = t[(i + 1) % n];
@@ -627,8 +667,7 @@ function recortarPorCelulas(tri, cob, yAt) {
   const minX = Math.min(tri[0][0], tri[1][0], tri[2][0]), maxX = Math.max(tri[0][0], tri[1][0], tri[2][0]);
   const minZ = Math.min(tri[0][2], tri[1][2], tri[2][2]), maxZ = Math.max(tri[0][2], tri[1][2], tri[2][2]);
   const limpos = [], pieces = [];
-  const cacheRegiao = new Map();   // mesmo k em varias celulas, mesmo yAt: regiaoNaFaixa uma vez (pente fino r10)
-  const cacheAabb = new Map();     // AABB de o por k, idem (pente fino r13)
+  const cacheCandidato = new Map(); // por k, mesmo yAt: {o, oAabb, t, aresta0} -- regiao (r10), AABB (r13) e arestas (r16) uma vez por candidato
   for (let gx = Math.floor(minX / cs); gx <= Math.floor(maxX / cs); gx++)
     for (let gz = Math.floor(minZ / cs); gz <= Math.floor(maxZ / cs); gz++) {
       const x0 = gx * cs, x1 = x0 + cs, z0 = gz * cs, z1 = z0 + cs;
@@ -644,25 +683,33 @@ function recortarPorCelulas(tri, cob, yAt) {
       for (const k of bucket) {
         if (cob.aabbs && (cob.aabbs[k * 4] > x1 || cob.aabbs[k * 4 + 1] < x0 ||
             cob.aabbs[k * 4 + 2] > z1 || cob.aabbs[k * 4 + 3] < z0)) continue;
-        let o = cacheRegiao.get(k);
-        if (o === undefined) { o = regiaoNaFaixa(cob.tris[k], yAt); cacheRegiao.set(k, o); }
+        let cand = cacheCandidato.get(k);
+        if (cand === undefined) {
+          const o0 = regiaoNaFaixa(cob.tris[k], yAt);
+          cand = {o: o0, oAabb: o0 ? aabbXZ(o0) : null, t: undefined, aresta0: undefined, eixos: undefined};
+          cacheCandidato.set(k, cand);
+        }
+        const o = cand.o;
         if (!o) continue;                              // outra cota: não é a mesma superfície
-        let oAabb = cacheAabb.get(k);
-        if (oAabb === undefined) { oAabb = aabbXZ(o); cacheAabb.set(k, oAabb); }
+        const oAabb = cand.oAabb;
         let encosta = false;
-        for (let i = 0; i < local.length; i++)
-          if (!aabbLonge(localAabb[i], oAabb) && satOverlap(local[i], o)) { encosta = true; break; }
+        for (let i = 0; i < local.length; i++) {
+          if (aabbLonge(localAabb[i], oAabb)) continue;
+          if (cand.eixos === undefined) cand.eixos = eixosSat(o);
+          if (satOverlapEixos(local[i], o, cand.eixos)) { encosta = true; break; }
+        }
         if (!encosta) continue;
         tocou = true;
         // loop com push no lugar do flatMap: mesma ordem, mesmos pedacos (r13).
         // Peca fora da 1a aresta de o pula o subtractTri (r15: resultado
         // provado [q], AABB reaproveitado); as demais como antes.
-        const aresta0 = primeiraAresta(o);
+        if (cand.t === undefined) { cand.t = arestasNormalizadas(o); cand.aresta0 = primeiraArestaDe(cand.t); }
+        const t = cand.t, aresta0 = cand.aresta0;
         const novoLocal = [], novoAabb = [];
         for (let i = 0; i < local.length; i++) {
           const q = local[i];
           if (foraDaPrimeiraAresta(q, aresta0)) { novoLocal.push(q); novoAabb.push(localAabb[i]); }
-          else for (const p of subtractTri(q, o)) { novoLocal.push(p); novoAabb.push(aabbXZ(p)); }
+          else for (const p of subtractTriT(q, t)) { novoLocal.push(p); novoAabb.push(aabbXZ(p)); }
         }
         local = novoLocal; localAabb = novoAabb;
         if (!local.length) break;
@@ -736,13 +783,19 @@ export function recortarTrianguloExato(tri, cob) {
     const o = regiaoNaFaixa(cob.tris[k], yAt);
     if (!o) continue;                                  // outra cota: não é a mesma superfície
     const oAabb = aabbXZ(o);
-    if (!pieces.some(pc => !aabbLonge(aabbXZ(pc), oAabb) && satOverlap(pc, o))) continue;
+    let eixos;
+    if (!pieces.some(pc => {
+      if (aabbLonge(aabbXZ(pc), oAabb)) return false;
+      if (!eixos) eixos = eixosSat(o);
+      return satOverlapEixos(pc, o, eixos);
+    })) continue;
     touched = true;
-    const aresta0 = primeiraAresta(o);   // peca fora dela: subtractTri === [pc] (r15)
+    const t = arestasNormalizadas(o);    // uma vez por candidato, nao por peca (r16)
+    const aresta0 = primeiraArestaDe(t); // peca fora dela: subtractTri === [pc] (r15)
     const novo = [];
     for (const pc of pieces) {
       if (foraDaPrimeiraAresta(pc, aresta0)) novo.push(pc);
-      else for (const p of subtractTri(pc, o)) novo.push(p);
+      else for (const p of subtractTriT(pc, t)) novo.push(p);
     }
     pieces = novo;
     if (pieces.length > 96) return recortarPorCelulas(tri, cob, yAt); // denso demais p/ exato
