@@ -154,7 +154,7 @@ async function main() {
   while (Date.now() - tDrive < 90000) {
     await dormir(4000);
     const e = await estado();
-    await avaliar(`(()=>{if(window.__r14Feet)window.__r14Feet=[${'${e.agua.barco.x}'},1.5,${'${e.agua.barco.z}'}];return 1;})()`);
+    await avaliar(`(()=>{if(window.__r14Feet)window.__r14Feet=[${e.agua.barco.x},1.5,${e.agua.barco.z}];return 1;})()`);
     const amostra = { tMs: Date.now() - tDrive, barco: e.agua.barco, mode: e.agua.mode,
       aboard: e.agua.aboard, calls: e.calls, feet: e.feet, falls: e.falls };
     resultado.amostras.push(amostra); gravar();
