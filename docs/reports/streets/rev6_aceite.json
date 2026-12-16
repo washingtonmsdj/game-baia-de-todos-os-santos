@@ -1,0 +1,121 @@
+{
+ "schema": "boas/rev6-acceptance-evidence-v1",
+ "data": "2026-12-16",
+ "status": "candidate",
+ "approved": false,
+ "check": {
+  "onde": "nuvem (shell do PC indisponível: hypervisor desligado — device_bash recusa); entradas e ferramentas byte a byte iguais às do PC",
+  "entradas_sha256_iguais_pc": [
+   "footprints-glb-candidate.json",
+   "official_surfaces.json",
+   "road_graph.json",
+   "transport-network.json",
+   "urban_slice.json"
+  ],
+  "ferramentas_iguais_pc": [
+   "tools/world/authored_streets.py",
+   "tools/world/package_authored_network.py"
+  ],
+  "authored_streets": {
+   "comando": "python tools/world/authored_streets.py --root . --profile network --check",
+   "teto_s": 2700,
+   "duracao_s": 864,
+   "pico_memoria_MB": 2928,
+   "saida": "OK: determinístico e gates aprovados (approved=false até gate humano)",
+   "exit": 0,
+   "prova_de_progresso": "faulthandler a cada 120 s (rev6_check_pilhas.log): sempre em main/_clip_halfplane, nunca parado"
+  },
+  "package": {
+   "comando": "python tools/world/package_authored_network.py --root . --check",
+   "duracao_s": 5,
+   "saida": "pacote idêntico: 27 arquivos, 25 setores",
+   "exit": 0,
+   "pc_igual": "manifest.json e global.json do PC idênticos aos verificados"
+  }
+ },
+ "mvp_network_json": {
+  "acao": "atualizados para rev.6 (antes: 36,1 MB rev.3/4)",
+  "sha256": "3c2b880fd054d012d825…",
+  "bytes": 65814999,
+  "arquivos": [
+   "artifacts/authored-streets/mvp-network.json",
+   "prototypes/threejs-water-lab/public/world/releases/authored-streets/mvp-network.json"
+  ],
+  "conferido_no_pc_por_sha": true,
+  "uso": "jogo usa o pacote por setores; estes servem ao gerador/--check e aos scripts de laboratório"
+ },
+ "residuos": {
+  "conectores_descartados": {
+   "arquivo": "world/areas/mvp-centro-lacerda/authored-streets/mvp-network.report.json",
+   "caminho": "gates.connectors_fit.dropped_list",
+   "total": 21,
+   "por_categoria": {
+    "raio_insuficiente_largura_candidata": 11,
+    "retorno_fechado": 10
+   },
+   "classificacao": "NEEDS_REVIEW (decide com largura medida)"
+  },
+  "mouth_seam_review": {
+   "arquivo": "mesmo report",
+   "caminho": "junctions[86].mouth_seam_review, junctions[129].mouth_seam_review",
+   "juncoes": 2,
+   "pontos": 3,
+   "gate_mouth_seam_max_m": 0.0,
+   "correcao": "o número 11 citado antes estava errado (confundido com os 11 de raio_insuficiente); rev.5 e rev.6 têm 2 junções / 3 pontos"
+  }
+ },
+ "bloqueios": {
+  "streaming_por_setor": {
+   "estado": "bloqueado (não é dado: é arquitetura)",
+   "evidencia": [
+    "physics/urbanWorld.js:17 cria todos os trimeshes uma vez em createUrbanPhysics; nenhum removeCollider no src",
+    "urbanPlayer.js:28 supportIndex e fallLimit calculados no construtor a partir do config inteiro",
+    "authoredStreets.js:164-170 baixa os 25 setores com Promise.all e monta um documento único",
+    "coastRuntime.carregarCostaSetores faz o mesmo para os 31 setores da costa"
+   ],
+   "o_que_destrava": "API de colisor por setor (add/remove) em urbanWorld + supportIndex incremental no UrbanPlayer; é feature nova, fora deste aceite"
+  },
+  "colisao_predios_fora_do_corredor": {
+   "estado": "bloqueado por dado",
+   "evidencia": [
+    "report building_collision: 35 prédios / 922 peças, todos de urban_slice.obstacles (bbox x -84..137, z -31..168 = corredor)",
+    "footprints-glb-candidate.json tem 943 prédios, mas method = 'fecho convexo XZ... superestima prédios côncavos' e status hull_candidate",
+    "usar fecho convexo fora do corredor criaria parede invisível em pátios/recuos (proibido pela política)"
+   ],
+   "o_que_destrava": "pegadas reais (polígono OSM côncavo ou malha do GLB por prédio) com altura; é feature nova"
+  }
+ },
+ "fps_gpu_real": {
+  "gpu": "ANGLE (Intel HD Graphics 0x0152, Direct3D11)",
+  "navegador": "painel do Claude desktop no PC (Chromium), página visível",
+  "condicao": "qualidade adaptativa do jogo em pixelRatio 0,4, canvas ~232x326 a 382x365 (painel pequeno); janela de 15 s em top-down após 30 s de aquecimento; posição do jogador perto do início (Rua Chile)",
+  "medidas": [
+   {
+    "url": "?camera=td",
+    "fps_render": 14.8,
+    "draw_calls": 239,
+    "triangulos": 994650
+   },
+   {
+    "url": "?ruas=1&camera=td",
+    "fps_render": 11.8,
+    "draw_calls": 249,
+    "triangulos": 1982656
+   },
+   {
+    "url": "?ruas=1&costa=1&camera=td",
+    "fps_render": 8.2,
+    "draw_calls": 505,
+    "triangulos": 2013938
+   },
+   {
+    "url": "?ruas=1&costa=1&water=1&camera=td",
+    "fps_render": 8.4,
+    "draw_calls": 421,
+    "triangulos": 2132646,
+    "nota": "outra posição (-16,67,85)"
+   }
+  ],
+  "leitura": "GPU integrada antiga; o jogo fica abaixo de 15 FPS mesmo sem flags e com resolução mínima. A rede autoral dobra os triângulos (~1 M → ~2 M) e custa ~3 FPS; a costa soma ~256 draw calls e custa mais ~3,6 FPS. Medida em GPU dedicada/janela cheia segue pendente."
+ }
+}

@@ -1,0 +1,56 @@
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line ??? in _clip_halfplane
+  <invalid frame>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line 265 in __init__
+  File "tools/world/authored_streets.py", line 2880 in road_step_audit
+  File "tools/world/authored_streets.py", line 5187 in generate
+  File "tools/world/authored_streets.py", line 5760 in main
+  File "tools/world/authored_streets.py", line 5831 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 98 in _run_module_code
+  File "<frozen runpy>", line 294 in run_path
+  File "/home/claude/run_check.py", line 7 in <module>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line ??? in _clip_halfplane
+  <invalid frame>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line 277 in heights
+  File "tools/world/authored_streets.py", line 3174 in ground_seam_audit
+  File "tools/world/authored_streets.py", line 5344 in generate
+  File "tools/world/authored_streets.py", line 5760 in main
+  File "tools/world/authored_streets.py", line 5831 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 98 in _run_module_code
+  File "<frozen runpy>", line 294 in run_path
+  File "/home/claude/run_check.py", line 7 in <module>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line 259 in __init__
+  File "tools/world/authored_streets.py", line 3129 in ground_seam_audit
+  File "tools/world/authored_streets.py", line 5344 in generate
+  File "tools/world/authored_streets.py", line 5760 in main
+  File "tools/world/authored_streets.py", line 5831 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 98 in _run_module_code
+  File "<frozen runpy>", line 294 in run_path
+  File "/home/claude/run_check.py", line 7 in <module>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line 279 in heights
+  File "tools/world/authored_streets.py", line 3174 in ground_seam_audit
+  File "tools/world/authored_streets.py", line 5384 in generate
+  File "tools/world/authored_streets.py", line 5760 in main
+  File "tools/world/authored_streets.py", line 5831 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 98 in _run_module_code
+  File "<frozen runpy>", line 294 in run_path
+  File "/home/claude/run_check.py", line 7 in <module>
+Timeout (0:02:00)!
+Thread 0x00007fafd1bc8740 (most recent call first):
+  File "tools/world/authored_streets.py", line ??? in _r
+  <invalid frame>
