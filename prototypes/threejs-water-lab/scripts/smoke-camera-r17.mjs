@@ -119,7 +119,7 @@ async function main() {
   // barco; tenta offsets ate cair em agua de verdade (modo nado).
   resultado.tentativasEntrada = [];
   await fase('entrada-agua', async () => {
-    const offsets = [[0, -14], [-8, 0], [8, 0], [0, -8], [0, 8], [-14, 0], [14, 0], [0, 14]];
+    const offsets = [[-14, 0], [0, -14], [-8, 0], [8, 0], [0, -8], [0, 8], [14, 0], [0, 14]];
     for (const [ox, oz] of offsets) {
       const bp = (await estado()).boatPos;
       if (!bp) break;
@@ -140,12 +140,20 @@ async function main() {
 
   // BARCO: teleporta p/ o barco, embarca com F real, navega com W.
   {
-    const bp = (await estado()).boatPos;
-    if (bp) await teleportar(bp[0], bp[1] + 1.6, bp[2]);
-    await dormir(1200);
-    await toque('KeyF', 300);
-    await dormir(1200);
-    resultado.embarque = await estado(); gravar();
+    // teleporta e embarca na hora, com retry: a logica de queda do
+    // jogador reseta p/ o spawn se esperar a bordo do pier (achado
+    // das execucoes 1-2, fora da lane de camera)
+    for (let tent = 0; tent < 6; tent++) {
+      const bp = (await estado()).boatPos;
+      if (!bp) break;
+      await teleportar(bp[0], bp[1] + 1.6, bp[2]);
+      await dormir(150);
+      await toque('KeyF', 200);
+      await dormir(700);
+      resultado.embarque = await estado();
+      if (resultado.embarque.aboard) break;
+    }
+    gravar();
   }
   resultado.navegacao = [];
   await fase('barco-navegando', async () => {
