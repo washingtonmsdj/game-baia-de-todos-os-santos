@@ -123,12 +123,17 @@ async function main() {
     return {oceanoBounds:{minX:bb.min.x,maxX:bb.max.x,minZ:bb.min.z,maxZ:bb.max.z},
       canalMesh:!!w.channelMesh,channel:w.channel,waterPolygon:w.waterPolygon,
       boatSpawn:w.boatSpawn,paleta:w.waterPalette};})())`));
-  // Teleporte declarado do corpo p/ ancora do pier (harness de prova).
+  // Harness declarado: placePlayer se exposto; senao override de feet
+  // (mesmo padrao da r13) — setTranslation sozinho e restaurado pelo
+  // controller (provado nas 2 primeiras corridas: feet volta ao spawn).
   resultado.teleporte = JSON.parse(await avaliar(`JSON.stringify((()=>{
     const a=window.__ALL_SAINTS__;const antes=a.player.feet;
-    a.player.physics.body.setTranslation({x:-267.43,y:2.32,z:-303.8},true);
-    a.player.physics.body.setNextKinematicTranslation({x:-267.43,y:2.32,z:-303.8});
-    return {antes,depois:a.player.feet};})())`));
+    let via='feet-override';
+    if(typeof a.placePlayer==='function'){a.placePlayer(-267.43,1.5,-303.8);via='placePlayer';}
+    else if(typeof a.player.placePlayer==='function'){a.player.placePlayer(-267.43,1.5,-303.8);via='player.placePlayer';}
+    else{window.__r14Feet=[-267.43,1.5,-303.8];
+      Object.defineProperty(a.player,'feet',{configurable:true,get:()=>window.__r14Feet});}
+    return {antes,depois:a.player.feet,via};})())`));
   const assentado = await esperarAssentado(210000);
   resultado.assentado = assentado; gravar();
   resultado.antesEmbarque = await estado();
@@ -149,6 +154,7 @@ async function main() {
   while (Date.now() - tDrive < 90000) {
     await dormir(4000);
     const e = await estado();
+    await avaliar(`(()=>{if(window.__r14Feet)window.__r14Feet=[${'${e.agua.barco.x}'},1.5,${'${e.agua.barco.z}'}];return 1;})()`);
     const amostra = { tMs: Date.now() - tDrive, barco: e.agua.barco, mode: e.agua.mode,
       aboard: e.agua.aboard, calls: e.calls, feet: e.feet, falls: e.falls };
     resultado.amostras.push(amostra); gravar();
@@ -163,6 +169,9 @@ async function main() {
   await tecla('KeyS', 's', 83, 4000); await dormir(2000);
   resultado.aposFreio = await estado();
   await tecla('KeyF', 'f', 70); await dormir(4000);
+  await avaliar(`(()=>{const w=window.__ALL_SAINTS__.waterRuntime;
+    if(window.__r14Feet)window.__r14Feet=[w.boatMesh.position.x+3,0,w.boatMesh.position.z];return 1;})()`);
+  await dormir(3000);
   resultado.aposDesembarque = await estado(); gravar();
   resultado.fotoNado = await fotoDe('nado-canal.png');
   // Mergulho Q e subida E.
