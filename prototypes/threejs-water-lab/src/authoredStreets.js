@@ -506,9 +506,17 @@ function regiaoNaFaixa(o, yAt) {
   if (acima === 3 || abaixo === 3) return null;
   return clipFaixaAltura(o, yAt, -RECORTE.abaixo_m, RECORTE.acima_m);
 }
+// pente fino r17: bucket da celula por chave numerica quando existe
+// (mesmo array do cells string); fora da faixa ou sem cellsNum, o
+// caminho de sempre.
+function bucketCelula(cob, gx, gz) {
+  if (cob.cellsNum && gx >= -32768 && gx < 32768 && gz >= -32768 && gz < 32768)
+    return cob.cellsNum.get((gx + 32768) * 65536 + (gz + 32768));
+  return cob.cells.get(gx + ',' + gz);
+}
 // Ponto XZ coberto por superfície autoral na faixa de altura de y (terreno).
 function pontoCobertoFaixa(cob, x, z, y) {
-  const bucket = cob.cells.get(Math.floor(x / cob.cs) + ',' + Math.floor(z / cob.cs));
+  const bucket = bucketCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
   if (!bucket) return false;
   for (const k of bucket) {
     const t = cob.tris[k];
@@ -582,7 +590,7 @@ function subtractTriT(poly, t) {   // t = arestasNormalizadas(tri), cacheado por
 // fragmentando a cada triângulo sobreposto em planta) e o recorte do
 // terreno passava de minutos. Ver recortarTrianguloExato.
 export function criarCoberturaExata(doc) {
-  const tris = []; const cells = new Map(); const cs = 2;
+  const tris = []; const cells = new Map(); const cellsNum = new Map(); const cs = 2;
   let bounds = null;
   for (const m of camadasFisicas(doc).ground) {
     const p = m.positions, idx = m.indices;
@@ -600,7 +608,11 @@ export function criarCoberturaExata(doc) {
       for (let gx = Math.floor(minX / cs); gx <= Math.floor(maxX / cs); gx++)
         for (let gz = Math.floor(minZ / cs); gz <= Math.floor(maxZ / cs); gz++) {
           const key = gx + ',' + gz; let bucket = cells.get(key);
-          if (!bucket) cells.set(key, bucket = []);
+          if (!bucket) {
+            cells.set(key, bucket = []);
+            if (gx >= -32768 && gx < 32768 && gz >= -32768 && gz < 32768)
+              cellsNum.set((gx + 32768) * 65536 + (gz + 32768), bucket);
+          }
           bucket.push(k);
         }
     }
@@ -620,11 +632,12 @@ export function criarCoberturaExata(doc) {
     flat[o + 4] = t[2][0]; flat[o + 5] = t[2][2];
     flat[o + 6] = (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]);
   });
-  return {tris, cells, cs, bounds, aabbs, flat, _stamp: new Int32Array(tris.length), _q: 0};
+  return {tris, cells, cellsNum, cs, bounds, aabbs, flat, _stamp: new Int32Array(tris.length), _q: 0,
+    _candCache: [], _candStamp: new Int32Array(tris.length), _candQ: 0};
 }
 // Ponto XZ dentro de algum triângulo de cobertura da célula de 2 m?
 function pontoCoberto(cob, x, z) {
-  const bucket = cob.cells.get(Math.floor(x / cob.cs) + ',' + Math.floor(z / cob.cs));
+  const bucket = bucketCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
   if (!bucket) return false;
   if (cob.flat) {
     const f = cob.flat;
@@ -667,34 +680,81 @@ function recortarPorCelulas(tri, cob, yAt) {
   const minX = Math.min(tri[0][0], tri[1][0], tri[2][0]), maxX = Math.max(tri[0][0], tri[1][0], tri[2][0]);
   const minZ = Math.min(tri[0][2], tri[1][2], tri[2][2]), maxZ = Math.max(tri[0][2], tri[1][2], tri[2][2]);
   const limpos = [], pieces = [];
-  const cacheCandidato = new Map(); // por k, mesmo yAt: {o, oAabb, t, aresta0} -- regiao (r10), AABB (r13) e arestas (r16) uma vez por candidato
+  // cache de candidato por k, mesmo yAt: {o, oAabb, t, aresta0, eixos}
+  // -- regiao (r10), AABB (r13) e arestas/eixos (r16) uma vez por
+  // candidato. r17: array+carimbo no cob (geracao nova por chamada,
+  // o yAt muda) no lugar do Map; mesmo conteudo, sem hash por encontro.
+  if (!cob._candStamp || cob._candStamp.length < cob.tris.length) {
+    cob._candCache = []; cob._candStamp = new Int32Array(cob.tris.length); cob._candQ = 0;
+  }
+  if (++cob._candQ > 2000000000) { cob._candStamp.fill(0); cob._candQ = 1; }
+  const candQ = cob._candQ, candCache = cob._candCache, candStamp = cob._candStamp;
+  const aabbs = cob.aabbs, cobTris = cob.tris;
+  // sinal da area em planta: lado de dentro de cada aresta (r17)
+  const areaTri = (tri[1][0] - tri[0][0]) * (tri[2][2] - tri[0][2]) -
+    (tri[1][2] - tri[0][2]) * (tri[2][0] - tri[0][0]);
   for (let gx = Math.floor(minX / cs); gx <= Math.floor(maxX / cs); gx++)
     for (let gz = Math.floor(minZ / cs); gz <= Math.floor(maxZ / cs); gz++) {
       const x0 = gx * cs, x1 = x0 + cs, z0 = gz * cs, z1 = z0 + cs;
+      // celula separada do tri por uma aresta (4 cantos estritamente
+      // fora): a intersecao e vazia e os 4 clips dariam pc<3 (r17).
+      // Celulas de canto do AABB sao ~metade das visitadas.
+      if (areaTri !== 0) {
+        let separada = false;
+        for (let e = 0; e < 3 && !separada; e++) {
+          const a = tri[e], b = tri[(e + 1) % 3];
+          const dx = b[0] - a[0], dz = b[2] - a[2];
+          const s00 = dx * (z0 - a[2]) - dz * (x0 - a[0]);
+          const s10 = dx * (z0 - a[2]) - dz * (x1 - a[0]);
+          const s11 = dx * (z1 - a[2]) - dz * (x1 - a[0]);
+          const s01 = dx * (z1 - a[2]) - dz * (x0 - a[0]);
+          separada = areaTri > 0
+            ? (s00 < 0 && s10 < 0 && s11 < 0 && s01 < 0)
+            : (s00 > 0 && s10 > 0 && s11 > 0 && s01 > 0);
+        }
+        if (separada) continue;
+      }
       let pc = tri.map(v => [v[0], v[1], v[2]]);
       pc = clipHalf(pc, [x0, z0], [x1, z0], true); if (pc.length < 3) continue;
       pc = clipHalf(pc, [x1, z0], [x1, z1], true); if (pc.length < 3) continue;
       pc = clipHalf(pc, [x1, z1], [x0, z1], true); if (pc.length < 3) continue;
       pc = clipHalf(pc, [x0, z1], [x0, z0], true); if (pc.length < 3) continue;
-      let local = [pc], localAabb = [aabbXZ(pc)], tocou = false;
+      const pcAabb = aabbXZ(pc);
+      let local = [pc], localAabb = [pcAabb], tocou = false;
       // bucket ja nasce ordenado (k crescente em criarCoberturaExata):
       // slice().sort() por celula/triangulo era o custo dominante do recorte (pente fino r10)
-      const bucket = cob.cells.get(gx + ',' + gz) || [];
-      for (const k of bucket) {
-        if (cob.aabbs && (cob.aabbs[k * 4] > x1 || cob.aabbs[k * 4 + 1] < x0 ||
-            cob.aabbs[k * 4 + 2] > z1 || cob.aabbs[k * 4 + 3] < z0)) continue;
-        let cand = cacheCandidato.get(k);
-        if (cand === undefined) {
-          const o0 = regiaoNaFaixa(cob.tris[k], yAt);
+      const bucket = bucketCelula(cob, gx, gz);
+      // margem do pre-filtro (r17): gap > eps do aabbLonge mesmo com o
+      // arredondamento Float32 de cob.aabbs
+      const margem = 2e-3 + Math.max(Math.abs(pcAabb[0]), Math.abs(pcAabb[1]),
+        Math.abs(pcAabb[2]), Math.abs(pcAabb[3])) * 1e-6;
+      if (bucket) for (let bi = 0; bi < bucket.length; bi++) {
+        const k = bucket[bi];
+        if (aabbs) {
+          const k4 = k * 4;
+          if (aabbs[k4] > x1 || aabbs[k4 + 1] < x0 ||
+              aabbs[k4 + 2] > z1 || aabbs[k4 + 3] < z0) continue;
+          // longe da peca da celula => oAabb longe de toda peca local
+          // (subconjunto de pc) => encosta seria false (r17)
+          if (aabbs[k4 + 1] <= pcAabb[0] - margem || aabbs[k4] >= pcAabb[1] + margem ||
+              aabbs[k4 + 3] <= pcAabb[2] - margem || aabbs[k4 + 2] >= pcAabb[3] + margem) continue;
+        }
+        let cand;
+        if (candStamp[k] === candQ) cand = candCache[k];
+        else {
+          candStamp[k] = candQ;
+          const o0 = regiaoNaFaixa(cobTris[k], yAt);
           cand = {o: o0, oAabb: o0 ? aabbXZ(o0) : null, t: undefined, aresta0: undefined, eixos: undefined};
-          cacheCandidato.set(k, cand);
+          candCache[k] = cand;
         }
         const o = cand.o;
         if (!o) continue;                              // outra cota: não é a mesma superfície
         const oAabb = cand.oAabb;
         let encosta = false;
         for (let i = 0; i < local.length; i++) {
-          if (aabbLonge(localAabb[i], oAabb)) continue;
+          const la = localAabb[i];   // aabbLonge inline (r17, mesma aritmetica)
+          if (la[1] <= oAabb[0] - 1e-3 || oAabb[1] <= la[0] - 1e-3 ||
+              la[3] <= oAabb[2] - 1e-3 || oAabb[3] <= la[2] - 1e-3) continue;
           if (cand.eixos === undefined) cand.eixos = eixosSat(o);
           if (satOverlapEixos(local[i], o, cand.eixos)) { encosta = true; break; }
         }
@@ -746,7 +806,7 @@ export function recortarTrianguloExato(tri, cob) {
   let approx = 0;
   for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
     for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-      approx += cob.cells.get(gx + ',' + gz)?.length || 0;
+      approx += bucketCelula(cob, gx, gz)?.length || 0;
   const [A, B, C] = tri;
   const d = (B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0]);
   const yAt = (x, z) => { if (Math.abs(d) < 1e-12) return A[1];
@@ -762,7 +822,7 @@ export function recortarTrianguloExato(tri, cob) {
     cob._q++;
     for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
       for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-        for (const k of cob.cells.get(gx + ',' + gz) || []) {
+        for (const k of bucketCelula(cob, gx, gz) || []) {
           if (cob._stamp[k] === cob._q) continue;
           cob._stamp[k] = cob._q;
           if (cob.aabbs[k * 4] <= maxX && cob.aabbs[k * 4 + 1] >= minX &&
@@ -772,7 +832,7 @@ export function recortarTrianguloExato(tri, cob) {
     const seen = new Set();
     for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
       for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-        for (const k of cob.cells.get(gx + ',' + gz) || []) if (!seen.has(k)) { seen.add(k); cand.push(k); }
+        for (const k of bucketCelula(cob, gx, gz) || []) if (!seen.has(k)) { seen.add(k); cand.push(k); }
   }
   if (!cand.length) return null;                       // intocado
   cand.sort((x, y) => x - y);
