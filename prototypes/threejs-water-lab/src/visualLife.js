@@ -1032,12 +1032,30 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   // Janelas de fachada (agente3): vidro+moldura instanciados, orcamento total
   // compartilhado entre cidade inicial e setores que entram no streaming.
   let windowCount = 0, litWindows = 0, windowGroups = 0;
-  const windowedRoots = new Set();
-  const addWindows = (root, parent) => {
+  const windowedRoots = new Map(); // uuid -> {root,count,lit,permanent}
+  const pendingWindowRoots = new Set(); // setores sem orcamento, retry ao liberar
+  // Setor descarregado sai da cena (disposeScene removeFromParent):
+  // devolve o orcamento para os proximos setores nao ficarem sem janela.
+  const pruneWindows = () => {
+    let freed = 0;
+    for (const [uuid, rec] of windowedRoots) {
+      if (rec.permanent || rec.root.parent) continue;
+      windowCount -= rec.count; litWindows -= rec.lit; windowGroups--;
+      freed += rec.count; windowedRoots.delete(uuid);
+    }
+    for (const root of pendingWindowRoots) if (!root.parent) pendingWindowRoots.delete(root);
+    if (freed > 0) for (const root of [...pendingWindowRoots]) {
+      pendingWindowRoots.delete(root); addWindows(root, root);
+    }
+    return freed;
+  };
+  const addWindows = (root, parent, permanent = false) => {
+    if (!root || windowedRoots.has(root.uuid)) return;
+    pruneWindows();
     const remaining = 3000 - windowCount;
-    if (!root || remaining <= 0 || windowedRoots.has(root.uuid)) return;
-    windowedRoots.add(root.uuid);
+    if (remaining <= 0) { if (!permanent) pendingWindowRoots.add(root); return; }
     const made = createFacadeWindows(root, { maxTotal: Math.min(900, remaining) });
+    windowedRoots.set(root.uuid, { root, count: made.count, lit: made.lit, permanent });
     if (!made.object) return;
     if (parent && parent !== group) {
       const origin = new THREE.Vector3();
@@ -1047,9 +1065,9 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     (parent || group).add(made.object);
     windowCount += made.count; litWindows += made.lit; windowGroups++;
   };
-  addWindows(cityObject, group);
+  addWindows(cityObject, group, true);
 
-  let elapsed = 0;
+  let elapsed = 0, pruneTimer = 0;
   return {
     object: group,
     tintSector(sectorScene) {
@@ -1060,6 +1078,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     },
     update(dt) {
       elapsed += dt;
+      pruneTimer += dt; if (pruneTimer >= 1) { pruneTimer = 0; pruneWindows(); }
       if (cloudMesh) cloudMesh.position.x = Math.sin(elapsed * 0.008) * 18;
       sea.position.y = 0.3 + Math.sin(elapsed * 0.55) * 0.035;
       for (let i = 0; i < 36; i++) {
@@ -1151,7 +1170,8 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       focoCorredorPontos: usaAutoral ? (autoral.stats.focoCorredorPontos ?? 0) : 0,
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
-      windows: windowCount, litWindows,
+      windows: windowCount, litWindows, windowsBudget: 3000,
+      windowsRemaining: 3000 - windowCount, windowsPendingSectors: pendingWindowRoots.size,
       drawCallsEstimate: group.children.filter((child) => (child.isMesh || child.isPoints) && child.visible !== false).length
         + windowGroups * 2 }),
   };

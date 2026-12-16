@@ -9,15 +9,18 @@
 // - aquecimento inicial sem decisão (boot/streaming não punem);
 // - janela de avaliação com FPS médio (frame capado em 100 ms para
 //   um hitch isolado não derrubar a qualidade sozinho);
-// - abaixo de 85% do alvo desce 1 degrau, abaixo de 70% desce 2;
+// - so desce abaixo de 70% do alvo (1 degrau; abaixo de 55%, 2):
+//   o gargalo medido e draw call/CPU, nao pixel (GTX 750, 2026-12-16),
+//   entao baixar resolucao a 77% do alvo so borrava sem ganhar FPS;
+// - piso 0.7: nunca renderiza abaixo de 70% (qualidade Steam);
 // - só sobe com 2 janelas seguidas a >=97% do alvo e após o
 //   resfriamento da última descida;
 // - frame longo (>500 ms) conta capado em 100 ms na janela: pausa
 //   isolada não derruba (janela exige 20 frames), mas FPS baixo
 //   sustentado desce a escala em vez de ficar invisivel para sempre.
 
-export const ESCALAS_QUALIDADE = [1, 0.85, 0.7, 0.55, 0.4];
-export const NIVEIS_QUALIDADE = ['alta', 'media-alta', 'media', 'baixa', 'minima'];
+export const ESCALAS_QUALIDADE = [1, 0.85, 0.7];
+export const NIVEIS_QUALIDADE = ['alta', 'media-alta', 'media'];
 
 const finitoPositivo = (valor, padrao) => {
   const numero = Number(valor);
@@ -111,13 +114,13 @@ export function createAdaptiveQuality({
       fpsJanela = janelaFrames / (janelaMs / 1000);
       limparJanela(agora);
       const razao = fpsJanela / alvo;
-      if (razao < 0.85 && indice < ESCALAS_QUALIDADE.length - 1) {
-        const degraus = razao < 0.7 ? 2 : 1;
+      if (razao < 0.7 && indice < ESCALAS_QUALIDADE.length - 1) {
+        const degraus = razao < 0.55 ? 2 : 1;
         indice = Math.min(ESCALAS_QUALIDADE.length - 1, indice + degraus);
         mudancas += 1;
         janelasBoas = 0;
         resfriarAteMs = agora + cooldownMs;
-        ultimoMotivo = `fps ${fpsJanela.toFixed(1)} abaixo de 85% do alvo ${alvo}: escala ${escala()}`;
+        ultimoMotivo = `fps ${fpsJanela.toFixed(1)} abaixo de 70% do alvo ${alvo}: escala ${escala()}`;
         return decisao(true, ultimoMotivo);
       }
       if (razao >= 0.97 && indice > 0) {
@@ -137,7 +140,7 @@ export function createAdaptiveQuality({
         return decisao(false, ultimoMotivo);
       }
       janelasBoas = 0;
-      ultimoMotivo = indice >= ESCALAS_QUALIDADE.length - 1 && razao < 0.85
+      ultimoMotivo = indice >= ESCALAS_QUALIDADE.length - 1 && razao < 0.7
         ? 'ja na escala minima; fps segue abaixo do alvo'
         : 'fps dentro da faixa, mantem escala';
       return decisao(false, ultimoMotivo);

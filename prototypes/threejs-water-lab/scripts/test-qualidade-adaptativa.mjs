@@ -47,13 +47,22 @@ check('FPS metade do alvo desce 2 degraus (1 -> 0.7)', () => {
   assert.equal(mudancas.length, 1);
   assert.equal(q.snapshot().escala, 0.7);
   assert.equal(q.snapshot().nivel, 'media');
-  assert.match(q.snapshot().ultimoMotivo, /abaixo de 85%/);
+  assert.match(q.snapshot().ultimoMotivo, /abaixo de 70%/);
 });
 
-check('FPS a 80% do alvo desce 1 degrau (1 -> 0.85)', () => {
+check('FPS a 77-80% do alvo NAO desce (gargalo nao e pixel)', () => {
   const [q, relogio] = nova();
   alimentar(q, relogio, 30, 3.1);
-  alimentar(q, relogio, 24, 2.2);
+  alimentar(q, relogio, 23, 6); // foto do dono: 23/30 = 77%
+  assert.equal(q.snapshot().escala, 1);
+  alimentar(q, relogio, 24, 4);
+  assert.equal(q.snapshot().escala, 1);
+});
+
+check('FPS abaixo de 70% desce 1 degrau (1 -> 0.85)', () => {
+  const [q, relogio] = nova();
+  alimentar(q, relogio, 30, 3.1);
+  alimentar(q, relogio, 20, 2.2); // 67%
   assert.equal(q.snapshot().escala, 0.85);
 });
 
@@ -79,24 +88,25 @@ check('hitch isolado e frame de pausa nao derrubam', () => {
   assert.equal(q.snapshot().escala, 1);
 });
 
-check('piso minimo 0.4 declarado, nao desce alem', () => {
+check('piso minimo 0.7 declarado, nao desce alem', () => {
   const [q, relogio] = nova();
   alimentar(q, relogio, 30, 3.1);
   alimentar(q, relogio, 10, 12);
   assert.equal(q.snapshot().escala, ESCALAS_QUALIDADE.at(-1));
-  assert.equal(q.snapshot().nivel, 'minima');
+  assert.equal(q.snapshot().escala, 0.7);
+  assert.equal(q.snapshot().nivel, 'media');
   const antes = q.snapshot().mudancas;
   alimentar(q, relogio, 10, 4);
   assert.equal(q.snapshot().mudancas, antes);
   assert.match(q.snapshot().ultimoMotivo, /escala minima/);
 });
 
-check('sem limite (0) vira alvo 60: 45 FPS desce', () => {
+check('sem limite (0) vira alvo 60: 40 FPS desce', () => {
   const [q, relogio] = nova();
   q.setTargetFps(0);
   assert.equal(q.snapshot().alvoFps, 60);
   alimentar(q, relogio, 60, 3.1);
-  alimentar(q, relogio, 45, 2.2);
+  alimentar(q, relogio, 40, 2.2); // 67% de 60
   assert.ok(q.snapshot().escala < 1);
 });
 

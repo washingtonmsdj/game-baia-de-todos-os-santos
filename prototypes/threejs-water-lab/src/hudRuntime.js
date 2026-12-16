@@ -43,7 +43,9 @@ export function formatarHudRuntime(snapshot = {}) {
   linhas.push(
     `jogador no chão ${simNao(jogador.grounded)} · quedas ${numero(jogador.falls)}` +
       ` · ${numero(render.fps)} FPS · ${numero(render.calls)} draw calls` +
-      ` · ${Number.isFinite(render.triangles) ? `${Math.round(render.triangles / 1000)}k tri` : '— tri'}`,
+      ` · ${Number.isFinite(render.triangles) ? `${Math.round(render.triangles / 1000)}k tri` : '— tri'}` +
+      (Number.isFinite(render.qualidadeAdaptativa?.escala)
+        ? ` - escala ${render.qualidadeAdaptativa.escala.toFixed(2).replace('.', ',')}` : ''),
   );
   const extras = [];
   if (s.water?.enabled) extras.push(`água ${curto(s.water.mode || 'ligada', 24)}`);

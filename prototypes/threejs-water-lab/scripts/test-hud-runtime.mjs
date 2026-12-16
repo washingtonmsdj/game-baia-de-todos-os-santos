@@ -105,4 +105,10 @@ teste('contrato no repo: main liga HUD, index tem painel, CSS tem níveis', () =
   assert.match(css, /#runtime-hud\[data-nivel="erro"\]/);
 });
 
+teste('escala adaptativa aparece no HUD quando presente', () => {
+  const hud = formatarHudRuntime({...base, render: {...base.render, qualidadeAdaptativa: {escala: 0.7}}});
+  assert.match(hud.linhas.join('\n'), /escala 0,70/);
+  assert.doesNotMatch(formatarHudRuntime(base).linhas.join('\n'), /escala/);
+});
+
 console.log(`${ok}/${ok} testes do HUD de runtime verdes`);
