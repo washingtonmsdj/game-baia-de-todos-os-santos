@@ -299,6 +299,12 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
       else if(embarkCheck(x,z,boat).canEmbark) aboard=true;}
   });
   addEventListener('keyup',e=>keys.delete(e.code));
+  // Reflexo planar: o update roda por substep de física; com frame lento
+  // (até 15 substeps) o passe saía ~4x por frame exibido (medido: 3,75).
+  // Agora sai no máximo 1x por tarefa do loop, com o dt acumulado: a 60 FPS
+  // (1 substep/frame) o comportamento é idêntico ao anterior.
+  let reflexoDt=0,reflexoNesteFrame=false;
+  const atualizarReflexo=(opts)=>{reflexoDt+=opts.dt||0;if(reflexoNesteFrame)return;reflexoNesteFrame=true;queueMicrotask(()=>{reflexoNesteFrame=false;});reflection.update(0,{...opts,dt:reflexoDt});reflexoDt=0;};
   function update(dt) {
     if(!timeFrozen) time+=dt; mesh.material.uniforms.uTime.value=time;
     if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
@@ -308,7 +314,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     if(currentsDoc){const bc=sampleCurrent(currentsDoc,boat.x,boat.z,time);const bd=driftForMode('boat',bc,dt);boat.x+=bd.dx;boat.z+=bd.dz;}
     boatMesh.position.set(boat.x,boat.y,boat.z); boatMesh.rotation.set(boat.pitch,boat.heading,boat.roll);
     if(!player){caustics.update({time,sunElevationDeg:57});foam.update({time,sunElevationDeg:57});
-      reflection.update(0,{dt,cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
+      atualizarReflexo({dt,cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
       return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio()};}
     const [x,feetY,z]=player.feet, surfaceY=sampleWaterHeight(x,z,time,waterLevel); heightAtPlayer=surfaceY;
     const overWater=isWaterAt(x,z);
@@ -325,7 +331,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     // Sol fixo do water.js ~= 57°; com ciclo dia/noite, passar elevação real.
     caustics.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
     foam.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
-    reflection.update(0,{dt,cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
+    atualizarReflexo({dt,cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
     mode=aboard?'BARCO':classifyPlayer({feetY,groundY:sampleGameplayGround(x,z),surfaceY,overWater,diveKey:keys.has('KeyQ')});
     player.mode=mode;
     current=currentsDoc?sampleCurrent(currentsDoc,aboard?boat.x:x,aboard?boat.z:z,time):{vx:0,vz:0,speed:0};

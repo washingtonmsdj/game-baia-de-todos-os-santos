@@ -95,10 +95,11 @@ export function criarObjetoCosta(THREE, coast) {
   const grupo = new THREE.Group();
   grupo.name = 'COSTA | autoral candidata';
   const mats = new Map();
-  // mescla por setor + material: 1 draw call por material em cada setor
+  // mescla por material (todos os setores): 36k triângulos estáticos custam
+  // menos que 52 draw calls; medido na GTX 750: pixels idênticos, -36 a -44 draws/vista.
   const lotes = new Map();
   for (const m of coast.doc.meshes) {
-    const key = `${m.setor ?? 'todo'}|${m.material}|${m.kind === 'foam_strip' ? 'foam' : 'solido'}`;
+    const key = `todos|${m.material}|${m.kind === 'foam_strip' ? 'foam' : 'solido'}`;
     if (!lotes.has(key)) lotes.set(key, []);
     lotes.get(key).push(m);
   }
@@ -127,8 +128,9 @@ export function criarObjetoCosta(THREE, coast) {
     g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, mats.get(material));
     mesh.name = tipo === 'foam' ? `COSTA | FOAM | setor ${setor}` : `COSTA | ${material} | setor ${setor}`;
-    mesh.userData = { setor, kinds: [...new Set(lista.map((m) => m.kind))], status: 'candidate', approved: false };
+    mesh.userData = { setores: [...new Set(lista.map((m) => m.setor))], kinds: [...new Set(lista.map((m) => m.kind))], status: 'candidate', approved: false };
     if (tipo === 'foam') mesh.renderOrder = 2;
+    mesh.matrixAutoUpdate = false; mesh.updateMatrix();
     grupo.add(mesh);
     triangulos += ni / 3;
   }

@@ -1,0 +1,152 @@
+{
+ "schema": "boas/perf-report-v1",
+ "data": "2026-12-16",
+ "gpu": "ANGLE (NVIDIA GeForce GTX 750 0x1381, Direct3D11)",
+ "navegador": "painel do Claude desktop no PC",
+ "url": "?ruas=1&costa=1&water=1",
+ "diagnostico": {
+  "fps_observado_no_painel": {
+   "fps": 5.9,
+   "frame_p50_ms": 517,
+   "frame_p95_ms": 1001,
+   "render_cpu_p50_ms": 4.5,
+   "js_total_em_10s_ms": 1100
+  },
+  "causa_1_estrangulamento": {
+   "raf_vazio_hz": 1.1,
+   "document_hasFocus": false,
+   "visibilityState": "visible",
+   "leitura": "janela do app sem foco: o Chromium entrega rAF a ~1 Hz; o FPS do painel não mede a GPU"
+  },
+  "causa_2_qualidade_adaptativa": {
+   "pixelRatio": 0.4,
+   "canvas": [
+    409,
+    307
+   ],
+   "leitura": "frames estrangulados (1 s) entravam na janela como 100 ms e derrubavam a escala para o mínimo: perda de qualidade sem custo real"
+  },
+  "causa_3_espiral_reflexo": {
+   "leitura": "water.update roda por substep; com frame lento (até 15 substeps) o passe de reflexo planar (~300 draws, cena inteira) saía várias vezes por frame exibido",
+   "medido": [
+    {
+     "substeps": 1,
+     "reflexos": 0.25,
+     "ms": 16.5
+    },
+    {
+     "substeps": 4,
+     "reflexos": 1.0,
+     "ms": 22.1
+    },
+    {
+     "substeps": 15,
+     "reflexos": 3.75,
+     "ms": 42.7
+    }
+   ]
+  },
+  "draw_calls_por_grupo_visiveis": {
+   "cidade_oficial_setores": {
+    "malhas": 266,
+    "materiais": 158
+   },
+   "costa": {
+    "malhas": 52,
+    "materiais": 5
+   },
+   "ruas_autorais": {
+    "malhas": 7,
+    "triangulos": 539036
+   },
+   "agua": {
+    "malhas": 1,
+    "triangulos": 136400
+   }
+  },
+  "custo_por_draw": "render não muda de 409x307 para 1920x1080 (13,7 vs 14,1 ms): limite é CPU por draw call (~22 µs/draw no ANGLE/D3D11), não preenchimento de pixel"
+ },
+ "custo_real_1080p_pr1": {
+  "metodo": "loop sincronizado com gl.finish (CPU do passo + GPU do render), câmera do jogo",
+  "antes": [
+   {
+    "substeps": 1,
+    "ms": 14.7,
+    "fps_teto": 68,
+    "calls_main": 470
+   },
+   {
+    "substeps": 2,
+    "ms": 17.4,
+    "fps_teto": 58
+   },
+   {
+    "substeps": 4,
+    "ms": 22.1,
+    "fps_teto": 45,
+    "reflexos": 1.0
+   }
+  ],
+  "depois": [
+   {
+    "substeps": 1,
+    "ms": 15.2,
+    "fps_teto": 66,
+    "calls_main": 408
+   },
+   {
+    "substeps": 2,
+    "ms": 18.9,
+    "fps_teto": 53
+   },
+   {
+    "substeps": 4,
+    "ms": 21.4,
+    "fps_teto": 47,
+    "reflexos": 1.0
+   }
+  ],
+  "frame_lento_15_substeps": {
+   "antes": {
+    "ms": 56.8,
+    "reflexos": 3.75
+   },
+   "depois": {
+    "ms": 39.1,
+    "reflexos": 1.0
+   }
+  },
+  "leitura": "em cadência normal a diferença fica dentro do ruído (~±1 ms); o ganho aparece no frame lento (-31%) e em draw calls (-62)"
+ },
+ "mudancas": [
+  {
+   "arquivo": "src/coastRuntime.js",
+   "o_que": "costa mesclada por material (52 -> 5 malhas), matrixAutoUpdate=false",
+   "visual": "readPixels antes/depois em 3 vistas: diferença máxima 0",
+   "draws": "-36 a -44 por vista; -62 na vista do bench"
+  },
+  {
+   "arquivo": "src/agua-nado-barco-runtime.js",
+   "o_que": "passe de reflexo no máximo 1x por frame exibido, dt acumulado",
+   "visual": "a 60 FPS (1 substep/frame) comportamento idêntico"
+  },
+  {
+   "arquivo": "src/main.js",
+   "o_que": "qualidade adaptativa só avalia frames com a janela focada e visível",
+   "visual": "impede a queda para pixelRatio 0,4 por estrangulamento do navegador"
+  }
+ ],
+ "gates_mantidos": {
+  "costa": "8/8 ok",
+  "testes_fisicos": "4/4 voltas, passarela, mergulho, barco 0 colisão/0 encalhe"
+ },
+ "pendente": [
+  "validar no runtime real após reiniciar o Vite (watcher não vê as gravações da ponte; o servidor segue com as versões antigas)",
+  "FPS real só com a janela do jogo em foco (ou build de app/Steam), não no painel sem foco",
+  "maior alavanca restante: cidade oficial com 266 malhas / 158 materiais (lane da cidade); mesclar por material ou instanciar reduziria ~100+ draws",
+  "reflexo planar no top-down ainda renderiza a cena inteira (viewCos do top-down atual não zera o fator) — decisão visual da lane da água",
+  "1º boot desta sessão abortou por prazo em 'Redes viária' (89 s, glb-clip.bin); 2º boot ok"
+ ],
+ "status": "candidate",
+ "approved": false
+}
