@@ -98,8 +98,15 @@ async function main() {
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', code: 'ShiftLeft', key: 'Shift', windowsVirtualKeyCode: 16 });
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', code: 'ShiftLeft', key: 'Shift', windowsVirtualKeyCode: 16 });
   await dormir(3000); // streaming assenta um pouco p/ foto comparavel
-  const foto = async (nome) => { const shot = await cdp('Page.captureScreenshot', { format: 'png' });
-    if (shot.result?.data) writeFileSync(join(DIR, nome), Buffer.from(shot.result.data, 'base64')); };
+  // Foto e evidencia, nao gate: timeout de screenshot sob saturacao
+  // nao derruba o ok (rodada 15: estourou na foto final com todos os
+  // dados ja coletados). Falha fica declarada em resultado.fotosFalhas.
+  resultado.fotosFalhas = [];
+  const foto = async (nome) => { try {
+      const shot = await cdp('Page.captureScreenshot', { format: 'png' }, 60000);
+      if (shot.result?.data) writeFileSync(join(DIR, nome), Buffer.from(shot.result.data, 'base64'));
+      else resultado.fotosFalhas.push(`${nome}: sem data`);
+    } catch (e) { resultado.fotosFalhas.push(`${nome}: ${e.message}`); } };
   const med = (xs) => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
   const trocarClima = async (clima) => avaliar(`JSON.stringify((()=>{
     const sel=document.querySelector('#pause-menu [data-setting="clima"]');
