@@ -524,7 +524,7 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   const { REFLEXO_MOLHADO_OPACIDADE, reflexoMolhadoOpacidade } =
     await import('../src/visualLife.js');
   assert.equal(reflexoMolhadoOpacidade('dia'), 0);
-  assert.equal(reflexoMolhadoOpacidade('nevoa'), 0);
+  assert.equal(reflexoMolhadoOpacidade('nevoa'), 0.06); // rodada 15 (era 0 na 14)
   assert.equal(reflexoMolhadoOpacidade('crepusculo'), 0.12);
   assert.equal(reflexoMolhadoOpacidade('chuva'), 0.24);
   assert.ok(reflexoMolhadoOpacidade('chuva') < 0.3, 'chuva nao calibrada p/ baixo');
@@ -538,4 +538,20 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.match(fonteVida, /reflexosMolhados\.material\.opacity = reflexoMolhadoOpacidade\(climaAtual\)/);
   assert.match(fonteVida, /reflexosMolhadosOpacidade/);
   console.log(`rodada14 OK opacidade crepusculo=${reflexoMolhadoOpacidade('crepusculo')} chuva=${reflexoMolhadoOpacidade('chuva')}`);
+}
+
+// Rodada 15: reflexo na nevoa fraco opt-in, calibrado abaixo do
+// crepusculo (umidade, nao chuva).
+{
+  const { reflexoMolhadoOpacidade } = await import('../src/visualLife.js');
+  assert.equal(reflexoMolhadoOpacidade('nevoa'), 0.06);
+  assert.equal(reflexoMolhadoOpacidade('nevoa') * 2,
+    reflexoMolhadoOpacidade('crepusculo'), 'nevoa nao e metade do crepusculo');
+  assert.equal(reflexoMolhadoOpacidade('nevoa') * 4,
+    reflexoMolhadoOpacidade('chuva'), 'nevoa nao e quarto da chuva');
+  assert.ok(reflexoMolhadoOpacidade('nevoa') > 0
+    && reflexoMolhadoOpacidade('nevoa') < reflexoMolhadoOpacidade('crepusculo'),
+    'nevoa fora da faixa fraca');
+  assert.equal(reflexoMolhadoOpacidade('dia'), 0, 'dia ganhou faixa');
+  console.log(`rodada15 OK opacidade nevoa=${reflexoMolhadoOpacidade('nevoa')} crepusculo=${reflexoMolhadoOpacidade('crepusculo')} chuva=${reflexoMolhadoOpacidade('chuva')}`);
 }

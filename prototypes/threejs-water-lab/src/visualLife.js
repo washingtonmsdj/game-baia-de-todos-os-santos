@@ -625,9 +625,12 @@ export function pocasChuvaProps(placements) {
 // chuva calibrada 0,30 -> 0,24 (aditivo sobre asfalto escurecido +
 // pocas ja somava brilho; -20% declarado, playtest confirma);
 // crepusculo opt-in fraco, metade da chuva (0,12) — so aparece se o
-// dono escolher esse clima; dia/nevoa sem faixa (0).
+// dono escolher esse clima; dia sem faixa (0). Rodada 15: nevoa
+// opt-in ainda mais fraca (0,06 = metade do crepusculo, quarto da
+// chuva) — umidade no chao sem fingir chuva; +1 draw call declarado
+// so na nevoa, intensidade final e do playtest do dono.
 export const REFLEXO_MOLHADO_OPACIDADE = {
-  dia: 0, crepusculo: 0.12, nevoa: 0, chuva: 0.24,
+  dia: 0, crepusculo: 0.12, nevoa: 0.06, chuva: 0.24,
 };
 export function reflexoMolhadoOpacidade(clima) {
   return REFLEXO_MOLHADO_OPACIDADE[clima] ?? 0;
