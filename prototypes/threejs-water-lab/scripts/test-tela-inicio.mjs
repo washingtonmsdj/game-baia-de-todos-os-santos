@@ -8,6 +8,7 @@ import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, markupMenu, 
   salvarCameraModoMenu, MODOS_CAMERA_MENU, decidirAnunciosBoot } from '../src/telaInicio.js';
 import { SETTINGS_KEY } from '../src/pauseMenu.js';
 import { SAVE_MISSAO_KEY, montarSaveMissao } from '../src/saveMissao.js';
+import { regimeDe, decompor } from './prova-t0-livre-saturado.mjs';
 
 let passou = 0;
 const t = (nome, fn) => { fn(); passou++; console.log('ok', nome); };
@@ -500,6 +501,29 @@ t('pre-carregar grafo sem competir (rodada 10): modulepreload low apos o shim', 
   // Nenhum preload de alta prioridade competindo com o menu.
   assert.ok(!/rel="modulepreload"(?! fetchpriority="low")/.test(index),
     'todo modulepreload e fetchpriority=low');
+});
+
+t('T0 livre vs saturado (rodada 11): regime e decomposicao entrega/parse', () => {
+  assert.equal(regimeDe(73), 'livre');
+  assert.equal(regimeDe(299), 'livre');
+  assert.equal(regimeDe(300), 'carregado');
+  assert.equal(regimeDe(999), 'carregado');
+  assert.equal(regimeDe(1000), 'saturado');
+  assert.equal(regimeDe(null), 'sem-dado');
+  // Corrida livre da r10: entrega 73, T0 192 -> parse/menu 119.
+  const livre = decompor({ nav: { responseStart: 73 }, menuT0: 192, preEmMs: 193 });
+  assert.deepEqual(livre, { regime: 'livre', entregaMs: 73, parseMenuMs: 119,
+    entregaFracT0: 0.38, deltaPreInterativoMs: 1 });
+  // Saturado tipo r8/r9: T0 alto e quase tudo entrega, delta pre ~0.
+  const sat = decompor({ nav: { responseStart: 6600 }, menuT0: 6720, preEmMs: 6721 });
+  assert.equal(sat.regime, 'saturado');
+  assert.equal(sat.parseMenuMs, 120);
+  assert.ok(sat.entregaFracT0 > 0.98, 'T0 saturado e entrega, nao menu');
+  assert.equal(sat.deltaPreInterativoMs, 1);
+  // Sem dado nao inventa numero.
+  const sem = decompor({ nav: null, menuT0: null, preEmMs: null });
+  assert.deepEqual(sem, { regime: 'sem-dado', entregaMs: null, parseMenuMs: null,
+    entregaFracT0: null, deltaPreInterativoMs: null });
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);
