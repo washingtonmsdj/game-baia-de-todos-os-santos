@@ -109,5 +109,26 @@ for (let i = 0; i < 4; i++) {
 }
 const baldeStats = optimizeSectorScene(baldeScene, { id: 'city-cell-0-0', role: 'visual-cell' });
 check('volumes balde 256 funde longe 8 -> 5', baldeStats.meshesBefore === 8 && baldeStats.meshesAfter === 5);
-console.log(`${passed}/${passed + failed}`);
+// r18: detalhe (esquadria) funde em balde 256 m mesmo espalhado >64 m;
+// identidade preservada; inox com elevator_id segue fora.
+const detScene = new THREE.Group();
+const esqMaterial = new THREE.MeshStandardMaterial({ name: 'esquadria clara' });
+for (let i = 0; i < 8; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1 + i * 0.05, 1.4, 0.1), esqMaterial);
+  m.name = `esquadria janela ${i}`; m.position.set(i * 30, 3, i * 17);
+  m.userData.boas_location_id = `loc-${i}`;
+  detScene.add(m);
+}
+const inoxElev = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 0.1),
+  new THREE.MeshStandardMaterial({ name: 'inox escovado' }));
+inoxElev.name = 'batente inox'; inoxElev.userData.elevator_id = 'lacerda-3';
+detScene.add(inoxElev);
+const detStats = optimizeSectorScene(detScene, { id: 'city-cell-0-0', role: 'visual-cell' });
+check('r18 esquadria balde 256 funde 9 -> 2', detStats.meshesBefore === 9 && detStats.meshesAfter === 2);
+check('r18 identidade esquadria preservada', detScene.children.some((o) =>
+  o.userData?.sourceCount === 8 && o.userData.sourceLocationIds?.length === 8 &&
+  o.userData.sourceBoxes?.length === 8));
+check('r18 inox elevador preservado', detScene.children.some((o) => o.name === 'batente inox'));
+check('r18 triangulos preservados', detStats.trianglesBefore === detStats.trianglesAfter);
+console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -32,6 +32,13 @@ const DETAIL_NAME = /(inox|moldura|revestimento|esquadria|vidro)/i;
 const OSM_NAME = /(volumes osm|edificios identificados|edifícios identificados)/i;
 const BUCKET_M = 64;
 const OSM_BUCKET_M = 256;
+// r18: chuva no spawn levou o main a 599/600 (margem 1). Detalhe
+// (esquadria/vidro/moldura) em balde de 64 m deixava 33 meshes visiveis
+// de janelasEsquadria no spawn; simulacao setor+matUuid: -16. Mesmo
+// trade do OSM r16: balde 256 m, identidade em sourceNames/sourceBoxes/
+// sourceLocationIds, frustum culling mais grosso declarado. Inox do
+// elevador segue fora (elevator_id/role em EXCLUDED_USERDATA).
+const DETAIL_BUCKET_M = 256;
 const MIN_GROUP = 2;
 
 function attributeSignature(geometry) {
@@ -101,7 +108,8 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     const relative = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
     const center = mesh.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(relative);
-    const meshBucketM = OSM_NAME.test(mesh.material.name || '') ? OSM_BUCKET_M : bucketM;
+    const meshBucketM = OSM_NAME.test(mesh.material.name || '') ? OSM_BUCKET_M
+      : DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`) ? DETAIL_BUCKET_M : bucketM;
     const bucket = `${meshBucketM}:${Math.floor(center.x / meshBucketM)},${Math.floor(center.z / meshBucketM)}`;
     const key = [mesh.material.uuid, attributeSignature(mesh.geometry), bucket,
       mesh.renderOrder, mesh.layers.mask, mesh.castShadow ? 1 : 0,
