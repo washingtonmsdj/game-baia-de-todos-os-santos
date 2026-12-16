@@ -152,14 +152,14 @@ async function main() {
   const tDrive = Date.now();
   let fotoCanal = null;
   while (Date.now() - tDrive < 90000) {
-    await dormir(4000);
+    await dormir(2000);
     const e = await estado();
     await avaliar(`(()=>{if(window.__r14Feet)window.__r14Feet=[${e.agua.barco.x},1.5,${e.agua.barco.z}];return 1;})()`);
     const amostra = { tMs: Date.now() - tDrive, barco: e.agua.barco, mode: e.agua.mode,
       aboard: e.agua.aboard, calls: e.calls, feet: e.feet, falls: e.falls };
     resultado.amostras.push(amostra); gravar();
     if (!fotoCanal && e.agua.barco.x < -310) { fotoCanal = await fotoDe('barco-canal.png'); resultado.fotoCanal = fotoCanal; gravar(); }
-    if (e.agua.barco.x < -372) break;
+    if (e.agua.barco.x < -360) break;
   }
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
   resultado.aposDirigir = await estado();
@@ -170,7 +170,7 @@ async function main() {
   resultado.aposFreio = await estado();
   await tecla('KeyF', 'f', 70); await dormir(4000);
   await avaliar(`(()=>{const w=window.__ALL_SAINTS__.waterRuntime;
-    if(window.__r14Feet)window.__r14Feet=[w.boatMesh.position.x+3,0,w.boatMesh.position.z];return 1;})()`);
+    if(window.__r14Feet)window.__r14Feet=[w.boatMesh.position.x+3,-0.2,w.boatMesh.position.z];return 1;})()`);
   await dormir(3000);
   resultado.aposDesembarque = await estado(); gravar();
   resultado.fotoNado = await fotoDe('nado-canal.png');
