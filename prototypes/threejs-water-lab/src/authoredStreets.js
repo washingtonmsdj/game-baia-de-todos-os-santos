@@ -487,6 +487,36 @@ function pontoCobertoFaixa(cob, x, z, y) {
   }
   return false;
 }
+// pente fino r15: primeira aresta do tri na orientacao que o subtractTri
+// usa (t normalizado p/ area >= 0, invertendo se preciso), ou null se
+// degenerada. Peca com todos os vertices fora dessa aresta (side <= 0,
+// mesma aritmetica do clipBoth), ja dedupada e area2 > 2e-5 tem
+// subtractTri(peca, tri) === [peca]: o 1o clip devolve a peca inteira
+// como unico outside e o rest (vertices sobre a aresta, colinear) tem
+// area ~0, sem piece nas arestas seguintes. Pular o subtractTri nessas
+// pecas nao muda fragmentacao, ordem nem o filtro de lasca; AABB longe
+// sozinho fragmentaria nas extensoes das outras arestas.
+function primeiraAresta(tri) {
+  let t = tri.map(v => [v[0], v[2]]);
+  const n = t.length;
+  let ar = 0;
+  for (let i = 0; i < n; i++) ar += t[i][0] * t[(i + 1) % n][1] - t[(i + 1) % n][0] * t[i][1];
+  if (ar < 0) t = t.slice().reverse();
+  const a = t[0], b = t[1], dx = b[0] - a[0], dz = b[1] - a[1];
+  return dx === 0 && dz === 0 ? null : [a[0], a[1], dx, dz];
+}
+function foraDaPrimeiraAresta(poly, aresta) {
+  if (!aresta || poly.length < 3) return false;
+  const ax = aresta[0], az = aresta[1], dx = aresta[2], dz = aresta[3];
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const v = poly[i], w = poly[(i + 1) % poly.length];
+    if (dx * (v[2] - az) - dz * (v[0] - ax) > 0) return false;
+    if (Math.abs(w[0] - v[0]) <= 1e-9 && Math.abs(w[2] - v[2]) <= 1e-9) return false;
+    s += v[0] * w[2] - w[0] * v[2];
+  }
+  return Math.abs(s) / 2 > 2e-5;
+}
 // poly menos polígono convexo (triângulo ou n-gon), em planta.
 function subtractTri(poly, tri) {
   let t = tri.map(v => [v[0], v[2]]);
@@ -625,10 +655,15 @@ function recortarPorCelulas(tri, cob, yAt) {
         if (!encosta) continue;
         tocou = true;
         // loop com push no lugar do flatMap: mesma ordem, mesmos pedacos (r13).
-        // subtractTri roda em toda peca como antes (pular a longe mudaria a
-        // fragmentacao, nao so o custo).
+        // Peca fora da 1a aresta de o pula o subtractTri (r15: resultado
+        // provado [q], AABB reaproveitado); as demais como antes.
+        const aresta0 = primeiraAresta(o);
         const novoLocal = [], novoAabb = [];
-        for (const q of local) for (const p of subtractTri(q, o)) { novoLocal.push(p); novoAabb.push(aabbXZ(p)); }
+        for (let i = 0; i < local.length; i++) {
+          const q = local[i];
+          if (foraDaPrimeiraAresta(q, aresta0)) { novoLocal.push(q); novoAabb.push(localAabb[i]); }
+          else for (const p of subtractTri(q, o)) { novoLocal.push(p); novoAabb.push(aabbXZ(p)); }
+        }
         local = novoLocal; localAabb = novoAabb;
         if (!local.length) break;
       }
@@ -703,8 +738,12 @@ export function recortarTrianguloExato(tri, cob) {
     const oAabb = aabbXZ(o);
     if (!pieces.some(pc => !aabbLonge(aabbXZ(pc), oAabb) && satOverlap(pc, o))) continue;
     touched = true;
+    const aresta0 = primeiraAresta(o);   // peca fora dela: subtractTri === [pc] (r15)
     const novo = [];
-    for (const pc of pieces) for (const p of subtractTri(pc, o)) novo.push(p);
+    for (const pc of pieces) {
+      if (foraDaPrimeiraAresta(pc, aresta0)) novo.push(pc);
+      else for (const p of subtractTri(pc, o)) novo.push(p);
+    }
     pieces = novo;
     if (pieces.length > 96) return recortarPorCelulas(tri, cob, yAt); // denso demais p/ exato
   }
