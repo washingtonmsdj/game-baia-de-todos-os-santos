@@ -126,7 +126,8 @@ async function main() {
   // Teleporte declarado do corpo p/ ancora do pier (harness de prova).
   resultado.teleporte = JSON.parse(await avaliar(`JSON.stringify((()=>{
     const a=window.__ALL_SAINTS__;const antes=a.player.feet;
-    a.player.physics.body.setTranslation({x:-267.43,y:2.0,z:-303.8},true);
+    a.player.physics.body.setTranslation({x:-267.43,y:2.32,z:-303.8},true);
+    a.player.physics.body.setNextKinematicTranslation({x:-267.43,y:2.32,z:-303.8});
     return {antes,depois:a.player.feet};})())`));
   const assentado = await esperarAssentado(210000);
   resultado.assentado = assentado; gravar();
@@ -145,8 +146,8 @@ async function main() {
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
   const tDrive = Date.now();
   let fotoCanal = null;
-  while (Date.now() - tDrive < 150000) {
-    await dormir(5000);
+  while (Date.now() - tDrive < 90000) {
+    await dormir(4000);
     const e = await estado();
     const amostra = { tMs: Date.now() - tDrive, barco: e.agua.barco, mode: e.agua.mode,
       aboard: e.agua.aboard, calls: e.calls, feet: e.feet, falls: e.falls };
