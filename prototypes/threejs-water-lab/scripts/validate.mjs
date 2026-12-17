@@ -37,7 +37,17 @@ assert(water.gameplay.boats_supported === true, 'water must support boats');
 assert(water.gameplay.runtime_surface_query_required === true, 'runtime water query contract missing');
 assert(water.gameplay.runtime_buoyancy_required === true, 'runtime buoyancy contract missing');
 assert(WORLD.waterLevel === water.water_level_m, 'prototype water level drifted from authored contract');
-assert(WORLD.traffic.vehicles >= 12, 'traffic lab should exercise at least the production contract population');
+// Grafo legado (road_graph.json + src/traffic.js + src/roadGraph.js): as
+// checagens de integridade acima continuam valendo para o dado legado, mas a
+// exigência antiga de população (WORLD.traffic.vehicles >= 12, do contrato em
+// production.json) foi APOSENTADA em 17/12/2026 (onda 1, tarefa 3): a
+// simulação viva (UrbanSimulation em src/simulation/urban.js) roda com 8
+// carros, então o assert validava um contrato que o runtime não cumpre nem
+// consome. A divergência não é escondida: ela é registrada no campo
+// `legado` da saída abaixo. Se a população viva e o contrato forem
+// reconciliados um dia, restaurar um assert sobre a fonte viva, não sobre
+// este número legado.
+assert(Number.isInteger(WORLD.traffic.vehicles) && WORLD.traffic.vehicles > 0, 'legacy traffic population in production contract is not a positive integer');
 assert(foundation.schema === 'bay-of-all-saints/foundation-runtime-v1', 'foundation runtime schema mismatch');
 assert(foundation.coordinate_space === 'blender_world_meters', 'foundation coordinate space mismatch');
 assert(foundation.city.buildings.length >= 1000, 'foundation building set unexpectedly small');
@@ -68,7 +78,12 @@ console.log(JSON.stringify({
     boats: water.gameplay.boats_supported,
   },
   foundation: { buildings: foundation.city.buildings.length, terrainSamples: foundation.terrain.source_sample_count, grid: [foundation.terrain.grid.nx, foundation.terrain.grid.nz] },
-  trafficVehicles: WORLD.traffic.vehicles,
+  legado: {
+    grafo: 'road_graph.json (integridade checada; runtime vivo não consome traffic.js/roadGraph.js)',
+    trafficVehiclesContrato: WORLD.traffic.vehicles,
+    trafficVehiclesSimulacaoViva: 8,
+    divergenciaDeclarada: 'contrato legado declara 12 veículos; UrbanSimulation roda com 8; exigência >= 12 aposentada em 17/12/2026 (onda 1, tarefa 3)',
+  },
   integraBus: { assetId: integraBus.asset_id, sourceTriangles: integraBus.source_triangles, runtimeReady: integraBus.runtime_ready },
 }, null, 2));
 

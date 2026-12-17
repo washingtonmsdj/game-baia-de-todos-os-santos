@@ -150,11 +150,15 @@ def validate_release(manifest, public_root, production_bytes=None,
             err(f'{label}: bytes invalido {size!r}')
         path = public_root / url.lstrip('/')
         if not path.is_file():
-            err(f'{label}: arquivo ausente no disco: {url}')
+            err(f'{label}: arquivo ausente no disco: {url} '
+                '(pacote incompleto neste clone; gerar/obter a release '
+                'inteira, ver docs/RUNTIME_PACKAGE.md)')
             return None
         payload = path.read_bytes()
         if payload.startswith(LFS_PREFIX):
-            err(f'{label}: arquivo e ponteiro Git LFS, nao asset materializado')
+            err(f'{label}: arquivo e ponteiro Git LFS, nao asset '
+                'materializado (materializar com git lfs pull seletivo '
+                'ou regenerar o pacote, ver docs/RUNTIME_PACKAGE.md)')
             return None
         if _is_int(size) and len(payload) != size:
             err(f'{label}: bytes manifesto={size} disco={len(payload)}')
@@ -468,7 +472,19 @@ def main(argv=None):
     try:
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        print(json.dumps({'ok': False, 'errors': [f'manifesto ilegivel: {exc}']},
+        if not manifest_path.is_file():
+            # Clone limpo: runtime.json + releases/ sao gitignored e
+            # gerados; ausencia e o estado esperado, nao corrupcao.
+            errors = [
+                f'pacote de runtime ausente neste clone: {args.manifest} '
+                'nao existe (runtime.json e releases/ sao gitignored e '
+                'gerados, nao vem do clone); gerar com '
+                'tools/runtime/package_world.py a partir do staging '
+                'completo ou obter o artefato publicado — receita, '
+                'hashes e opcoes em docs/RUNTIME_PACKAGE.md']
+        else:
+            errors = [f'manifesto ilegivel: {exc}']
+        print(json.dumps({'ok': False, 'errors': errors},
                          ensure_ascii=False))
         return 1
     # public/world/runtime.json -> public/

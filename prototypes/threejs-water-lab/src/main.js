@@ -430,9 +430,46 @@ try {
   document.addEventListener('visibilitychange',()=>{paused=document.hidden;accumulator=0;last=performance.now();lastRender=0;});
   let contextLost=false;renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();contextLost=true;boot.falhar(new Error('Renderização interrompida (WebGL context lost).'));});renderer.domElement.addEventListener('webglcontextrestored',()=>{contextLost=false;accumulator=0;last=performance.now();lastRender=0;boot.pronto();});
   boot.pronto();
+  // configEfetiva (build canonico v0, docs/BUILD_CANONICO.md): flags da URL
+  // resolvidas contra o que realmente carregou, para o smoke afirmar a
+  // configuracao em vez de inferir de varios resumos. Somente leitura: nao
+  // liga, desliga nem aprova nada (approved:false segue nas candidatas).
+  // buildCanonico='v0' so quando a URL bate exatamente com a canonica v0;
+  // a automacao pode acrescentar autostart=1 (so pula a tela inicial).
+  // Qualquer outro parametro extra, ausente ou divergente => null.
+  const PARAMETROS_CANONICO_V0={ruas:'1',costa:'1',water:'1',traffic:'1',vehicle:'1',npc:'calcada',audio:'1',camera:'tp',clima:'dia',vida:'1',instancing:'1'};
+  const configEfetiva=()=>{
+    const chaves=[...new Set(params.keys())];
+    const canonicoV0=Object.entries(PARAMETROS_CANONICO_V0).every(([k,v])=>params.get(k)===v)
+      &&chaves.every(k=>k in PARAMETROS_CANONICO_V0||k==='autostart');
+    return {
+      buildCanonico:canonicoV0?'v0':null,
+      approved:false,
+      urlSearch:location.search,
+      parametros:Object.fromEntries(chaves.map(k=>[k,params.get(k)])),
+      resolvido:{
+        ruas:{optIn:ruasOptIn,rede:params.get('rede')!=='0',loaded:ruasResumo.loaded,fonte:ruasResumo.fonte,fallback:ruasResumo.fallback,erro:ruasResumo.erro,approved:false},
+        costa:{optIn:costaOptIn,loaded:costaResumo.loaded,erro:costaResumo.erro,approved:false},
+        orlaProcedural:{optIn:params.get('orla')!=='0',ativa:Boolean(orlaDoc)},
+        water:{optIn:waterEnabled,enabled:Boolean(water)},
+        traffic:{optIn:trafficOptIn,terrainReview,enabled:trafficEnabled},
+        viagem:{optIn:viagemOptIn,fonte:viagensIa.resumo.fonte},
+        vehicle:{optIn:vehicleEnabled,enabled:Boolean(vehicle)},
+        npc:{modo:params.get('npc')??'slice',real:npcRealEnabled,calcada:npcCalcadaEnabled,fontePedonal:fontePedonal.fonte,motivo:fontePedonal.motivo},
+        curbs:{optIn:params.get('curbs')==='1',efetivo:curbsResumo.enabled,loaded:curbsResumo.loaded},
+        crossings:{optIn:crossingsOptIn,efetivo:crossingsResumo.enabled,loaded:crossingsResumo.loaded},
+        audio:{optIn:audioEnabled,...climaAudio.snapshot()},
+        camera:{parametro:params.get('camera'),inicial:modoPorNome(params.get('camera'),params.get('topdown')==='0'?'primeira-pessoa':modoPorNome(cameraSalva.modo,'top-down')),atual:cameraModos.mode},
+        clima:{parametro:params.get('clima'),url:climaUrl,efetivo:visualLife?visualLife.snapshot().clima:climaAudio.snapshot().clima},
+        vida:{optIn:params.get('vida')!=='0',enabled:Boolean(visualLife)},
+        instancing:{optIn:params.get('instancing')!=='0'},
+        autostart:menu.snapshot().autostart,
+      },
+    };
+  };
   // carAsset no snapshot: smoke distingue asset real (loaded:true) de
   // fallback declarado (ex.: ponteiro LFS); trafego desligado declara motivo.
-  const stats=()=>({...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,ruasAutorais:ruasResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},batidaPedestre:snapshotDetectorBatidaPedestre(batidaPedestre),release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),pixelRatioAtual:pixelRatioAtual.snapshot(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,cameraMode:cameraModos.snapshot(),visualLife:visualLife?visualLife.snapshot():{enabled:false},climaAudio:climaAudio.snapshot(),marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot(),menu:menu.snapshot(),saveMissao:ultimoSaveMissao});
+  const stats=()=>({configEfetiva:configEfetiva(),...simulation.snapshot(),player:{position:player.feet,grounded:player.grounded,falls:player.falls,distance:player.distance},streaming:city.controller.getStats(player.feet),water:{enabled:Boolean(water),level:water?.userData.waterLevel??null,heightAtPlayer:waterRuntime?.heightAtPlayer??null,mode:waterRuntime?.mode??'A PÉ',aboard:waterRuntime?.aboard??false,underwater:waterRuntime?.underwater??false,fogBlend:waterRuntime?.fogBlend??0,current:waterRuntime?.current??{vx:0,vz:0,speed:0},caustics:waterRuntime?.caustics??null,foam:waterRuntime?.foam??null,reflection:waterRuntime?.reflection??null,audio:waterRuntime?.audio??null},trafficGate:{terrainReview,optIn:trafficOptIn,enabled:trafficEnabled},carAsset:view.carAsset??{loaded:false,fallback:false,reason:trafficEnabled?'view sem carAsset':'trafego desligado (terrain_review sem ?traffic=1)'},pedestrianGraph:{enabled:npcRealEnabled||npcCalcadaEnabled,modo:params.get('npc')??'slice',...(npcCalcadaEnabled?(redeCalcada?.resumo??{loaded:false}):(grafoPedonalReal?.resumo??{loaded:false})),fonte:fontePedonal.fonte,motivo:fontePedonal.motivo,resumo:fontePedonal.resumo},urbanSlice:urbanSlice.resumo,crossings:crossingsResumo,curbs:curbsResumo,ruasAutorais:ruasResumo,roadNetwork:{...roadNetwork.resumo,rotasIa:rotasIa.resumo,viagensIa:{optIn:viagemOptIn,...viagensIa.resumo}},vehicle:vehicle?vehicle.snapshot():{enabled:false},batidaPedestre:snapshotDetectorBatidaPedestre(batidaPedestre),release:manifest.release??null,omittedAssets:manifest.omitted_assets??[],source:manifest.source,render:{fps,...renderInfo.snapshot(),pixelRatio:renderer.getPixelRatio(),pixelRatioAtual:pixelRatioAtual.snapshot(),width:innerWidth,height:innerHeight,maxFps:maxFpsAtual,qualidadeAdaptativa:qualidadeAdaptativa.snapshot(),...perf.snapshot()},overview,contextLost,cameraMode:cameraModos.snapshot(),visualLife:visualLife?visualLife.snapshot():{enabled:false},climaAudio:climaAudio.snapshot(),marcos:resumoMarcos(marcosReais),minimapa:minimapa.snapshot(),bussola:bussola.snapshot(),objetivo:objetivo.snapshot(),help:help.snapshot(),pause:pauseMenu.snapshot(),boot:boot.snapshot(),menu:menu.snapshot(),saveMissao:ultimoSaveMissao});
   window.__ALL_SAINTS__={version:'urban-slice-v1',costa:costaResumo,camera,cameraModos,player,traffic:simulation,simulation,physics,config,roadNetwork,rotasIa,viagensIa,renderer,officialCity:city,groundSurface,view,crossingGeometry,curbCollision,ruasAutorais:{doc:ruasDoc,objeto:ruasObjeto,resumo:ruasResumo},water,waterRuntime,vehicle,batidaPedestre,help,pauseMenu,menu,minimapa,bussola,objetivo,marcosReais,topDown,visualLife,avatarJogador,toggleCamera,enterOnFoot,reset:()=>enterOnFoot(),snapshot:stats};
   function animate(now) {
     requestAnimationFrame(animate);verificarDpr();const elapsed=(now-last)/1000;last=now;if(paused||menuAberto||helpOpen||pauseOpen||contextLost)return;

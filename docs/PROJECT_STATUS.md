@@ -1,5 +1,124 @@
 # Estado Atual do Projeto — Bay of All Saints
 
+## 17/12/2026 — Consolidação até 16/12: vertical slice urbano em Three.js; candidatas ainda não aprovadas
+
+Esta seção consolida, em 17/12/2026, o estado registrado nos arquivos do repositório até 16/12/2026. Ela substitui, para leitura do estado atual, a fotografia de 30/11/2026 da seção seguinte, sem apagar o histórico. A consolidação foi documental e estática: nenhum jogo, teste, gerador ou arquivo `.blend` foi executado ou alterado nesta atualização, e nenhuma candidata foi promovida por ela.
+
+Os arquivos mais recentes examinados foram modificados em 16/12/2026, entre 20:47 e 20:50 UTC (`prototypes/threejs-water-lab/src/main.js`, `src/simulation/urban.js`, `src/visualLife.js`, `src/runtime/cityInstancing.js` e `scripts/test-city-instancing.mjs`). Portanto, o estado abaixo descreve o repositório como ele estava ao fim de 16/12, não uma validação nova feita em 17/12.
+
+### Resumo executivo
+
+O projeto deixou de ser apenas uma fase estrutural em Blender. Ele é hoje um **vertical slice urbano avançado e jogável em protótipo**, com runtime em Three.js, física Rapier e build Vite, concentrado no corredor Cidade Alta / Elevador Lacerda / Praça Cairu / Mercado Modelo / Cidade Baixa / waterfront.
+
+A força atual do projeto está no pipeline de mundo: OSM, DEM, Aleph, Blender, ortoimagem de referência, geradores versionados, gates, relatórios e separação explícita entre referência, candidata e produção. O gargalo atual não é gerar mais cidade. É **integração e produto**: definir um build canônico, reduzir a fragmentação por parâmetros de URL, provar um loop jogável curto e decidir formalmente se o Three.js é apenas o laboratório de runtime ou a engine do produto.
+
+Nada nesta consolidação altera os estados de aprovação registrados nas fontes. Em especial:
+
+- as ruas autorais rev. 10 continuam **candidatas**, com `approved=false` até gate humano;
+- a costa autoral continua **candidata**, com `approved: false` e opt-in `?costa=1`;
+- o relatório de performance de 16/12 continua `candidate`, com `approved: false`;
+- sem evidência nova nos arquivos examinados, permanecem as referências anteriores de produção/runtime em B30, autoria registrada em B41 e validação Blender em B56, agora acompanhadas pela candidata local B57 de 14/12 (`blender/salvador_lacerda_r30b57_escadaria_misericordia_candidate.blend`).
+
+### O que mudou desde 30/11/2026
+
+#### Ruas autorais e rede do MVP
+
+Entre 14 e 16/12, as ruas autorais evoluíram do corredor Chile–Ajuda–Vassouras para a rede inteira da área MVP, chegando à rev. 10. O registro completo está em `docs/AUTHORED_STREETS.md`.
+
+- Rev. 5 (15/12): gates duros da rede zerados no gerador, maior componente pedonal em 99,6%, cruzamentos bloqueados de 7 para 0 e níveis empilhados a revisar de 5 para 0, com as cinco escarpas decididas com evidência. O teste real registrado foi de caminhadas 12/12 (9.966 m, 0 quedas, 0 presos) e voltas de carro 12/12 (7.605 m).
+- Rev. 8 (16/12): ajuste das ruas à linha real das fachadas. Conflitos de fachada no gerador caíram de 255 para 37; prédios genéricos recortados, de 467 para 78; área recortada, de 12.716 m² para 152 m²; prédios flutuando, de 17 para 0.
+- Rev. 9 (16/12): traçado corrigido com ortoimagem da Prefeitura e janelas geradas apenas em parede real. No laboratório da cidade inteira, janelas no ar caíram de 11.942 para 0; no jogo, de 3.000/3.000 para 0/2.881.
+- Rev. 10 (16/12): Theatro Miguel Santana, MUNCAB e Mercado Modelo medidos pela ortoimagem. Marcos no espaço da rua ficaram em 36, com 20,5 m² na pista e 10,1 m² na calçada; arestas de navegação bloqueadas caíram de 71 para 62. O teste real registrado foi de caminhadas 16/16 (17.850 m, 0 quedas, 0 presos) e carros 16/16 (8.035 m).
+
+Esses resultados são evidência registrada nas fontes, não uma reexecução feita nesta consolidação. A rev. 10 continua candidata. Permanecem, entre outros pontos, a regressão do Palacete Tira-Chapéu (2,74 m² para 9,17 m² no espaço da rua), a Ladeira do Ferrão tratada como via de carro apesar de `access=no, foot=yes` no OSM e de largura real estreita, e a divergência de escala/posição do modelo do Mercado Modelo em relação à ortoimagem.
+
+#### Costa, água, nado e barco
+
+A costa autoral foi documentada em `docs/COSTA_AUTORAL.md` como candidata opt-in (`?costa=1`, com água visual em `?water=1`). Ela recorta terreno exportado sobre o mar, cria parede de cais com visual e colisão coerentes, fundo candidato, decks dos píeres B56, passarela do Cairu e quatro saídas da água.
+
+Os testes reais registrados na fonte foram: caminhar, entrar na água, nadar e voltar por 4/4 saídas (88,7 m cada, 0 quedas, 0 presos); passarela terra ↔ píer com 79,9 m e 0 queda; mergulho e emersão sem queda; e barco do spawn do Cairu ao mar aberto e de volta em 385 m, com 0 colisão e 0 encalhe.
+
+Isso supera a descrição antiga de que nado, mergulho e barco não estavam ligados ao runtime. No `main.js` de 16/12, `createWaterRuntime` é importado e instanciado quando `?water=1` está ativo. A batimetria, porém, continua candidata e não medida; praia não foi gerada porque o dado do MVP indica cais, não praia; e os píeres lineares continuam apenas como referência, sem largura inventada.
+
+#### Câmera e experiência do jogador
+
+A decisão de produto registrada em `docs/CAMERA_MODES.md` é que o jogo final seja em **terceira pessoa estilo GTA**, embora o padrão ao abrir ainda seja top-down. Os modos top-down, terceira pessoa e primeira pessoa existem e alternam com a tecla `C`; em veículo, continua a câmera de perseguição.
+
+O documento de câmera, de 15/12, ainda dizia que o patch de ligação ao `main.js` não estava aplicado. No `main.js` de 16/12, `criarCameraModos` já é importado e usado, portanto essa parte do documento está superada. Continuam pendentes, segundo a fonte, medição em GPU real com mouse/pointer lock reais, colisão e suavização equivalentes para a câmera do veículo, avatar animado definitivo, troca de ombro e câmera de mira.
+
+Também entraram ou foram consolidados no runtime: tela inicial, boot screen, ajuda, menu de pausa e configurações, HUD, minimapa do corredor, bússola de marcos, objetivo/tutorial, save de missão, vida visual, clima/áudio, qualidade adaptativa, instancing da cidade e diagnóstico de performance/renderização.
+
+#### Veículo, tráfego e pedestres
+
+O `main.js` atual importa e pode instanciar veículo dirigível experimental com `?vehicle=1`. Tráfego, viagens origem–destino da IA, NPC no grafo pedonal real, NPC na rede de calçada, travessias e colisão de meio-fio também têm caminhos de código próprios, vários deles opt-in (`?traffic=1`, `?viagem=1`, `?npc=real`, `?npc=calcada`, `?curbs=1`).
+
+Quando o slice está em `terrain_review`, o tráfego só liga com `?traffic=1`. Essa é uma proteção correta de validação, mas também mostra que ainda não existe uma única configuração padrão que represente "o jogo" nesta fase.
+
+#### Performance
+
+O relatório `docs/reports/perf/perf_gtx750.json`, de 16/12, mediu o protótipo em uma GeForce GTX 750 com a URL `?ruas=1&costa=1&water=1`. A leitura principal é que o limite observado era CPU por draw call, não preenchimento de pixel: renderizar em 409×307 ou 1920×1080 custou praticamente o mesmo.
+
+As mudanças registradas reduziram 62 draw calls na vista de benchmark e limitaram o passe de reflexo planar a no máximo uma vez por frame exibido. No frame lento de 15 substeps, o custo caiu de 56,8 ms para 39,1 ms. Em cadência normal, a diferença ficou dentro do ruído.
+
+O relatório continua candidato e registra pendências importantes: validar no runtime real após reiniciar o Vite, medir FPS com a janela do jogo em foco, reduzir as 266 malhas e 158 materiais da cidade oficial, decidir o reflexo planar no top-down e investigar o primeiro boot da sessão, que abortou por prazo em "Redes viária" após 89 s antes de um segundo boot bem-sucedido.
+
+### Estado por área
+
+| Área | Estado em 16/12 | Observação |
+|---|---|---|
+| Conceito e corredor do MVP | Definido | Salvador reconhecível e jogável, sem fidelidade cadastral como objetivo |
+| Runtime Three.js/Rapier | Jogável em protótipo | Jogador, física, cidade, HUD, minimapa, tutorial, save, pausa e diagnósticos |
+| Ruas autorais | Rev. 10 candidata | Gates e testes reais registrados; `approved=false` |
+| Costa e waterfront | Candidata opt-in | Cais, píeres, saídas da água, nado e barco testados nas fontes |
+| Câmera | Três modos ligados | Terceira pessoa é o modo final decidido; abertura ainda top-down |
+| Veículo dirigível | Experimental opt-in | `?vehicle=1`; câmera do veículo ainda sem o mesmo tratamento da câmera a pé |
+| Tráfego e pedestres | Sistemas existentes, integração parcial | Vários modos opt-in e gate de `terrain_review` |
+| Blender | B56 em validação; B57 candidata local | Sem evidência de promoção de produção nesta consolidação |
+| Engine definitiva | Não decidida formalmente | Three.js é a engine de fato do protótipo atual |
+| Loop de jogo | Não provado como produto | Há objetivo/tutorial e save, mas falta um loop curto completo e testado como diversão |
+| Distribuição web | Não pronta | Peso de dados, duplicações e streaming real ainda pendentes |
+
+### Escala atual do repositório examinado
+
+Na fotografia de 16/12, o protótipo tinha cerca de 90 arquivos em `prototypes/threejs-water-lab/src`, 138 entradas em `prototypes/threejs-water-lab/scripts`, 47 arquivos de teste Python em `tests` e 533 entradas em `prototypes/threejs-water-lab/public`. Os maiores módulos do runtime incluíam `visualLife.js` (64 KB), `authoredStreets.js` (56 KB), `simulation/urban.js` (50 KB), `main.js` (47 KB em 473 linhas densas) e `telaInicio.js` (41 KB).
+
+O peso de dados merece atenção própria. O `mvp-network.json` de 16/12 tem 73.159.912 bytes e aparece tanto em `artifacts/authored-streets/` quanto em `prototypes/threejs-water-lab/public/world/releases/authored-streets/`. Também há GLB de cidade de 36,9 MB, cópias de `city-core.glb` de 30,0 MB e múltiplas cópias de `surfaces.json` de 14,95 MB em releases diferentes. O pacote setorizado e os arquivos binários por setor são o caminho certo, mas o streaming real por distância continua pendente: setores de ruas e costa ainda são carregados no boot, segundo as fontes.
+
+### Riscos e blockers atuais
+
+1. **Documentação de segunda camada desatualizada.** Os READMEs de entrada (`README.md` raiz e `prototypes/threejs-water-lab/README.md`) foram alinhados a esta consolidação no mesmo ciclo de 17/12/2026, e a camada de entrada do `AGENTS.md` foi reescrita para o runtime Three.js/Rapier/Vite. O risco residual está na segunda camada: handoffs e documentos por sistema de outubro–novembro ainda descrevem a fase estrutural/Blender e podem induzir prioridade ou validação erradas em quem os seguir sem passar por esta seção.
+2. **Ausência de build canônico.** A combinação de parâmetros opt-in é útil para laboratório, mas fragmenta teste, performance e experiência. Falta uma configuração padrão única, nomeada e reproduzível, que seja o vertical slice oficial desta fase.
+3. **Loop de produto ainda não provado.** Cidade, tráfego, água e câmera avançaram mais rápido do que missão, conflito, recompensa e progressão. O próximo risco não é técnico; é construir um simulador de Salvador antes de provar o jogo.
+4. **Performance e boot.** Draw calls da cidade oficial, reflexo planar, carregamento de setores no boot e o episódio de boot de 89 s precisam de medição no build canônico, com janela em foco e hardware-alvo declarado.
+5. **Peso e duplicação de releases.** JSON de rede de 73,2 MB duplicado, GLBs grandes e releases repetidas dificultam distribuição web, revisão e limpeza segura.
+6. **Manutenção.** Módulos grandes e muitos scripts de smoke por rodada aumentam o custo de regressão. O `package.json` expõe poucos comandos oficiais (`dev`, `build`, `validate`, `smoke`, `check`, `preview` e gates D/E), sem um comando único que represente todos os gates relevantes.
+7. **Aprovação humana pendente.** Ruas rev. 10, costa e performance continuam candidatas. Gates automáticos verdes não substituem a revisão visual e de gameplay.
+8. **Licença e proveniência.** A ortoimagem da Prefeitura é referência de medição, com uso comercial proibido e necessidade de citação. Ela não deve virar ativo redistribuído nem sustentar, sozinha, uma decisão comercial futura sem resolução de licença ou fonte substituta.
+
+### Próximos passos recomendados
+
+1. **Congelar um build canônico do vertical slice.** Escolher uma única URL/configuração padrão, registrar parâmetros, dados, commit ou hash dos pacotes, resultado de smoke, FPS em janela focada e vídeo ou capturas de referência.
+2. **Atualizar os READMEs de entrada.** Alinhar `README.md` e `prototypes/threejs-water-lab/README.md` a esta seção, marcando claramente o que é padrão, o que é opt-in, o que é candidata e o que já foi superado.
+3. **Decidir o papel do Three.js.** Registrar se ele é laboratório descartável, engine do MVP web ou engine do produto. Essa decisão muda o quanto vale investir em instancing, streaming, avatar, animação e ferramentas.
+4. **Provar um loop de 10 minutos.** Usar tutorial, objetivo, minimapa, save e veículo existentes para fechar uma missão curta no corredor Lacerda–Mercado Modelo, com início, conflito, recompensa e fim, e testar com jogador sem explicação prévia.
+5. **Fazer a dieta de dados.** Deduplicar releases, aposentar cópias antigas com registro, comprimir ou setorizar o JSON da rede e definir orçamento de download e de boot.
+6. **Consolidar os gates.** Criar um comando único de validação do build canônico e arquivar ou agrupar os smokes históricos por rodada sem perder a evidência.
+7. **Fechar o gate humano das candidatas.** Revisar visual e gameplay de ruas rev. 10 e costa no build canônico antes de qualquer promoção para produção.
+
+### Fontes desta consolidação
+
+- `README.md`
+- `docs/AUTHORED_STREETS.md`
+- `docs/COSTA_AUTORAL.md`
+- `docs/CAMERA_MODES.md`
+- `docs/reports/perf/perf_gtx750.json`
+- `docs/reports/streets/rev10/`
+- `prototypes/threejs-water-lab/README.md`
+- `prototypes/threejs-water-lab/package.json`
+- `prototypes/threejs-water-lab/src/main.js`
+- listagens de `docs/`, `blender/`, `tests/`, `prototypes/threejs-water-lab/src`, `prototypes/threejs-water-lab/scripts` e `prototypes/threejs-water-lab/public` em 17/12/2026, refletindo modificações até 16/12/2026
+
+
 ## 30/11/2026 — B56: gameplay pedonal dos píeres em validação
 
 A revisão local mais recente de validação é blender/salvador_lacerda_r30b56_pieres_gameplay.blend (R30B.56), SHA-256 456700b06ee738630f27a42e8245097347bf96da5ec2bc1953a66f3223d897fd. O hash do arquivo local confere com world/areas/mvp-centro-lacerda/blender-revisions.json. B56 deriva de B55 e permanece validation_candidate; não é fonte de produção nem aprovação final. A produção/runtime continuam apontando para B30, e a autoria registrada continua B41. B97 permanece em outro dispositivo e não deve ser promovida ou substituída por esta sessão.

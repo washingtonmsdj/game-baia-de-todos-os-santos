@@ -9,17 +9,25 @@ O MVP atual está concentrado no corredor **Cidade Alta / Elevador Lacerda / Pra
 
 O objetivo de longo prazo é construir uma Salvador ampla, reconhecível e sistêmica, com carros, pedestres, NPCs, trânsito, missões, atividades e expansão por bairros — sem transformar a cidade real em uma restrição que prejudique a jogabilidade.
 
+**Estado em 17/12/2026 (consolidado até 16/12):** o projeto é um vertical slice urbano avançado e jogável em protótipo Three.js/Rapier, com ruas autorais rev. 10 e costa autoral ainda candidatas (`approved=false`). O gargalo atual é integração e produto — build canônico, loop jogável curto e decisão formal sobre a engine — não gerar mais cidade. O detalhamento está na primeira seção de [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+
 ## Comece por aqui
 
 Para entender o estado atual sem depender de conversas anteriores:
 
 1. [`AGENTS.md`](AGENTS.md)
-2. [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md)
-3. [`docs/PROJECT_VISION.md`](docs/PROJECT_VISION.md)
-4. [`docs/GAMEPLAY_FIDELITY_POLICY.md`](docs/GAMEPLAY_FIDELITY_POLICY.md)
-5. [`docs/CODEX_HANDOFF.md`](docs/CODEX_HANDOFF.md)
+2. [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md) — comece pela consolidação de 17/12/2026, no topo
+3. [`prototypes/threejs-water-lab/README.md`](prototypes/threejs-water-lab/README.md) — como rodar o protótipo jogável, controles e parâmetros opt-in
+4. [`docs/PROJECT_VISION.md`](docs/PROJECT_VISION.md)
+5. [`docs/GAMEPLAY_FIDELITY_POLICY.md`](docs/GAMEPLAY_FIDELITY_POLICY.md)
+6. [`docs/AUTHORED_STREETS.md`](docs/AUTHORED_STREETS.md) — ruas autorais até a rev. 10 candidata
+7. [`docs/COSTA_AUTORAL.md`](docs/COSTA_AUTORAL.md) — costa, cais, píeres, nado e barco candidatos
+8. [`docs/CAMERA_MODES.md`](docs/CAMERA_MODES.md) — top-down, terceira e primeira pessoa
+9. [`docs/CODEX_HANDOFF.md`](docs/CODEX_HANDOFF.md)
 
-`docs/PROJECT_STATUS.md` é o documento vivo que registra cena oficial, revisão ativa, blockers e próximos passos.
+`docs/PROJECT_STATUS.md` é o documento vivo que registra estado atual, candidatas, blockers e próximos passos. Seções antigas dele são histórico e não devem ser lidas como estado atual quando a consolidação do topo disser outra coisa.
+
+A configuração única de avaliação do vertical slice é o **build canônico v0**, registrado como **candidato declarado, pendente de aprovação formal** em [`docs/BUILD_CANONICO.md`](docs/BUILD_CANONICO.md) (registro legível por máquina em `docs/reports/canonical/boas-slice-v0.json`). Registrá-lo não promove ruas rev. 10, costa nem performance, que seguem `approved=false`.
 
 ## Princípio central
 
@@ -47,24 +55,22 @@ Leia a política completa em [`docs/GAMEPLAY_FIDELITY_POLICY.md`](docs/GAMEPLAY_
 
 ## Foco atual do desenvolvimento
 
-A fase atual ainda é estrutural e funcional, antes de arte pesada:
+A base estrutural e o vertical slice urbano já existem em protótipo. O foco atual é integração, validação e produto, antes de expandir Salvador em grande escala:
 
-1. entender georreferenciamento e terreno;
-2. localizar erros reais por região;
-3. corrigir apenas o que afeta identidade, continuidade ou gameplay;
-4. estabilizar escarpa/coastline/cais;
-5. estabilizar ruas e cruzamentos prioritários;
-6. preparar superfícies para caminhada e veículos;
-7. preparar colisão e navegação;
-8. consolidar Hero assets;
-9. montar um vertical slice jogável;
-10. só depois expandir Salvador em grande escala.
+1. congelar um **build canônico** do vertical slice, com uma única configuração padrão reproduzível;
+2. fechar o gate humano das candidatas de ruas autorais rev. 10 e da costa autoral, sem promovê-las só por gates automáticos;
+3. provar um loop jogável curto e divertido no corredor Lacerda–Mercado Modelo, com início, conflito, recompensa e fim;
+4. decidir formalmente o papel do Three.js: laboratório, engine do MVP web ou engine do produto;
+5. medir performance e boot no build canônico, com janela em foco e hardware-alvo declarado;
+6. reduzir peso e duplicação de dados/releases e completar o streaming real por setor;
+7. consolidar os gates em um comando único de validação;
+8. só depois expandir Salvador em grande escala e investir em arte pesada.
 
 ## Cena Blender
 
 A cena oficial atual está versionada em Git LFS sob `blender/`.
 
-Caminho, SHA-256 e revisão ativa estão em [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md).
+Caminho, SHA-256 e revisão ativa estão em [`docs/PROJECT_STATUS.md`](docs/PROJECT_STATUS.md). Na consolidação de 17/12/2026, sem evidência nova de promoção, permaneciam as referências de produção/runtime em B30, autoria registrada em B41 e validação em B56, com a candidata local B57 de 14/12 ainda não aprovada.
 
 O projeto preserva separação entre:
 
@@ -163,20 +169,21 @@ Exemplos esperados:
 
 ## Engine
 
-A engine definitiva ainda **não foi escolhida**.
+A engine definitiva ainda **não foi escolhida formalmente**.
 
-Godot, Unity e Unreal podem ser avaliados futuramente, mas o pipeline atual deve permanecer neutro.
+Na prática, o protótipo jogável atual roda em **Three.js + Rapier + Vite** (`prototypes/threejs-water-lab/`). É a engine de fato do vertical slice, mas ainda não há registro de decisão de que ela seja a engine do produto. Godot, Unity e Unreal continuam alternativas possíveis, e o pipeline de mundo deve permanecer o mais neutro possível até essa decisão.
 
-A escolha será baseada num vertical slice funcional real, comparando:
+A decisão deve ser tomada sobre o build canônico do vertical slice, comparando:
 
-- personagem;
+- personagem e animação;
 - veículos;
 - IA de pedestres/trânsito;
 - navegação;
 - streaming;
 - iluminação;
-- performance;
-- manutenção do pipeline.
+- performance no hardware-alvo;
+- manutenção do pipeline;
+- custo de migrar dados, colisão e simulação já provados.
 
 ## Vertical slice prioritário
 
@@ -188,20 +195,26 @@ Cidade Alta
 → Cidade Baixa / waterfront
 ```
 
-Esse trecho deverá provar, antes da expansão grande:
+Esse trecho já prova, em protótipo e com vários sistemas ainda opt-in ou candidatos:
 
-- caminhada;
-- colisão;
-- câmera;
-- veículo controlável;
-- veículos IA básicos;
-- NPCs/pedestres;
-- navmesh/conectividade;
-- tráfego/interseções mínimos;
-- água;
-- iluminação;
-- streaming;
-- performance.
+- caminhada e colisão no corredor e na rede autoral candidata;
+- câmera top-down, terceira pessoa e primeira pessoa;
+- veículo controlável experimental (`?vehicle=1`);
+- veículos IA, tráfego, sinais e travessias;
+- NPCs/pedestres em modos de grafo real e de rede de calçada;
+- conectividade pedonal e veicular medida por gates e testes reais registrados;
+- costa, água, nado, mergulho e barco candidatos;
+- HUD, minimapa, bússola, objetivo/tutorial, save de missão, pausa e configurações;
+- vida visual, clima/áudio e qualidade adaptativa.
+
+Ainda falta provar, antes da expansão grande:
+
+- um build canônico único, sem depender de combinação manual de parâmetros de URL;
+- um loop de jogo curto completo e divertido;
+- performance e boot estáveis no hardware-alvo, com streaming real por setor;
+- aprovação humana das candidatas de ruas e costa;
+- avatar/personagem definitivo e animação;
+- distribuição web com orçamento de download definido.
 
 ## Dados geográficos e Aleph
 
@@ -235,13 +248,19 @@ tools/terrain/compare_dem_osm_coverage.py
 tools/terrain/audit_road_profiles.py
 tools/terrain/fit_dem_blender_vertical.py
 tools/terrain/analyze_vertical_domains.py
+tools/world/build_coast.py
+tools/world/package_authored_network.py
+tools/world/extract_facades.py
+tools/world/trim_buildings.py
 ```
+
+A ortoimagem da Prefeitura de Salvador é usada apenas como referência de medição para traçado e plantas candidatas. Os tiles não devem ser salvos nem redistribuídos como ativo do jogo; o uso comercial é proibido e a Prefeitura deve ser citada, conforme registrado em [`docs/AUTHORED_STREETS.md`](docs/AUTHORED_STREETS.md).
 
 A coleção `SOURCE_GEOREF | STRUCTURAL_REFERENCE` é somente referência e não deve ser automaticamente transformada em arte final.
 
 ## Referências visuais
 
-Referências fotográficas são apoio secundário nesta fase. A prioridade é estrutura e gameplay.
+Referências fotográficas são apoio secundário. A prioridade é integração, gameplay e validação do vertical slice; referência visual entra quando um marco, fachada ou traçado precisa de evidência.
 
 O catálogo permanece disponível quando detalhe arquitetônico for necessário, mas não deve bloquear terreno, vias, colisão, navegação ou gameplay.
 

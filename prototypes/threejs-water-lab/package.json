@@ -12,7 +12,9 @@
     "preview": "vite preview --host 0.0.0.0",
     "stage:bus": "node scripts/stage-integra-bus.mjs",
     "smoke:de": "node scripts/runtime-smoke-gates-de.mjs",
-    "test:gates-de": "node scripts/test-gates-de.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "test:gates-de": "node scripts/test-gates-de.mjs",
+    "check:all": "node scripts/run-tests.mjs --check-all"
   },
   "dependencies": {
     "three": "^0.180.0"

@@ -4,10 +4,10 @@
   "name": "MVP Centro — Elevador Lacerda, Praça Cairu e Mercado Modelo",
   "status": "blockout",
   "bounds_wgs84": {
-    "south": null,
-    "west": null,
-    "north": null,
-    "east": null
+    "south": -12.977,
+    "west": -38.5155,
+    "north": -12.969,
+    "east": -38.508
   },
   "coordinate_system": {
     "source_crs": "EPSG:3857 + WGS84/OSM",
@@ -19,8 +19,8 @@
   "aleph_capture": {
     "capture_id": "aleph-20260924T205631Z-aqqo7pkx",
     "pinned_commit": "d24c61507481a91a0dd6afac4f97626a4e5ea780",
-    "manifest_sha256": null,
-    "source_summary": null
+    "manifest_sha256": "ee52c8dfca67b5aac6bfd364d9878d61e875c152d78b8ceff8dfc8461f035a18",
+    "source_summary": "docs/reports/aleph/mvp-centro-lacerda/source_summary.json"
   },
   "fidelity_targets": {
     "roads": "high",
@@ -29,7 +29,7 @@
     "hero_assets": "high"
   },
   "notes": [
-    "Não preencher bounds manualmente por estimativa; recuperar do manifest.json original ou de fonte geográfica validada.",
+    "Bounds, manifest_sha256 e source_summary preenchidos em 17/12/2026 a partir de docs/reports/aleph/mvp-centro-lacerda/source_summary.json (bounds [-12.977, -38.5155, -12.969, -38.508] = sul, oeste, norte, leste); âncora segue candidate, com meters_per_blender_unit e rotation_true_north_deg nulos até fechamento com múltiplos anchors.",
     "Ruas, coastline/cais e relevo têm prioridade estrutural antes de decoração pesada.",
     "Hero assets devem ser comparados com referências visuais antes de aprovação."
   ]

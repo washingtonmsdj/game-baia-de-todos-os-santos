@@ -80,6 +80,15 @@ Quando uma captura for feita pelo Aleph, preservar o `manifest.json` original e 
 - **Aplicações atuais:** referência de relevo, blockout e validação de diferenças de altitude.
 - **Regra:** antes de distribuição comercial, registrar a origem/licença efetiva do dataset de elevação usado na captura.
 
+### Ortoimagem da Prefeitura de Salvador
+
+- **Uso:** `REFERENCIA_INTERNA` — apenas referência de medição para traçado e plantas candidatas.
+- **Registro formal:** entrada `prefeitura-salvador-ortoimagem` em `docs/references/SOURCE_REGISTRY.json` (criada em 17/12/2026, somente a partir de evidência presente no clone: `README.md`, consolidação de 17/12 em `docs/PROJECT_STATUS.md` e seção correspondente em `docs/AUTHORED_STREETS.md`).
+- **Restrições conhecidas:** uso comercial proibido; citação da Prefeitura obrigatória; tiles não devem ser salvos nem redistribuídos como ativo do jogo. Nenhum tile está versionado no repositório (verificado em 17/12/2026: nenhum `.tif`/`.tiff`/`.ecw` em `git ls-files`).
+- **Medições derivadas registradas:** rev. 9 das ruas autorais (16/12/2026, traçado corrigido com a ortoimagem) e rev. 10 (16/12/2026, Theatro Miguel Santana, MUNCAB e Mercado Modelo medidos por ela), conforme a consolidação de 17/12. Ambas seguem candidatas, com `approved=false`; este registro não promove candidata alguma.
+- **Pendências declaradas (fonte primária pode estar só no PC do Ordax):** órgão/portal e URL exatos de origem, data de acesso/obtenção, ano e resolução do levantamento, texto/captura dos termos de uso, texto exato de citação exigido e hash do material efetivamente usado. Esses campos ficam nulos no registro até a fonte primária ser fornecida — não inventar data, hash ou termo de licença.
+- **Destino comercial (decisão D4, do Ordax — não decidida aqui):** (a) pedir autorização à Prefeitura; (b) tratar as medições rev. 9/10 como descartáveis e revalidá-las com fonte licenciada antes de vender; (c) assumir distribuição não comercial. **Recomendação registrada:** (b) como salvaguarda principal, sem expandir a dependência da ortoimagem, com (a) tentada em paralelo como oportunidade e não como caminho crítico. Enquanto D4 não for decidida, a ortoimagem não deve sustentar, sozinha, uma decisão comercial futura.
+
 ### Google Satellite obtido pelo Aleph
 
 - **Uso:** `PROIBIDO_PRODUCAO`
@@ -120,6 +129,7 @@ Antes de qualquer build público/comercial, criar uma revisão específica de cr
 - atribuição OpenStreetMap;
 - licença ODbL e escopo do dado utilizado;
 - licenças de datasets de elevação/ortofoto adotados;
+- citação da Prefeitura de Salvador pela ortoimagem de referência de medição (texto exato ainda pendente da fonte primária; uso comercial proibido até decisão D4/autorização — ver seção acima);
 - fontes de fotografias/referências que precisem atribuição;
 - avisos de software de terceiros incorporado/distribuído.
 

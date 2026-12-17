@@ -508,3 +508,44 @@ e sem céu por trás (antes × depois em `docs/reports/terrain/`).
 - Saída: `public/data/shore-skirt.json` e `docs/reports/terrain/shore_skirt_report.json` (1.216 triângulos, 0 degenerados, 0 sobreposição com o terreno).
 - Runtime (`main.js`): visual e colisão vêm da mesma malha (política `terrain-gameplay-policy`): entra em `configColisao.surfaces` com role `terrain`. Teste de raios Rapier: 305/305 acertam a rampa. `?orla=0` desliga.
 - Não aprovada: trocar pela linha de costa real (Blender ou OSM `natural=coastline`) quando houver fonte.
+
+## Fontes de medição — ortoimagem da Prefeitura de Salvador (registro de 17/12/2026)
+
+Esta seção é o registro prometido pelo `README.md` raiz ("conforme registrado
+em `docs/AUTHORED_STREETS.md`"), que até 17/12/2026 apontava para um documento
+sem nenhuma menção à ortoimagem — link quebrado, corrigido por esta seção.
+Ela foi escrita somente a partir de evidência presente no clone da VM
+(`README.md` e a consolidação de 17/12/2026 em `docs/PROJECT_STATUS.md`).
+Este documento, no clone, vai até a rev. 7; os artefatos e o registro detalhado
+das rev. 8–10 ainda estão fora do GitHub, portanto as medições abaixo são as
+declaradas na consolidação, não uma reauditoria feita na VM.
+
+- **Fonte:** ortoimagem da Prefeitura de Salvador. Órgão/portal, URL, data de
+  acesso, ano/resolução do levantamento, texto dos termos e texto exato de
+  citação **não constam do clone** (a fonte primária pode estar só no PC do
+  Ordax) e ficam declarados pendentes — sem inventar data, hash ou termo.
+- **Classe de uso:** `REFERENCIA_INTERNA`, apenas referência de medição para
+  traçado e plantas candidatas. Registro formal: entrada
+  `prefeitura-salvador-ortoimagem` em `docs/references/SOURCE_REGISTRY.json`;
+  política em `docs/DATA_PROVENANCE.md`.
+- **Restrições conhecidas:** uso comercial proibido; citação da Prefeitura
+  obrigatória; tiles não devem ser salvos nem redistribuídos como ativo do
+  jogo. Nenhum tile está versionado (verificado em 17/12/2026 na VM: nenhum
+  `.tif`/`.tiff`/`.ecw` em `git ls-files`).
+- **Medições derivadas (conforme a consolidação de 17/12/2026):**
+  - rev. 9 (16/12/2026): traçado corrigido com a ortoimagem e janelas geradas
+    apenas em parede real — janelas no ar de 11.942 para 0 no laboratório da
+    cidade inteira e de 3.000/3.000 para 0/2.881 no jogo;
+  - rev. 10 (16/12/2026): Theatro Miguel Santana, MUNCAB e Mercado Modelo
+    medidos pela ortoimagem; permanece registrada a divergência de
+    escala/posição do modelo do Mercado Modelo em relação a ela.
+- **Estado:** rev. 9/10 seguem candidatas, com `approved=false` até gate
+  humano. Este registro não promove candidata alguma nem autoriza
+  distribuição comercial do derivado.
+- **Destino comercial (decisão D4, do Ordax — não decidida aqui):**
+  (a) pedir autorização à Prefeitura; (b) tratar as medições rev. 9/10 como
+  descartáveis e revalidá-las com fonte licenciada antes de vender;
+  (c) assumir distribuição não comercial. **Recomendação registrada:**
+  (b) como salvaguarda principal — não expandir a dependência da ortoimagem
+  enquanto D4 não for decidida —, com (a) tentada em paralelo como
+  oportunidade, sem virar caminho crítico.

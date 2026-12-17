@@ -509,6 +509,79 @@ def subset(doc, binary, selected, parents):
     return struct.pack('<III',0x46546C67,2,28+len(raw)+len(packed)) + struct.pack('<II',len(raw),0x4E4F534A) + raw + struct.pack('<II',len(packed),0x004E4942) + packed
 
 
+LFS_POINTER_PREFIX = b'version https://git-lfs.github.com/spec/'
+
+
+def _lfs_pointer(path):
+    """Ponteiro Git LFS nao materializado -> {'oid', 'size'}; senao None."""
+    if not path.is_file() or path.stat().st_size > 1024:
+        return None
+    head = path.read_bytes()
+    if not head.startswith(LFS_POINTER_PREFIX):
+        return None
+    pointer = {}
+    for line in head.decode('utf-8', 'replace').splitlines():
+        if line.startswith('oid sha256:'):
+            pointer['oid'] = line.split(':', 1)[1].strip()
+        elif line.startswith('size '):
+            pointer['size'] = line.split(None, 1)[1].strip()
+    return pointer
+
+
+def preflight_inputs(contract, sem_onibus=False):
+    """Diagnostico fail-closed das entradas do pacote, antes de qualquer
+    gravacao: clone limpo sem LFS/staging reprova com a lista exata do
+    que falta e como obter, em vez de 'fonte alterada' (ponteiro LFS) ou
+    FileNotFoundError cru (staging gitignored). Lista vazia = pode seguir
+    para as conferencias de hash/proveniencia de sempre. Receita e
+    opcoes de distribuicao: docs/RUNTIME_PACKAGE.md."""
+    staging = contract['staging']
+    blender_hint = ('gerado na exportacao Blender '
+                    '(automation/blender/export_active_world.py na janela '
+                    'unica, com a fonte materializada); esta no .gitignore, '
+                    'nao vem de clone nem de git lfs pull')
+    checks = [
+        ('fonte do mundo', contract['world_source']['file'],
+         contract['world_source']['sha256'], ''),
+        ('staging da cidade (GLB)', staging['city'], None, ''),
+        ('proveniencia do staging da cidade',
+         str(Path(staging['city']).with_suffix('.json')), None, blender_hint),
+        ('superficies oficiais', staging['surfaces'], None, blender_hint),
+        ('staging foundation', staging['foundation'], None, ''),
+        ('staging roads', staging['roads'], None, ''),
+        ('malha autoral do corredor', AUTHORED_STREETS_SOURCE, None, ''),
+    ]
+    if 'urban_slice' in staging:
+        checks.append(('staging urban_slice', staging['urban_slice'],
+                       None, ''))
+    if not sem_onibus:
+        checks.append(('fonte do veiculo', contract['vehicle']['source']['file'],
+                       contract['vehicle']['source']['sha256'], ''))
+        checks.append(('staging do veiculo', staging['vehicle'], None, ''))
+    problems, lfs_missing = [], []
+    for label, relative, expected_sha, hint in checks:
+        path = resolve(relative)
+        if not path.is_file():
+            problems.append(f'ausente: {relative} ({label})'
+                            + (f' — {hint}' if hint else ''))
+            continue
+        pointer = _lfs_pointer(path)
+        if pointer is not None:
+            lfs_missing.append(relative)
+            detail = f"oid {pointer.get('oid', '?')}, {pointer.get('size', '?')} bytes declarados"
+            if expected_sha and pointer.get('oid') == expected_sha:
+                detail += '; oid confere com o sha256 do contrato, falta so materializar'
+            problems.append(
+                f'ponteiro Git LFS nao materializado: {relative} '
+                f'({label}; {detail})')
+    if lfs_missing:
+        problems.append(
+            'baixar somente o necessario (requer git-lfs instalado; nao '
+            'baixar o LFS inteiro): git lfs pull --include="'
+            + ','.join(lfs_missing) + '"')
+    return problems
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Empacota o mundo exportado para o runtime Three.js.')
     parser.add_argument('--sem-onibus', action='store_true',
@@ -522,6 +595,14 @@ def main(argv=None):
         parser.error('--ground-decimate-m não pode ser negativo')
     sem_onibus = args.sem_onibus
     contract = load_contract()
+    problems = preflight_inputs(contract, sem_onibus)
+    if problems:
+        raise ValueError(
+            'Pacote de runtime nao reproduzivel neste clone '
+            '(fail-closed, nada foi gravado):\n- '
+            + '\n- '.join(problems)
+            + '\nReceita, hashes esperados e opcoes de distribuicao: '
+              'docs/RUNTIME_PACKAGE.md (decisao D1 pendente).')
     require_source(contract['world_source'])
     if not sem_onibus:
         require_source(contract['vehicle']['source'])

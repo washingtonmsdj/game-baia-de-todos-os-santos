@@ -1,7 +1,7 @@
 {
   "schema": "bay-of-all-saints/source-registry-v1",
   "project": "Bay of All Saints",
-  "updated_at": "2026-09-28",
+  "updated_at": "2026-12-17",
   "sources": [
     {
       "id": "aleph-tool",
@@ -106,6 +106,64 @@
       "usage_class": "PROIBIDO_PRODUCAO",
       "purpose": [],
       "notes": "Não incorporar ao jogo/assets e não usar como fonte derivativa automática de produção."
+    },
+    {
+      "id": "prefeitura-salvador-ortoimagem",
+      "type": "imagery",
+      "name": "Ortoimagem da Prefeitura de Salvador",
+      "provider": "Prefeitura de Salvador",
+      "provider_portal_url": null,
+      "accessed_on": null,
+      "survey_year": null,
+      "resolution": null,
+      "license": null,
+      "license_terms_text": null,
+      "usage_class": "REFERENCIA_INTERNA",
+      "status": "PENDENTE_VERIFICACAO_FONTE_PRIMARIA",
+      "commercial_use_prohibited": true,
+      "attribution_required": true,
+      "attribution_text_exact": null,
+      "tiles_saved_or_redistributed": false,
+      "tiles_versioned_in_repository": false,
+      "purpose": [
+        "referência de medição para traçado e plantas candidatas"
+      ],
+      "derived_measurements": [
+        {
+          "revision": "ruas autorais rev. 9 (16/12/2026)",
+          "use": "traçado corrigido com a ortoimagem; janelas geradas apenas em parede real (janelas no ar: 11.942 para 0 no laboratório da cidade inteira; 3.000/3.000 para 0/2.881 no jogo, conforme a consolidação)",
+          "approved": false
+        },
+        {
+          "revision": "ruas autorais rev. 10 (16/12/2026)",
+          "use": "Theatro Miguel Santana, MUNCAB e Mercado Modelo medidos pela ortoimagem; divergência de escala/posição do modelo do Mercado Modelo em relação à ortoimagem permanece registrada",
+          "approved": false
+        }
+      ],
+      "evidence_in_repository": [
+        "README.md (edição local de 17/12/2026): referência de medição apenas; tiles não devem ser salvos nem redistribuídos; uso comercial proibido; Prefeitura deve ser citada",
+        "docs/PROJECT_STATUS.md, consolidação de 17/12/2026 (rev. 9, rev. 10 e risco nº 8)",
+        "docs/AUTHORED_STREETS.md, seção 'Fontes de medição — ortoimagem da Prefeitura de Salvador' (registro adicionado em 17/12/2026; o documento no clone vai até a rev. 7, rev. 8–10 ainda fora do GitHub)",
+        "verificação em 17/12/2026 na VM: nenhum arquivo .tif/.tiff/.ecw versionado (git ls-files)"
+      ],
+      "verification_required": [
+        "órgão/secretaria e portal/URL exatos de origem (fonte primária pode estar só no PC do Ordax)",
+        "data de acesso/obtenção e ano/resolução do levantamento",
+        "texto ou captura dos termos de uso aceitos",
+        "texto exato de citação exigido",
+        "hash do arquivo/tiles efetivamente usados, se existirem localmente — nenhum tile deve ser versionado para isso"
+      ],
+      "commercial_destination_decision": {
+        "id": "D4",
+        "status": "pendente — decisão do Ordax, não tomada neste registro",
+        "options": [
+          "(a) pedir autorização à Prefeitura para uso comercial",
+          "(b) tratar as medições rev. 9/10 como descartáveis e revalidá-las com fonte licenciada antes de vender",
+          "(c) assumir distribuição não comercial"
+        ],
+        "recommendation": "(b) como salvaguarda principal — não expandir a dependência da ortoimagem e revalidar as medições com fonte licenciada antes de qualquer venda; (a) pode ser tentada em paralelo como oportunidade, sem virar caminho crítico. Recomendação registrada em 17/12/2026, sem decisão do Ordax."
+      },
+      "notes": "Registro formal criado em 17/12/2026 somente a partir de evidência presente no clone e nos relatórios das frentes 11 e 13. Campos nulos são pendências declaradas, não valores estimados: não inventar data, hash ou termo de licença. A geometria candidata derivada (rev. 9/10) segue approved=false; este registro não promove candidata alguma nem autoriza distribuição comercial."
     }
   ]
 }
