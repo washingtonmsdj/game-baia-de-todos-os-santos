@@ -311,10 +311,12 @@ export function criarRaiosLente(THREE, opcoes) {
     lenteAtual = 0;
     raios.visible = false;
     lente.visible = false;
-    raiosGeo.dispose?.();
-    raiosMat.dispose?.();
-    lenteGeo.dispose?.();
-    lenteMat.dispose?.();
+    // Cada descarte protegido (mesma régua das partículas): um
+    // dispose que lança não vaza os outros três recursos nem
+    // escapa p/ quem desmonta — dispose é terminal, sem retry.
+    for (const recurso of [raiosGeo, raiosMat, lenteGeo, lenteMat]) {
+      try { recurso.dispose?.(); } catch { /* segue p/ o próximo */ }
+    }
   }
 
   return { object, update, snapshot, dispose };

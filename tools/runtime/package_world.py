@@ -15,6 +15,7 @@ import math
 import os
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -34,6 +35,23 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
 
 
+# Módulos locais que moldam o conteúdo gravado na release (setores,
+# manifesto, proveniência): o hash de cada um entra no id da release,
+# para mudar a lógica sem mudar entrada gerar release nova, nunca
+# sobrescrever a anterior com conteúdo diferente sob o mesmo id.
+# glb_resources (poda de materiais/texturas do setor) e
+# vehicle_staging (proveniência do ônibus no manifesto) faltavam:
+# mudar qualquer um republicava conteúdo novo na pasta da release
+# antiga (sonda 18/12). Fora da lista, de propósito, só gate/parse/
+# caminho: validate_release_assets e lfs_pointer aprovam/reprovam sem
+# gravar, json_estrito só lê, e production entrega o contrato já
+# hasheado inteiro no id. Import local novo tem de ser classificado
+# aqui ou na isenção do teste, senão a regressão reprova.
+PACKAGER_CONTENT_MODULES = (
+    'merge_sector.py', 'ground_slice.py', 'core_nodes.py',
+    'ground_decimate.py', 'glb_resources.py', 'vehicle_staging.py')
+
+
 def _doc_objeto(texto, rotulo):
     # Parser estrito SSOT: chave duplicada fazia a última vencer em
     # silêncio (approved/gates/skins trocados) e NaN atravessava o
@@ -46,9 +64,29 @@ def _doc_objeto(texto, rotulo):
 
 def atomic(path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_bytes(payload)
-    os.replace(temporary, path)
+    # Temporário exclusivo no mesmo diretório (mesma régua do
+    # water_polygon.py): o nome fixo <arquivo>.tmp pré-plantado como
+    # symlink fazia write_bytes sobrescrever o alvo fora da release e
+    # o replace publicar o próprio symlink como setor/manifesto —
+    # hash conferia pelo alvo, mas a release não era arquivo regular
+    # reproduzível (sonda 18/12). mkstemp cria com O_EXCL, nunca segue
+    # link plantado; erro no meio não deixa temporário órfão.
+    fd, temporary = tempfile.mkstemp(
+        dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            # mkstemp nasce 0600; asset de release é servido/copiado
+            # como o write_bytes anterior (0644 sob umask comum).
+            if hasattr(os, 'fchmod'):
+                os.fchmod(handle.fileno(), 0o644)
+            handle.write(payload)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 def read_glb(path):
@@ -643,11 +681,11 @@ def main(argv=None):
     authored_doc, authored_payload, authored_sha, authored_stats = load_authored_streets()
     hashes = {key:sha256(resolve(value)) for key,value in inputs.items() if not (sem_onibus and key == 'vehicle')}
     hashes['authored_streets'] = authored_sha
-    # Release amarra também os módulos do empacotador: mudar merge/
-    # fatiamento/papéis sem mudar entrada gera release nova, nunca
-    # sobrescreve a anterior com conteúdo diferente sob o mesmo id.
+    # Release amarra também os módulos que moldam o conteúdo
+    # (PACKAGER_CONTENT_MODULES, no topo): mudar merge/fatiamento/
+    # papéis/poda/proveniência sem mudar entrada gera release nova.
     packager_modules = {name:sha256(Path(__file__).with_name(name))
-                        for name in ('merge_sector.py','ground_slice.py','core_nodes.py','ground_decimate.py')}
+                        for name in PACKAGER_CONTENT_MODULES}
     release = hashlib.sha256(encode({'contract':contract,'inputs':hashes,'packager':sha256(__file__),'packager_modules':packager_modules,'sem_onibus':sem_onibus,'ground_decimate_m':args.ground_decimate_m})).hexdigest()[:20]
     public = resolve(contract['runtime']['public_root'])
     directory = public / 'world/releases' / release

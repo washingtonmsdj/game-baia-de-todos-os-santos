@@ -327,6 +327,22 @@ check('dado hostil dentro da polilinha degrada sem lançar', () => {
   assert.equal(quebrado.ok, true);
   assert.equal(quebrado.segmentCount, 1);
   near(quebrado.distanceAt(15, 3).distanceM, 3);
+  // Regressão: nó cíclico/ramificado sem lista não consumia o
+  // orçamento de itens e a recursão explodia exponencial apesar
+  // do teto de profundidade (>3 s sem retornar); DAG com margem
+  // válida duplicava 222 mil segmentos. Mesmo nó é o mesmo dado:
+  // coleta uma vez, margem válida ao lado segue exata.
+  const ciclico = {}; ciclico.points = ciclico; ciclico.coordinates = ciclico;
+  assert.equal(createCoastlineDistance({ coastline: ciclico }).ok, false);
+  const ciclicoValido = { points: [[0, 0], [10, 0]] };
+  ciclicoValido.coordinates = ciclicoValido;
+  assert.equal(extractCoastlineSegments(
+    { coastline: ciclicoValido }).segments.length, 1);
+  let dag = { points: [[0, 0], [10, 0]] };
+  for (let i = 0; i < 30; i += 1) {
+    const pai = {}; pai.points = dag; pai.coordinates = dag; dag = pai;
+  }
+  assert.equal(extractCoastlineSegments({ coastline: dag }).segments.length, 1);
   // Caminho válido GeoJSON/segments inalterado.
   assert.equal(extractCoastlineSegments({
     coastline: { type: 'LineString', coordinates: [[0, 0], [10, 0]] },

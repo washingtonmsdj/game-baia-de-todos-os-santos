@@ -42,6 +42,15 @@ test('qualidade off/inválida/mudo/volume zero = silêncio', () => {
     const mix = ambientWaterMix(input);
     assert.equal(mix.master + mix.shore + mix.openWater + mix.boat, 0);
   }
+  // Regressão: volume infinito silenciava o mix inteiro (finite()
+  // o tratava como ilegível), contra o limite da curva — 1e308 já
+  // saturava em 1. NaN/-Infinity seguem silêncio declarado.
+  assert.equal(ambientWaterMix({ distanceToWaterM: 2, volume: Infinity }).master,
+    ambientWaterMix({ distanceToWaterM: 2, volume: 1 }).master);
+  for (const volume of [NaN, -Infinity, '1']) {
+    assert.equal(ambientWaterMix({ distanceToWaterM: 2, volume }).master, 0,
+      String(volume));
+  }
   assert.equal(audioQualityPreset('low').layers.length, 2);
   assert.equal(audioQualityPreset('nope'), null);
   // Regressão: chave herdada do protótipo virava preset fantasma.
@@ -111,6 +120,18 @@ test('olho alto ouve mais fraco (Cidade Alta)', () => {
   const high = ambientWaterMix({ distanceToWaterM: 5, eyeHeightAboveWaterM: 70 });
   assert.ok(high.shore < low.shore * 0.6);
   assert.ok(high.shore > 0);
+  // Regressão: altura infinita valia dado ausente e a margem soava
+  // cheia (0,5), contra o limite da curva (1e308 já ouvia ~0).
+  const infinito = ambientWaterMix({ distanceToWaterM: 5, eyeHeightAboveWaterM: Infinity });
+  assert.equal(infinito.shore, 0);
+  assert.equal(infinito.openWater, 0);
+  // Ausente/ilegível segue fator 1 declarado; abaixo da água idem.
+  const ausente = ambientWaterMix({ distanceToWaterM: 5 });
+  for (const h of [null, NaN, '70', -Infinity, -5]) {
+    assert.equal(
+      ambientWaterMix({ distanceToWaterM: 5, eyeHeightAboveWaterM: h }).shore,
+      ausente.shore, String(h));
+  }
 });
 
 test('nadando sem distância: água aberta soa, margem não afirmada', () => {
@@ -146,6 +167,13 @@ test('barco: casco cresce com velocidade, parado só lapida', () => {
   assert.ok(idle.boat > 0 && idle.boat < fast.boat);
   assert.ok(fast.filters.boatHz > idle.filters.boatHz);
   assert.equal(foot.boat, 0);
+  // Regressão: velocidade infinita valia barco parado (finite()),
+  // contra o limite da saturação — 1e308 já saturava no teto.
+  const infinito = ambientWaterMix({ aboard: true, mode: 'BARCO', boatSpeedMps: Infinity });
+  assert.equal(infinito.boat, fast.boat);
+  assert.equal(infinito.filters.boatHz, fast.filters.boatHz);
+  assert.equal(ambientWaterMix({ aboard: true, mode: 'BARCO', boatSpeedMps: NaN }).boat,
+    idle.boat);
 });
 
 test('rumo da margem vira pan; sem rumo fica centro', () => {
@@ -159,6 +187,11 @@ test('corrente reforça água aberta sem estourar teto', () => {
   const flow = ambientWaterMix({ mode: 'NADANDO', currentSpeedMps: 2 });
   assert.ok(flow.openWater > calm.openWater);
   assert.ok(flow.openWater <= 1 && flow.master <= 1);
+  // Idem barco: corrente infinita satura no teto, não vale calma.
+  assert.equal(ambientWaterMix({ mode: 'NADANDO', currentSpeedMps: Infinity }).openWater,
+    flow.openWater);
+  assert.equal(ambientWaterMix({ mode: 'NADANDO', currentSpeedMps: NaN }).openWater,
+    calm.openWater);
 });
 
 test('low não cria água aberta/casco; high adiciona margem distante', () => {
@@ -207,6 +240,27 @@ await testAsync('adaptador é preguiçoso: contexto só nasce no unlock', async 
   assert.deepEqual(snap.layers, ['shore', 'openWater', 'underwater', 'boat']);
   assert.equal(made.sources.length, 4);
   assert.ok(made.sources.every((s) => s.started && s.loop));
+  audio.dispose();
+});
+
+await testAsync('canal maior que o pedido nao estende o preenchimento do ruido', async () => {
+  // Mesmo teto da chuva: pediu 32 mil amostras/camada (8 kHz x 4 s),
+  // canal devolvido com length de 2 milhoes nao vira laco gigante.
+  const { FakeAudioContext } = fakeContextClass();
+  let escritas = 0;
+  FakeAudioContext.prototype.createBuffer = () => ({
+    getChannelData: () => new Proxy({ length: 2_000_000 }, {
+      set(alvo, chave, valor) {
+        if (chave !== 'length') escritas++;
+        alvo[chave] = valor;
+        return true;
+      },
+    }),
+  });
+  const audio = createWaterAmbientAudio({ AudioContextCtor: FakeAudioContext, quality: 'low' });
+  const snap = await audio.unlock();
+  assert.equal(snap.state, 'running');
+  assert.equal(escritas, 2 * 32000); // low = shore + underwater
   audio.dispose();
 });
 
@@ -269,6 +323,23 @@ await testAsync('mix absurdo satura na régua do núcleo, sem estourar o AudioPa
     assert.ok(made.panners.every((p) => p.pan.value === 0));
     audio.update(mix); // válido de novo p/ o próximo quebrado zerar
   }
+  // Infinito satura no limite, como 1e308 e o volume do núcleo:
+  // antes ganho infinito silenciava o mix, pan infinito centrava e
+  // filtro infinito mantinha o anterior. NaN segue 0/centro.
+  const infinito = audio.update({
+    master: Infinity, shore: Infinity, pan: Infinity,
+    filters: { shoreHz: Infinity },
+  });
+  assert.equal(infinito.gains.master, 1);
+  assert.equal(infinito.gains.shore, 1);
+  assert.equal(infinito.pan, 1);
+  assert.equal(made.filters[0].frequency.value, 20000);
+  const negativo = audio.update({ master: -Infinity, pan: -Infinity });
+  assert.equal(negativo.gains.master, 0);
+  assert.equal(negativo.pan, -1);
+  const nan = audio.update({ master: NaN, pan: NaN });
+  assert.equal(nan.gains.master, 0);
+  assert.equal(nan.pan, 0);
   audio.dispose();
 });
 

@@ -5,7 +5,8 @@ import { computeWindowPlacements, orientedFootprint, estimateEaveY,
   transformacaoEmPe, amostrarComExtremosSuportados,
   MAX_AMOSTRAS_PEGADA, nomeObjeto, listaLegivel,
   comprimentoLista, lerCampoProtegido,
-  capacidadeSequenciaGeometria } from './windowPlacements.mjs';
+  capacidadeSequenciaGeometria, capacidadeAtributoGeometria,
+  maiorVerticeSubmetido } from './windowPlacements.mjs';
 import { ORCAMENTO_JANELAS } from './janelasOrcamentoCore.mjs';
 import { primcountGeometriaInstanciada } from './espuma-margem.mjs';
 
@@ -205,7 +206,15 @@ const CAMPOS_MATERIAL_JANELA = ['visible', 'colorWrite', 'wireframe',
   'stencilFuncMask', 'stencilRef', 'blending', 'opacity',
   'transparent', 'premultipliedAlpha', 'blendEquation', 'blendSrc',
   'blendDst', 'blendAlpha', 'alphaHash', 'alphaTest', 'vertexColors',
-  'alphaToCoverage',
+  'alphaToCoverage', 'flatShading', 'anisotropy', 'clearcoat',
+  'iridescence', 'sheen', 'transmission',
+  'map', 'alphaMap', 'aoMap', 'lightMap', 'bumpMap', 'normalMap',
+  'displacementMap', 'emissiveMap', 'metalnessMap', 'roughnessMap',
+  'anisotropyMap', 'clearcoatMap', 'clearcoatNormalMap',
+  'clearcoatRoughnessMap', 'iridescenceMap',
+  'iridescenceThicknessMap', 'sheenColorMap', 'sheenRoughnessMap',
+  'specularMap', 'specularColorMap', 'specularIntensityMap',
+  'transmissionMap', 'thicknessMap',
   'isMeshBasicMaterial', 'isMeshLambertMaterial',
   'isMeshMatcapMaterial', 'isMeshPhongMaterial',
   'isMeshStandardMaterial', 'isMeshToonMaterial',
@@ -240,9 +249,10 @@ function alfaVerticeZero(material, geometry, intervalos = null) {
     return indices.every((i) => cor.getW(i) === 0);
   } catch { return false; }
 }
-function materialInvisivel(materialBruto, geometry = null, intervalos = null) {
+function materialInvisivel(materialBruto, geometry = null,
+    intervalos = null, fotoPronta = null) {
   if (!materialBruto) return false;
-  const material = fotografarMaterial(materialBruto);
+  const material = fotoPronta ?? fotografarMaterial(materialBruto);
   if (!material) return true;
   const alfaZero = alfaVerticeZero(material, geometry, intervalos);
   if (!material.visible || !material.colorWrite) return true;
@@ -345,6 +355,85 @@ function materialInvisivel(materialBruto, geometry = null, intervalos = null) {
   return material.alphaTest > 0 &&
     (alfaZero || (Number.isFinite(material.opacity) &&
       material.opacity < material.alphaTest));
+}
+
+// Atributo que o programa usa truncado aquém do maior vértice
+// submetido rejeita o draw inteiro na validação do WebGL, igual
+// à sequência fora do buffer: índice referenciando vértice além
+// da posição (999 numa caixa de 24), normal de 1 vértice com
+// count são ou uv truncado com map geravam as 48 janelas do são
+// flutuando. Só entra atributo que o programa realmente liga —
+// normal nos materiais com iluminação/normal (flatShading usa
+// derivada e dispensa), color com vertexColors, uv/uv1–3 dos
+// mapas presentes no canal declarado, tangent com normalMap/
+// anisotropy — porque atributo fora do programa (normal no
+// Basic, uv sem map) não é acessado e o prédio desenha e segue
+// coletando. Ausente também desenha (valor genérico); presente
+// e curto, ou ilegível, não é prova de desenho. Material fora
+// das classes conhecidas (Shader) não declara os atributos do
+// programa: só a posição é conferida, resíduo declarado.
+const MAPAS_UV_JANELA = [
+  ['map', null], ['alphaMap', null], ['aoMap', null],
+  ['lightMap', null], ['bumpMap', null], ['normalMap', null],
+  ['displacementMap', null], ['emissiveMap', null],
+  ['metalnessMap', null], ['roughnessMap', null],
+  ['specularMap', null], ['specularColorMap', null],
+  ['specularIntensityMap', null],
+  ['anisotropyMap', 'anisotropy'],
+  ['clearcoatMap', 'clearcoat'],
+  ['clearcoatNormalMap', 'clearcoat'],
+  ['clearcoatRoughnessMap', 'clearcoat'],
+  ['iridescenceMap', 'iridescence'],
+  ['iridescenceThicknessMap', 'iridescence'],
+  ['sheenColorMap', 'sheen'], ['sheenRoughnessMap', 'sheen'],
+  ['transmissionMap', 'transmission'],
+  ['thicknessMap', 'transmission']];
+function atributosCabem(material, geometry, intervalos, maior) {
+  if (maior === null) return false;
+  const nomes = new Set(['position']);
+  const comCor = material.isMeshBasicMaterial ||
+    material.isMeshLambertMaterial || material.isMeshMatcapMaterial ||
+    material.isMeshPhongMaterial || material.isMeshStandardMaterial ||
+    material.isMeshToonMaterial;
+  const comNormal = material.isMeshLambertMaterial ||
+    material.isMeshMatcapMaterial || material.isMeshPhongMaterial ||
+    material.isMeshStandardMaterial || material.isMeshToonMaterial ||
+    material.isMeshNormalMaterial;
+  if (comNormal && material.flatShading !== true) nomes.add('normal');
+  if (comCor && material.vertexColors) nomes.add('color');
+  if (comCor || material.isMeshNormalMaterial) {
+    for (const [campoMapa, campoForca] of MAPAS_UV_JANELA) {
+      const mapa = material[campoMapa];
+      if (!mapa) continue;
+      if (campoForca && !(material[campoForca] > 0)) continue;
+      // Normal só usa uv no displacement; os demais mapas nele
+      // são propriedade solta que o shader ignora.
+      if (material.isMeshNormalMaterial &&
+          campoMapa !== 'displacementMap') continue;
+      const canal = lerCampoProtegido(mapa, 'channel');
+      if (!canal.ok || !Number.isInteger(canal.valor) ||
+          canal.valor < 0 || canal.valor > 3) return false;
+      nomes.add(canal.valor === 0 ? 'uv' : `uv${canal.valor}`);
+    }
+    if ((material.normalMap || material.anisotropy > 0) &&
+        (material.isMeshLambertMaterial ||
+         material.isMeshMatcapMaterial || material.isMeshPhongMaterial ||
+         material.isMeshStandardMaterial ||
+         material.isMeshToonMaterial)) {
+      nomes.add('tangent');
+    }
+  }
+  for (const nome of nomes) {
+    const capacidade = capacidadeAtributoGeometria(geometry, nome);
+    if (nome === 'position') {
+      if (capacidade === null || capacidade === undefined ||
+          maior >= capacidade) return false;
+    } else if (capacidade !== undefined &&
+        (capacidade === null || maior >= capacidade)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Materiais que o renderer realmente desenha neste mesh. Espelha o
@@ -478,9 +567,24 @@ function desenhoDoMesh(object) {
   const capacidadeSequencia = capacidadeSequenciaGeometria(geometry);
   if (capacidadeSequencia === null) return vazio;
   // visible entra na fotografia de materialInvisivel; reler cru
-  // aqui lançava no getter hostil antes da régua protegida.
-  const desenha = (material, intervalos) => !!material &&
-    !materialInvisivel(material, geometry, intervalos);
+  // aqui lançava no getter hostil antes da régua protegida. A
+  // mesma fotografia decide invisível e atributos usados, sem
+  // reler campo mutante entre as réguas; o maior vértice
+  // submetido é varrido uma vez por intervalo.
+  const maiorPorIntervalo = new Map();
+  const desenha = (material, intervalos) => {
+    if (!material) return false;
+    const foto = fotografarMaterial(material);
+    if (!foto || materialInvisivel(material, geometry, intervalos,
+        foto)) return false;
+    const chave = intervalos.map(([gi, gf]) => `${gi}:${gf}`).join('|');
+    if (!maiorPorIntervalo.has(chave)) {
+      maiorPorIntervalo.set(chave,
+        maiorVerticeSubmetido(geometry, intervalos));
+    }
+    return atributosCabem(foto, geometry, intervalos,
+      maiorPorIntervalo.get(chave));
+  };
   // Material lido uma vez e protegido: getter hostil ou lista de
   // materiais revogada lançava na checagem de tipo e derrubava a
   // coleta do setor; ilegível não é prova de desenho.

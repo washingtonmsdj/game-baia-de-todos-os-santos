@@ -348,6 +348,18 @@ check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impact
     { carros: [carro(5, -2.2, 0, 6)], posJogador: [0, 0, 0], dt, ativo: false });
   check('detector inativo nao dispara', ev === null
     && snapshotDetectorBatidaPedestre(det).carrosEmContato === 0, `ev=${ev}`);
+  // tres carros no mesmo quadro: fila de shake devolve 1 evento
+  // (o mais rapido), mas o contador conta as tres batidas — a
+  // missao le eventos como penalidade e subcontava p/ 1.
+  det = criarDetectorBatidaPedestre({ comprimento: 4.4, largura: 1.8 });
+  ev = passoDetectorBatidaPedestre(det, { carros: [
+    carro('a', -2.2, 0, 5), carro('b', 0, -2.2, 8, [0, 0, 1]),
+    carro('c', 2.2, 0, 3, [-1, 0, 0])],
+    posJogador: [0, 0, 0], dt });
+  check('3 carros no mesmo quadro: eventos=3, 1 evento devolvido',
+    ev?.carroId === 'b'
+    && snapshotDetectorBatidaPedestre(det).eventos === 3,
+    `ev=${JSON.stringify(ev)}`);
 
   // nucleo 'ape': 6 m/s trauma cheio 0,45 (fator 1,0), origem propria
   const ape = (estado, seg, opts = {}) => {

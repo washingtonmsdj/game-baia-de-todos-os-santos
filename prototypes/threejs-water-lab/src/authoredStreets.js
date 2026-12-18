@@ -18,7 +18,7 @@ import {malhaPlanaDegenerada, pontosValidos3, quadDegenerado, lerCampo,
   ehLista, itensLista, fotografarPontos3, fotografarConfigColisao,
   CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX}
   from './geometriaQuadCore.mjs';
-import {mensagemDeErro} from './erroCore.mjs';
+import {mensagemDeErro, rotuloValorSeguro} from './erroCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 
 export const AUTHORED_STREETS_URL = '/data/authored-streets/chile-ajuda-vassouras.json';
@@ -75,11 +75,18 @@ const contratoMalhaOk = (m) => {
 // aplicar/ligar/criarObjeto. Sem API completa é carga total declarada.
 // Régua única p/ todos os consumidores.
 export const streamingAtivoDoc = (doc) => {
-  const s = doc?.streaming;
-  return s?.ativo === true &&
-    typeof s.controlador?.registrarHooks === 'function' &&
-    typeof s.stats === 'function' && typeof s.update === 'function' &&
-    typeof s.ensureReadyAt === 'function' && typeof s.prontoEm === 'function';
+  // Leitura protegida: doc/streaming/controlador revogado ou getter
+  // hostil lançava o erro cru nesta régua única (aplicar/ligar/objeto/
+  // vida visual) em vez de declarar carga total.
+  const s = lerCampo(doc, 'streaming');
+  if (!s || typeof s !== 'object' || lerCampo(s, 'ativo') !== true)
+    return false;
+  const controlador = lerCampo(s, 'controlador');
+  return typeof lerCampo(controlador, 'registrarHooks') === 'function' &&
+    typeof lerCampo(s, 'stats') === 'function' &&
+    typeof lerCampo(s, 'update') === 'function' &&
+    typeof lerCampo(s, 'ensureReadyAt') === 'function' &&
+    typeof lerCampo(s, 'prontoEm') === 'function';
 };
 // Fronteira de opções dos loaders: booleano coagido não decide gate.
 // aceitarParcial:'false'/1/[] (truthy) aceitava candidata parcial com
@@ -88,8 +95,37 @@ export const streamingAtivoDoc = (doc) => {
 // vale omitido (default da desestruturação) ou true de verdade; o
 // hash é o inverso fail-closed — só false de verdade desliga a
 // conferência. Opções não-objeto caem no padrão, sem lançar.
-const opcoesObjeto = (opcoes) =>
-  opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes) ? opcoes : {};
+// Fotografia única (mesma régua de streamingCity): Array.isArray em
+// proxy revogado e getter hostil na desestruturação lançavam o erro
+// cru fora do try dos loaders — sem resumo de falha declarado.
+// Campo ilegível vale ausente (padrão); chave desconhecida hostil é
+// omitida sem derrubar a opção sã ao lado.
+const opcoesObjeto = (opcoes) => {
+  const foto = {};
+  if (!opcoes || typeof opcoes !== 'object' || ehLista(opcoes)) return foto;
+  let chaves = [];
+  try { chaves = Object.keys(opcoes); } catch { return foto; }
+  for (const chave of chaves) {
+    const valor = lerCampo(opcoes, chave);
+    if (valor === CAMPO_ILEGIVEL) continue;
+    Object.defineProperty(foto, chave, {value: valor, enumerable: true,
+      writable: true, configurable: true});
+  }
+  return foto;
+};
+// Status HTTP ecoado pela régua SSOT dos loaders irmãos (costa/água:
+// rotuloValorSeguro, teto de 160, leitura protegida): status cru na
+// interpolação lançava com sem-protótipo/Symbol/toString hostil e o
+// catch declarava o erro trocado em vez do HTTP, getter hostil idem,
+// texto gigante ecoava inteiro no erro do resumo e status ausente
+// virava 'HTTP undefined'. ok idem via lerCampo: getter hostil ou
+// resposta revogada declaram HTTP, não o erro cru da leitura.
+const rotuloHttp = (resp) => {
+  const status = lerCampo(resp, 'status');
+  if (status === CAMPO_ILEGIVEL) return 'status-ilegivel';
+  if (status === null || status === undefined) return 'sem-resposta';
+  return rotuloValorSeguro(status).slice(0, 160);
+};
 const GROUP_STYLE = {
   pista: {color: 0x5b5752, roughness: 0.92},          // paralelepípedo/asfalto
   sarjeta: {color: 0x8a8378, roughness: 0.9},
@@ -251,7 +287,8 @@ export function validarAuthoredStreets(docBruto, opcoes = {}) {
 export async function carregarAuthoredStreets(fetchFn, url = AUTHORED_STREETS_URL, opcoes = {}) {
   try {
     const r = await fetchFn(url);
-    if (r?.ok !== true) throw new Error('HTTP ' + r?.status + ' em ' + url);
+    if (lerCampo(r, 'ok') !== true)
+      throw new Error('HTTP ' + rotuloHttp(r) + ' em ' + url);
     // Parser estrito SSOT (como o manifesto setorizado): r.json() cru
     // fazia a última chave duplicada vencer — "gates":{"passed":false,
     // "passed":true} lavava o gate do gerador e approved idem.
@@ -273,33 +310,94 @@ const comoArray = v => (ArrayBuffer.isView(v) ? Array.from(v) : v);
 // IDs estáveis por setor: authored-streets:<setor>:ground|lateral|terrain
 // (mudança observável vs. IDs únicos antigos, registrada na prep-9 §3.3;
 // documento sem setor — corredor — mantém os IDs históricos).
-export function camadasFisicasDoSetor(meshes, setorId = null, doc = null) {
-  const prefixo = setorId ? 'authored-streets:' + setorId : 'authored-streets';
-  const ground = meshes.filter(m => m.layer === 'collision' && m.collision === 'ground')
-    .map(m => ({id: prefixo + ':ground', role: 'authored_ground', positions: comoArray(m.positions),
-      indices: comoArray(m.indices), approved: false, source: doc?.generated_by ?? null}));
-  const lateral = meshes.filter(m => m.layer === 'collision' && m.collision === 'lateral')
-    .map(m => ({id: prefixo + ':lateral', role: 'lateral_collision',
-      sourceObject: 'authored-streets:' + (doc?.id ?? 'rede'), sourceRevision: doc?.provenance?.slice_source?.revision ?? null,
-      positions: comoArray(m.positions), indices: comoArray(m.indices), approved: false}));
+//
+// Fronteira fotografada (mesma régua do validador/amostrador): esta era
+// a leitura crua restante do doc — meshes revogadas, malha null/hostil
+// ao lado da sã ou metadado do doc com getter hostil lançava o erro cru
+// e derrubava aplicar/cobertura/hook de streaming inteiros, sem o chão
+// são ao lado. Campo ilegível vale ausente; malha de colisão sem
+// geometria provada sai sozinha, nunca truncada nem inventada. Lista
+// acima do teto SSOT vale ilegível inteira. Teto é sanidade do dado,
+// não qualidade: cidade maior escala por mais setores em qualquer
+// tier — GTX 750 é piso, não teto.
+const textoCamada = (v) => typeof v === 'string' ? v : null;
+const fotoGeometriaCamada = (m) => {
+  const positions = fotoNumeros(lerCampo(m, 'positions'));
+  const indices = fotoNumeros(lerCampo(m, 'indices'));
+  if (!ehLista(positions) && !ArrayBuffer.isView(positions)) return null;
+  if (!ehLista(indices) && !ArrayBuffer.isView(indices)) return null;
+  const pos = comoArray(positions), idx = comoArray(indices);
+  if (pos.length % 3 !== 0 || idx.length % 3 !== 0) return null;
+  for (const v of pos) if (!Number.isFinite(v)) return null;
+  const vertices = pos.length / 3;
+  for (const i of idx)
+    if (!Number.isInteger(i) || i < 0 || i >= vertices) return null;
+  return {positions: pos, indices: idx};
+};
+const fotoMalhaCamada = (m) => {
+  if (!m || typeof m !== 'object') return null;
+  const sector = lerCampo(m, 'sector');
+  const foto = {sector: typeof sector === 'string' && sector ? sector : null,
+    layer: lerCampo(m, 'layer'), collision: lerCampo(m, 'collision'),
+    geometria: null, source: null};
+  if (foto.layer !== 'collision' || !COLLISION_KINDS.has(foto.collision))
+    return foto;
+  foto.geometria = fotoGeometriaCamada(m);
+  foto.source = textoCamada(lerCampo(m, 'source'));
+  return foto;
+};
+const fotoMalhasCamada = (meshes) => {
+  const itens = ehLista(meshes) ? itensLista(meshes) : null;
+  return ehLista(itens) ? itens.map(fotoMalhaCamada) : [];
+};
+const fotoMetaCamadas = (doc) => {
+  const provenance = lerCampo(doc, 'provenance');
+  const sliceSource = provenance && typeof provenance === 'object'
+    ? lerCampo(provenance, 'slice_source') : null;
+  const revision = sliceSource && typeof sliceSource === 'object'
+    ? lerCampo(sliceSource, 'revision') : null;
+  const id = textoCamada(lerCampo(doc, 'id'));
+  return {generatedBy: textoCamada(lerCampo(doc, 'generated_by')),
+    sourceObject: 'authored-streets:' + (id || 'rede'),
+    sourceRevision: typeof revision === 'string' || Number.isFinite(revision)
+      ? revision : null};
+};
+const camadasDeFotos = (fotos, setorId, meta) => {
+  const prefixo = typeof setorId === 'string' && setorId
+    ? 'authored-streets:' + setorId : 'authored-streets';
+  const da = (collision) => fotos.filter((f) => f?.geometria &&
+    f.collision === collision);
+  const ground = da('ground').map((f) => ({id: prefixo + ':ground',
+    role: 'authored_ground', positions: f.geometria.positions,
+    indices: f.geometria.indices, approved: false, source: meta.generatedBy}));
+  const lateral = da('lateral').map((f) => ({id: prefixo + ':lateral',
+    role: 'lateral_collision', sourceObject: meta.sourceObject,
+    sourceRevision: meta.sourceRevision, positions: f.geometria.positions,
+    indices: f.geometria.indices, approved: false}));
   // terreno inteiro da área (perfil network): colisão contínua fora das
   // ruas; NÃO entra na cobertura (não recorta a cidade visual)
-  const terrain = meshes.filter(m => m.layer === 'collision' && m.collision === 'terrain')
-    .map(m => ({id: prefixo + ':terrain', role: 'terrain', name: 'AUTHORED_STREETS | terreno inteiro',
-      positions: comoArray(m.positions), indices: comoArray(m.indices), approved: false, source: m.source ?? null}));
+  const terrain = da('terrain').map((f) => ({id: prefixo + ':terrain',
+    role: 'terrain', name: 'AUTHORED_STREETS | terreno inteiro',
+    positions: f.geometria.positions, indices: f.geometria.indices,
+    approved: false, source: f.source}));
   return {ground, lateral, terrain};
+};
+export function camadasFisicasDoSetor(meshes, setorId = null, doc = null) {
+  return camadasDeFotos(fotoMalhasCamada(meshes), setorId,
+    fotoMetaCamadas(doc));
 }
 
 export function camadasFisicas(doc) {
   const porSetor = new Map();
-  for (const m of doc.meshes) {
-    const chave = m.sector ?? null;
+  for (const foto of fotoMalhasCamada(lerCampo(doc, 'meshes'))) {
+    const chave = foto?.sector ?? null;
     if (!porSetor.has(chave)) porSetor.set(chave, []);
-    porSetor.get(chave).push(m);
+    if (foto) porSetor.get(chave).push(foto);
   }
+  const meta = fotoMetaCamadas(doc);
   const out = {ground: [], lateral: [], terrain: []};
-  for (const [setorId, meshes] of porSetor) {
-    const cam = camadasFisicasDoSetor(meshes, setorId, doc);
+  for (const [setorId, fotos] of porSetor) {
+    const cam = camadasDeFotos(fotos, setorId, meta);
     out.ground.push(...cam.ground); out.lateral.push(...cam.lateral); out.terrain.push(...cam.terrain);
   }
   return out;
@@ -313,9 +411,12 @@ export function ligarColisaoStreaming(doc, alvos = {}) {
   // Alvos não-objeto (null) = sem physics/player declarado, sem lançar
   // na desestruturação antes do motivo nomeado.
   const {physics = null, player = null} = opcoesObjeto(alvos);
-  const streaming = doc?.streaming;
   if (!streamingAtivoDoc(doc)) return {ligado: false, motivo: 'streaming inativo (carga total)'};
-  if (streaming.colisaoLigada === true) return {ligado: true, motivo: 'já ligada', setoresResidentes: streaming.stats().residentes};
+  const streaming = lerCampo(doc, 'streaming');
+  const residentes = () => lerCampo(lerCampo(streaming, 'stats')?.call(streaming),
+    'residentes');
+  if (lerCampo(streaming, 'colisaoLigada') === true)
+    return {ligado: true, motivo: 'já ligada', setoresResidentes: residentes()};
   // Sem alvo nenhum não marca ligada: chamada posterior com física/
   // jogador reais tem de conseguir ligar (antes devolvia 'já ligada'
   // sem hook nenhum e a colisão do streaming nunca entrava).
@@ -326,28 +427,51 @@ export function ligarColisaoStreaming(doc, alvos = {}) {
   // remoção na descarga, vazando o setor) e a chamada posterior com o
   // alvo real devolvia 'já ligada'. Fail-closed antes de registrar hook;
   // um alvo só continua válido, desde que completo.
-  const alvoCompleto = (alvo, adicionar, remover) => !alvo ||
-    (typeof alvo[adicionar] === 'function' && typeof alvo[remover] === 'function');
-  if (!alvoCompleto(physics, 'adicionarColisores', 'removerColisores') ||
-      !alvoCompleto(player, 'adicionarSuperficiesSuporte', 'removerSuperficiesSuporte'))
+  // Métodos fotografados uma vez (getter hostil/mutante no alvo ou no
+  // controlador lançava cru / trocava o conferido pelo usado no hook).
+  const metodo = (alvo, nome) => {
+    const fn = lerCampo(alvo, nome);
+    return typeof fn === 'function' ? fn : null;
+  };
+  const metodos = {
+    addFisica: metodo(physics, 'adicionarColisores'),
+    remFisica: metodo(physics, 'removerColisores'),
+    addSuporte: metodo(player, 'adicionarSuperficiesSuporte'),
+    remSuporte: metodo(player, 'removerSuperficiesSuporte'),
+  };
+  if ((physics && (!metodos.addFisica || !metodos.remFisica)) ||
+      (player && (!metodos.addSuporte || !metodos.remSuporte)))
     return {ligado: false, motivo: 'physics/player sem métodos adicionar/remover: colisão não ligada'};
+  // Sem poder marcar colisaoLigada (streaming congelado), registrar o
+  // hook duplicaria a colisão na próxima chamada: fail-closed antes.
+  let marcavel = false;
+  try {
+    const desc = Object.getOwnPropertyDescriptor(streaming, 'colisaoLigada');
+    marcavel = desc ? (desc.writable === true || typeof desc.set === 'function')
+      : Object.isExtensible(streaming);
+  } catch { marcavel = false; }
+  if (!marcavel)
+    return {ligado: false, motivo: 'streaming sem marca colisaoLigada gravável: colisão não ligada'};
   const chave = setor => 'authored-streets:setor:' + setor.id;
   // Marca só DEPOIS do registro+replay: se o replay lançar (Rapier),
   // registrarHooks faz rollback e a próxima tentativa pode religar.
-  streaming.controlador.registrarHooks({
+  const controlador = lerCampo(streaming, 'controlador');
+  lerCampo(controlador, 'registrarHooks').call(controlador, {
     onCarregado: (setor, recurso) => {
       const cam = camadasFisicasDoSetor(recurso.meshes, setor.id, doc);
-      physics?.adicionarColisores?.(chave(setor), [...cam.ground, ...cam.terrain], cam.lateral);
-      player?.adicionarSuperficiesSuporte?.(chave(setor), [...cam.ground, ...cam.terrain]);
+      metodos.addFisica?.call(physics, chave(setor),
+        [...cam.ground, ...cam.terrain], cam.lateral);
+      metodos.addSuporte?.call(player, chave(setor),
+        [...cam.ground, ...cam.terrain]);
     },
     onDescarregado: (setor) => {
-      physics?.removerColisores?.(chave(setor));
-      player?.removerSuperficiesSuporte?.(chave(setor));
+      metodos.remFisica?.call(physics, chave(setor));
+      metodos.remSuporte?.call(player, chave(setor));
     },
   });
   streaming.colisaoLigada = true;
   return {ligado: true, physics: Boolean(physics), player: Boolean(player),
-    setoresResidentes: streaming.stats().residentes};
+    setoresResidentes: residentes()};
 }
 
 // Índice de cobertura autoral (planta XZ) a partir do chão de colisão.
@@ -417,7 +541,8 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
   let controlador = null;
   try {
     const r = await fetchFn(url);
-    if (r?.ok !== true) throw new Error('HTTP ' + r?.status + ' em ' + url);
+    if (lerCampo(r, 'ok') !== true)
+      throw new Error('HTTP ' + rotuloHttp(r) + ' em ' + url);
     const textoManifesto = await r.text();
     const manifestoBytes = new TextEncoder().encode(textoManifesto).length;
     const man = parseJsonEstrito(textoManifesto); // duplicada lava approved/gates: parser estrito SSOT
@@ -460,7 +585,8 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
     const base = url.slice(0, url.lastIndexOf('/') + 1);
     const baixar = async (file, bytes, sha) => {
       const rr = await fetchFn(base + file);
-      if (rr?.ok !== true) throw new Error('HTTP ' + rr?.status + ' em ' + file);
+      if (lerCampo(rr, 'ok') !== true)
+        throw new Error('HTTP ' + rotuloHttp(rr) + ' em ' + file);
       const buf = await rr.arrayBuffer();
       if (buf.byteLength !== bytes) throw new Error('tamanho divergente em ' + file);
       if (verificarHash) {
@@ -752,11 +878,14 @@ export function serializarRecortePreparado(entradas, intocadas, docSha256, orige
 
 export async function carregarRecortePreparado(fetchFn, url) {
   try {
-    const r = await fetchFn(url); if (r?.ok !== true) throw new Error('HTTP ' + r?.status);
+    const r = await fetchFn(url);
+    if (lerCampo(r, 'ok') !== true) throw new Error('HTTP ' + rotuloHttp(r));
     // Parser estrito SSOT: chave duplicada no cabeçalho ("schema"
     // trocado seguido do certo) lavava o contrato do pacote.
     const cab = parseJsonEstrito(await r.text());
-    const rb = await fetchFn(url.replace(/\.json$/, '.bin')); if (rb?.ok !== true) throw new Error('HTTP ' + rb?.status + ' (bin)');
+    const rb = await fetchFn(url.replace(/\.json$/, '.bin'));
+    if (lerCampo(rb, 'ok') !== true)
+      throw new Error('HTTP ' + rotuloHttp(rb) + ' (bin)');
     const buf = await rb.arrayBuffer();
     if (buf.byteLength !== cab?.bin_bytes) throw new Error('binário com tamanho divergente');
     // Descritor interno fora do contrato do serializador (schema
@@ -1731,13 +1860,30 @@ export function criarObjetoAuthoredStreets(doc) {
 const TOLERANCIA_PISTA_M = [0.03, 0.05];
 export function amostradorPista(doc) {
   let versao = null, f = null;
-  const reconstruir = () => {
-    versao = doc._versaoMalhas ?? doc.meshes.length;
-    f = amostradorMalhas(doc.meshes.filter(m => m.layer === 'visual' && ['carriageway', 'gutter', 'intersection'].includes(m.role)));
+  // Fronteira do doc vivo (streaming troca doc.meshes): doc/meshes/
+  // layer/role revogados ou com getter hostil lançavam o erro cru
+  // na criação/consulta do amostrador do veículo, em vez de pista
+  // ausente declarada (null) com a malha sã ao lado seguindo.
+  // Fotografia única por conferência (mesma régua do validador):
+  // campo ilegível vale ausente; versão ilegível cai no
+  // comprimento fotografado, como doc sem versão.
+  const fotografarDoc = () => {
+    const versaoBruta = lerCampo(doc, '_versaoMalhas');
+    const meshesBrutas = lerCampo(doc, 'meshes');
+    const meshes = ehLista(meshesBrutas) ? itensLista(meshesBrutas) : [];
+    return {versao: versaoBruta === CAMPO_ILEGIVEL ? null : versaoBruta,
+      meshes: ehLista(meshes) ? meshes : []};
   };
-  reconstruir();
+  const reconstruir = (foto) => {
+    versao = foto.versao ?? foto.meshes.length;
+    f = amostradorMalhas(foto.meshes.filter(m => m &&
+      typeof m === 'object' && lerCampo(m, 'layer') === 'visual' &&
+      ['carriageway', 'gutter', 'intersection'].includes(lerCampo(m, 'role'))));
+  };
+  reconstruir(fotografarDoc());
   return (x, z) => {
-    if ((doc._versaoMalhas ?? doc.meshes.length) !== versao) reconstruir();
+    const foto = fotografarDoc();
+    if ((foto.versao ?? foto.meshes.length) !== versao) reconstruir(foto);
     const y = f(x, z);
     if (y !== null) return y;
     for (const r of TOLERANCIA_PISTA_M)
@@ -1761,10 +1907,20 @@ export function amostradorMalhas(meshes) {
   // NaN/absurdo gerava laço sem avanço ou altura NaN, não "sem chão".
   const grandes = [];
   const MAX_CELULAS_POR_TRIANGULO = 1024;
-  const lista = v => Array.isArray(v) || ArrayBuffer.isView(v);
-  for (let mi = 0; mi < (Array.isArray(meshes) ? meshes.length : 0); mi++) {
-    const m = meshes[mi];
-    const p = m?.positions, idx = m?.indices;
+  const lista = v => ehLista(v) || ArrayBuffer.isView(v);
+  // Lista/malha/positions revogados ou com getter hostil lançavam
+  // o erro cru (Array.isArray em proxy revogado) e derrubavam o
+  // amostrador inteiro, inclusive a malha sã ao lado. Fotografia
+  // única pela régua do validador (itensLista/fotoNumeros, com o
+  // teto de contagem dela): ilegível vale malha ausente, nunca
+  // truncar fingindo chão completo. Teto é sanidade do dado, não
+  // qualidade — cidade maior escala por mais setores em qualquer
+  // tier (GTX 750 é piso, não teto).
+  const meshesFoto = ehLista(meshes) ? itensLista(meshes) : [];
+  for (const m of ehLista(meshesFoto) ? meshesFoto : []) {
+    if (!m || typeof m !== 'object') continue;
+    const p = fotoNumeros(lerCampo(m, 'positions'));
+    const idx = fotoNumeros(lerCampo(m, 'indices'));
     if (!lista(p) || !lista(idx)) continue;
     for (let i = 0; i + 2 < idx.length; i += 3) {
       const ids = [idx[i], idx[i + 1], idx[i + 2]];

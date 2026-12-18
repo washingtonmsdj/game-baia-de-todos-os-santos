@@ -27,6 +27,13 @@ test('config padrão do piso: caixa 140, mapa 1024, texel ~13,7cm', () => {
   assert.equal(configSombra({ mapa: 1000 }).mapa, 1024, 'mapa vira potência de 2');
   assert.equal(configSombra({ tamanhoCaixa: 9999 }).tamanhoCaixa, 400, 'caixa limitada');
   assert.ok(configSombra({ longe: 10 }).longe > c.distanciaLuz, 'far cobre a luz');
+  // Infinito satura no teto como o finito absurdo, não volta ao
+  // padrão: caixa/mapa pedidos no limite são o degrau alto, e
+  // -Infinity satura no piso. NaN segue o padrão declarado.
+  assert.equal(configSombra({ tamanhoCaixa: Infinity }).tamanhoCaixa, 400);
+  assert.equal(configSombra({ tamanhoCaixa: -Infinity }).tamanhoCaixa, 40);
+  assert.equal(configSombra({ mapa: Infinity }).mapa, 4096);
+  assert.equal(configSombra({ tamanhoCaixa: NaN }).tamanhoCaixa, 140);
 });
 
 test('base da luz ortonormal, inclusive sol quase a pino', () => {
@@ -171,6 +178,29 @@ test('orçamento: veredito por draw calls/triângulos contra o teto', () => {
   // Zero medido de verdade continua podendo ligar.
   assert.equal(avaliarOrcamentoSombra(
     { drawCallsEstimadas: 0, triangulosEstimados: 0 }).recomendacao, 'ligar');
+  // Teto absurdo não é tier: 1e308 aprovava 1e9 calls/1e12
+  // triângulos como "ligar"; fora do domínio vale o padrão
+  // declarado, como o teto ilegível. Fronteira do domínio exata
+  // segue teto declarado de tier alto.
+  const tetoAbsurdo = avaliarOrcamentoSombra(
+    { drawCallsEstimadas: 1e9, triangulosEstimados: 1e12 },
+    { drawCalls: 1e308, triangulos: 1e308 });
+  assert.equal(tetoAbsurdo.dentroDoTeto, false);
+  assert.deepEqual(tetoAbsurdo.excedeu, ['draw-calls', 'triangulos']);
+  assert.deepEqual(tetoAbsurdo.teto, { drawCalls: 200, triangulos: 300000 });
+  const tetoMaximo = avaliarOrcamentoSombra(
+    { drawCallsEstimadas: 1_000_000, triangulosEstimados: 1_000_000_000 },
+    { drawCalls: 1_000_000, triangulos: 1_000_000_000 });
+  assert.equal(tetoMaximo.recomendacao, 'ligar');
+  assert.deepEqual(tetoMaximo.teto,
+    { drawCalls: 1_000_000, triangulos: 1_000_000_000 });
+  // Fração de contagem não é teto: vale o padrão, sem fracao
+  // Infinity vazando p/ o diagnóstico.
+  const tetoFracao = avaliarOrcamentoSombra(
+    { drawCallsEstimadas: 0, triangulosEstimados: 0 },
+    { drawCalls: 0.5, triangulos: 1e-308 });
+  assert.deepEqual(tetoFracao.teto, { drawCalls: 200, triangulos: 300000 });
+  assert.ok(Number.isFinite(tetoFracao.fracaoDrawCalls));
 });
 
 test('sombra falsa baixa onde a real cobre, cheia fora dela', () => {
@@ -185,6 +215,13 @@ test('sombra falsa baixa onde a real cobre, cheia fora dela', () => {
   perto(opacidadeSombraFalsa(0.3, { sombraRealAtiva: true }), 0.12, 1e-12, 'cobertura total');
   perto(opacidadeSombraFalsa(0.3, { sombraRealAtiva: true, cobertura: 0.5 }),
     0.21, 1e-12, 'cobertura parcial');
+  // Infinito satura como o finito absurdo: base infinita é cheia
+  // (não some) e cobertura -infinita é zero (não total fingida).
+  assert.equal(opacidadeSombraFalsa(Infinity, {}), 1);
+  assert.equal(opacidadeSombraFalsa(-Infinity, {}), 0);
+  assert.equal(opacidadeSombraFalsa(1, { sombraRealAtiva: true, cobertura: -Infinity }), 1);
+  perto(opacidadeSombraFalsa(1, { sombraRealAtiva: true, cobertura: Infinity }),
+    0.4, 1e-12, 'cobertura infinita satura total');
 });
 
 function montar(opcoes = {}) {
@@ -275,6 +312,20 @@ test('medirCasters conta só a caixa, instanced=1 call, transparente à parte', 
   assert.equal(med.orcamento.recomendacao, 'ligar');
   assert.equal(sombra.snapshot().veredito, 'ligar');
   assert.ok(Number.isFinite(med.msMedicao));
+  // Retorno/snapshot são fotografia: mutar a medição devolvida ou
+  // o snapshot não adultera o veredito guardado do gate.
+  med.orcamento.recomendacao = 'filtrar-casters';
+  med.orcamento.excedeu.push('draw-calls');
+  med.drawCallsEstimadas = 99999;
+  med.maiores[0].nome = 'adulterado';
+  const snapMutado = sombra.snapshot();
+  snapMutado.ultimaDecisao.motivos.push('adulterado');
+  snapMutado.medicao.orcamento.recomendacao = 'adulterado';
+  const snapDepois = sombra.snapshot();
+  assert.equal(snapDepois.veredito, 'ligar', 'veredito guardado intacto');
+  assert.equal(snapDepois.medicao.drawCallsEstimadas, 3);
+  assert.deepEqual(snapDepois.medicao.orcamento.excedeu, []);
+  assert.deepEqual(snapDepois.ultimaDecisao.motivos, ['primeira']);
 });
 
 test('ligar/desligar: shadowMap PCF + autoUpdate cache + restaura', () => {
@@ -464,6 +515,29 @@ test('medirCasters: drawRange parcial não infla a medição', () => {
   // fronteira, que o renderer emite com drawCount 0) + vazio 1.
   assert.equal(med.drawCallsEstimadas, 1 + 3 + 1);
   assert.equal(med.castersNaCaixa, 3);
+  // Contagem não-número não lança nem coage: Symbol/valueOf hostil
+  // em drawRange derrubavam marcar/medir com o erro cru, e texto
+  // coagia p/ contagem fingida. Vale NaN declarado: marcação pula
+  // o mesh e a medição reprova inválida, vizinho são intacto.
+  const corrompido = caixa('corrompido', new THREE.MeshStandardMaterial(), [0, 36]);
+  corrompido.geometry.drawRange.start = Symbol('inicio');
+  const hostil = caixa('hostil', new THREE.MeshStandardMaterial(), [0, 36]);
+  hostil.geometry.drawRange.count = {
+    valueOf() { throw new Error('boom-count'); },
+  };
+  const texto = caixa('texto', new THREE.MeshStandardMaterial(), [0, 36]);
+  texto.geometry.drawRange.count = '36';
+  marcarSombras(scene);
+  assert.equal(corrompido.castShadow, false, 'start Symbol não projeta');
+  assert.equal(corrompido.receiveShadow, false);
+  assert.equal(hostil.castShadow, false, 'count hostil não projeta');
+  assert.equal(texto.castShadow, false, 'count texto não coage');
+  corrompido.castShadow = true; // marcado antes de corromper
+  const medCorrompida = sombra.medirCasters();
+  assert.ok(Number.isNaN(medCorrompida.triangulosEstimados),
+    'medição com contagem ilegível reprova NaN');
+  assert.equal(medCorrompida.orcamento.recomendacao,
+    'medir-antes-de-ligar');
   sombra.dispose();
 });
 
@@ -508,8 +582,21 @@ test('marcarSombras: grupo shader/BackSide desenhado bloqueia o mesh misto', () 
   ]);
   const soInvisivel = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), opaco());
   soInvisivel.material.visible = 0;
+  // undefined idem (visible deletado/ausente): falsy p/ o
+  // WebGLShadowMap, mas o filtro o tratava como desenhado —
+  // marcar contava caster/receiver que a medição já excluía.
+  const shaderOcultoUndefined = new THREE.ShaderMaterial(
+    { side: THREE.BackSide });
+  delete shaderOcultoUndefined.visible;
+  const comOcultoUndefined = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [
+    opaco(), shaderOcultoUndefined, opaco(), opaco(), opaco(), opaco(),
+  ]);
+  const soInvisivelUndefined = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1), opaco());
+  delete soInvisivelUndefined.material.visible;
   cena.add(misto, comOculto, naoUsado,
-    comOcultoFalsy, comTransparenteOculto, soInvisivel);
+    comOcultoFalsy, comTransparenteOculto, soInvisivel,
+    comOcultoUndefined, soInvisivelUndefined);
   const contagem = marcarSombras(cena);
   assert.equal(misto.castShadow, false, 'grupo shader desenhado não projeta sólido');
   assert.equal(misto.receiveShadow, true, 'grupo opaco segue recebendo');
@@ -522,8 +609,13 @@ test('marcarSombras: grupo shader/BackSide desenhado bloqueia o mesh misto', () 
   assert.equal(soInvisivel.castShadow, false,
     'material visible 0 não projeta nem recebe');
   assert.equal(soInvisivel.receiveShadow, false);
+  assert.equal(comOcultoUndefined.castShadow, true,
+    'shader visible undefined não bloqueia');
+  assert.equal(soInvisivelUndefined.castShadow, false,
+    'material visible undefined não projeta nem recebe');
+  assert.equal(soInvisivelUndefined.receiveShadow, false);
   assert.deepEqual(contagem,
-    { casters: 4, receivers: 5, transparentes: 0, ignorados: 2 });
+    { casters: 5, receivers: 6, transparentes: 0, ignorados: 3 });
 });
 
 test('marcarSombras: grupo vazio/fora do drawRange não bloqueia o opaco', () => {
@@ -851,6 +943,37 @@ test('cena/posição hostil ou congelada degrada declarada no adaptador', () => 
     { casters: 0, receivers: 0, transparentes: 0, ignorados: 0 });
   assert.deepEqual(marcarSombras(null),
     { casters: 0, receivers: 0, transparentes: 0, ignorados: 0 });
+  // Children esparso gigante: fotografar buraco a buraco travava a
+  // marcação por segundos; acima do teto a lista vale ilegível
+  // inteira (nem o mesh são do índice 0 finge cobertura) e a
+  // medição reprova inválida em vez de subcontar calada.
+  const filhosGigantes = [new THREE.Mesh(geometria, material)];
+  filhosGigantes.length = 50_000_000;
+  assert.deepEqual(
+    marcarSombras({ isMesh: false, visible: true, children: filhosGigantes }),
+    { casters: 0, receivers: 0, transparentes: 0, ignorados: 0 });
+  // Cadeia profunda sem ciclo: a recursão estourava a pilha com
+  // RangeError escapando da marcação/medição inteiras (o ciclo já
+  // era barrado pelos vistos, a profundidade não) — pilha
+  // explícita, mesma régua do percorrerCeu, e o mesh são no fundo
+  // marca/conta exato.
+  const cadeiaProfunda = (folha) => {
+    const raiz = { isMesh: false, visible: true, children: [] };
+    let atual = raiz;
+    for (let i = 0; i < 30_000; i++) {
+      const no = { isMesh: false, visible: true, children: [] };
+      atual.children.push(no);
+      atual = no;
+    }
+    atual.children.push(folha);
+    return raiz;
+  };
+  const folhaProfunda = new THREE.Mesh(geometria, material);
+  const cenaProfunda = cadeiaProfunda(folhaProfunda);
+  assert.deepEqual(marcarSombras(cenaProfunda),
+    { casters: 1, receivers: 1, transparentes: 0, ignorados: 0 },
+    'cadeia profunda marca o mesh do fundo sem estourar a pilha');
+  assert.equal(folhaProfunda.castShadow, true);
   // Seguir: coordenada hostil vale 0 naquela coordenada, direção
   // ilegível vale o sol vertical e mutante é lido uma vez.
   const scene = new THREE.Scene();
@@ -877,6 +1000,17 @@ test('cena/posição hostil ou congelada degrada declarada no adaptador', () => 
   const medicaoNula = sombra.medirCasters(null);
   assert.ok(Number.isNaN(medicaoNula.drawCallsEstimadas));
   assert.equal(medicaoNula.orcamento.recomendacao, 'medir-antes-de-ligar');
+  const medicaoGigante = sombra.medirCasters(
+    { isMesh: false, visible: true, children: filhosGigantes },
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.ok(Number.isNaN(medicaoGigante.drawCallsEstimadas),
+    'children acima do teto reprova a medição, não subconta');
+  assert.equal(medicaoGigante.orcamento.recomendacao,
+    'medir-antes-de-ligar');
+  const medicaoProfunda = sombra.medirCasters(cenaProfunda,
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.equal(medicaoProfunda.drawCallsEstimadas, 1,
+    'cadeia profunda mede o caster do fundo sem estourar a pilha');
   const cenaHostil = new THREE.Scene();
   const meshHostil = new THREE.Mesh(geometria, material);
   meshHostil.castShadow = true;
@@ -897,6 +1031,12 @@ test('cena/posição hostil ou congelada degrada declarada no adaptador', () => 
     { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
   assert.equal(medicaoNome.maiores[0].nome, '(sem nome)');
   assert.doesNotThrow(() => JSON.stringify(medicaoNome));
+  // Nome gigante não incha a medição: teto de 160 do diagnóstico.
+  meshNome.name = 'x'.repeat(100000);
+  const medicaoNomeGigante = sombra.medirCasters(cenaNome,
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.equal(medicaoNomeGigante.maiores[0].nome.length, 160);
+  assert.ok(JSON.stringify(medicaoNomeGigante).length < 2000);
   // Ciclo/filho compartilhado em children forjado: marcar contava
   // o mesh 2× e ciclo derrubava marcar/medir/recompilar com
   // RangeError. Revisita vale já marcada; na medição é subárvore

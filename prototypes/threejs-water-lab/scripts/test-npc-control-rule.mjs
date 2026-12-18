@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {NPCGrafo,GrafoNPC,RegistroBloqueios,validarGrafoNPC,regraControleTravessia,
-  travessiaLivreDeCarros,brechaAceitavelTravessia,grafoDoSliceUrbano} from '../src/simulation/npcGrafo.js';
+  travessiaLivreDeCarros,brechaAceitavelTravessia,grafoDoSliceUrbano,
+  componentesPedonais,LISTA_GRAFO_NPC_MAX} from '../src/simulation/npcGrafo.js';
 import {validarRedeCalcada,prepararFonteCalcada} from '../src/simulation/sidewalkSource.js';
 
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
@@ -372,6 +373,20 @@ ok('getter hostil/mutante no grafo reprova nomeado sem lançar',()=>{
   const rota=new GrafoNPC(g).rota('a','d');
   assert.equal(leiturasCusto,1);
   assert.ok(rota.cost_m<100,`custo ${rota.cost_m}`);
+  assert.equal(validarGrafoNPC(grafoGap()).ok,true);
+});
+ok('lista do grafo acima do teto reprova inteira sem fotografar buraco',()=>{
+  // nodes/edges esparsos gigantes fotografavam buraco a buraco por
+  // segundos (20M = 3,1 s em componentes) antes de reprovar/degradar.
+  const gigante=new Array(LISTA_GRAFO_NPC_MAX+1);
+  gigante[0]={id:'a',position:[0,0,0]};
+  assert.deepEqual(componentesPedonais({nodes:gigante,edges:[]}),[]);
+  const v=validarGrafoNPC({schema:'boas/pedestrian-runtime-v1',
+    coordinate_space:'X,Z,-Y',
+    nodes:[{id:'a',position:[0,0,0]},{id:'b',position:[10,0,0]}],
+    edges:gigante});
+  assert.equal(v.ok,false);
+  assert.deepEqual(v.erros,['edges não é lista']);
   assert.equal(validarGrafoNPC(grafoGap()).ok,true);
 });
 console.log(`${n}/${n} verdes`);

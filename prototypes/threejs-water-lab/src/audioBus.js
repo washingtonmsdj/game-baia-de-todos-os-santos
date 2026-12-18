@@ -16,6 +16,10 @@
 import { mensagemDeErro } from './bootScreen.js';
 
 export const MAX_FALHAS_AUDIO = 3;
+// Teto de origens de suspensão distintas (SSOT bus/proteção):
+// reais são poucas ('clima'/'agua'/'bus'); generoso p/ fontes
+// futuras em qualquer tier, sem deixar o conjunto crescer sem fim.
+export const MAX_SUSPENSOES_AUDIO = 256;
 
 // Contrato do bus injetado (SSOT): as fontes (chuva/água) e o gesto
 // só aceitam quem tem a interface inteira. Bus malformado ({},
@@ -32,6 +36,40 @@ export function busAudioValido(bus) {
   } catch { return false; } // getter que lança = interface quebrada
 }
 
+// Rejeição assíncrona absorvida (SSOT bus/fontes): throw síncrono
+// já virava erro declarado em todo o áudio, mas promise rejeitada
+// escapava como unhandled rejection — close() do parcial no
+// garantir() (rejeita se o SO já fechou o contexto) e método do
+// bus injetado que devolve promise (versão velha/hostil) idem.
+// Era o elo restante da régua que tentar()/dispose() já fechavam
+// p/ resume/suspend/close. Thenable hostil (catch que lança ou
+// devolve promise rejeitada) não relança nem vaza a derivada.
+function absorverRejeicao(resultado, aoRejeitar, aoResolver = null) {
+  try {
+    if (!resultado || (typeof resultado !== 'object'
+        && typeof resultado !== 'function')) return;
+    // Com aoResolver, o then fecha os dois lados: sucesso também é
+    // fato (tentar limpa o erro da tentativa anterior). Sem ele, o
+    // catch basta p/ absorver. A derivada é absorvida nos dois.
+    if (aoResolver && typeof resultado.then === 'function') {
+      const derivado = resultado.then(aoResolver, aoRejeitar);
+      if (derivado !== resultado && derivado
+          && (typeof derivado === 'object' || typeof derivado === 'function')
+          && typeof derivado.catch === 'function') {
+        derivado.catch(() => {});
+      }
+      return;
+    }
+    if (typeof resultado.catch !== 'function') return;
+    const derivado = resultado.catch(aoRejeitar);
+    if (derivado !== resultado && derivado
+        && (typeof derivado === 'object' || typeof derivado === 'function')
+        && typeof derivado.catch === 'function') {
+      derivado.catch(() => {});
+    }
+  } catch { /* thenable ilegível: nada a absorver */ }
+}
+
 // Bus com a forma válida mas método/getter que lança (versão
 // velha/hostil, getter mutante que só quebra depois da conferência)
 // derrubava snapshot()/unlock()/suspender() das duas fontes com o
@@ -44,14 +82,25 @@ export function protegerBusAudio(bus) {
   let ultimoErro = null;
   const registrar = (e) => { ultimoErro = mensagemDeErro(e).slice(0, 160); };
   const chamar = (metodo, ...args) => {
-    try { return bus[metodo](...args); } catch (e) { registrar(e); return undefined; }
+    try {
+      const resultado = bus[metodo](...args);
+      absorverRejeicao(resultado, registrar);
+      return resultado;
+    } catch (e) { registrar(e); return undefined; }
   };
   const ler = (chave) => {
-    try { return bus[chave]; } catch (e) { registrar(e); return null; }
+    try {
+      const valor = bus[chave];
+      absorverRejeicao(valor, registrar);
+      return valor;
+    } catch (e) { registrar(e); return null; }
   };
   function snapshot() {
     let cru = null;
-    try { cru = bus.snapshot(); } catch (e) { registrar(e); }
+    try {
+      cru = bus.snapshot();
+      absorverRejeicao(cru, registrar);
+    } catch (e) { registrar(e); }
     const campo = (chave) => {
       try { return cru?.[chave]; } catch { return undefined; }
     };
@@ -69,7 +118,7 @@ export function protegerBusAudio(bus) {
     try {
       const lista = campo('suspensoes');
       if (Array.isArray(lista)) {
-        const teto = Math.min(lista.length, 256);
+        const teto = Math.min(lista.length, MAX_SUSPENSOES_AUDIO);
         for (let i = 0; i < teto; i++) {
           try {
             const origem = lista[i];
@@ -81,13 +130,26 @@ export function protegerBusAudio(bus) {
       }
     } catch { /* lista ilegível vale vazia declarada */ }
     const falhas = campo('falhas');
+    // Estado/contexto só valem o vocabulário do contrato do bus
+    // (ESTADOS_BUS_AUDIO/ESTADOS_CONTEXTO_AUDIO abaixo): o teto de
+    // texto não bastava — bus injetado declarando estado 'tocando'
+    // (que nem é estado do bus) com contexto nulo saía cru no
+    // snapshot saneado das duas fontes fingindo proveniência, elo
+    // restante da régua já fechada p/ o estado do contexto real.
+    // Fora do vocabulário vale 'desconhecido' declarado (contexto
+    // ausente segue null, como o bus sem contexto declara).
+    const estadoCru = texto(campo('estado'));
+    const contextoCru = texto(campo('contexto'));
     return {
       enabled: campo('enabled') === true,
-      estado: texto(campo('estado')) ?? (ultimoErro ? 'erro' : 'desconhecido'),
+      estado: ESTADOS_BUS_AUDIO.includes(estadoCru)
+        ? estadoCru : (ultimoErro ? 'erro' : 'desconhecido'),
       muted: campo('muted') === true,
       suspenso: campo('suspenso') === true,
       suspensoes,
-      contexto: texto(campo('contexto')),
+      contexto: contextoCru === null ? null
+        : ESTADOS_CONTEXTO_AUDIO.includes(contextoCru)
+          || contextoCru === 'desconhecido' ? contextoCru : 'desconhecido',
       compressor: campo('compressor') === true,
       erro: texto(campo('erro')) ?? ultimoErro,
       falhas: Number.isFinite(falhas) && falhas > 0 ? Math.floor(falhas) : 0,
@@ -130,15 +192,67 @@ export function campoOpcoesAudio(opcoes, chave, padrao) {
 // objeto nasce são no unlock, mas getter/método que só quebra
 // depois (mutante/hostil, navegador exótico) lançava o erro cru no
 // frame (update da água), no gesto (setMuted) e no snapshot das
-// três fontes. Estado só vale texto não-vazio lido uma vez;
-// ilegível/não-texto vale null declarado — nunca 'running' fingido
-// nem cru circular quebrando a serialização do diagnóstico.
+// três fontes. Estado só vale o vocabulário WebAudio lido uma vez
+// ('interrupted' é o extra do Safari, já tratado como suspensão):
+// texto qualquer saía cru no estado/contexto dos snapshots —
+// inventado fingia proveniência e gigante (sonda: 1 milhão de
+// caracteres, duplicado no snapshot do bus) inchava o diagnóstico
+// serializado, elo restante do teto de 160 já fechado nos ecos
+// irmãos. Fora do vocabulário vale null declarado ('desconhecido'
+// rio abaixo) — nunca 'running' fingido nem cru quebrando a
+// serialização do diagnóstico.
+const ESTADOS_CONTEXTO_AUDIO = Object.freeze([
+  'suspended', 'running', 'closed', 'interrupted',
+]);
+// Vocabulário do estado do bus (snapshot() de createAudioBus):
+// 'suspended' do contexto vira 'suspenso' e os demais estados do
+// contexto passam exatos; o resto é estado próprio do barramento.
+const ESTADOS_BUS_AUDIO = Object.freeze([
+  'desligado', 'erro', 'aguardando-gesto', 'suspenso',
+  'running', 'closed', 'interrupted', 'desconhecido',
+]);
 export function estadoContextoAudio(ctx) {
   if (!ctx || (typeof ctx !== 'object' && typeof ctx !== 'function')) {
     return null;
   }
   const estado = campoOpcoesAudio(ctx, 'state', null);
-  return typeof estado === 'string' && estado ? estado : null;
+  return ESTADOS_CONTEXTO_AUDIO.includes(estado) ? estado : null;
+}
+
+// Taxa de amostragem do contexto (SSOT chuva/água): os buffers de
+// ruído dimensionavam pelo sampleRate cru — contexto injetado/
+// exótico com 50 MHz pedia buffer de 100 milhões de amostras
+// (400 MB) e o laço de preenchimento travava o gesto; texto/
+// Symbol coagiam ou lançavam fora do catch de criação. Hardware
+// real vive em 8–192 kHz (Bluetooth a hi-res); fora do domínio
+// vale o padrão declarado 44,1 kHz, o mesmo fallback que a água
+// já usava p/ taxa ausente.
+export const TAXA_AMOSTRAGEM_AUDIO_MAX = 192000;
+export function taxaAmostragemAudio(ctx) {
+  const taxa = campoOpcoesAudio(ctx, 'sampleRate', null);
+  return Number.isFinite(taxa) && taxa >= 8000
+    && taxa <= TAXA_AMOSTRAGEM_AUDIO_MAX ? taxa : 44100;
+}
+
+// Teto do preenchimento do buffer de ruído (SSOT chuva/água): a
+// taxa já era capada, mas o laço lia o `length` cru do canal
+// devolvido — contexto exótico/hostil que entrega canal maior que
+// o pedido (sonda: pediu 16 mil amostras, escreveu 2 milhões em
+// ~1 s; 50 milhões travaria o gesto) fazia o preenchimento passar
+// do buffer declarado, e getter mutante de `length` era relido a
+// cada volta. Preenche no máximo o pedido, com o comprimento lido
+// uma única vez; canal menor segue preenchido só até onde existe.
+// Comprimento fora do domínio (negativo/NaN/texto/BigInt/getter
+// hostil — canal real é Float32Array, length inteiro >= 0) valia
+// cru no Math.min: total negativo/NaN, laço sem escrever e buffer
+// silencioso tocando; BigInt/hostil lançava fora da régua. Fora do
+// domínio vale 0 declarado, fracionário arredonda p/ baixo (nunca
+// escreve além do comprimento declarado) e pedido inválido idem.
+export function tetoAmostrasBufferAudio(dados, esperado) {
+  const comprimento = campoOpcoesAudio(dados, 'length', null);
+  if (!Number.isFinite(comprimento) || comprimento <= 0
+      || !Number.isFinite(esperado) || esperado <= 0) return 0;
+  return Math.min(Math.floor(comprimento), Math.floor(esperado));
 }
 
 // AudioParam de um nó (gain/frequency/pan) lido protegido: getter
@@ -211,10 +325,12 @@ export function createAudioBus(opcoes = {}) {
   // serialização do snapshot inteiro. Fora do contrato vale a
   // origem padrão declarada, a mesma dos dois lados. Teto de 160
   // (mesma régua do snapshot saneado): origem de megabytes ia crua
-  // p/ suspensoes do snapshot próprio; truncada dos dois lados,
-  // suspender/retomar com o mesmo texto seguem casando.
+  // p/ suspensoes do snapshot próprio. Acima do teto vale a padrão
+  // declarada, nunca truncada: duas origens distintas com o mesmo
+  // prefixo de 160 fundiam numa só e retomar uma liberava a outra
+  // ainda pausada (identidade truncada finge outra origem).
   const origemValida = (origem) => (
-    typeof origem === 'string' && origem ? origem.slice(0, 160) : 'bus'
+    typeof origem === 'string' && origem && origem.length <= 160 ? origem : 'bus'
   );
 
   const fabrica = () => {
@@ -243,9 +359,23 @@ export function createAudioBus(opcoes = {}) {
   // lança) idem: mensagemDeErro (SSOT do boot) nunca relança — o
   // String(e?.message ?? e) cru lançava dentro do catch e, na
   // rejeição do resume, virava unhandled rejection.
+  // O ciclo da promise fecha dos dois lados: sucesso limpa o erro
+  // da tentativa anterior (resume negado pelo SO e gesto seguinte
+  // tocando declarava estado 'running' com o erro velho p/ sempre)
+  // e só a tentativa vigente escreve — rejeição tardia de resume
+  // antigo não suja o sucesso do novo, nem a derivada de thenable
+  // hostil vaza unhandled (absorverRejeicao, régua do close()).
+  let tentativaAudio = 0;
   const tentar = (fn) => {
-    try { fn?.()?.catch?.((e) => { erro = mensagemDeErro(e).slice(0, 160); }); }
-    catch (e) { erro = mensagemDeErro(e).slice(0, 160); }
+    const minha = ++tentativaAudio;
+    const vigente = () => minha === tentativaAudio;
+    try {
+      absorverRejeicao(fn?.(),
+        (e) => { if (vigente()) erro = mensagemDeErro(e).slice(0, 160); },
+        () => { if (vigente()) erro = null; });
+    } catch (e) {
+      if (vigente()) erro = mensagemDeErro(e).slice(0, 160);
+    }
   };
 
   // Cria (uma vez) contexto+master+compressor. Retorna true se o
@@ -261,9 +391,11 @@ export function createAudioBus(opcoes = {}) {
       try { master?.disconnect?.(); } catch { /* já desconectado */ }
       try { compressor?.disconnect?.(); } catch { /* idem */ }
       ctx = null; master = null; compressor = null;
+      tentativaAudio++; // rejeição pendente do morto não suja o novo
     }
     if (ctx) {
       if (!suspenso() && estadoContextoAudio(ctx) !== 'running') tentar(() => ctx.resume?.());
+      else if (estadoContextoAudio(ctx) === 'running') erro = null;
       return true;
     }
     if (falhas >= MAX_FALHAS_AUDIO) return false;
@@ -273,13 +405,30 @@ export function createAudioBus(opcoes = {}) {
       const ganho = parcial.createGain();
       ganho.gain.value = mudo ? 0 : 1;
       let comp = null;
-      if (typeof parcial.createDynamicsCompressor === 'function') {
-        comp = parcial.createDynamicsCompressor();
-        ganho.connect(comp); comp.connect(parcial.destination);
+      // Compressor é opcional (sem ele o master liga direto no
+      // destination, ramo abaixo): criação/getter/connect que
+      // lança valia falha do barramento inteiro — contexto fechado
+      // a cada gesto e, após MAX_FALHAS, chuva+água mudas p/
+      // sempre apesar do caminho direto são. Indisponível de
+      // qualquer forma cai no direto declarado (compressor:false
+      // no snapshot); só o connect direto lançando é falha real.
+      const criarCompressor = campoOpcoesAudio(
+        parcial, 'createDynamicsCompressor', null);
+      if (typeof criarCompressor === 'function') {
+        try {
+          comp = criarCompressor.call(parcial);
+          ganho.connect(comp); comp.connect(parcial.destination);
+        } catch {
+          try { comp?.disconnect?.(); } catch { /* já desconectado */ }
+          try { ganho.disconnect?.(); } catch { /* idem */ }
+          comp = null;
+          ganho.connect(parcial.destination);
+        }
       } else {
         ganho.connect(parcial.destination);
       }
       ctx = parcial; master = ganho; compressor = comp;
+      tentativaAudio++; // idem: pendente de vida anterior não escreve
       erro = null; // sucesso após erro limpa o estado (crítico #4)
       const estadoNovo = estadoContextoAudio(ctx);
       if (suspenso() && estadoNovo === 'running') tentar(() => ctx.suspend?.());
@@ -289,8 +438,10 @@ export function createAudioBus(opcoes = {}) {
       falhas++;
       erro = mensagemDeErro(e).slice(0, 160);
       // Fecha o parcial: contexto vazado a cada gesto estoura o teto
-      // de contextos do navegador e a falha vira permanente.
-      try { parcial?.close?.(); } catch { /* já fechado */ }
+      // de contextos do navegador e a falha vira permanente. A
+      // rejeição do close() (já fechado pelo SO) é absorvida: o
+      // erro da criação já está declarado acima, sem unhandled.
+      try { absorverRejeicao(parcial?.close?.(), () => {}); } catch { /* já fechado */ }
       ctx = null; master = null; compressor = null;
       return false;
     }
@@ -325,7 +476,17 @@ export function createAudioBus(opcoes = {}) {
     // (e vice-versa); contexto só volta quando todas liberam.
     suspender(origem) {
       const era = suspenso();
-      suspensoes.add(origemValida(origem));
+      // Sem teto, origens distintas sem fim (save/config/hostil)
+      // cresciam o conjunto e cada suspender() espalhava a lista
+      // inteira no snapshot: 200 mil origens não fecharam em 20 s
+      // (quadrático) e o diagnóstico inchava junto. Acima do teto
+      // a origem nova não entra — o bus já está suspenso pelas
+      // registradas e o snapshot declara as 256; origem já
+      // registrada segue idempotente.
+      const valida = origemValida(origem);
+      if (suspensoes.has(valida) || suspensoes.size < MAX_SUSPENSOES_AUDIO) {
+        suspensoes.add(valida);
+      }
       if (!era && ctx && estadoContextoAudio(ctx) === 'running') tentar(() => ctx.suspend?.());
       return snapshot();
     },
@@ -352,9 +513,10 @@ export function createAudioBus(opcoes = {}) {
       ctx = null; master = null; compressor = null;
       // Estado coerente p/ reuso: suspensão/erro/falhas de uma vida
       // anterior não condenam o próximo garantir() a nascer suspenso
-      // ou desistido sem contexto (onda 12).
-      suspensoes.clear(); erro = null; falhas = 0;
-      try { fechando?.close?.()?.catch?.(() => {}); } catch { /* já fechado */ }
+      // ou desistido sem contexto (onda 12). Rejeição ainda pendente
+      // do contexto fechado idem: não declara erro na vida seguinte.
+      suspensoes.clear(); erro = null; falhas = 0; tentativaAudio++;
+      try { absorverRejeicao(fechando?.close?.(), () => {}); } catch { /* já fechado */ }
       return snapshot();
     },
   };

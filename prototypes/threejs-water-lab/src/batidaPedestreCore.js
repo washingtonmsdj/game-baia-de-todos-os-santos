@@ -63,10 +63,16 @@ const listaFoto = (v) => {
   for (let i = 0; i < total; i++) foto.push(ler(v, i));
   return foto;
 };
-// Id publicavel no evento/snapshot: texto ou numero finito; o resto
-// (Symbol/objeto/getter ilegivevel) vale sem-id, nunca vaza cru.
-const idValido = (id) => (typeof id === 'string' && id !== '')
-  || Number.isFinite(id);
+// Id publicavel no evento/snapshot: texto curto ou numero finito; o
+// resto (Symbol/objeto/getter ilegivevel) vale sem-id, nunca vaza
+// cru. Texto sem teto ecoava inteiro no evento/empurrao e no JSON
+// do snapshot (sonda: id de 1 milhao = snapshot de 1.000.095
+// caracteres) — mesmo teto de 160 dos ecos irmaos; acima dele vale
+// sem-id declarado (indice no detector, null no empurrao), nunca
+// truncado fingindo a identidade de outro carro/pedestre com o
+// mesmo prefixo. Id real de simulacao tem dezenas de caracteres.
+const idValido = (id) => (typeof id === 'string' && id !== ''
+  && id.length <= 160) || Number.isFinite(id);
 
 function exigirDimensoes(nome, comprimento, largura) {
   // Finito, nao so > 0: Infinity (ex.: 1e999 no JSON do asset) passava
@@ -352,7 +358,7 @@ export function passoDetectorBatidaPedestre(estado, entrada) {
   const comprimento = ler(estado, 'comprimento');
   const largura = ler(estado, 'largura');
   const vistos = new Set();
-  let evento = null;
+  let evento = null, novos = 0;
   carros.forEach((car, indice) => {
     // Sem id, o indice e a identidade do passo (mesma regra do
     // atropelamento): id undefined compartilhado fundia carros
@@ -375,7 +381,7 @@ export function passoDetectorBatidaPedestre(estado, entrada) {
         Map.prototype.set.call(dentro, id, false);
       return;
     }
-    Map.prototype.set.call(dentro, id, true);
+    Map.prototype.set.call(dentro, id, true); novos++;
     // fila de 1: o mais rapido do quadro vence
     if (!evento || fechamento > evento.velocidade) {
       evento = { velocidade: fechamento, direcao: dir, carroId: id, idadeMs: 0 };
@@ -383,7 +389,11 @@ export function passoDetectorBatidaPedestre(estado, entrada) {
   });
   for (const id of [...Map.prototype.keys.call(dentro)])
     if (!vistos.has(id)) Map.prototype.delete.call(dentro, id);
-  if (evento) registrarEvento(estado, evento);
+  // Dois carros no mesmo quadro sao duas batidas: a fila de
+  // shake devolve 1 evento, mas o contador — que a missao le
+  // como penalidade de batida — nao subconta (mesma regua do
+  // atropelamento, que ja contava todos os NPCs do quadro).
+  if (evento) registrarEvento(estado, evento, novos);
   return evento;
 }
 

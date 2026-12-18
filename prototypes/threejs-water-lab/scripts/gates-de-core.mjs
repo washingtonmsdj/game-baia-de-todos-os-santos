@@ -6,6 +6,7 @@
 // (24 FPS, p95 50 ms) != alvo de aceite (30 FPS, p95 40 ms) enquanto o
 // alvo não calibra na primeira medição do PC — um teto só, uma fonte só.
 import { tetosGateD } from './orcamento-runtime-core.mjs';
+import { FRAME_MS_MIN } from '../src/qualidadeAdaptativa.js';
 export const GATE_D_DEFAULTS = Object.freeze(tetosGateD());
 export const GATE_E_DEFAULTS = Object.freeze({
   waterLevel: 0.35,        // contrato de agua do projeto
@@ -164,7 +165,17 @@ export function evaluateGateD(samples, cfg = {}) {
     let impossiveis = 0;
     for (const f of fotos) {
       const v = f?.[campo];
-      if (!Number.isFinite(v)) continue;
+      // Ausente/null é o "sem amostra" declarado do produtor
+      // (perfSnapshot publica p95 null antes do 1º frame) e segue
+      // fora da conta; presente fora do formato (texto/NaN/
+      // Infinity/booleano) é medição impossível, não ausência:
+      // sem a distinção, frameMsP95 '80'/Infinity em todas as
+      // amostras evadia o teto e saía ok:true com max null, e
+      // cpuMsP95 idem — o elo restante do domínio já fechado p/
+      // o valor finito absurdo. fps/calls/triângulos já reprovavam
+      // pela contagem mínima; agora nomeiam o impossível também.
+      if (v === undefined || v === null) continue;
+      if (!Number.isFinite(v)) { impossiveis += 1; continue; }
       if (valido(v)) bons.push(v); else impossiveis += 1;
     }
     if (impossiveis) failures.push(`render.${campo}: valor impossível em ${impossiveis} amostra(s)`);
@@ -205,7 +216,10 @@ export function evaluateGateD(samples, cfg = {}) {
   // ok:true com fps/frame sãos, snapshot corrompido fingindo
   // medição. É sanidade do dado, não teto de qualidade novo:
   // ms são de qualquer tier/hardware segue só reportado.
-  const p95 = valores('frameMsP95', (v) => v >= 0 && v <= DOMINIO_CFG_D.maxFrameMsP95);
+  // Piso do produtor (FRAME_MS_MIN, mesma régua do orçamento):
+  // p95 presente abaixo de 1 ms não vem do perfSnapshot e
+  // aprovava pelo teto "max" como medição perfeita.
+  const p95 = valores('frameMsP95', (v) => v >= FRAME_MS_MIN && v <= DOMINIO_CFG_D.maxFrameMsP95);
   if (p95.length && maior(p95) > c.maxFrameMsP95)
     failures.push(`frameMsP95 ${maior(p95).toFixed(1)} > teto ${c.maxFrameMsP95}`);
   if (fotos.some((f) => f?.contextLost !== false))
@@ -261,15 +275,31 @@ export function evaluateGateE(water, heights = [], timeAdvanced = null, cfg = {}
   // Fotografia protegida, uma leitura por campo (mesma régua do
   // gate D): getter hostil/mutante lançava ou validava um nível e
   // publicava outro; mode/aboard crus (BigInt/circular) quebravam
-  // até o JSON do veredito. Ilegível vale ausente; mode só ecoa
-  // texto e aboard só booleano, o formato do produtor.
+  // até o JSON do veredito. Mode só vale o vocabulário do produtor
+  // (classifyPlayer + BARCO do runtime, agua-nado-barco-*) e aboard
+  // só booleano: texto qualquer ecoava cru — mode inventado ou de
+  // 100 mil caracteres saía ok:true sem pendência, fingindo
+  // nado/barco exposto, e par incoerente (BARCO sem aboard, A PÉ
+  // com aboard) idem (sonda 18/12, mesma régua da whitelist de
+  // estado de áudio do smoke canônico). Presente fora do formato
+  // reprova nomeado sem ecoar o valor; ausente dos dois segue
+  // pendente honesto abaixo.
   const enabled = lerAmostra(water, 'enabled');
   const level = lerAmostra(water, 'level');
   const heightAtPlayer = lerAmostra(water, 'heightAtPlayer');
-  const modeBruto = lerAmostra(water, 'mode');
-  const aboardBruto = lerAmostra(water, 'aboard');
-  const mode = typeof modeBruto === 'string' && modeBruto ? modeBruto : null;
+  const modeBruto = lerProtegido(water, 'mode');
+  const aboardBruto = lerProtegido(water, 'aboard');
+  const mode = ['A PÉ', 'NADANDO', 'MERGULHO', 'BARCO'].includes(modeBruto)
+    ? modeBruto : null;
   const aboard = typeof aboardBruto === 'boolean' ? aboardBruto : null;
+  if (modeBruto !== undefined && mode === null)
+    failures.push('water.mode fora do vocabulário do produtor (A PÉ/NADANDO/MERGULHO/BARCO)');
+  if (aboardBruto !== undefined && aboard === null)
+    failures.push('water.aboard nao booleano no snapshot');
+  if ((modeBruto === undefined) !== (aboardBruto === undefined))
+    failures.push('water.mode/aboard parcial: produtor expoe os dois ou nenhum');
+  else if (mode !== null && aboard !== null && (mode === 'BARCO') !== aboard)
+    failures.push(`water.mode/aboard incoerente: mode ${mode} com aboard ${aboard}`);
   // heights não-lista lançava no spread e lista longa estourava a
   // pilha no Math.min(...all): fotografada por índice protegido,
   // malformada reprova nomeada e min/max saem por reduce.
@@ -301,8 +331,9 @@ export function evaluateGateE(water, heights = [], timeAdvanced = null, cfg = {}
   if (timeAdvanced === false) failures.push('uTime da agua nao avancou: malha congelada');
   else if (timeAdvanced !== true) pending.push('uTime nao medido');
   // Nado/barco: so conta se o runtime expuser mode/aboard (patch agente 6).
-  // Ausente = pendente honesto, nao aprovado nem reprovado.
-  if (mode === null && aboard === null)
+  // Ausente dos dois = pendente honesto, nao aprovado nem reprovado;
+  // presente malformado já reprovou nomeado acima, sem virar pendente.
+  if (modeBruto === undefined && aboardBruto === undefined)
     pending.push('nado/barco nao expostos no snapshot (patch agua agente 6 nao aplicado)');
   const finitas = all.filter((h) => Number.isFinite(h));
   return {

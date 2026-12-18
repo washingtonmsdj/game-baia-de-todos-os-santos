@@ -7,12 +7,15 @@
 // candidate, approved=false); o no usado e o no do grafo mais perto do
 // marco, com distancia declarada e teto — marco longe do grafo nao vira
 // rotina inventada, vira motivo declarado.
-import {posicaoValida} from './npcGrafo.js';
-export const POIS_ROTINA=[
-  {id:'praca-cairu',label:'Praça Cairu',position:[-110.74,8.711,-103.22]},
-  {id:'mercado-modelo',label:'Mercado Modelo',position:[-115.563,16.826,-174.234]},
-  {id:'elevador-lacerda',label:'Elevador Lacerda',position:[-47.192,62.787,-50.104]},
-];
+import {posicaoValida,LISTA_GRAFO_NPC_MAX} from './npcGrafo.js';
+// Congelada (inclusive entradas/posicoes): a tabela e devolvida por
+// referencia no fallback de poisRotinaDeMarcos — mutar id/posicao
+// envenenava toda rotina seguinte do processo.
+export const POIS_ROTINA=Object.freeze([
+  Object.freeze({id:'praca-cairu',label:'Praça Cairu',position:Object.freeze([-110.74,8.711,-103.22])}),
+  Object.freeze({id:'mercado-modelo',label:'Mercado Modelo',position:Object.freeze([-115.563,16.826,-174.234])}),
+  Object.freeze({id:'elevador-lacerda',label:'Elevador Lacerda',position:Object.freeze([-47.192,62.787,-50.104])}),
+]);
 // Papeis: sequencia de paradas com atividade e permanencia (dwell).
 // Tempos sao de simulação; variacao deterministica por NPC evita sincronia.
 const PAPEIS=[
@@ -44,6 +47,22 @@ const arred1=v=>Math.round(v*10)/10;
 // lancava na entrada inteira e getter mutante validava uma posicao
 // e publicava outra (1e308) apesar da regua posicaoValida.
 const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
+// Teto de contagem SSOT do grafo NPC p/ lista de marcos/POIs: sem
+// ele, marcos/pois esparsos de dezenas de milhoes iteravam buraco a
+// buraco (sonda: pois 20M = 7 s e 20M de rejeitados) e lista
+// revogada lancava o erro cru no Array.isArray. Acima do
+// teto/revogada vale null = lista inteira ilegivel, nunca truncada
+// fingindo cobertura: marcosDoc invalido / pois-invalidos nomeados.
+// Real vigente: 3 POIs — folga p/ cidade maior em qualquer tier,
+// GTX 750 e piso, nao teto.
+const tamanhoLista=v=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(v);}catch{return null;}
+  if(!ehLista)return null;
+  const tamanho=ler(v,'length');
+  return Number.isInteger(tamanho)&&tamanho>=0
+    &&tamanho<=LISTA_GRAFO_NPC_MAX?tamanho:null;
+};
 const fotografiaPosicao=p=>{
   if(!Array.isArray(p)||p.length!==3)return null;
   const foto=[ler(p,0),ler(p,1),ler(p,2)];
@@ -59,7 +78,8 @@ export function poisRotinaDeMarcos(marcosDoc=null){
   if(!marcosDoc)return {pois:POIS_ROTINA,fonte:'hardcoded-fallback',
     motivo:'marcosDoc ausente: POIS_ROTINA hardcoded',approved:false};
   const marcosBrutos=ler(marcosDoc,'marcos');
-  const lista=Array.isArray(marcosBrutos)?marcosBrutos:null;
+  const tamanhoMarcos=tamanhoLista(marcosBrutos);
+  const lista=tamanhoMarcos===null?null:marcosBrutos;
   const loaded=ler(marcosDoc,'loaded');
   const approved=ler(marcosDoc,'approved')===true;
   // loaded presente so vale booleano true (resultado de
@@ -73,7 +93,7 @@ export function poisRotinaDeMarcos(marcosDoc=null){
       motivo:'marcosDoc invalido: '+(typeof motivoDoc==='string'&&motivoDoc
         ?motivoDoc:'sem lista de marcos')};}
   const porId=new Map(),duplicados=[];
-  for(let i=0;i<lista.length;i++){
+  for(let i=0;i<tamanhoMarcos;i++){
     const m=ler(lista,i),id=ler(m,'id');
     if(typeof id!=='string'||!id)continue;
     if(porId.has(id))duplicados.push(id);else porId.set(id,m);}
@@ -118,12 +138,13 @@ export function resolverPoisRotina(graph,pois=POIS_ROTINA,maxDistM=40,opcoes={})
       }
   }catch{/* grafo ilegivel: nodes vazio rejeita nomeado abaixo */}
   const resolvidos=[],rejeitados=[];
-  if(!Array.isArray(pois))
+  const tamanhoPois=tamanhoLista(pois);
+  if(tamanhoPois===null)
     return {pois:[],rejeitados:[{id:null,distancia_m:null,motivo:'pois-invalidos'}]};
   // Teto NaN desligava a comparacao (dist>NaN e falso) e POI a 14 km
   // snapava no no mais perto como se estivesse no marco.
   const tetoValido=Number.isFinite(maxDistM)&&maxDistM>=0;
-  for(let i=0;i<pois.length;i++){
+  for(let i=0;i<tamanhoPois;i++){
     const poi=ler(pois,i),id=ler(poi,'id');
     const idValido=typeof id==='string'&&id?id:null;
     if(!tetoValido){rejeitados.push({id:idValido,distancia_m:null,motivo:'max-distancia-invalida:'+maxDistM});continue;}

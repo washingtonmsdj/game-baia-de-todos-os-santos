@@ -31,6 +31,13 @@ export const CANDIDATE_SUBMERSO = Object.freeze({
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+// Número não-NaN satura na curva; só NaN/não-número é dado ausente.
+// Infinity é o limite da curva, não ausência: profundidade infinita
+// valia superfície sem absorção, blend infinito desligava absorção
+// e partículas e cos infinito fechava a janela — enquanto 1e308 já
+// saturava nos três (mesma régua do som-agua/reflexo-core).
+const saturacao01 = (v) => (typeof v === 'number' && !Number.isNaN(v)
+  ? clamp01(v) : 0);
 const glslFloat = (v) => {
   const s = Number(v).toFixed(6).replace(/0+$/, '').replace(/\.$/, '.0');
   return s.includes('.') ? s : `${s}.0`;
@@ -129,7 +136,7 @@ export function anguloCriticoRad(config = CANDIDATE_SUBMERSO) {
 // cone crítico = 1 (céu/sol), fora = 0 (reflexão total), borda suave
 // p/ a onda não serrilhar o círculo da janela.
 export function fatorJanelaSnell(cosVertical, config = CANDIDATE_SUBMERSO) {
-  if (!finite(cosVertical)) return 0;
+  if (typeof cosVertical !== 'number' || Number.isNaN(cosVertical)) return 0;
   const cfg = configOk(config);
   const cosCritico = Math.cos(anguloCriticoRad(cfg));
   const t = clamp01((cosVertical - (cosCritico - cfg.suavidadeJanela))
@@ -142,7 +149,9 @@ export function fatorJanelaSnell(cosVertical, config = CANDIDATE_SUBMERSO) {
 // vermelho — é a aproximação "absorção por luz" do relatório, sem
 // passe novo. Profundidade inválida/negativa = superfície (sem perda).
 export function transmitanciaOlho(profundidadeOlhoM, extincao = CANDIDATE_COAST_FIELD.extincao) {
-  const d = finite(profundidadeOlhoM) ? Math.max(0, profundidadeOlhoM) : 0;
+  const d = typeof profundidadeOlhoM === 'number'
+    && !Number.isNaN(profundidadeOlhoM)
+    ? Math.max(0, profundidadeOlhoM) : 0;
   // Extinção fora do contrato (não-array, canal NaN/coagido/negativo)
   // lançava ou amplificava a cor (exp de extinção negativa > 1):
   // cai na extinção candidata SSOT, como config inválida cai no
@@ -159,7 +168,9 @@ export function transmitanciaOlho(profundidadeOlhoM, extincao = CANDIDATE_COAST_
   } catch { foto = null; }
   const ext = foto && foto.every((e) => finite(e) && e >= 0)
     ? foto : CANDIDATE_COAST_FIELD.extincao;
-  return ext.map((e) => Math.exp(-d * e));
+  // Canal sem extinção transmite inteiro mesmo no limite d=∞
+  // (exp(-∞·0) seria NaN no fog); canal com extinção apaga.
+  return ext.map((e) => (e === 0 ? 1 : Math.exp(-d * e)));
 }
 
 // Escala uma cor hex pela transmitância do olho, misturada pelo blend
@@ -167,7 +178,7 @@ export function transmitanciaOlho(profundidadeOlhoM, extincao = CANDIDATE_COAST_
 // Serve p/ fog/background e p/ a cor da luz ambiente/hemi no main.
 export function corComAbsorcao(corHex, profundidadeOlhoM, blend = 1) {
   if (!Number.isInteger(corHex) || corHex < 0 || corHex > 0xffffff) return corHex;
-  const t = clamp01(finite(blend) ? blend : 0);
+  const t = saturacao01(blend);
   if (t === 0) return corHex;
   const tr = transmitanciaOlho(profundidadeOlhoM);
   const canal = (shift, i) => {
@@ -248,7 +259,7 @@ export function alphaParticula(distanciaM, blend, config = CANDIDATE_SUBMERSO) {
   const { caixaM, alphaMax } = configOk(config).particulas;
   const perto = clamp01((distanciaM - 0.35) / 1.2);
   const longe = 1 - clamp01((distanciaM - caixaM * 0.28) / (caixaM * 0.22));
-  return alphaMax * clamp01(finite(blend) ? blend : 0) * perto * longe;
+  return alphaMax * saturacao01(blend) * perto * longe;
 }
 
 // GLSL gerado das mesmas constantes (CPU=GPU): fator da janela de

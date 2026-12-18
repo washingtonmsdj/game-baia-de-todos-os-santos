@@ -171,6 +171,23 @@ check('fronteira hostil/mutante degrada sem derrubar a escada sã', () => {
   const { proxy, revoke } = Proxy.revocable([base], {});
   revoke();
   assert.deepEqual(collisionSurfaces(proxy), { surfaces: [], reports: [] });
+  // Teto de contagem SSOT: surfaces/positions/indices esparsos de
+  // 50 milhões travavam a conversão fotografando buraco, mesmo com
+  // a escada sã no índice 0. Gigante vale ilegível inteiro, sem
+  // rampa fingida; positions no teto exato segue virando rampa.
+  const surfacesGigante = new Array(50_000_000);
+  surfacesGigante[0] = base;
+  assert.deepEqual(collisionSurfaces(surfacesGigante),
+    { surfaces: [], reports: [] });
+  const posGigante = new Array(50_000_000);
+  assert.equal(stepsToRamp({ ...base, positions: posGigante }).mesh, null);
+  const idxGigante = new Array(50_000_000);
+  idxGigante[0] = 0; idxGigante[1] = 1; idxGigante[2] = 2;
+  assert.equal(stepsToRamp({ ...base, indices: idxGigante }).mesh, null);
+  const posTeto = [...base.positions,
+    ...new Array(1_000_000 - base.positions.length).fill(0)];
+  assert.equal(stepsToRamp({ ...base, positions: posTeto })
+    .report.rampTriangles, limpa.report.rampTriangles);
 });
 
 check('vocabulário de escada congelado não inverte a conversão', () => {

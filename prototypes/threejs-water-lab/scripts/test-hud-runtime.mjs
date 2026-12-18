@@ -139,6 +139,18 @@ teste('escala adaptativa aparece no HUD quando presente', () => {
   const hud = formatarHudRuntime({...base, render: {...base.render, qualidadeAdaptativa: {escala: 0.7}}});
   assert.match(hud.linhas.join('\n'), /escala 0,70/);
   assert.doesNotMatch(formatarHudRuntime(base).linhas.join('\n'), /escala/);
+  // Degraus do produtor (ESCALAS_QUALIDADE 1/0,85/0,7) exatos;
+  // escala entre degraus (0,99/0,71) ou abaixo do piso (0,01) e
+  // medicao impossivel fingindo degradacao que o adaptativo
+  // nunca emite: some, como escala ausente.
+  for (const [escala, esperado] of [[1, /escala 1,00/], [0.85, /escala 0,85/]])
+    assert.match(formatarHudRuntime({...base,
+      render: {...base.render, qualidadeAdaptativa: {escala}}})
+      .linhas.join('\n'), esperado);
+  for (const escala of [0.99, 0.71, 0.01, '0.7'])
+    assert.doesNotMatch(formatarHudRuntime({...base,
+      render: {...base.render, qualidadeAdaptativa: {escala}}})
+      .linhas.join('\n'), /escala/, `escala ${escala} nao e degrau`);
 });
 
 teste('snapshot corrompido nao imprime negativo nem [object Object]', () => {
@@ -160,6 +172,21 @@ teste('contagem fracionaria/enorme e lista longa nao quebram o painel', () => {
   const texto = hud.linhas.join('\n');
   assert.doesNotMatch(texto, /1e\+|carregando|escala 5/);
   assert.match(texto, /setores >999999\/50/);
+  // Quedas/draw calls/triangulos fracionarios tambem sao contagem
+  // impossivel (produtor so publica inteiro: falls++ e contagem do
+  // renderInfo): arredondar fingia "quedas 1" / "3 draw calls".
+  // Declaram '—'; FPS fracionario e taxa legitima e segue
+  // arredondando, e contagem inteira segue exata.
+  const fracionario = formatarHudRuntime({...base,
+    player: {grounded: true, falls: 0.5},
+    render: {fps: 24.6, calls: 2.5, triangles: 967500.5}});
+  assert.match(fracionario.linhas.join('\n'),
+    /quedas — · 25 FPS · — draw calls · — tri/);
+  const inteiro = formatarHudRuntime({...base,
+    player: {grounded: true, falls: 2},
+    render: {fps: 24.6, calls: 2107, triangles: 967500}});
+  assert.match(inteiro.linhas.join('\n'),
+    /quedas 2 · 25 FPS · 2107 draw calls · 968k tri/);
   assert.match(texto, /omitido do pacote: asset-0, asset-1.*e mais 14/);
   assert.equal(aplicarHudRuntime({textContent: ''}, base).nivel, 'ok',
     'elemento sem dataset nao derruba aplicarHudRuntime');
@@ -246,6 +273,26 @@ teste('rotulo em branco/objeto e snapshot contraditorio nao fingem estado', () =
     streaming: {...base.streaming, loaded: 11, total: 50, pending: 39}});
   assert.doesNotMatch(noLimite.linhas[0], /inconsistente/);
   assert.equal(noLimite.nivel, 'ok');
+  // Contagem de setores presente mas impossivel (o produtor so
+  // publica inteiro >= 0): negativa/fracionaria/texto arredondava
+  // p/ setor fingido ("12/50", "carregando 3") com nivel ok.
+  // Invalida declara '—' + inconsistente/atencao; ausente segue
+  // ausente declarado, sem inconsistencia inventada.
+  for (const streaming of [
+    {...base.streaming, loaded: -5},
+    {...base.streaming, total: 50.5},
+    {...base.streaming, pending: 2.5},
+    {...base.streaming, loaded: '11'},
+  ]) {
+    const hud = formatarHudRuntime({...base, streaming});
+    assert.match(hud.linhas[0], /\(inconsistente\)/);
+    assert.equal(hud.nivel, 'atencao');
+    assert.doesNotMatch(hud.linhas[0], /setores 12\/|carregando 3/);
+  }
+  const ausente = formatarHudRuntime({...base,
+    streaming: {errors: [], ready: true, groundReady: true}});
+  assert.match(ausente.linhas[0], /setores —\/—/);
+  assert.doesNotMatch(ausente.linhas[0], /inconsistente/);
 });
 teste('booleano em string nao inverte o painel', () => {
   // Sonda: 'false' e truthy — terrain_review/trafego/FALLBACK/
@@ -346,5 +393,15 @@ teste('lista revogada/length hostil nao derruba o painel', () => {
   assert.equal(hudAbsurdo.nivel, 'erro');
   assert.match(hudAbsurdo.linhas.join('\n'),
     /ERRO: lista do snapshot com tamanho absurdo: 2/);
+  // Length Infinity escondia o erro de setor atras do tamanho
+  // impossivel com nivel 'ok': absurda declarada, como a esparsa.
+  const lengthInfinito = new Proxy([['a', 'erro']],
+    {get(t, prop, r) { return prop === 'length' ? Infinity
+      : Reflect.get(t, prop, r); }});
+  const hudInfinito = formatarHudRuntime({...base,
+    streaming: {...base.streaming, errors: lengthInfinito}});
+  assert.equal(hudInfinito.nivel, 'erro');
+  assert.match(hudInfinito.linhas.join('\n'),
+    /ERRO: lista do snapshot com tamanho absurdo: 1/);
 });
 console.log(`${ok}/${ok} testes do HUD de runtime verdes`);

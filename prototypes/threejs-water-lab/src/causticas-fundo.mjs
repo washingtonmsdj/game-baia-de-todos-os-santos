@@ -15,11 +15,11 @@
 // por pixel fora da faixa).
 import {
   CAMPO_ILEGIVEL_ESPUMA, lerCampoEspuma, nomeObjetoEspuma,
+  identidadeSetorPublica,
   objetoDesenha, materialDesenha, materiaisDesenhados,
+  temTokenNomeEspuma,
 } from './espuma-margem.mjs';
-
-const norm = (text) => String(text ?? '')
-  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+import { CAUSTICS_RASO_ZERO_M } from './causticas-core.mjs';
 
 const WATER_TOKENS = ['water_surface', 'water', 'foam', 'superficie e recorte costeiro',
   'halo costeiro', 'linha costeira', 'agua'];
@@ -27,7 +27,8 @@ const BOTTOM_TOKENS = ['terreno', 'cais', 'contencao', 'pier', 'fundo', 'areia',
   'ground', 'quay', 'gameplay_terrain', 'collision_source', 'curb_boundary',
   'guias continuas', 'seabed', 'sand'];
 
-const hasToken = (text, tokens) => tokens.some((t) => norm(text).includes(t));
+// Mesma régua SSOT da espuma (nome capado + normalização única).
+const hasToken = temTokenNomeEspuma;
 
 // entry = setor do manifesto {id, role, bounds:[[minX,minY,minZ],[maxX,maxY,maxZ]]}
 // Leitura protegida campo a campo, uma única vez (régua SSOT da
@@ -78,7 +79,12 @@ export function sectorRecebeCausticas(entry, opts = {}) {
     // Seco inteiro acima da banda molhada: nem caústica nem umidade.
     const topoMolhado = nivel + faixa;
     if (Number.isFinite(minY) && minY >= topoMolhado) return false;
-    if (Number.isFinite(maxY) && maxY <= nivel - profundidade) return false; // fundo demais
+    // Fundo demais p/ qualquer visual: a máscara de raso zera a
+    // caústica a 3,5 m e a banda molhada já zerou a -3 m — setor
+    // inteiro abaixo disso só pagava injeção/fragmento. Config
+    // com maxDepthM menor segue mandando (min, nunca afrouxa).
+    const profundidadeVisual = Math.min(profundidade, CAUSTICS_RASO_ZERO_M);
+    if (Number.isFinite(maxY) && maxY <= nivel - profundidadeVisual) return false;
   }
   return true;
 }
@@ -126,8 +132,8 @@ export function collectBottomMaterials(root, entry, opts = {}) {
   let meshes = 0;
   const roleBruto = lerCampoEspuma(entry, 'role');
   const idBruto = lerCampoEspuma(entry, 'id');
-  const sector = idBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (idBruto ?? null);
-  const role = roleBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (roleBruto ?? null);
+  const sector = identidadeSetorPublica(idBruto);
+  const role = identidadeSetorPublica(roleBruto);
   const traverse = lerCampoEspuma(root, 'traverse');
   if (typeof traverse !== 'function'
     || !sectorRecebeCausticas(entry, opts)) {

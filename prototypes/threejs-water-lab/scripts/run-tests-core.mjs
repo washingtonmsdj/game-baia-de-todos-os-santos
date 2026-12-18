@@ -8,14 +8,18 @@
 // /^test-.*\.mjs$/ e o filtro endsWith('.mjs') do manifesto não os
 // viam — teste/smoke com extensão ou prefixo em maiúscula escapava do
 // agregador, do manifesto e ainda quebrava o resumo de CI, que
-// rejeitava o nome no relatório. Régua única: casca, manifesto e
-// resumo importam daqui.
-export function ehScriptMjs(nome) {
-  return typeof nome === 'string' && /\.mjs$/i.test(nome);
+// rejeitava o nome no relatório. Extensão irmã idem: num pacote
+// type:module o Node roda test-x.js igual (e test-x.cjs como CJS),
+// mas a régua só-.mjs não descobria o teste, não exigia entrada do
+// smoke-*.js no manifesto e o verde da CI não provava assert nenhum
+// dele (sonda 18/12). Régua única: casca, manifesto e resumo
+// importam daqui.
+export function ehScriptNode(nome) {
+  return typeof nome === 'string' && /\.(?:mjs|cjs|js)$/i.test(nome);
 }
 
 export function ehTesteAgregador(nome) {
-  return typeof nome === 'string' && /^test-.*\.mjs$/i.test(nome);
+  return typeof nome === 'string' && /^test-.*\.(?:mjs|cjs|js)$/i.test(nome);
 }
 
 // Testes pesados de simulação: teto de 600 s no agregador (medição VM
@@ -113,13 +117,19 @@ export function assinaturaConfere(nome, saida) {
 // 'official_surfaces.jsonXYZ' são arquivos diferentes e a ausência
 // deles é falha normal, não o dado declarado. Caractere de nome de
 // arquivo colado dos dois lados reprova; separador de caminho, aspa
-// e fim de linha valem. Fonte única: bloqueadoDadoConfere e a coleta
+// e fim de linha valem. A fronteira não é só ASCII: letra/dígito/
+// marca Unicode colados ('éofficial_surfaces.json'), '@' vizinho,
+// '+1' e '~' de backup de editor também são outro arquivo e a classe
+// [A-Za-z0-9_.-] os mascarava como bloqueado-dado (sonda 18/12).
+// Fonte única: bloqueadoDadoConfere e a coleta
 // de declarações do agregador (run-tests.mjs) usam esta régua —
 // substring solta na coleta enchia o balde do declarado com
 // '.json.bak' e a linha real caía no truncamento.
 export function enoentDeclaradoNaLinha(linha, arquivoAusente) {
   const escapado = arquivoAusente.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const nomeInteiro = new RegExp(`(?<![A-Za-z0-9_.-])${escapado}(?![A-Za-z0-9_.-])`);
+  const nomeInteiro = new RegExp(
+    `(?<![\\p{L}\\p{N}\\p{M}_.\\-+@~])${escapado}(?![\\p{L}\\p{N}\\p{M}_.\\-+@~])`, 'u',
+  );
   return linha.includes('ENOENT') && nomeInteiro.test(linha);
 }
 
@@ -434,6 +444,17 @@ const ROTULOS_RESUMO = {
 const textoResumoValido = (valor, max) =>
   typeof valor === 'string' && valor.length > 0 && valor.length <= max
   && !/[\u0000-\u001f\u007f]/.test(valor);
+// Tetos de sanidade do relatório (artefato, não fonte confiável):
+// nome de 1 MB ecoava 1 MB no markdown e no ::warning, 200 mil
+// resultados resumiam como conferência e ms/totalMs 1e308 imprimia
+// "1e+305 s" (sonda 18/12). Reais: ~131 testes, nome de arquivo
+// <= 255, ms por teste <= teto de timeout do agregador (86400 s +
+// graça) e total muito abaixo de 1e12 ms — folga de sobra p/
+// suíte maior em qualquer hardware, sem fingir medição impossível.
+const RESULTADOS_RESUMO_MAX = 10_000;
+const NOME_RESUMO_MAX = 255;
+const MS_RESUMO_MAX = 100_000_000;
+const TOTAL_MS_RESUMO_MAX = 1_000_000_000_000;
 const escaparResumo = (valor) => valor.replace(/[\\`*_[\]<>]/g, '\\$&');
 
 // Dado de comando de workflow (::error/::warning): o runner decodifica
@@ -449,7 +470,9 @@ export function escaparComandoWorkflow(valor) {
 export function resumoMarkdown(relatorio) {
   if (!relatorio || typeof relatorio !== 'object' || Array.isArray(relatorio)
       || !Array.isArray(relatorio.resultados) || relatorio.resultados.length === 0
+      || relatorio.resultados.length > RESULTADOS_RESUMO_MAX
       || !Number.isFinite(relatorio.totalMs) || relatorio.totalMs < 0
+      || relatorio.totalMs > TOTAL_MS_RESUMO_MAX
       || !textoResumoValido(relatorio.selecao, 200)
       || !textoResumoValido(relatorio.node, 50)
       // Schema v1 sempre grava paralelo+canonico juntos (montarRelatorio):
@@ -482,10 +505,11 @@ export function resumoMarkdown(relatorio) {
     // da suíte. Controle segue fora (injetava linha/comando) e a
     // interpolação nos "mais lentos" escapa metacaractere markdown/
     // HTML, como selecao/node — link/HTML no nome não vira link/HTML.
-    if (!r || !ehTesteAgregador(r.nome) || /[\u0000-\u001f\u007f]/.test(r.nome)
+    if (!r || !ehTesteAgregador(r.nome) || r.nome.length > NOME_RESUMO_MAX
+        || /[\u0000-\u001f\u007f]/.test(r.nome)
         || vistos.has(r.nome)
         || !Object.hasOwn(ROTULOS_RESUMO, r.categoria ?? '')
-        || !Number.isFinite(r.ms) || r.ms < 0
+        || !Number.isFinite(r.ms) || r.ms < 0 || r.ms > MS_RESUMO_MAX
         || !exitOk) {
       throw new Error(`relatório inválido: resultado malformado ${JSON.stringify(r)?.slice(0, 120)}`);
     }

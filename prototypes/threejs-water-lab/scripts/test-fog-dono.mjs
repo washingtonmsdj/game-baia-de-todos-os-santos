@@ -38,8 +38,14 @@ assert.deepEqual(fogForBlend(1,base),{color:0x0b3d4a,near:0.5,far:38});
 const meio=fogForBlend(0.5,base); assert.ok(meio.far<900&&meio.far>38);
 // Blend inválido = superfície (base intacta), nunca near/far NaN:
 // clamp de NaN envenenava o fog escrito no runtime.
-for(const ruim of [Number.NaN,Number.POSITIVE_INFINITY,'0.5',true,null,undefined])
+for(const ruim of [Number.NaN,'0.5',true,null,undefined])
   assert.deepEqual(fogForBlend(ruim,base),base,String(ruim));
+// Blend infinito satura no limite submerso (mesma régua do
+// submerso-core): 1e308 já saturava e o infinito devolvia o fog
+// de superfície com o olho fundo; −infinito segue superfície.
+assert.deepEqual(fogForBlend(Number.POSITIVE_INFINITY,base),
+  {color:0x0b3d4a,near:0.5,far:38});
+assert.deepEqual(fogForBlend(Number.NEGATIVE_INFINITY,base),base);
 // Altura absurda/estado coagido não provam mergulho (régua SSOT
 // alturaOk do núcleo nado/barco): superfície 1e308 ou olho -1e308
 // ligavam submerso+blend 1; 'false' truthy mantinha a histerese.

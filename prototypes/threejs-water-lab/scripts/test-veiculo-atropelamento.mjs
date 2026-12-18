@@ -115,8 +115,11 @@ const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
     carros: [{ p: [0, 0, 0], speed: 8, direction: [0, 0, 1] },
       { p: [0, 0, 0], speed: 9, direction: [0, 0, 1] }],
     posJogador: [0, 0, 2], dt: 1 / 60 });
-  check('2 carros sem id: o mais rapido do quadro vence',
-    ev?.velocidade === 9 && det.eventos === 1);
+  // Fila de shake devolve o mais rapido, mas o contador conta
+  // as duas batidas (a missao le eventos como penalidade; mesma
+  // regua dos 3 NPCs do atropelamento acima).
+  check('2 carros sem id: o mais rapido vence, contador conta os dois',
+    ev?.velocidade === 9 && det.eventos === 2);
   const det2 = criarDetectorBatidaPedestre(DIM);
   check('posJogador NaN: 0 eventos',
     passoDetectorBatidaPedestre(det2, {
@@ -198,6 +201,25 @@ const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
     posJogador: [0, 0, 0], ...DIM });
   check('despenetracao com id hostil: empurra, carroId null',
     empurrao !== null && empurrao.carroId === null);
+  // Id gigante nao ecoa: vale sem-id (indice/null), evento/empurrao
+  // seguem, snapshot pequeno; id no teto exato segue valendo.
+  const idGigante = 'x'.repeat(100000);
+  const detG = criarDetectorBatidaPedestre(DIM);
+  const evG = passoDetectorBatidaPedestre(detG, { carros: [
+    { id: idGigante, p: [0, 0, 0], direction: [0, 0, 1], speed: 10 }],
+    posJogador: [0, 0, 0], dt: 1 / 60 });
+  const empG = resolverDespenetracaoJogador({
+    carros: [{ id: idGigante, p: [0, 0, 0], direction: [0, 0, 1] }],
+    posJogador: [0, 0, 0], ...DIM });
+  const idTeto = 'y'.repeat(160);
+  const detT = criarDetectorBatidaPedestre(DIM);
+  const evT = passoDetectorBatidaPedestre(detT, { carros: [
+    { id: idTeto, p: [0, 0, 0], direction: [0, 0, 1], speed: 10 }],
+    posJogador: [0, 0, 0], dt: 1 / 60 });
+  check('id gigante vale sem-id sem eco; teto exato vale',
+    evG?.carroId === 'sem-id:0' && empG !== null && empG.carroId === null
+    && JSON.stringify(snapshotDetectorBatidaPedestre(detG)).length < 1000
+    && evT?.carroId === idTeto);
   const det = criarDetectorBatidaPedestre(DIM);
   const ev = passoDetectorBatidaPedestre(det, { carros: [
     { id: 1, p: [0, 0, 0], direction: [0, 0, 1],

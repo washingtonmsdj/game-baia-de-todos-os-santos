@@ -7,17 +7,18 @@
 //
 // Regras (histerese para não oscilar):
 // - aquecimento inicial sem decisão (boot/streaming não punem);
-// - janela de avaliação com FPS médio (frame capado em 100 ms para
-//   um hitch isolado não derrubar a qualidade sozinho);
+// - janela de avaliação com FPS médio (frame capado p/ um hitch
+//   isolado não derrubar a qualidade sozinho; teto do cap é
+//   relativo ao alvo — ver push);
 // - so desce abaixo de 70% do alvo (1 degrau; abaixo de 55%, 2):
 //   o gargalo medido e draw call/CPU, nao pixel (GTX 750, 2026-12-16),
 //   entao baixar resolucao a 77% do alvo so borrava sem ganhar FPS;
 // - piso 0.7: nunca renderiza abaixo de 70% (qualidade Steam);
 // - só sobe com 2 janelas seguidas a >=97% do alvo e após o
 //   resfriamento da última descida;
-// - frame longo (>500 ms) conta capado em 100 ms na janela: pausa
-//   isolada não derruba (janela exige 20 frames), mas FPS baixo
-//   sustentado desce a escala em vez de ficar invisivel para sempre;
+// - frame longo (>500 ms) conta capado na janela: pausa isolada
+//   não derruba (janela exige 20 frames), mas FPS baixo sustentado
+//   desce a escala em vez de ficar invisivel para sempre;
 // - buraco sem amostras descarta a janela velha uma vez (alt-tab),
 //   mas buraco repetido é FPS extremo sustentado e conta na janela.
 
@@ -70,6 +71,12 @@ export function tierCeu(nivelOuIndice = 'alta') {
 // sustentados, despencava p/ escala 0.7/tier media do céu (sem
 // PMREM) como se o PC estivesse abaixo do alvo.
 export const ALVO_FPS_MAX = 1000;
+// Piso de frame derivado do teto acima (SSOT): intervalo/p95
+// abaixo de 1 ms é FPS instantâneo acima do teto de sanidade —
+// produtor (push daqui, perfSnapshot) nunca emite, então
+// consumidor (orçamento/gate D) que aceita 0 aprova medição
+// impossível pelo teto "max" do p95.
+export const FRAME_MS_MIN = 1000 / ALVO_FPS_MAX;
 // Piso simétrico: alvo abaixo de 1 FPS não é meta de qualidade
 // (menu só declara 30/60/sem limite; manifesto são pode declarar
 // alvo baixo de PC fraco, mas <1 é manifesto quebrado) — sem o
@@ -212,7 +219,7 @@ export function createAdaptiveQuality(opcoes = {}) {
       // (null no JSON do snapshot) e contavam janela boa p/ subir
       // escala/tier do céu sem FPS nenhum por trás.
       if (!Number.isFinite(frame) || !Number.isFinite(agora)
-        || frame < 1000 / ALVO_FPS_MAX) {
+        || frame < FRAME_MS_MIN) {
         return decisao(false, 'amostra ignorada (invalida)');
       }
       if (inicioMs === null) { inicioMs = agora; limparJanela(agora); }
@@ -249,7 +256,7 @@ export function createAdaptiveQuality(opcoes = {}) {
       // cada 11 s é FPS extremo sustentado e descartar todo push
       // prendia a escala em alta p/ sempre. Do 2º buraco seguido
       // em diante a
-      // amostra conta na janela (frame capado em 100 ms, como o
+      // amostra conta na janela (frame capado, como o
       // frame longo) e a descida acontece; push em ritmo normal
       // zera a sequência e a próxima volta isolada descarta de novo.
       const buracoMs = ultimoPushMs === null ? 0 : agora - ultimoPushMs;
@@ -273,7 +280,16 @@ export function createAdaptiveQuality(opcoes = {}) {
       }
       if (janelaInicioMs === null) limparJanela(agora);
       janelaFrames += 1;
-      janelaMs += Math.min(frame, 100);
+      // Cap do frame relativo ao alvo: cap fixo de 100 ms criava
+      // piso de 10 FPS na janela — manifesto de PC fraco com alvo
+      // baixo (<=14 FPS) e FPS real de 5 nunca descia escala/tier
+      // (fpsJanela capado 10 ficava >=70% do alvo), preso em alta
+      // (PMREM + mapa 2048) justamente no PC que não aguenta.
+      // Teto = frame de metade do alvo (piso da janela = 50% do
+      // alvo, abaixo dos 55% da descida de 2 degraus), nunca
+      // abaixo dos 100 ms de sempre: alvo >=20 inalterado, hitch
+      // isolado segue sem derrubar sozinho em qualquer alvo.
+      janelaMs += Math.min(frame, Math.max(100, 2000 / alvo));
       if (agora - janelaInicioMs < windowMs || janelaFrames < 20) {
         return decisao(false, 'coletando janela');
       }

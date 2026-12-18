@@ -8,7 +8,7 @@
 // marcos do circuito. Nada e aprovado por inercia: approved/status
 // do documento sao repassados como estao.
 import {pontoValido,bboxMarcoValida,COORD_MAX_M,listaDoPainel,
-  itensDadoPainel} from './minimapaCorredor.js';
+  itensDadoPainel,textoPainel} from './minimapaCorredor.js';
 import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
@@ -30,7 +30,13 @@ export function validarMarcos(doc){
   // mesma regua de leitura do resumoMarcos. Cada campo e lido uma
   // unica vez (getter mutante nao valida um valor e publica outro).
   const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
-  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  // Texto na regua unica dos paineis (textoPainel, teto de 120):
+  // id/label/source/status gigantes iam crus p/ fillText/aria/
+  // dataset/snapshot a cada update — o minimapa/bussola ja
+  // truncavam na leitura, mas o validador/resumo publicavam o
+  // texto inteiro. Acima do teto trunca declarado com …; id
+  // truncado entra no dedupe truncado, como rio abaixo.
+  const texto=textoPainel;
   const listaMarcos=ler(doc,'marcos');
   if(!listaDoPainel(listaMarcos))
     return {loaded:false,marcos:[],motivo:'marcos nao e lista'};
@@ -106,15 +112,18 @@ export function resumoMarcos(resultado){
   // snapshot) e url/status/fonte/motivo objeto iam crus. Approved
   // so vale carregado; texto so vale string nao-vazia aparada.
   const ler=campo=>{try{return resultado?.[campo];}catch{return undefined;}};
-  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  // Mesma regua de texto do validador (textoPainel): resumo
+  // montado fora nao publica id/url/status gigante cru no snapshot.
+  const texto=textoPainel;
   const listaMarcos=ler('marcos'),listaRejeitados=ler('rejeitados');
   // Id duplicado nao conta duas vezes (validarMarcos rejeita
-  // duplicado; resumo montado fora nao infla a lista).
+  // duplicado; resumo montado fora nao infla a lista). Rejeitado
+  // duplicado idem.
   const ids=[...new Set(itensDadoPainel(listaMarcos)
     .map(m=>{try{return texto(m?.id);}catch{return null;}})
     .filter(Boolean))];
-  const rejeitados=itensDadoPainel(listaRejeitados)
-    .map(texto).filter(Boolean);
+  const rejeitados=[...new Set(itensDadoPainel(listaRejeitados)
+    .map(texto).filter(Boolean))];
   const loaded=ler('loaded')===true;
   return {loaded,url:texto(ler('url'))??MARCOS_URL,
     status:texto(ler('status')),approved:loaded&&ler('approved')===true,

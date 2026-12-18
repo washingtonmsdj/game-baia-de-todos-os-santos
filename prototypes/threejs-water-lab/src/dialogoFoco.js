@@ -13,6 +13,8 @@
 // este antes de remover o keydown global — enquanto metodo
 // ausente ja degradava sem ouvinte. Fora da regua vale sem
 // elemento/sem ouvinte declarado, nunca uma segunda excecao.
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
+
 export function elementoUtilizavel(el) {
   return el && (typeof el === 'object' || typeof el === 'function') ? el : null;
 }
@@ -138,6 +140,31 @@ export const campoOpcoes = (opcoes, chave, padrao) => {
     return valor === undefined ? padrao : valor;
   } catch { return padrao; }
 };
+// Leitura de JSON do storage (SSOT pausa/menu/save/recorde/resumo):
+// as chaves do jogo guardam schema pequeno (settings ~247 bytes,
+// save ~381), mas campo desconhecido gigante/corrompido na chave
+// era parseado inteiro pelo parser estrito a cada boot — sonda:
+// 5 MB de lixo custavam ~1,4 s por chave (a camera e lida 2x na
+// criacao do menu), congelando justamente o PC fraco antes do
+// menu responder, e a limpeza na escrita so vinha depois de
+// parsear o gigante de novo. Acima do teto reprova nomeado sem
+// truncar fingindo leitura: cada leitor cai no declarado dele
+// (padrao/null/descarte do save) e a proxima escrita grava a
+// forma limpa do schema. Teto de sanidade do dado, com folga de
+// >500x sobre o schema real (e acima do lixo de 200 KB que a
+// limpeza campo a campo ja provou preservar o campo sao ao
+// lado) — nao e teto de qualidade/tier.
+// Ausente (null/undefined) vale null; nao-texto reprova como o
+// parser estrito ja reprovava.
+export const TEXTO_JSON_STORAGE_MAX = 262144;
+export const parseJsonStorage = (texto) => {
+  if (texto === null || texto === undefined) return null;
+  if (typeof texto !== 'string' || texto.length > TEXTO_JSON_STORAGE_MAX) {
+    throw new SyntaxError(
+      `JSON de storage fora da regua (teto ${TEXTO_JSON_STORAGE_MAX} caracteres)`);
+  }
+  return parseJsonEstrito(texto);
+};
 // Escrita em storage conferida por releitura (SSOT pausa/menu/
 // save): setItem/removeItem que engole sem lancar (storage
 // quebrado/hostil) declarava sucesso — rodape prometia
@@ -186,6 +213,79 @@ export const impedirEvento = (event, metodo = 'preventDefault') => {
     return true;
   } catch { return false; }
 };
+
+// Atalhos das telas (Esc/P/H, regra unica pausa/ajuda): so o
+// `code` (posicao fisica) era lido — teclado virtual/remoto/
+// tecnologia assistiva que so manda `key`, e layout onde a letra
+// P/H mora noutra posicao (Dvorak), nao alternava nada, embora a
+// ajuda prometa a tecla pela letra. O menu inicial e o trap de
+// Tab ja aceitavam key ou code; aqui idem, com code/key lidos
+// uma vez so e protegidos. Letra maiuscula (Caps/Shift) vale a
+// mesma, como ja valia pelo code. Ilegivel vale sem atalho.
+export const atalhosTecla = (event) => {
+  const codigo = campoEvento(event, 'code');
+  const tecla = campoEvento(event, 'key');
+  const letra = typeof tecla === 'string' && tecla.length === 1
+    ? tecla.toLowerCase() : null;
+  return {
+    escape: codigo === 'Escape' || tecla === 'Escape',
+    p: codigo === 'KeyP' || letra === 'p',
+    h: codigo === 'KeyH' || letra === 'h',
+  };
+};
+
+// Clique no fundo fecha o modal (pausa/ajuda, regra unica): o
+// navegador dispara o click no ancestral comum de onde pressionou
+// e onde soltou — arrastar a selecao de texto ou a scrollbar do
+// cartao e soltar fora gerava click com target no fundo e fechava
+// o modal no meio da leitura/ajuste, perdendo o lugar. So fecha
+// quando o gesto inteiro (pressionar E soltar) e no fundo; clique
+// sem gesto de ponteiro (sintetico/tecnologia assistiva) segue
+// fechando como antes. Botao nao-primario nao arma o gesto (menu
+// de contexto dentro do cartao nao suprime o proximo clique), e
+// dispose e terminal tambem p/ handler ja enfileirado.
+export function ligarFecharCliqueFundo(el, fechar) {
+  let ativo = true;
+  let pressionouNoFundo = null;
+  let soltouNoFundo = null;
+  const primario = (event) => {
+    const botao = campoEvento(event, 'button');
+    return botao === undefined || botao === null || botao === 0;
+  };
+  const aoPointerDown = (event) => {
+    if (!ativo || !primario(event)) return;
+    pressionouNoFundo = campoEvento(event, 'target') === el;
+    soltouNoFundo = null;
+  };
+  const aoPointerUp = (event) => {
+    if (!ativo || !primario(event)) return;
+    soltouNoFundo = campoEvento(event, 'target') === el;
+  };
+  const aoPointerCancel = () => {
+    pressionouNoFundo = null;
+    soltouNoFundo = null;
+  };
+  const aoClick = (event) => {
+    if (!ativo) return;
+    const gesto = pressionouNoFundo !== null || soltouNoFundo !== null;
+    const fundo = campoEvento(event, 'target') === el
+      && (!gesto || (pressionouNoFundo === true && soltouNoFundo === true));
+    pressionouNoFundo = null;
+    soltouNoFundo = null;
+    if (fundo) fechar();
+  };
+  ligarOuvinte(el, 'pointerdown', aoPointerDown);
+  ligarOuvinte(el, 'pointerup', aoPointerUp);
+  ligarOuvinte(el, 'pointercancel', aoPointerCancel);
+  ligarOuvinte(el, 'click', aoClick);
+  return () => {
+    ativo = false;
+    desligarOuvinte(el, 'pointerdown', aoPointerDown);
+    desligarOuvinte(el, 'pointerup', aoPointerUp);
+    desligarOuvinte(el, 'pointercancel', aoPointerCancel);
+    desligarOuvinte(el, 'click', aoClick);
+  };
+}
 
 // Documento/ativo/foco do render das telas: ownerDocument com
 // getter hostil, activeElement ilegivel ou focus nao-funcao

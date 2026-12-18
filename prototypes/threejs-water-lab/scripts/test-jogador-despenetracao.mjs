@@ -526,6 +526,66 @@ check('remover colliders: item hostil nao orfana os seguintes', () => {
     ph.updateCars(null);
     assert.equal(contar(), base);
   });
+  check('updateCars hostil nao derruba o frame nem deixa fantasma', () => {
+    // Fronteira crua: getter hostil em cars/id/p/direction e lista
+    // revogada lancavam em todo frame; esparsa de 50 milhoes
+    // travava ~7 s iterando buraco. Sem lista/carro provado, sem
+    // corpo; o sao ao lado segue entrando e a foto do carrosIA
+    // nao vaza por referencia.
+    const sao = { id: 7, p: [0, 0, 0], direction: [0, 0, 1] };
+    ph.updateCars({ cars: [sao] });
+    assert.equal(contar(), base + 1);
+    const revogada = Proxy.revocable([], {}); revogada.revoke();
+    for (const sim of [
+      { get cars() { throw new Error('boom-cars'); } },
+      { cars: revogada.proxy },
+      { cars: [{ id: 8, get p() { throw new Error('boom-p'); },
+        direction: [0, 0, 1] }] },
+      { cars: [{ get id() { throw new Error('boom-id'); },
+        p: [0, 0, 0], direction: [0, 0, 1] }] },
+      { cars: [{ id: 8, p: [0, 0, 0],
+        get direction() { throw new Error('boom-dir'); } }] },
+    ]) {
+      ph.updateCars(sim);
+      assert.equal(contar(), base, 'hostil manteve corpo fantasma');
+    }
+    const esparsa = [sao]; esparsa.length = 50_000_000;
+    ph.updateCars({ cars: esparsa });
+    assert.equal(contar(), base, 'lista acima do teto truncou em silencio');
+    ph.updateCars({ cars: [sao,
+      { id: 8, get p() { throw new Error('boom-p'); },
+        direction: [0, 0, 1] }] });
+    assert.equal(contar(), base + 1, 'sao ao lado do hostil nao entrou');
+    const foto = ph.carrosIA();
+    assert.deepEqual(foto.carros,
+      [{ id: 7, p: [0, 0, 0], direction: [0, 0, 1] }]);
+    foto.carros[0].p[0] = 999;
+    assert.equal(ph.carrosIA().carros[0].p[0], 0, 'foto vazou por referencia');
+    ph.updateCars({ cars: [] });
+    assert.equal(contar(), base);
+  });
+  check('updateCars sem identidade nao funde carros nem ecoa id cru', () => {
+    // Id ausente/duplicado fundia dois carros num corpo so no Map
+    // (segundo sem collider) e id gigante/BigInt/objeto ecoava cru
+    // no carrosIA (JSON inchado/serializacao lancando). Mesma regua
+    // do batidaPedestreCore: fora dela vale sem-id:<indice>, cada
+    // carro visivel com o proprio corpo; id sao segue exato.
+    const carro = (id, x) => ({ id, p: [x, 0, 0], direction: [0, 0, 1] });
+    ph.updateCars({ cars: [carro(undefined, 0), carro(undefined, 10),
+      carro(7, 20), carro(7, 30)] });
+    assert.equal(contar(), base + 4, 'carro sem/duplicado id perdeu o corpo');
+    assert.deepEqual(ph.carrosIA().carros.map(c => c.id),
+      ['sem-id:0', 'sem-id:1', 7, 'sem-id:3']);
+    ph.updateCars({ cars: [carro('x'.repeat(100000), 0), carro(10n, 10),
+      carro(Symbol('s'), 20), carro({}, 30), carro('sao', 40)] });
+    assert.equal(contar(), base + 5);
+    assert.deepEqual(ph.carrosIA().carros.map(c => c.id),
+      ['sem-id:0', 'sem-id:1', 'sem-id:2', 'sem-id:3', 'sao']);
+    assert.ok(JSON.stringify(ph.carrosIA()).length < 1000,
+      'carrosIA ecoou identidade crua');
+    ph.updateCars({ cars: [] });
+    assert.equal(contar(), base, 'corpo sem-id virou fantasma');
+  });
   check('adicionarColisores com falha no meio nao deixa orfao', () => {
     const orig = ph.world.createCollider.bind(ph.world);
     let chamadas = 0;
@@ -600,6 +660,42 @@ check('remover colliders: item hostil nao orfana os seguintes', () => {
   cCarro = 0; phGate.world.forEachCollider(() => cCarro++);
   assert.equal(cCarro, base + 2, 'direcao absurda nao-degenerada recusada');
   n++; console.log('ok - dimensao/obstaculo/carro absurdos rejeitados nos gates');
+  // Fronteira de obstacles crua: getter hostil em
+  // obstacles/vertices/bounds/id e lista revogada lancavam no boot
+  // (contra o gate declarado), e obstacles esparsa de milhoes
+  // iterava buraco com aviso por buraco. Ilegivel vale sem
+  // collider, sao ao lado entra, acima do teto nao trunca.
+  const contarDe = (ph) => { let c = 0; ph.world.forEachCollider(() => c++); return c; };
+  const revObs = Proxy.revocable([], {}); revObs.revoke();
+  const revVert = Proxy.revocable(caixa, {}); revVert.revoke();
+  for (const cfg of [
+    { surfaces: [quad('chao')],
+      get obstacles() { throw new Error('boom-obstacles'); } },
+    { surfaces: [quad('chao')], obstacles: revObs.proxy },
+  ]) {
+    const ph = await createUrbanPhysics(cfg, [1.8, 1.5, 4.4]);
+    assert.equal(contarDe(ph), base, 'obstacles ilegivel derrubou/inventou');
+  }
+  const phHostil = await createUrbanPhysics({ surfaces: [quad('chao')],
+    obstacles: [
+      { id: 'sao', vertices: caixa },
+      { id: 'x', get vertices() { throw new Error('boom-vertices'); } },
+      { id: 'y', vertices: [0],
+        get bounds() { throw new Error('boom-bounds'); } },
+      { get id() { throw new Error('boom-id'); }, vertices: [0] },
+      { id: 'revogado', vertices: revVert.proxy },
+      { id: 'bounds-sao', bounds: [[2, 0, 2], [3, 1, 3]] },
+    ] }, [1.8, 1.5, 4.4]);
+  assert.equal(contarDe(phHostil), base + 2,
+    'hostil derrubou o boot ou apagou o sao ao lado');
+  phHostil.world.step();
+  const obsEsparsa = [{ id: 'sao', vertices: caixa }];
+  obsEsparsa.length = 5_000_000;
+  const phEsparsa = await createUrbanPhysics(
+    { surfaces: [quad('chao')], obstacles: obsEsparsa }, [1.8, 1.5, 4.4]);
+  assert.equal(contarDe(phEsparsa), base,
+    'obstacles acima do teto truncou em silencio');
+  n++; console.log('ok - obstacles hostil/esparsa nao derruba o boot');
 }
 
 console.log(`${n} testes OK`);

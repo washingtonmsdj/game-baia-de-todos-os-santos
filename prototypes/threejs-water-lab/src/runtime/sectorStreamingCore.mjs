@@ -50,9 +50,29 @@ export const SETOR_BYTES_MAX = 1_000_000_000;
 // consome aloca um worker/vaga por unidade — concurrency absurda do
 // manifesto (1e9) travava/OOM no boot em vez de reprovar nomeado.
 export const CONCORRENCIA_MAX = 256;
-const boundsValidos = (b) => Array.isArray(b) && b.length === 4 &&
-  b.every((v) => Number.isFinite(v) && Math.abs(v) <= SETOR_COORD_MAX_M) &&
-  b[0] <= b[2] && b[1] <= b[3];
+// Fotografia dos 4 números antes de validar/usar: o spread da lista
+// crua materializava bounds_xz esparso de 50 milhões (18,6 s na
+// sonda) antes da checagem de comprimento, travando o gate que
+// existe p/ cair no fallback; e Array.isArray/every crus lançavam
+// com bounds revogado/getter hostil na distância, em vez do
+// Infinity declarado. Comprimento conferido primeiro, leitura
+// única por índice, ilegível vale null — nunca truncar lista maior
+// fingindo bounds de 4. Teto é sanidade do dado, não qualidade:
+// setor de qualquer tier tem bounds de 4 números, cidade maior
+// escala por mais setores (GTX 750 é piso, não teto).
+const fotografarBounds = (b) => {
+  try {
+    if (!Array.isArray(b) || b.length !== 4) return null;
+    const copia = [b[0], b[1], b[2], b[3]];
+    return copia.every((v) => Number.isFinite(v) &&
+      Math.abs(v) <= SETOR_COORD_MAX_M) &&
+      copia[0] <= copia[2] && copia[1] <= copia[3] ? copia : null;
+  } catch { return null; }
+};
+const boundsValidos = (b) => fotografarBounds(b) !== null;
+// Mesma fotografia p/ quem decide bounds fora do controlador
+// (costa: boundsSetorCosta) — uma régua só, sem cópia paralela.
+export { fotografarBounds as fotografarBoundsSetor };
 // idSetorValido mora no streamingGate (camada baixa, sem ciclo) e é
 // reexportado acima: o Map do controlador distingue 1 de '1', mas as
 // chaves de colisão/visual são concatenação de texto
@@ -71,10 +91,8 @@ export function normalizarBoundsXZ(setor) {
     const b = setor?.bounds_xz;
     // Bounds invertidos (min>max) faziam distancia 0 numa faixa inteira
     // do mapa: setor "contendo" ponto fora dele e prontoEm mentindo.
-    if (Array.isArray(b)) {
-      const copia = [...b];
-      if (boundsValidos(copia)) return copia;
-    }
+    const copia = fotografarBounds(b);
+    if (copia) return copia;
     const p = setor?.bounds;
     if (Array.isArray(p)) {
       const min = p[0], max = p[1];
@@ -125,9 +143,10 @@ export function distanciaBoundsXZ(posicao, boundsXz) {
   const pos = normalizePositionXZ(posicao);
   // Bounds malformados (NaN/invertidos/não-array) devolviam NaN e
   // envenenavam ordenação/prontidão em silêncio: distância infinita.
-  if (!pos || !boundsValidos(boundsXz)) return Infinity;
-  const dx = Math.max(boundsXz[0] - pos.x, 0, pos.x - boundsXz[2]);
-  const dz = Math.max(boundsXz[1] - pos.z, 0, pos.z - boundsXz[3]);
+  const bounds = fotografarBounds(boundsXz);
+  if (!pos || !bounds) return Infinity;
+  const dx = Math.max(bounds[0] - pos.x, 0, pos.x - bounds[2]);
+  const dz = Math.max(bounds[1] - pos.z, 0, pos.z - bounds[3]);
   return Math.hypot(dx, dz);
 }
 

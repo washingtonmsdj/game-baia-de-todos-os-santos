@@ -133,13 +133,49 @@ function fotografarSetor(entry) {
   };
 }
 
+// Teto de sanidade da lista de setores/ids do manifesto: o gate é
+// chamado a cada update/snapshot e a lista crua não tinha fronteira
+// — Array.isArray fora de try lançava o erro cru com lista revogada
+// (o gate que existe p/ reprovar nomeado derrubava quem chama), e
+// lista esparsa de milhões iterava buraco a buraco a cada chamada
+// (sonda: readinessAt 5M esparsa ~174 ms; sort 1M de buracos gerava
+// 1M de entradas em ~947 ms). Acima do teto vale ilegível inteira,
+// nunca truncar fingindo manifesto completo. Teto generoso de
+// sanidade do dado, não de qualidade: Salvador inteira em setores
+// de 256 m fica na casa de 10 mil; cidade maior escala por mais
+// setores em qualquer tier (GTX 750 é piso, não teto).
+export const SETORES_STREAMING_MAX = 100_000;
+
+// Fotografia da lista inteira, uma leitura por item: revogada/
+// acima do teto vale vazia declarada (fail-closed: sem chão
+// provado), item ilegível sai sozinho e o são ao lado segue.
+function fotografarSetores(sectors) {
+  const entradas = [];
+  try {
+    if (!Array.isArray(sectors) || sectors.length > SETORES_STREAMING_MAX)
+      return entradas;
+    for (let i = 0; i < sectors.length; i++) {
+      let setor;
+      try { setor = sectors[i]; } catch { continue; }
+      entradas.push({ setor, foto: fotografarSetor(setor) });
+    }
+  } catch { return []; }
+  return entradas;
+}
+
 // Conjunto malformado (número/string) não lança nem vira ids de
 // caracteres: vazio declarado, prontidão reprova pelo faltante.
+// Acima do teto de setores idem: copiar lista esparsa gigante p/
+// Set iterava milhões de buracos por chamada do gate.
 const asSet = (value) => {
   try {
-    return value instanceof Set ? value
-      : value instanceof Map ? new Set(value.keys())
-      : Array.isArray(value) ? new Set(value) : new Set();
+    if (value instanceof Set)
+      return value.size > SETORES_STREAMING_MAX ? new Set() : value;
+    if (value instanceof Map)
+      return value.size > SETORES_STREAMING_MAX ? new Set()
+        : new Set(value.keys());
+    return Array.isArray(value) && value.length <= SETORES_STREAMING_MAX
+      ? new Set(value) : new Set();
   } catch { return new Set(); } // ilegível vale vazio: reprova pelo faltante
 };
 
@@ -172,15 +208,10 @@ export function compareSectorsForLoad(position) {
 
 export function sortSectorsForLoad(sectors, position) {
   const pos = normalizePositionXZ(position);
-  const lista = [];
-  if (Array.isArray(sectors)) {
-    for (let i = 0; i < sectors.length; i++) {
-      let setor;
-      try { setor = sectors[i]; } catch { continue; }
-      const foto = fotografarSetor(setor);
-      lista.push({ setor, foto, distancia: distanciaFotoXZ(pos, foto?.bounds) });
-    }
-  }
+  const lista = fotografarSetores(sectors)
+    .map(({ setor, foto }) => ({
+      setor, foto, distancia: distanciaFotoXZ(pos, foto?.bounds),
+    }));
   // Chaves fotografadas antes de ordenar: getter mutante não inverte
   // a fila relendo id/bounds a cada comparação.
   return lista.sort((a, b) => prioridadeFoto(a.foto, pos) - prioridadeFoto(b.foto, pos)
@@ -194,15 +225,8 @@ export function readinessAt(sectors, loadedIds, position, opcoes = {}) {
   const pending = asSet(lerCampo(opcoes, 'pendingIds'));
   const errors = asSet(lerCampo(opcoes, 'errorIds'));
   const pos = normalizePositionXZ(position);
-  const all = [];
-  if (Array.isArray(sectors)) {
-    for (let i = 0; i < sectors.length; i++) {
-      let setor;
-      try { setor = sectors[i]; } catch { continue; }
-      const foto = fotografarSetor(setor);
-      if (foto) all.push(foto);
-    }
-  }
+  const all = fotografarSetores(sectors)
+    .map(({ foto }) => foto).filter(Boolean);
   const containing = all.filter((s) => distanciaFotoXZ(pos, s.bounds) === 0);
   const requiredGround = containing.filter((s) => s.chao);
   const requiredResident = all.filter((s) => s.residente);

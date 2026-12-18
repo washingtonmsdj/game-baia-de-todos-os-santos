@@ -1,6 +1,7 @@
 // Snapshot de performance engine-neutro (sem Three.js): o runtime alimenta
 // intervalos de frame e custo de CPU; o snapshot() devolve agregados honestos
 // para o gate D / smoke. Campo sem amostra = null, nunca zero inventado.
+import { FRAME_MS_MIN } from './qualidadeAdaptativa.js';
 // Leitura protegida, uma vez por campo: opções null/getter
 // hostil valem ausente (padrão declarado), sem derrubar a
 // criação nem apagar o campo são ao lado.
@@ -49,7 +50,15 @@ export function createPerfTracker(opcoes) {
   };
   return {
     push(intervalMs, cpuMs) {
-      if (Number.isFinite(intervalMs) && intervalMs > 0) {
+      // Piso de intervalo na mesma régua da qualidade adaptativa:
+      // abaixo de 1 ms o FPS instantâneo passa do teto de
+      // sanidade (ALVO_FPS_MAX) — dt minúsculo de granularidade
+      // do relógio/double rAF não é frame medido. Sem o piso,
+      // amostras de 1e-9 ms publicavam frameMsP95 ~0 (aprovando
+      // o teto de p95 do gate D sem frame real) e inflavam
+      // totalSamples, diluindo o % de long frames do bench.
+      // CPU segue sem piso: custo < 1 ms é medição legítima.
+      if (Number.isFinite(intervalMs) && intervalMs >= FRAME_MS_MIN) {
         pushCapped(intervals, intervalMs);
         totalSamples++;
         if (intervalMs > longFrameMs) longFrames++;

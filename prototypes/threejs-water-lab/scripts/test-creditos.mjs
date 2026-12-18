@@ -9,6 +9,7 @@ import { CREDITOS, creditosFonteIds, creditosTextoPlano, creditosHtml, escaparHt
 import { htmlAjuda } from '../src/helpScreen.js';
 import { gerarNotices, validarLockContraPackage } from './gerar-notices.mjs';
 
+const INTEGRIDADE = `sha512-${'A'.repeat(86)}==`;
 const raizLab = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const raizRepo = resolve(raizLab, '..', '..');
 let passou = 0;
@@ -72,7 +73,14 @@ t('ajuda exibe créditos sem parâmetro de URL (atribuição OSM visível)', () 
 
 t('notices bate com lockfile e reprova licença copyleft sintética', () => {
   const lock = JSON.parse(readFileSync(resolve(raizLab, 'package-lock.json'), 'utf8'));
-  assert.equal(readFileSync(resolve(raizLab, 'public/THIRD_PARTY_NOTICES.txt'), 'utf8'), gerarNotices(lock));
+  // Vendor real, como o CLI --check lê: com o padrão VENDOR_RAPIER, bump
+  // só de versão em vendor/rapier3d-compat/package.json gerava a versão
+  // velha, batia com o notices velho e a CI aprovava (sonda 18/12:
+  // 0.18.0 no vendor, teste verde; --check divergia). Quem distribui é
+  // o vendor em disco, não a constante.
+  const vendor = JSON.parse(readFileSync(
+    resolve(raizLab, 'vendor/rapier3d-compat/package.json'), 'utf8'));
+  assert.equal(readFileSync(resolve(raizLab, 'public/THIRD_PARTY_NOTICES.txt'), 'utf8'), gerarNotices(lock, vendor));
   assert.throws(
     () => gerarNotices({ packages: { '': {}, 'node_modules/x': { version: '1.0.0', license: 'GPL-3.0' } } }),
     /licença não permitida/,
@@ -83,10 +91,10 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
   );
   // runtime novo sem copyright registrado falha; dev não exige
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/nova-lib': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/nova-lib/-/nova-lib-1.0.0.tgz' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/nova-lib': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/nova-lib/-/nova-lib-1.0.0.tgz', integrity: INTEGRIDADE } } }),
     /sem copyright registrado/,
   );
-  const notices = gerarNotices(lock);
+  const notices = gerarNotices(lock, vendor);
   assert.match(notices, /runtime distribuídas no bundle \(1\):\n- three .*Copyright © 2010-2025 three\.js authors/);
   assert.match(notices, /só de build\/desenvolvimento, não distribuídas/);
   assert.ok(notices.includes('The MIT License (MIT)'));
@@ -98,7 +106,7 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
     /sem versão/);
   // runtime não-MIT sem texto integral embutido reprova nomeado
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/x': { version: '1', license: 'Apache-2.0', resolved: 'https://registry.npmjs.org/x/-/x-1.tgz' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/x': { version: '1', license: 'Apache-2.0', resolved: 'https://registry.npmjs.org/x/-/x-1.tgz', integrity: INTEGRIDADE } } }),
     /copyright registrado|texto integral/);
   // vendor divergente do declarado reprova (notices não congela versão velha)
   assert.throws(
@@ -115,7 +123,7 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
 t('notices/lock: protótipo, optional, spec e tipos não escapam', () => {
   // Pacote chamado "constructor" herdava Object como copyright.
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/constructor': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/constructor/-/constructor-1.0.0.tgz' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/constructor': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/constructor/-/constructor-1.0.0.tgz', integrity: INTEGRIDADE } } }),
     /sem copyright registrado/);
   assert.throws(
     () => gerarNotices({ packages: { '': {}, 'node_modules/three': { version: 180, license: 'MIT' } } }),
@@ -261,7 +269,7 @@ t('notices/lock: protótipo, optional, spec e tipos não escapam', () => {
     /pacote alias no lock/);
   assert.match(
     gerarNotices({ packages: { '': {},
-      'node_modules/three': { name: 'three', version: '0.180.0', license: 'MIT', resolved: 'https://registry.npmjs.org/three/-/three-0.180.0.tgz' } } }),
+      'node_modules/three': { name: 'three', version: '0.180.0', license: 'MIT', resolved: 'https://registry.npmjs.org/three/-/three-0.180.0.tgz', integrity: INTEGRIDADE } } }),
     /- three 0\.180\.0 — MIT — Copyright © 2010-2025 three\.js authors/);
   // Proveniência file:/link:/git+ (ou ausente) no caminho do three
   // herdava o mesmo copyright sem name divergente: reprova nomeado.
@@ -276,6 +284,77 @@ t('notices/lock: protótipo, optional, spec e tipos não escapam', () => {
         'node_modules/three': { version: '1.0.0', license: 'MIT', ...extra } } }),
       /sem proveniência do registry no lock: node_modules\/three/);
   }
+  // URL certa sem integrity sha512 não pina conteúdo: lock aceitava
+  // o que o registry servisse p/ nome+versão (build não reproduzível)
+  // e os notices atribuíam o copyright mesmo assim. Ausente,
+  // malformada, sha1 e não-texto reprovam; sha512 canônica gera.
+  const threeOk = { version: '0.180.0', license: 'MIT',
+    resolved: 'https://registry.npmjs.org/three/-/three-0.180.0.tgz' };
+  for (const extra of [
+    {},
+    { integrity: 'sha512-lixo' },
+    { integrity: `sha1-${'A'.repeat(27)}=` },
+    { integrity: 42 },
+    { integrity: `sha512-${'A'.repeat(85)}B==` },
+  ]) {
+    assert.throws(
+      () => gerarNotices({ packages: { '': {},
+        'node_modules/three': { ...threeOk, ...extra } } }),
+      /sem integrity sha512 no lock: node_modules\/three/);
+  }
+  assert.match(
+    gerarNotices({ packages: { '': {},
+      'node_modules/three': { ...threeOk, integrity: INTEGRIDADE } } }),
+    /- three 0\.180\.0 — MIT — Copyright/);
+  // Ferramenta de build (dev) idem: vite sem integrity reprova,
+  // não só o runtime distribuído.
+  assert.throws(
+    () => gerarNotices({ packages: { '': {},
+      'node_modules/three': { ...threeOk, integrity: INTEGRIDADE },
+      'node_modules/vite': { version: '7.1.7', license: 'MIT', dev: true,
+        resolved: 'https://registry.npmjs.org/vite/-/vite-7.1.7.tgz' } } }),
+    /sem integrity sha512 no lock: node_modules\/vite/);
+  // Identidade impressa nos notices/URL do tarball só valia texto
+  // não-vazio: versão com quebra de linha (resolved casando com a
+  // mesma string) injetava linha de pacote falso nos notices, e
+  // caminho node_modules/a/b/c, .. ou @scope sem nome aceitava
+  // identidade que o npm nunca instala. Nome/versão/vendor fora da
+  // forma reprovam sem ecoar o valor cru; escopo aninhado e versão
+  // pré-lançamento/build seguem gerando exatos.
+  const versaoInjecao = '1.0.0\n- falso 9.9.9 — MIT — Copyright © invasor';
+  assert.throws(
+    () => gerarNotices({ packages: { '': {},
+      'node_modules/three': { version: versaoInjecao, license: 'MIT',
+        resolved: `https://registry.npmjs.org/three/-/three-${versaoInjecao}.tgz`,
+        integrity: INTEGRIDADE } } }),
+    /sem versão textual válida no lock: three/);
+  for (const caminho of [
+    'node_modules/x\n- falso 9.9.9 — MIT',
+    'node_modules/a/b/c',
+    'node_modules/..',
+    'node_modules/@scope',
+    'node_modules/@/x',
+    'x\n- falso/node_modules/three',
+  ]) {
+    assert.throws(
+      () => gerarNotices({ packages: { '': {},
+        [caminho]: { version: '1.0.0', license: 'MIT', dev: true,
+          integrity: INTEGRIDADE } } }),
+      /fora de node_modules\/ no lock/, caminho);
+  }
+  assert.throws(
+    () => gerarNotices({ packages: { '': {},
+      'node_modules/three': { ...threeOk, integrity: INTEGRIDADE } } },
+      { name: '@dimforge/rapier3d-compat',
+        version: '0.17.3\n- falso — MIT', license: 'Apache-2.0' }),
+    /vendor Rapier divergente/);
+  assert.match(
+    gerarNotices({ packages: { '': {},
+      'node_modules/vite/node_modules/@esbuild/linux-x64': {
+        version: '0.28.2-beta.1+build', license: 'MIT', dev: true,
+        resolved: 'https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2-beta.1+build.tgz',
+        integrity: INTEGRIDADE } } }),
+    /- @esbuild\/linux-x64 0\.28\.2-beta\.1\+build — MIT/);
 });
 
 console.log(`test-creditos: ${passou} testes ok`);

@@ -38,6 +38,14 @@ test('raios: desligado/superfície/noite/fundo = 0 exato; raso com sol acende', 
   assert.equal(intensidadeRaios({ ...base, elevacaoDeg: 5 }, LIGADO), 0);
   assert.equal(intensidadeRaios({ ...base, profundidadeOlhoM: 20 }, LIGADO), 0);
   assert.equal(intensidadeRaios({ ...base, blend: NaN }, LIGADO), 0);
+  // Blend/elevação infinitos saturam cheios como 1e308 (mesma
+  // régua do submerso-core); −infinito segue sem raio.
+  assert.equal(intensidadeRaios({ ...base, blend: Infinity }, LIGADO),
+    intensidadeRaios(base, LIGADO));
+  assert.equal(intensidadeRaios({ ...base, elevacaoDeg: Infinity }, LIGADO),
+    intensidadeRaios({ ...base, elevacaoDeg: 1e308 }, LIGADO));
+  assert.equal(intensidadeRaios({ ...base, blend: -Infinity }, LIGADO), 0);
+  assert.equal(intensidadeRaios({ ...base, elevacaoDeg: -Infinity }, LIGADO), 0);
   assert.ok(intensidadeRaios({ ...base, profundidadeOlhoM: 1 }, LIGADO)
     > intensidadeRaios({ ...base, profundidadeOlhoM: 7 }, LIGADO));
 });
@@ -230,12 +238,23 @@ test('adaptador: dispose é terminal, update tardio não ressuscita', () => {
   assert.equal(tardio.lente.visivel, false);
   assert.equal(tardio.raios.intensidade, 0);
   assert.equal(tardio.lente.intensidade, 0);
+  // Dispose que lança não vaza os outros recursos nem escapa:
+  // terminal não tem segunda tentativa p/ recuperar o vazamento.
+  const fx2 = criarRaiosLente(threeFake(), { config: LIGADO, waterLevel: 0 });
+  let descartes2 = 0;
+  fx2.object.children[0].geometry.dispose = () => { throw new Error('boom-geo'); };
+  fx2.object.children[0].material.dispose = () => { descartes2 += 1; };
+  fx2.object.children[1].geometry.dispose = () => { descartes2 += 1; };
+  fx2.object.children[1].material.dispose = () => { descartes2 += 1; };
+  fx2.dispose();
+  assert.equal(descartes2, 3);
+  assert.equal(fx2.snapshot().drawCalls, 0);
 });
 
 test('guarda runtime: opt-in por dado, mesmo blend/sol, snapshot', () => {
   const fonte = readFileSync(
     new URL('../src/agua-nado-barco-runtime.js', import.meta.url), 'utf8');
-  assert.ok(fonte.includes('world?.water_rays_lens'));
+  assert.ok(fonte.includes('mundo.water_rays_lens'));
   assert.ok(fonte.includes('criarRaiosLente(THREE'));
   assert.ok(fonte.includes('raiosLente:raiosLente.snapshot()'));
   assert.ok(fonte.includes('direcaoSol:ceuAtual.direcaoSol'));

@@ -432,6 +432,12 @@ check('parede a 1,0 m atrás encurta a mira', rParede.distancia <= 1.0 - 0.28 + 
   bom.ponto[2] = 999;
   check('snapshot ponto válido copiado, mutação posterior não reescreve',
     snapBom.mira.ponto.ponto[2] === -10 && snapBom.mira.ponto.acertou === true);
+  // ombroEfetivo absurdo satura no domínio do produtor (±2 ±5),
+  // nunca Infinity do arredondamento; fronteira exata segue exata.
+  check('snapshot ombro absurdo satura em ±7, fronteira exata',
+    snapshotOmbroMira(eSnap, { ombroEfetivo: 1e308 }).ombroEfetivo === 7
+    && snapshotOmbroMira(eSnap, { ombroEfetivo: -1e308 }).ombroEfetivo === -7
+    && snapshotOmbroMira(eSnap, { ombroEfetivo: 7 }).ombroEfetivo === 7);
 }
 check('opções null = padrão', JSON.stringify(criarEstadoOmbroMira(null))
     === JSON.stringify(criarEstadoOmbroMira({}))

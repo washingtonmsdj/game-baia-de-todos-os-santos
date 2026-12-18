@@ -136,6 +136,30 @@ ok('marcador de objetivo (waypoint) na bussola',()=>{
     'rotulo do objetivo desenhado');
   const sem=estadoBussola(corredor,{jogador:config.spawn,headingRad:0});
   assert.equal(sem.objetivo,null);
+  // Objetivo valido sem nenhum marco no dado habilita a faixa:
+  // exigir marcos escondia o waypoint da missao justamente
+  // quando o dado de marcos falhava. Sem marcos e sem objetivo
+  // segue desabilitada declarada, e o update nao quebra sem
+  // marco mais proximo p/ o rotulo.
+  const soObjetivo=estadoBussola({marcos:[],marcosDistantes:[]},
+    {jogador:[0,0,0],headingRad:0,objetivo:{id:'mercado',x:0,z:-50}});
+  assert.equal(soObjetivo.enabled,true);
+  assert.equal(soObjetivo.motivo,null);
+  assert.equal(soObjetivo.maisProximo,null);
+  assert.equal(soObjetivo.objetivo.distanciaM,50);
+  const textosSo=[];const ctxSo={...ctx,fillText:t=>textosSo.push(t)};
+  assert.equal(desenharBussola(ctxSo,soObjetivo,360,48),true);
+  assert.ok(textosSo.some(t=>t.startsWith('Objetivo · 50 m')),
+    'objetivo desenhado sem marcos');
+  const semNada=estadoBussola({marcos:[],marcosDistantes:[]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.equal(semNada.enabled,false);
+  assert.equal(semNada.motivo,'sem marcos no dado');
+  const bSo=criarBussolaMarcos(null,{corredor:{marcos:[],marcosDistantes:[]}});
+  const uSo=bSo.update({jogador:[0,0,0],headingRad:0,
+    objetivo:{id:'mercado',x:0,z:-50}});
+  assert.equal(uSo.enabled,true);
+  assert.equal(uSo.objetivo.distanciaM,50);
 });
 ok('contrato main/index/css',()=>{
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
@@ -524,6 +548,17 @@ ok('ctx/estado hostil e canvas hostil nao derrubam desenho/update',()=>{
     {id:'b',label:'B',tipo:'circuito',naVista:true,distanciaM:10,
      relativoGraus:0,get x(){throw new Error('boom');}}]},360,48),true,
     'marco hostil sai, vizinho sao e chave nao lida nao derrubam');
+  // Id sem-prototipo/toString hostil lancava no String(m.id) da cor
+  // e derrubava o desenho inteiro: id fora da regua desenha na cor
+  // comum e o vizinho sao segue na faixa.
+  assert.equal(desenharBussola(ctxCompleto(),{...base,marcos:[
+    {id:Object.create(null),label:'A',tipo:'circuito',naVista:true,
+     distanciaM:10,relativoGraus:0},
+    {id:{toString(){throw new Error('boom');}},label:'B',
+     tipo:'circuito',naVista:true,distanciaM:10,relativoGraus:10},
+    {id:'sinal-main',label:'Sinal',tipo:'circuito',naVista:true,
+     distanciaM:10,relativoGraus:-10}]},360,48),true,
+    'id ilegivel nao derruba o desenho nem finge sinal');
   assert.equal(desenharBussola(ctxCompleto(),
     {...base,get objetivo(){throw new Error('boom');}},360,48),true);
   // Canvas hostil no update: clientWidth que lanca, width
@@ -577,5 +612,38 @@ ok('posicao do jogador hostil/mutante nao derruba a bussola',()=>{
   assert.equal(estadoBussola(corredor,{jogador:mutante,headingRad:0})
     .enabled,true,'ponto validado e o usado');
   assert.equal(leituras,1,'indice lido uma unica vez');
+});
+ok('entrada guardada e snapshot sao fotografia, nao referencia viva',()=>{
+  // Jogador/objetivo crus guardados: mutar a referencia viva apos
+  // o update fazia toggle reaplicar posicao/waypoint de outro
+  // instante; retorno/snapshot crus idem, mutacao externa
+  // adulterava o estado guardado sem update no meio.
+  const c={marcos:[{id:'a',label:'A',x:0,z:-10}],marcosDistantes:[]};
+  const b=criarBussolaMarcos(null,{corredor:c});
+  const jogador=[0,0,0],objetivo={id:'etapa',x:0,z:-50};
+  const e=b.update({jogador,headingRad:0,objetivo});
+  assert.equal(e.marcos[0].distanciaM,10);
+  assert.equal(e.objetivo.distanciaM,50);
+  e.visible=false;e.maisProximo='adulterado';
+  e.marcos[0].label='X';e.marcos[0].distanciaM=999;
+  e.naVista.push('zzz');e.objetivo.distanciaM=999;
+  if(e.ruaAtual)e.ruaAtual.nome='Rua Adulterada';
+  const s=b.snapshot();
+  assert.equal(s.visible,true);assert.equal(s.maisProximo,'a');
+  assert.equal(s.marcos[0].label,'A');assert.equal(s.marcos[0].distanciaM,10);
+  assert.deepEqual(s.naVista,['a']);assert.equal(s.objetivo.distanciaM,50);
+  assert.notEqual(s.ruaAtual?.nome,'Rua Adulterada');
+  s.maisProximo='adulterado';s.marcos[0].distanciaM=999;
+  assert.equal(b.snapshot().maisProximo,'a');
+  assert.equal(b.snapshot().marcos[0].distanciaM,10);
+  jogador[2]=-1000;objetivo.z=1000;
+  const t=b.toggle();
+  assert.equal(t.visible,false);
+  assert.equal(t.marcos[0].distanciaM,10,'toggle nao reaplica jogador mutado');
+  assert.equal(t.objetivo.distanciaM,50,'toggle nao reaplica objetivo mutado');
+  b.toggle();
+  const semObjetivo=b.update({jogador:[0,0,0],headingRad:0});
+  assert.equal(semObjetivo.objetivo.distanciaM,50,
+    'objetivo omitido mantem a fotografia, nao a referencia viva');
 });
 console.log(`${n}/${n} testes da bussola verdes`);

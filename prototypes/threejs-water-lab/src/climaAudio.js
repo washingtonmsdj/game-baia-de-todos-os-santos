@@ -10,7 +10,8 @@
 import { CLIMAS, climaValido, resolverClima } from './clima.js';
 import {
   createAudioBus, busAudioValido, campoOpcoesAudio, protegerBusAudio,
-  estadoContextoAudio, paramDoNoAudio, aplicarParamAudio,
+  estadoContextoAudio, paramDoNoAudio, aplicarParamAudio, taxaAmostragemAudio,
+  tetoAmostrasBufferAudio,
 } from './audioBus.js';
 import { mensagemDeErro } from './bootScreen.js';
 
@@ -84,10 +85,13 @@ export function createClimaAudio(opcoes = {}) {
       // Ruído branco em loop -> passa-altas (tira o ronco) ->
       // passa-baixas (tira o chiado agudo) -> ganho -> master do bus.
       const segundos = 2;
-      const buffer = c.createBuffer(1, Math.floor(c.sampleRate * segundos), c.sampleRate);
+      const taxa = taxaAmostragemAudio(c);
+      const amostras = Math.floor(taxa * segundos);
+      const buffer = c.createBuffer(1, amostras, taxa);
       const dados = buffer.getChannelData(0);
+      const total = tetoAmostrasBufferAudio(dados, amostras);
       let ultimo = 0;
-      for (let i = 0; i < dados.length; i++) {
+      for (let i = 0; i < total; i++) {
         const branco = Math.random() * 2 - 1;
         ultimo = ultimo * 0.72 + branco * 0.28; // suaviza (chuva, não estática)
         dados[i] = ultimo * 2.4;
@@ -117,6 +121,13 @@ export function createClimaAudio(opcoes = {}) {
     const estadoCtx = estadoContextoAudio(c);
     const busSnap = barramento.snapshot(); // fotografia única
     const erro = erroFonte ?? busSnap.erro;
+    // Mudo efetivo: o master do bus silencia a fonte mesmo com a
+    // intenção local ligada — bus nasce mutado do mudo persistido
+    // (main) ou a outra fonte comandou o bus, e o snapshot declarava
+    // 'tocando'/muted:false com o master em zero (sonda 18/12).
+    // Fonte desligada/descartada declara só a intenção local: o mudo
+    // do bus alheio não é dela (mesma régua de não comandar o bus).
+    const mudoEfetivo = mudo || (enabled && !descartado && busSnap.muted);
     const estado = descartado ? 'descartado'
       : !enabled ? 'desligado-sem-audio-1'
       : erro && !gain ? 'erro'
@@ -127,12 +138,12 @@ export function createClimaAudio(opcoes = {}) {
           // outro nao-running (suspended/interrupted) e suspensao.
           : estadoCtx === 'closed' ? 'contexto-fechado'
           : suspenso || estadoCtx !== 'running' ? 'suspenso'
-            : mudo ? 'silenciado'
+            : mudoEfetivo ? 'silenciado'
               : climaAtual !== 'chuva' ? 'fora-da-chuva'
                 : 'tocando';
     return {
       enabled: Boolean(enabled), clima: climaAtual, climaFallback,
-      muted: mudo, suspenso, estado, ganhoAlvo: ganhoAlvo(),
+      muted: mudoEfetivo, suspenso, estado, ganhoAlvo: ganhoAlvo(),
       contexto: c ? (estadoCtx ?? 'desconhecido') : null,
       erro: gain ? null : erro,
       bus: busSnap,

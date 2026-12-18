@@ -369,10 +369,15 @@ export function validarArgsBenchCanonico(args) {
   const { erros, valores, vistas } = validarArgsCanonico(args,
     new Set(['--porta', '--cdp', '--janela-s', '--warmup-s', '--boot-n', '--saida', '--negativo']),
     new Set(['--registro', '--aceite', '--attach', '--variantes', '--sem-gpu', '--sem-sandbox', '--ajuda', '-h']));
+  // Teto de sanidade (sonda 18/12): sem ele, --janela-s/--warmup-s
+  // 1e308 e --boot-n 1e9 passavam e o bench pendurava medindo para
+  // sempre em vez de reprovar nomeado no pré-voo. Tetos generosos
+  // (padrões 30 s/5 s/1–3 boots) p/ qualquer hardware/tier — GTX 750
+  // é piso, não teto; medição longa legítima cabe em 1 h/1000 boots.
   for (const [nome, valido, rotulo] of [
-    ['--janela-s', (v) => v > 0, 'número finito > 0'],
-    ['--warmup-s', (v) => v >= 0, 'número finito >= 0'],
-    ['--boot-n', (v) => Number.isInteger(v) && v >= 1, 'inteiro >= 1'],
+    ['--janela-s', (v) => v > 0 && v <= 3600, 'número finito > 0 e <= 3600'],
+    ['--warmup-s', (v) => v >= 0 && v <= 3600, 'número finito >= 0 e <= 3600'],
+    ['--boot-n', (v) => Number.isInteger(v) && v >= 1 && v <= 1000, 'inteiro 1–1000'],
   ]) {
     if (valores[nome] === undefined) continue;
     const n = Number(valores[nome]);
@@ -466,6 +471,26 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'motivo de indisponibilidade da água declarado no snapshot');
   afirmar('water.level', Number.isFinite(snapshot.water?.level),
     'número finito', snapshot.water?.level, 'nível da água ausente/não finito');
+  // Dados da margem carregados, sem fallback silencioso de coastline:
+  // createWaterRuntime (agua-nado-barco-runtime.js) carrega
+  // foundation_runtime.json (coastline que alimenta margem visual,
+  // espuma rasa e som da margem) e shore-edge.json (borda do cais)
+  // com loaded/erro declarados em water.dados, e a falha degrada p/
+  // margem sem coastline/só coastline sem derrubar a água — sem
+  // afirmar aqui, os dois 404 media verde no canônico com water=1
+  // (sonda 18/12), contra o "zero fallback" de
+  // docs/BUILD_CANONICO.md (mesma régua do carAsset/urbanSlice).
+  // Vale também para o bench, que usa a mesma avaliação.
+  verdadeiro('water.dados.foundation.loaded',
+    snapshot.water?.dados?.foundation?.loaded,
+    'foundation_runtime.json não carregou (coastline da margem em fallback no canônico)');
+  vazio('water.dados.foundation.erro', snapshot.water?.dados?.foundation?.erro,
+    'erro de carga do foundation declarado no snapshot');
+  verdadeiro('water.dados.shoreEdge.loaded',
+    snapshot.water?.dados?.shoreEdge?.loaded,
+    'shore-edge.json não carregou (borda do cais em fallback no canônico)');
+  vazio('water.dados.shoreEdge.erro', snapshot.water?.dados?.shoreEdge?.erro,
+    'erro de carga do shore-edge declarado no snapshot');
 
   // Tráfego ligado; terrainReview é registrado, não reprova (o slice segue
   // em terrain_review e traffic=1 é opt-in de prova, não aprovação).
@@ -606,11 +631,16 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'erro de tint de setor declarado no snapshot');
   // Props da rede autoral (#9): com ruas=1, fallback p/ rotas do
   // corredor (props sem calçada confirmada) reprova nomeando a fonte.
+  // Vocabulário exato do produtor (visualLife.js só emite
+  // rede-autoral-calcadas/corredor-autoral-calcadas/rotas-corredor):
+  // prefixo aceitava fonte inventada (rede-autoral-*) fingindo
+  // proveniência autoral (sonda 18/12).
   afirmar('visualLife.propsSource',
-    typeof snapshot.visualLife?.propsSource === 'string'
-      && /^(rede-autoral|corredor-autoral)/.test(snapshot.visualLife.propsSource),
-    'rede-autoral*/corredor-autoral*', snapshot.visualLife?.propsSource,
-    'props caíram para rotas-corredor com ruas=1: regressão de dado invisível ao gate');
+    ['rede-autoral-calcadas', 'corredor-autoral-calcadas']
+      .includes(snapshot.visualLife?.propsSource),
+    'rede-autoral-calcadas/corredor-autoral-calcadas (vocabulário de visualLife.js)',
+    snapshot.visualLife?.propsSource,
+    'props caíram para rotas-corredor (ou fonte inventada) com ruas=1: regressão de dado invisível ao gate');
   verdadeiro('resolvido.instancing.optIn', r.instancing?.optIn, 'instancing=1 ausente da URL');
 
   // Áudio (#11): audibilidade é playtest humano (gesto/autoplay —
@@ -619,24 +649,36 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   // automação). Desligado/descartado/contexto fechado é o mesmo mudo
   // com outro nome (vocabulário de climaAudio.js/som-agua-webaudio.mjs):
   // enabled=false + 'desligado-sem-audio-1' e 'descartado'/'closed'
-  // passavam verdes com audio=1 (sonda 18/12). Água idem.
+  // passavam verdes com audio=1 (sonda 18/12). Água idem. O mudo
+  // persistido (settingsAudio.mudo) é o mesmo silêncio e o estado
+  // mascara: sem gesto, climaAudio declara 'aguardando-gesto' antes
+  // de 'silenciado' e a água declara 'locked' — muted=true nas duas
+  // fontes media verde no canônico (sonda 18/12), inclusive no
+  // attach, onde o perfil limpo não é afirmado. Estado fora do
+  // vocabulário do produtor idem: a lista negra deixava estado
+  // inventado/gigante (chuva) e 'desconhecido' de contexto ilegível
+  // (água, som-agua-webaudio.mjs) verdes — só o vocabulário são
+  // prova a fonte; suspenso segue aceito (pausa/aba oculta).
   verdadeiro('resolvido.audio.optIn', r.audio?.optIn, 'audio=1 ausente da URL');
   verdadeiro('resolvido.audio.enabled', r.audio?.enabled,
     'áudio da chuva não habilitado com audio=1 no canônico');
+  falso('resolvido.audio.muted', r.audio?.muted,
+    'áudio da chuva silenciado (mudo persistido) com audio=1 no canônico');
   afirmar('resolvido.audio.estado',
-    typeof r.audio?.estado === 'string'
-      && !['erro', 'descartado', 'desligado-sem-audio-1', 'contexto-fechado'].includes(r.audio.estado),
-    'estado declarado fora de erro/descartado/desligado/contexto-fechado', r.audio?.estado,
-    'áudio da chuva desligado/descartado/em erro com audio=1 no canônico');
+    ['aguardando-gesto', 'suspenso', 'fora-da-chuva', 'tocando'].includes(r.audio?.estado),
+    'aguardando-gesto/suspenso/fora-da-chuva/tocando (vocabulário de climaAudio.js)',
+    r.audio?.estado,
+    'áudio da chuva desligado/descartado/silenciado/em erro ou estado inventado com audio=1 no canônico');
   vazio('resolvido.audio.erro', r.audio?.erro, 'erro de áudio declarado no snapshot');
   verdadeiro('water.audio.enabled', snapshot.water?.audio?.enabled,
     'áudio da água não habilitado com audio=1&water=1');
+  falso('water.audio.muted', snapshot.water?.audio?.muted,
+    'áudio da água silenciado (mudo persistido) com audio=1 no canônico');
   afirmar('water.audio.state',
-    typeof snapshot.water?.audio?.state === 'string'
-      && !['unavailable', 'erro', 'disabled', 'descartado', 'closed'].includes(snapshot.water.audio.state),
-    'estado declarado fora de unavailable/erro/disabled/descartado/closed',
+    ['locked', 'running', 'suspended', 'interrupted'].includes(snapshot.water?.audio?.state),
+    'locked/running/suspended/interrupted (vocabulário de som-agua-webaudio.mjs)',
     snapshot.water?.audio?.state,
-    'áudio da água indisponível/descartado/em erro com audio=1 no canônico');
+    'áudio da água indisponível/descartado/em erro ou estado inventado/desconhecido com audio=1 no canônico');
   vazio('water.audio.erro', snapshot.water?.audio?.erro,
     'erro do áudio da água declarado no snapshot');
 
@@ -649,6 +691,13 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
 
   verdadeiro('resolvido.autostart', r.autostart,
     'sessão de automação sem autostart=1 (menu/save entram na medição)');
+  // Persistência da sessão: autostart declara somente-leitura
+  // (main.js: autostart ? 'somente-leitura' : 'localStorage') — sem
+  // afirmar, sessão gravando settings/save no localStorage media
+  // verde fingindo isolamento (sonda 18/12: localStorage e ausente
+  // passavam).
+  igual('resolvido.persistencia', r.persistencia, 'somente-leitura',
+    'sessão canônica gravando persistência (localStorage) ou sem declarar somente-leitura');
   afirmar('saveMissao.restaurado', snapshot.saveMissao?.restaurado !== true,
     'não restaurado', snapshot.saveMissao?.restaurado,
     'save de missão restaurado contamina a sessão canônica');
@@ -659,10 +708,26 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   }
 
   falso('contextLost', snapshot.contextLost, 'contexto WebGL perdido');
-  afirmar('source.sha256', typeof snapshot.source?.sha256 === 'string' && snapshot.source.sha256.length > 0,
-    'sha256 presente', snapshot.source?.sha256, 'proveniência do pacote de runtime ausente');
-  afirmar('release', snapshot.release !== null && snapshot.release !== undefined && snapshot.release !== '',
-    'release presente', snapshot.release, 'release do pacote de runtime ausente');
+  // Formato do produtor (hashlib hexdigest, mesma régua 64-hex de
+  // verificar-canonico.mjs/slice_provenance.py): só presença aceitava
+  // sha fingido ('abc123') e gigante fingindo proveniência do pacote
+  // (sonda 18/12).
+  afirmar('source.sha256',
+    typeof snapshot.source?.sha256 === 'string'
+      && /^[0-9a-f]{64}$/.test(snapshot.source.sha256),
+    'sha256 64-hex', snapshot.source?.sha256,
+    'proveniência do pacote de runtime ausente ou sha256 malformado');
+  // Formato do produtor (package_world.py: sha256(...)[:20] hex):
+  // só presença aceitava release numérica/objeto/gigante fingindo
+  // proveniência do pacote (sonda 18/12). Eco truncado: o obtido
+  // gigante não incha o relatório arquivável.
+  const ecoCurto = (v) => (typeof v === 'string' && v.length > 80
+    ? `${v.slice(0, 80)}…(${v.length})` : v);
+  afirmar('release',
+    typeof snapshot.release === 'string'
+      && /^[0-9a-f]{20}$/.test(snapshot.release),
+    'release 20-hex (package_world.py)', ecoCurto(snapshot.release),
+    'release do pacote de runtime ausente ou fora do formato do produtor');
   // Urban slice da release empacotada, não do /data/ solto: o resumo
   // (urbanSliceRelease.js) declara fonte 'fallback-data' + erro quando
   // manifesto/asset falta ou sha/bytes divergem — sem afirmar aqui, um
@@ -672,6 +737,28 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'urban slice caiu para fallback (/data/urban_slice.json fora da release)');
   vazio('urbanSlice.erro', snapshot.urbanSlice?.erro,
     'erro de carga do urban slice da release declarado no snapshot');
+  // Proveniência do slice, não só a fonte declarada: o resumo do
+  // produtor (urbanSliceRelease.js) carrega release/url/sha256 do
+  // asset fotografado (assetsCore: sha 64-hex, url na release;
+  // package_world emite urban_slice.json na pasta da release) —
+  // sem afirmar, sha fingido ('abc123', a própria fixture), slice
+  // de outra release e url fora da release media verde com
+  // fonte:'release' (sonda 18/12, mesma régua do source.sha256).
+  afirmar('urbanSlice.sha256',
+    typeof snapshot.urbanSlice?.sha256 === 'string'
+      && /^[0-9a-f]{64}$/.test(snapshot.urbanSlice.sha256),
+    'sha256 64-hex', ecoCurto(snapshot.urbanSlice?.sha256),
+    'sha256 do urban slice ausente ou malformado');
+  igual('urbanSlice.release', snapshot.urbanSlice?.release,
+    snapshot.release,
+    'urban slice de release divergente da release do pacote');
+  afirmar('urbanSlice.url',
+    typeof snapshot.release === 'string'
+      && snapshot.urbanSlice?.url
+        === `/world/releases/${snapshot.release}/urban_slice.json`,
+    '/world/releases/<release>/urban_slice.json',
+    ecoCurto(snapshot.urbanSlice?.url),
+    'url do urban slice fora da pasta da release do pacote');
   // Pacote incompleto declarado: omittedAssets só era registrado no
   // relatório — pacote gerado com --sem-onibus (omitted_assets:
   // ['vehicle'], tools/runtime/package_world.py) media verde no
@@ -736,6 +823,36 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'rotas IA caíram para fallback (loops-fixture do slice)');
   vazio('roadNetwork.rotasIa.erro', snapshot.roadNetwork?.rotasIa?.erro,
     'erro de fallback das rotas IA declarado no snapshot');
+  // Coerência do produtor, não só loaded/fonte declarados:
+  // resumirRedeRuntime só publica loaded:true com schema
+  // boas/road-network-v1 e erros:[] (loaded é erros.length===0), e
+  // gerarRotasIa só declara caminhoMaisCurto com ao menos uma rota
+  // de arestas/comprimento reais — sem afirmar, rede com erro de
+  // validação (grafo desconectado), schema inventado e zero rotas
+  // media verde fingindo tráfego pelo grafo (sonda 18/12, mesma
+  // régua da proveniência do urbanSlice). Eco por contagem: lista
+  // de erros gigante não incha o relatório arquivável.
+  igual('roadNetwork.schema', snapshot.roadNetwork?.schema,
+    'boas/road-network-v1',
+    'schema da rede viária fora do vocabulário do produtor');
+  afirmar('roadNetwork.erros',
+    Array.isArray(snapshot.roadNetwork?.erros)
+      && snapshot.roadNetwork.erros.length === 0,
+    '[] (nenhum erro de validação)',
+    Array.isArray(snapshot.roadNetwork?.erros)
+      ? `${snapshot.roadNetwork.erros.length} erro(s)`
+      : snapshot.roadNetwork?.erros,
+    'erro de validação da rede viária declarado no snapshot reprova no canônico');
+  const rotasIa = snapshot.roadNetwork?.rotasIa?.rotas;
+  afirmar('roadNetwork.rotasIa.rotas',
+    Array.isArray(rotasIa) && rotasIa.length > 0 && rotasIa.every((rota) =>
+      rota && typeof rota === 'object'
+      && typeof rota.id === 'string' && rota.id.length > 0
+      && Number.isInteger(rota.arestas) && rota.arestas > 0
+      && Number.isFinite(rota.length_m) && rota.length_m > 0),
+    'ao menos uma rota {id, arestas>0, length_m>0} do produtor',
+    Array.isArray(rotasIa) ? `${rotasIa.length} rota(s)` : rotasIa,
+    'rotas IA vazias ou sem aresta/comprimento fingindo caminhoMaisCurto no canônico');
   // Semáforos do dado revalidado, sem fallback p/ as fases do slice:
   // carregarSignalNodes/prepararSignalNodes (signalNodes.js) declaram
   // loaded:false + fonte 'fallback-slice' + motivo quando HTTP/schema/
@@ -842,6 +959,40 @@ export function decidirExitCode({ infraErro = null, violacoes = [], gates = null
   }
   if (exigirGateD && gates?.D?.ok !== true) return 1;
   return 0;
+}
+
+// Falhas declaradas que o veredito do bench não pode ignorar: o bench
+// coletava consoleErrors e violacoesConfig, mas só o filtro de
+// fallback entrava na medição — exceção durante a cena, céu/IBL
+// degradado, asset omitido e approved=true saíam no relatório com
+// exit 0, contra o "reprova configuração" do cabeçalho do bench (o
+// smoke já reprova console via decidirExitCode). Fallback já contado
+// pelo orçamento (camposFallback) não duplica; configuração não
+// avaliada reprova nomeada, nunca verde silencioso. Eco de console
+// com teto: 20 erros exibidos (160 caracteres cada), resto contado.
+export function falhasDeclaradasBench(violacoesConfig, consoleErrors,
+  camposFallback = []) {
+  const falhas = [];
+  if (!Array.isArray(violacoesConfig)) {
+    falhas.push('configuração canônica não avaliada no bench (violacoesConfig ausente)');
+  } else {
+    const jaContados = new Set(Array.isArray(camposFallback) ? camposFallback : []);
+    for (const v of violacoesConfig) {
+      if (jaContados.has(v?.campo)) continue;
+      falhas.push(`configuração: ${v?.campo ?? '(sem campo)'} (${v?.motivo ?? 'violação declarada'})`);
+    }
+  }
+  if (!Array.isArray(consoleErrors)) {
+    falhas.push('console não medido no bench (consoleErrors ausente)');
+  } else if (consoleErrors.length > 0) {
+    const exibidos = consoleErrors.slice(0, 20)
+      .map((e) => String(e).slice(0, 160));
+    const resto = consoleErrors.length > 20
+      ? ` (+${consoleErrors.length - 20} outros)` : '';
+    falhas.push(
+      `console: ${consoleErrors.length} erro(s) declarado(s): ${exibidos.join(' | ')}${resto}`);
+  }
+  return falhas;
 }
 
 // Relatório JSON arquivável (schema boas/smoke-canonico-v1). Não sobrescreve

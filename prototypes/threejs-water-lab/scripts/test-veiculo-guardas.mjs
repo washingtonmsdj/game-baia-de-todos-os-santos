@@ -102,6 +102,12 @@ ok('pontoSaidaVeiculo dos dois lados, sem comprometer estado',()=>{
   assert.deepEqual(pontoSaidaVeiculo(v,1),[11.7,2,20]);
   assert.deepEqual(pontoSaidaVeiculo(v,-1),[8.3,2,20]);
   assert.equal(v.ocupado,false);
+  // Posicao finita absurda (mutada/restaurada) saia crua no ponto
+  // de saida e no posicao do sair: tetos SSOT, origem saneada.
+  const absurdo={pos:{x:1e308,y:1e308,z:-1e308},heading:0,
+    velocidade:0,ocupado:true,config:{largura:2}};
+  assert.deepEqual(pontoSaidaVeiculo(absurdo,1),[1.7,0,0]);
+  assert.deepEqual(sair(absurdo).posicao,[1.7,0,0]);
 });
 
 // V5: parede entre jogador e carro
@@ -243,6 +249,21 @@ ok('entrada invalida nao envenena veiculo/camera',()=>{
   const antesReset={...v.pos};
   resetVeiculo(v,[1e308,1e308,-1e308,0]);
   assert.deepEqual(v.pos,antesReset,'spawn absurdo mantem posicao atual');
+  // O fallback do reset tambem prova o teto: posicao atual mutada/
+  // restaurada absurda nao volta crua quando o spawn e invalido;
+  // atual no teto exato segue exata e spawn sao continua vencendo.
+  v.pos={x:VEICULO_LIMITES.coordMaxM,y:VEICULO_LIMITES.alturaMaxM,
+   z:-VEICULO_LIMITES.coordMaxM};
+  resetVeiculo(v,[NaN,Infinity,'x',0]);
+  assert.deepEqual(v.pos,{x:VEICULO_LIMITES.coordMaxM,
+   y:VEICULO_LIMITES.alturaMaxM,z:-VEICULO_LIMITES.coordMaxM},
+   'atual no teto exato mantida');
+  v.pos={x:1e308,y:-1e308,z:VEICULO_LIMITES.coordMaxM+1};
+  resetVeiculo(v,[NaN,Infinity,'x',0]);
+  assert.deepEqual(v.pos,{x:0,y:0,z:0},
+   'atual absurda cai na origem saneada');
+  resetVeiculo(v,[12,7,-3,0]);
+  assert.deepEqual(v.pos,{x:12,y:7,z:-3},'spawn sao vence o fallback');
   // Esterco mutado p/ absurdo fora do nucleo: passo capa no estercoMax
   // em vez de prender o volante e envenenar o heading via tan().
   entrar(v);v.velocidade=10;v.esterco=1e308;
@@ -607,6 +628,35 @@ ok('velocidade fora do dominio vale parado, nao satura no teto',()=>{
       'cars '+JSON.stringify(carsRuim)+' nao lanca nem prende');
     v.dispose();
   }
+  // Proxy revogado: Array.isArray/get crus lancavam no adaptador,
+  // embora os nucleos ja tratassem lista/direcao ilegivel como sem
+  // contato provado. Lista/carro/direcao revogados nao prendem nem
+  // derrubam update/sair; posicao de restore revogada cai no
+  // fallback declarado.
+  const revogado=o=>{const r=Proxy.revocable(o,{});r.revoke();return r.proxy;};
+  for(const [nome,cars] of [['lista revogada',revogado([])],
+      ['carro revogado',[revogado({})]],
+      ['direcao revogada',[{id:3,p:[20,0,20],
+        direction:revogado([0,0,1]),speed:5}]]]){
+    const v=montar(cars);
+    assert.equal(v.entrar({forcar:true}).ok,true,nome+' entra');
+    v.update(1/60);
+    assert.equal(v.sair().ok,true,nome+' nao lanca nem prende');
+    v.dispose();
+  }
+  const batidaRevogada=montar([{id:4,p:[0,0,0],
+    direction:revogado([0,0,1]),speed:5}]);
+  assert.equal(batidaRevogada.entrar({forcar:true}).ok,true);
+  batidaRevogada.update(1/60);
+  assert.equal(batidaRevogada.snapshot().batidasRecebidas,1,
+    'direcao revogada nao derruba a batida');
+  assert.equal(batidaRevogada.consumirBatidaRecebida()?.velocidade,5);
+  batidaRevogada.dispose();
+  const restoreRevogado=montar([]);
+  assert.deepEqual(restoreRevogado.restaurar(revogado([0,0,0]),0),
+    {ok:false,motivo:'restore-posicao-invalida',fallback:'spawn',
+      posicao:[0,0,0]},'restore revogado cai no spawn declarado');
+  restoreRevogado.dispose();
   for(const speedRuim of ['5',Infinity,1e308,NaN]){
     const v=montar([{id:1,p:[0,0,0],direction:[0,0,1],speed:speedRuim}]);
     assert.equal(v.entrar({forcar:true}).ok,true);
@@ -755,5 +805,155 @@ ok('getter hostil nao derruba o nucleo do veiculo',()=>{
     'amostra sa segue mandando no Y do spawn');
   sao.dispose();
   n++;console.log('ok',n,'sampler com retorno quebrado nao derruba o spawn');
+}
+// Retorno do restore e snapshot vazavam ultimaRestauracao (e o
+// array posicao) por referencia: mutar o retorno adulterava o
+// diagnostico guardado e o snapshot seguinte mentia.
+{
+  globalThis.addEventListener=()=>{};
+  const {createDrivableVehicle}=await import('../src/veiculoDirigivel.js');
+  const v=createDrivableVehicle({add(){},remove(){}},{
+    config:{spawn:[0,0,0],obstacles:[]},
+    simulation:{routes:[{id:'chile',project:()=>({s:0}),
+      at:()=>({p:[0,0,0],direction:[0,0,1]})}],cars:[],pedestrians:[],
+      definirVeiculoJogador(){}},
+    player:{feet:[0,0,0],velocityY:0,supported:()=>true,syncCamera(){},
+      physics:{body:{setTranslation(){},setNextKinematicTranslation(){}}}},
+    camera:{position:{set(){}},lookAt(){}},controls:{unlock(){}},
+    dimensions:[2,1.5,5],sampleGround:()=>0,podeInteragir:()=>true});
+  assert.equal(v.snapshot().ultimaRestauracao,null,'sem restore, null');
+  const r=v.restaurar([10,0,20],0);
+  assert.deepEqual(r,{ok:true,motivo:null,fallback:null,posicao:[10,0,20]});
+  r.ok=false;r.posicao[0]=999;
+  assert.deepEqual(v.snapshot().ultimaRestauracao,
+    {ok:true,motivo:null,fallback:null,posicao:[10,0,20]},
+    'mutar o retorno nao adultera o guardado');
+  const s=v.snapshot();
+  s.ultimaRestauracao.motivo='adulterado';s.ultimaRestauracao.posicao[2]=888;
+  assert.deepEqual(v.snapshot().ultimaRestauracao,
+    {ok:true,motivo:null,fallback:null,posicao:[10,0,20]},
+    'mutar o snapshot nao adultera o guardado');
+  const falho=v.restaurar([NaN,0,0],0);
+  falho.posicao[0]=777;
+  assert.deepEqual(v.snapshot().ultimaRestauracao.posicao,[0,0,0],
+    'fallback tambem fotografado');
+  v.dispose();
+  n++;console.log('ok',n,'ultimaRestauracao fotografada no retorno e no snapshot');
+}
+// Fronteira restante da simulacao: cars ja era fotografado, mas
+// pedestrians cru lancava em todo update dirigindo e
+// definirVeiculoJogador cru (getter hostil ou callback que lanca)
+// derrubava entrar/update e impedia o scene.remove no dispose.
+// Sem lista/callback provado, sem atropelamento/registro declarado;
+// callback sao segue recebendo resumo ao entrar e null ao sair.
+{
+  globalThis.addEventListener=()=>{};
+  const {createDrivableVehicle}=await import('../src/veiculoDirigivel.js');
+  const montar=()=>{
+    const simulation={routes:[{id:'chile',project:()=>({s:0}),
+      at:()=>({p:[0,0,0],direction:[0,0,1]})}],cars:[],pedestrians:[],
+      definirVeiculoJogador(){}};
+    let removidos=0;
+    const v=createDrivableVehicle({add(){},remove(){removidos++;}},{
+      config:{spawn:[0,0,0],obstacles:[]},simulation,
+      player:{feet:[1,0,0],velocityY:0,supported:()=>true,syncCamera(){},
+        physics:{body:{setTranslation(){},setNextKinematicTranslation(){}}}},
+      camera:{position:{set(){}},lookAt(){}},controls:{unlock(){}},dimensions:[2,1.5,5],sampleGround:()=>0,podeInteragir:()=>true});
+    return {v,simulation,removidos:()=>removidos};
+  };
+  const pedHostil=montar();
+  Object.defineProperty(pedHostil.simulation,'pedestrians',
+    {get(){throw new Error('boom-ped');}});
+  assert.equal(pedHostil.v.entrar().ok,true,'pedestrians hostil entra');
+  pedHostil.v.update(1/60);
+  assert.equal(pedHostil.v.sair().ok,true,'pedestrians hostil nao prende');
+  pedHostil.v.dispose();
+  const pedRuim=montar();
+  pedRuim.simulation.pedestrians='x';
+  assert.equal(pedRuim.v.entrar().ok,true);
+  pedRuim.v.update(1/60);
+  assert.equal(pedRuim.v.sair().ok,true,'pedestrians nao-lista nao lanca');
+  pedRuim.v.dispose();
+  const defQuebrado=montar();
+  defQuebrado.simulation.definirVeiculoJogador=
+    ()=>{throw new Error('boom-def');};
+  assert.equal(defQuebrado.v.entrar().ok,true,
+    'callback que lanca nao derruba o entrar ja comprometido');
+  defQuebrado.v.update(1/60);
+  assert.equal(defQuebrado.v.sair().ok,true,'callback que lanca nao prende');
+  assert.equal(defQuebrado.v.entrar().ok,true);
+  defQuebrado.v.dispose();
+  assert.equal(defQuebrado.removidos(),1,
+    'dispose remove a mesh mesmo com callback quebrado');
+  const defHostil=montar();
+  Object.defineProperty(defHostil.simulation,'definirVeiculoJogador',
+    {get(){throw new Error('boom-get');}});
+  assert.equal(defHostil.v.entrar().ok,true,'getter hostil nao derruba');
+  defHostil.v.update(1/60);
+  defHostil.v.dispose();
+  assert.equal(defHostil.removidos(),1);
+  const sao=montar(),resumos=[];
+  sao.simulation.definirVeiculoJogador=r=>resumos.push(r);
+  assert.equal(sao.v.entrar().ok,true);
+  assert.deepEqual(resumos.at(-1),{p:[0,0,0],speed:0,heading:[0,0,1]},
+    'callback sao recebe o resumo ao entrar');
+  assert.equal(sao.v.sair().ok,true);
+  assert.equal(resumos.at(-1),null,'callback sao recebe null ao sair');
+  sao.v.dispose();
+  n++;console.log('ok',n,'fronteira da simulacao (pedestres/callback) nao derruba');
+}
+// Fronteira do jogador: feet/supported crus eram o elo restante —
+// getter hostil em feet lancava no entrar/snapshot/nearPlayer,
+// supported que lanca (ou getter hostil) derrubava o sair com o
+// jogador preso e 'false' coagido provava chao sem suporte. Sem
+// prova vale longe-do-carro/saida-sem-chao declarados; sao exato.
+{
+  globalThis.addEventListener=()=>{};
+  const {createDrivableVehicle}=await import('../src/veiculoDirigivel.js');
+  const montar=()=>{
+    const player={feet:[1,0,0],velocityY:0,supported:()=>true,
+      syncCamera(){},physics:{body:{setTranslation(){},
+        setNextKinematicTranslation(){}}}};
+    const v=createDrivableVehicle({add(){},remove(){}},{
+      config:{spawn:[0,0,0],obstacles:[]},
+      simulation:{routes:[{id:'chile',project:()=>({s:0}),
+        at:()=>({p:[0,0,0],direction:[0,0,1]})}],cars:[],pedestrians:[],
+        definirVeiculoJogador(){}},
+      player,camera:{position:{set(){}},lookAt(){}},controls:{unlock(){}},
+      dimensions:[2,1.5,5],sampleGround:()=>0,podeInteragir:()=>true});
+    return {v,player};
+  };
+  for(const [nome,quebrar] of [
+      ['lanca',p=>{p.supported=()=>{throw new Error('boom');};}],
+      ['getter hostil',p=>Object.defineProperty(p,'supported',
+        {get(){throw new Error('boom');}})],
+      ["'false' coagido",p=>{p.supported=()=>'false';}]]){
+    const {v,player}=montar();
+    assert.equal(v.entrar().ok,true);
+    quebrar(player);
+    assert.deepEqual(v.sair(),{ok:false,motivo:'saida-sem-chao',lados:[
+      {lado:1,motivo:'saida-sem-chao'},{lado:-1,motivo:'saida-sem-chao'}]},
+      'supported '+nome+' declara sem-chao, nao lanca nem libera');
+    assert.equal(v.occupied,true);
+    v.dispose();
+  }
+  const feetHostil=montar();
+  Object.defineProperty(feetHostil.player,'feet',
+    {get(){throw new Error('boom-feet');}});
+  assert.deepEqual(feetHostil.v.entrar(),{ok:false,motivo:'longe-do-carro'},
+    'feet hostil nao entra nem lanca');
+  assert.equal(feetHostil.v.nearPlayer,false);
+  const snap=feetHostil.v.snapshot();
+  assert.equal(snap.nearPlayer,false);
+  assert.equal(snap.distanciaJogadorM,null,'sem pes provado, sem distancia');
+  assert.equal(snap.dicaEntrada,false);
+  feetHostil.v.dispose();
+  const sao=montar();
+  assert.equal(sao.v.nearPlayer,true,'pes sao segue perto');
+  assert.equal(sao.v.snapshot().distanciaJogadorM,1);
+  assert.equal(sao.v.entrar().ok,true);
+  assert.equal(sao.v.sair().ok,true,'supported sao segue saindo');
+  sao.v.dispose();
+  n++;console.log('ok',n,'fronteira do jogador (feet/supported) nao derruba');
 }
 console.log(`${n}/${n} verdes (guardas V3-V5/V7/V8)`);

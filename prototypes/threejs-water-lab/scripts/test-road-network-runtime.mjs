@@ -21,11 +21,24 @@ for(const mut of [
   d=>{d.spawns.vehicle.position[1]=6000;},
   d=>{d.spawns.vehicle.heading=1e308;},
   d=>{d.spawns.vehicle.distance_from_player_spawn_m=-5;},
+  d=>{d.spawns.vehicle.distance_from_player_spawn_m=1e308;},
   d=>{d.spawns.vehicle.edge_id={};},
+  // Id gigante ecoava inteiro no snapshot do veiculo (spawnEdge/
+  // spawnLane): acima do teto de 160 dos ecos irmaos reprova p/
+  // fallback, nunca truncado fingindo a aresta/faixa do prefixo.
+  d=>{d.spawns.vehicle.edge_id='e'.repeat(100000);},
+  d=>{d.spawns.vehicle.lane_id='l'.repeat(161);},
 ]){const d=structuredClone(doc);mut(d);
   ok(spawnVeiculoDoDado(d)===null&&resumirRedeRuntime(d).vehicleSpawn===null,
     'spawn absurdo rejeitado sem derrubar a rede');}
 ok(spawnVeiculoDoDado(doc).heading===doc.spawns.vehicle.heading,'spawn real segue valido');
+{const d=structuredClone(doc);
+  d.spawns.vehicle.edge_id='e'.repeat(160);
+  d.spawns.vehicle.lane_id='l'.repeat(160);
+  d.spawns.vehicle.distance_from_player_spawn_m=2*50000*Math.SQRT2;
+  const s=spawnVeiculoDoDado(d);
+  ok(s&&s.edge_id.length===160&&s.lane_id.length===160,
+    'id no teto exato e distancia na diagonal maxima seguem validos');}
 // 3 schema errado reprova declarado
 ok(resumirRedeRuntime({schema:'outro'}).loaded===false,'schema errado');
 // 4 rede quebrada reprova na revalidação do runtime

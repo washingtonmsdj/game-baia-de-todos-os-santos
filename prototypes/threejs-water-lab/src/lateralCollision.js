@@ -20,7 +20,8 @@
 // - mesh inválida é rejeitada com relatório, nunca vira collider quebrado;
 // - sem camada lateral declarada, o runtime declara ausência — não finge
 //   parede a partir do visual.
-import { COORD_MAX_M, malhaPlanaDegenerada } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, LISTA_GEOMETRIA_MAX, ehLista, malhaPlanaDegenerada }
+  from './geometriaQuadCore.mjs';
 
 // Vocabulário congelado + Set privado: exportar o Set mutável
 // deixava importador apagar 'lateral_collision' (parede virava chão
@@ -54,12 +55,40 @@ const ILEGIVEL = Symbol('campo-ilegivel');
 const ler = (obj, campo) => {
   try { return obj?.[campo]; } catch { return ILEGIVEL; }
 };
-const texto = (v) => (typeof v === 'string' && v.length ? v : null);
-const identidade = (v) => texto(v) ?? (Number.isFinite(v) ? v : null);
+// Texto da fotografia com teto: role/name/source gigantes ecoavam
+// inteiros no relatório/entrega (role de 100 mil = JSON de 100 mil).
+// 1024 é o teto de nome de objeto já usado nas janelas; acima dele
+// vale ausente declarado, nunca truncado. Role real é vocabulário
+// curto, nome/caminho reais têm dezenas de caracteres.
+const texto = (v) => (typeof v === 'string' && v.length && v.length <= 1024
+  ? v : null);
+// Identidade sem teto ecoava inteira no relatório/entrega (id de
+// 100 mil caracteres = JSON de 100 mil a cada serialização do
+// diagnóstico): mesmo teto de 160 dos ecos irmãos (batida/setor/
+// meio-fio). Acima dele vale sem-id declarado, nunca truncado
+// fingindo a mesh de mesmo prefixo.
+const identidade = (v) => (typeof v === 'string' && v.length
+  ? (v.length <= 160 ? v : null)
+  : (Number.isFinite(v) ? v : null));
 function fotografarArray(v) {
-  if (!Array.isArray(v)) return null;
+  // ehLista SSOT, não Array.isArray cru: o próprio Array.isArray
+  // lança em proxy revogado — surfaces/positions/meshes revogadas
+  // derrubavam a partição/validação inteira com o erro cru, inclusive
+  // a camada/mesh sã ao lado, em vez de rejeitar nomeado. Revogado
+  // vale lista ilegível (null), mesma régua do adaptador Rapier.
+  if (!ehLista(v)) return null;
   const n = ler(v, 'length');
-  if (!Number.isInteger(n) || n < 0) return null;
+  // Contagem sem teto era o elo restante da régua já fechada no
+  // limiteQueda/ruas/costa: lista de meshes ou positions/indices
+  // esparsa de 50 milhões travava a partição (boot do jogador/
+  // mundo e setor do streaming) fotografando buraco, mesmo com a
+  // mesh sã no índice 0. Mesmo teto SSOT das listas de geometria
+  // (folga p/ cidade maior por mais setores, qualquer tier — GTX
+  // 750 é piso, não teto): acima dele a lista vale malformada
+  // inteira e rejeita nomeada rio abaixo, nunca truncando em
+  // silêncio e aprovando geometria pela metade.
+  if (!Number.isInteger(n) || n < 0 || n > LISTA_GEOMETRIA_MAX)
+    return null;
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     const item = ler(v, i);

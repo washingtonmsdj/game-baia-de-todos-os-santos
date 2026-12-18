@@ -61,7 +61,11 @@ export function fogForBlend(blend, base) {
       || !(far > near)) return null;
   // Blend inválido (NaN/ausente/coagido) = superfície (0), como
   // underwaterBlend/espuma: clamp de NaN daria near/far NaN no fog.
-  const t = Number.isFinite(blend) ? Math.max(0, Math.min(1, blend)) : 0;
+  // Número não-NaN satura (mesma régua do submerso-core): blend
+  // infinito é o limite submerso, não ausência — 1e308 já saturava
+  // e o infinito devolvia o fog de superfície com o olho fundo.
+  const t = typeof blend === 'number' && !Number.isNaN(blend)
+    ? Math.max(0, Math.min(1, blend)) : 0;
   return {
     color: lerpColor(color, UNDERWATER_FOG.color, t),
     near: lerp(near, UNDERWATER_FOG.near, t),

@@ -446,6 +446,13 @@ def extrair_parametros(texto):
     (`const o = new Map(params.entries()); o.has('x')`) leem o
     parâmetro sem o receptor original e escapavam igual.
     Receptor desconhecido e `Map` sombreado não inventam leitura.
+    Leitura via helper SSOT importado idem:
+    `lerParamUrl(params, 'sombra')` (clima.js, parsers de
+    sombra/spike do céu) escapava e a tabela/flag documentada
+    reprovava como fantasma. Só conta com import de `clima.js`
+    (alias/namespace idem) ou definição local do helper, e só
+    com receptor conhecido — nome solto, outro módulo e
+    receptor desconhecido não inventam leitura.
     """
     # Comentário/string não é código: não inventa parâmetro nem
     # receptor, e comentário entre tokens não esconde o real.
@@ -1682,16 +1689,79 @@ def extrair_parametros(texto):
                 texto):
             if not _fora_de_codigo(m.start(), nao_codigo):
                 coletar_argumento(m.end() - 1)
+    # Helper SSOT de leitura (ver docstring): o nome só vale com
+    # proveniência — import de `clima.js` ou a definição local
+    # dele (o próprio clima.js). Sombreado por declaração local
+    # sai, como constante redeclarada.
+    ajudantes = set()
+    for m in re.finditer(
+            r"\bimport\s*\{([^}]*)\}\s*from\s*"
+            r"['\"][^'\"]*/clima\.js['\"]"
+            r"|\bimport\s*\{([^}]*)\}\s*from\s*['\"]\./clima\.js['\"]",
+            texto):
+        if _fora_de_codigo(m.start(), nao_codigo):
+            continue
+        for parte in (m.group(1) or m.group(2)).split(","):
+            item = re.fullmatch(
+                r"\s*lerParamUrl(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*",
+                parte)
+            if item:
+                ajudantes.add(item.group(1) or "lerParamUrl")
+    namespaces = {
+        m.group(1) for m in re.finditer(
+            r"\bimport\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s*from\s*"
+            r"['\"](?:[^'\"]*/)?clima\.js['\"]", texto)
+        if not _fora_de_codigo(m.start(), nao_codigo)}
+    definicao_local = any(
+        not _fora_de_codigo(m.start(), nao_codigo)
+        for m in re.finditer(
+            r"\bfunction\s+lerParamUrl\s*\(", texto))
+    if definicao_local:
+        ajudantes.add("lerParamUrl")
+    ajudantes = {
+        nome for nome in ajudantes
+        if nome == "lerParamUrl" and definicao_local or not any(
+            not _fora_de_codigo(m.start(), nao_codigo)
+            for m in re.finditer(
+                rf"\b(?:const|let|var|function|class)\s+"
+                rf"{re.escape(nome)}\b", texto))}
+    chamadas_ajudante = [
+        rf"(?<![\w$.]){re.escape(nome)}\s*(?:\?\.)?\s*\("
+        for nome in ajudantes]
+    chamadas_ajudante += [
+        rf"(?<![\w$.]){re.escape(ns)}\s*(?:\?\.|\.)\s*"
+        r"lerParamUrl\s*(?:\?\.)?\s*\("
+        for ns in namespaces]
+    for padrao in chamadas_ajudante:
+        for m in re.finditer(padrao, texto):
+            if _fora_de_codigo(m.start(), nao_codigo):
+                continue
+            abre = m.end() - 1
+            fecho = _fecho_parentese(texto, abre)
+            if fecho is None:
+                continue
+            partes = _dividir_topo(texto[abre + 1:fecho], ",")
+            if len(partes) >= 2 and receptor_from_entries(partes[0]):
+                coletar_argumento(abre, indice=1)
     return achados
 
-def _sem_comentarios_html(texto):
+def _sem_comentarios_html(texto, *, colar=False, marcador=None):
     """Apaga comentário HTML fora de código, preservando linhas.
 
     Link/flag dentro de `<!-- ... -->` não renderiza: comentário com
     exemplo antigo reprovava doc são como link quebrado/flag fantasma.
     Marcador dentro de bloco cercado ou código inline é texto do
     exemplo, não abre comentário — sem isso, citar a sintaxe em código
-    engolia o link real seguinte até um `-->` qualquer.
+    engolia o link real seguinte até um `-->` qualquer. Com
+    `colar=True` (texto renderizado), o comentário sai sem deixar
+    espaços: ele é invisível e não separa as metades que o leitor lê
+    coladas (`B<!--x-->40` lê B40); as quebras de linha ficam, p/
+    comentário em linha própria seguir separando os parágrafos. Com
+    `marcador`, o comentário vira esse caractere (quebras ficam): na
+    passagem crua ele impede ler só o prefixo do token partido
+    (`?fant<!--x-->asma` não é a flag `fant`), sem colar onde o
+    comentário é literal (destino/atributo) — quem cola é a
+    passagem renderizada.
     """
     partes = []
     i = 0
@@ -1721,15 +1791,21 @@ def _sem_comentarios_html(texto):
                 i = fim_linha
                 continue
         if texto.startswith("<!-->", i):
-            partes.append("     ")
+            partes.append(marcador if marcador is not None
+                          else "" if colar else "     ")
             i += 5
         elif texto.startswith("<!--->", i):
-            partes.append("      ")
+            partes.append(marcador if marcador is not None
+                          else "" if colar else "      ")
             i += 6
         elif texto.startswith("<!--", i):
             fim = texto.find("-->", i + 4)
             fim = len(texto) if fim < 0 else fim + 3
-            partes.append(re.sub(r"[^\n]", " ", texto[i:fim]))
+            if marcador is not None:
+                partes.append(marcador + "\n" * texto[i:fim].count("\n"))
+            else:
+                partes.append(
+                    re.sub(r"[^\n]", "" if colar else " ", texto[i:fim]))
             i = fim
         elif texto[i] == "`":
             fim_corrida = i
@@ -2057,21 +2133,43 @@ def extrair_flags_documentadas(texto, _renderizado=False):
     renderiza `?fantasma=1` e escapava inteira — a extração roda
     também sobre o inline renderizado (`_inline_renderizado`),
     sem inventar a partir de código, destino ou externa, onde o
-    marcador é literal.
+    marcador é literal. O `?` de entidade idem: em prosa,
+    `&#63;fantasma=1` renderiza `?fantasma=1` e escapava porque
+    o `?` de entidade ficava literal p/ não inventar query no
+    caminho do destino (`docs/A&#63;fantasma=1` é nome); na
+    passagem renderizada o destino já saiu, então lá ele
+    decodifica como o caractere que se lê. Comentário HTML
+    inline partindo o nome/host idem (`?fant<!--x-->asma=1`,
+    `http://local<!--x-->host:5173/?fantasma`): renderiza
+    colado, mas a remoção com espaços escapava a flag inteira
+    (sem `=`, capturava só `fant`) — mesma régua já fechada
+    para frase proibida (`B<!--x-->40`). Na passagem crua o
+    comentário vira marcador, p/ não truncar nem colar onde ele
+    é literal (destino, atributo, código); quem cola é a
+    passagem renderizada, onde destino/atributo já saíram.
     """
-    texto = _sem_comentarios_html(texto)
+    original = texto
+    texto = _sem_comentarios_html(texto, marcador="\ue002")
+    if _renderizado:
+        # Destino/atributo já removidos pelo _inline_renderizado:
+        # `&#63;` que sobrou é o `?` renderizado da prosa.
+        texto = _decodificar_entidades(texto, apenas="?")
     texto_links = texto.replace("&amp;", "&")
     # `?`/`#` de entidade ficam literais no texto: no caminho de um
     # destino (`docs/A&#63;fantasma=1`) são nome de arquivo, e
     # decodificá-los inventaria query/fragmento onde não há.
-    texto = _sem_formatacao_invisivel(_decodificar_entidades(
-        texto, apenas=lambda c: c in "&=/:."
-        or re.fullmatch(r"[\w-]", c)
-        or unicodedata.category(c) == "Cf"))
+    def _decodificar_prosa(trecho):
+        return _sem_formatacao_invisivel(_decodificar_entidades(
+            trecho, apenas=lambda c: c in "&=/:."
+            or re.fullmatch(r"[\w-]", c)
+            or unicodedata.category(c) == "Cf"))
+    texto = _decodificar_prosa(texto)
     # Antes da remoção de externa: host local partido por
     # formatação (`http://local**host**:5173/`) só é local no
     # renderizado, e removê-lo aqui o apagaria da segunda passagem.
-    texto_prosa = texto
+    # Idem comentário inline: na base renderizada ele cola.
+    texto_prosa = _decodificar_prosa(
+        _sem_comentarios_html(original, colar=True))
     def _sem_externa(m):
         autoridade = re.split(r"[/?#]", m.group(0).split("//", 1)[1],
                               maxsplit=1)[0]
@@ -2161,7 +2259,7 @@ def extrair_flags_documentadas(texto, _renderizado=False):
                 flags.add(nome)
     # Encadeada em prosa com vizinha com valor, dos dois lados.
     for padrao in (
-            rf"[?&]{token}=[^&\s)\]`]*&({token})(?![\w=%-])",
+            rf"[?&]{token}=[^&\s)\]`]*&({token})(?![\w=%\-\ue002])",
             rf"[?&]({token})&{token}="):
         flags.update(nome for nome in map(
             _nome_flag_documentada, re.findall(padrao, texto))
@@ -3583,21 +3681,32 @@ def arquivos_markdown(base, recursivo=True):
         and ".git" not in p.relative_to(base).parts)
 
 def scripts_no_disco(pasta):
-    """Scripts `.mjs` da pasta, extensão insensível a caixa.
+    """Scripts Node da pasta, extensão insensível a caixa.
 
     O inventário era `glob("*.mjs")`, sensível a caixa no Linux: o
     Node roda `test-novo.MJS` igual e o agregador o descobre
     (`run-tests-core.mjs`, régua insensível a caixa), mas aqui ele
     não contava nem era exigido no catálogo — teste real fora do
     catálogo passava verde, o mesmo escape já fechado para `.MD`.
-    Só o nível da pasta: subpasta não é entrypoint do agregador.
+    Extensão irmã idem: a régua do agregador/manifesto
+    (`ehScriptNode`) cobre `.mjs`/`.cjs`/`.js` — num pacote
+    `type:module` o Node roda `test-novo.js` igual e
+    `smoke-novo.cjs` como CJS, mas o catálogo só-`.mjs` não
+    contava nem exigia menção deles. Mesma régua aqui, com nome
+    antes da extensão (`.js` pelado não é script). Só o nível da
+    pasta: subpasta não é entrypoint do agregador.
     """
     pasta = Path(pasta)
     if not pasta.is_dir():
         return set()
-    return {p.name for p in pasta.iterdir()
-            if p.is_file() and len(p.name) > 4
-            and p.name.lower().endswith(".mjs")}
+    scripts = set()
+    for p in pasta.iterdir():
+        if not p.is_file() or "." not in p.name:
+            continue
+        tronco, extensao = p.name.rsplit(".", 1)
+        if tronco and extensao.lower() in ("mjs", "cjs", "js"):
+            scripts.add(p.name)
+    return scripts
 
 def arquivos_codigo_parametros(lab):
     """Código do protótipo que pode ler parâmetro de URL.
@@ -3803,15 +3912,33 @@ def scripts_mencionados(texto):
     roda também sobre o inline renderizado
     (`_inline_renderizado`), sem inventar a partir de código,
     destino ou sufixo/pasta, onde o marcador é literal.
+    Extensão irmã idem: a menção era só-`.mjs`, então citar
+    `test-novo.js`/`smoke-novo.cjs` no catálogo não catalogava
+    o script que o inventário (régua `ehScriptNode`) já exige —
+    mesma régua de extensão nas duas pontas. `.js`/`.cjs` pelado
+    só conta com prefixo de entrypoint governado (`test-` do
+    agregador, `smoke-` do manifesto) ou prefixo de pasta
+    declarado: módulo de `src/` e nome da biblioteca citados na
+    prosa (`traffic.js`, `Three.js`) não são script da pasta e
+    não viram fantasma; script `.js` fora dessas formas citado
+    pelado reprova como fora do catálogo até ganhar o prefixo
+    `scripts/` — falha nomeada, não escape silencioso.
     """
     bruto = _sem_definicoes_referencia(_sem_comentarios_html(texto))
     texto = _sem_formatacao_invisivel(_entidades_mencao_script(bruto))
     prefixo = (r"(?:prototypes[/\\]threejs-water-lab[/\\]scripts[/\\]"
-               r"|(?:\.[/\\])?(?:scripts[/\\])?)")
-    mencionados = {m.group(1) for m in re.finditer(
-        rf"(?<![\w./\\\ue000-]){prefixo}([\w][\w.-]*\.mjs)"
-        rf"(?![\w-])(?!\.[A-Za-z0-9])(?![/\\][\w.-])",
-        texto, re.I)}
+               r"|(?:\.[/\\])?scripts[/\\]|\.[/\\])")
+    padrao = (
+        rf"(?<![\w./\\\ue000-])(?:{prefixo}([\w][\w.-]*\.(?:mjs|cjs|js))"
+        rf"|([\w][\w.-]*\.mjs)"
+        rf"|((?:test|smoke)-[\w][\w.-]*\.(?:cjs|js)))"
+        rf"(?![\w-])(?!\.[A-Za-z0-9])(?![/\\][\w.-])")
+
+    def extrair(trecho):
+        return {next(g for g in m.groups() if g is not None)
+                for m in re.finditer(padrao, trecho, re.I)}
+
+    mencionados = extrair(texto)
     # Extração direta sobre o renderizado, sem reprocessar:
     # pontuação escapada ali é literal de código/escape
     # (`` `test-&#110;ovo.mjs` ``, `test-\&#110;ovo.mjs`) e
@@ -3842,10 +3969,7 @@ def scripts_mencionados(texto):
             renderizado,
             apenas=lambda c: c.isalnum() or c in "._-/\\"
             or unicodedata.category(c) == "Cf"))
-    mencionados.update(m.group(1) for m in re.finditer(
-        rf"(?<![\w./\\\ue000-]){prefixo}([\w][\w.-]*\.mjs)"
-        rf"(?![\w-])(?!\.[A-Za-z0-9])(?![/\\][\w.-])",
-        renderizado, re.I))
+    mencionados.update(extrair(renderizado))
     return mencionados
 
 def contagem_scripts_declarada(texto):
@@ -3874,20 +3998,22 @@ def contagem_scripts_declarada(texto):
     (`**999 scripts .mjs:**`) renderizam a mesma declaração e
     escapavam, e o número só em negrito sem a extensão
     (`**999** scripts`) idem — a forma inteira sem extensão já
-    contava, a partida não.
+    contava, a partida não. Extensão irmã idem:
+    `**999 scripts .js**`/`.cjs` ao lado da certa escapava,
+    embora o inventário conte as três extensões.
     """
     visivel = _sem_formatacao_invisivel(_decodificar_entidades(
         _sem_definicoes_referencia(
             _sem_codigo_markdown(texto, inline=False))))
     # Código inline é texto literal: formato citado
     # (`` `**999 scripts .mjs**` ``) não é declaração e não
-    # inventa duplicada. Só o `.mjs` da própria declaração
+    # inventa duplicada. Só a extensão da própria declaração
     # mora em crase e fica.
     visivel = re.sub(
         r"(`+)(?:(?!\1|\n\s*\n).)*?\1",
         lambda m: m.group()
         if m.group()[len(m.group(1)):-len(m.group(1))]
-        .strip().lower() == ".mjs"
+        .strip().lower() in (".mjs", ".cjs", ".js")
         else " " * len(m.group()),
         visivel, flags=re.S)
     espaco = r"[^\S\n]+(?:\n[^\S\n]*)?"
@@ -3901,15 +4027,164 @@ def contagem_scripts_declarada(texto):
     # verdade contraditória nessas formas passava verde.
     declaradas = [int(a or b) for _, a, _, b in re.findall(
         rf"(\*\*|__)(\d+){espaco}(?i:scripts)"
-        rf"(?:{espaco}`?(?i:\.mjs)`?)?[.!?,:;)…]?\1"
+        rf"(?:{espaco}`?(?i:\.(?:mjs|cjs|js))`?)?[.!?,:;)…]?\1"
         rf"|(\*\*|__)(\d+)\3{espaco}(?i:scripts)"
-        rf"(?:{espaco}`?(?i:\.mjs)`?)?",
+        rf"(?:{espaco}`?(?i:\.(?:mjs|cjs|js))`?)?",
         visivel)]
     if len(declaradas) != 1:
         return None, [
             "contagem de scripts do catálogo: esperado exatamente "
             f"uma declaração renderizada, achei {declaradas}"]
     return declaradas[0], []
+
+_PADRAO_ITEM_CATALOGO = (
+    r"\s{0,3}(?:[-*+]|\d{1,9}[.)])\s+"
+    r"(?:\[[ xX]\]\s+)?(?:\*\*|__|\*|_)?\[?"
+    r"(?:<code>)?`{0,2}"
+    r"(?:(?:prototypes[/\\]threejs-water-lab[/\\]scripts"
+    r"|scripts|\.)[/\\])?"
+    r"([\w][\w.-]*\.(?:mjs|cjs|js))(?![\w.-])")
+
+def erros_catalogo_categorias(texto):
+    """Categorias do catálogo conferem com os itens e a introdução.
+
+    A contagem total e o conjunto de mencionados já conferiam
+    contra o disco, mas a verdade por categoria não: cabeçalho
+    `### Testes (999)` com 2 itens, parentético da introdução
+    `(999 testes; 888 outros)` e o mesmo script listado duas
+    vezes passavam verdes (sonda 18/12) — e a divergência já
+    aconteceu no repo real, com a introdução declarando 6
+    gates/núcleos para 7 listados na seção. Categoria é fonte
+    única igual ao total: contagem do cabeçalho == itens
+    listados, script em uma categoria só e parentético da
+    introdução == contagens das seções, na ordem. Comentário
+    HTML e cerca de código não renderizam e não contam item
+    nem categoria, mesma régua da menção. Elo seguinte da
+    mesma régua: script citado só na prosa, fora de qualquer
+    categoria, passava verde — total declarado e mencionados
+    conferiam contra o disco, mas a soma das categorias era
+    menor que o total e ninguém comparava as duas verdades;
+    e parentético da introdução duplicado com números
+    contraditórios passava porque só o primeiro era lido,
+    igual à contagem total antes do fecho dela. Soma dos
+    itens únicos das categorias == total declarado e
+    exatamente um parentético renderizado. Elo seguinte: a
+    duplicidade só era vista na forma canônica do item
+    (``- `x.mjs` ``) — o mesmo script listado de novo com
+    outro marcador (`*`/`+`/ordenado), indentado, sem crase,
+    com crase dupla/negrito/link, com prefixo `scripts/`,
+    antes da primeira categoria ou numa segunda seção
+    `## Catálogo por categoria` renderizava listado duas
+    vezes e passava verde. Item de lista cujo primeiro token
+    é o script conta igual em qualquer dessas formas, item
+    fora de categoria reprova nomeado e a seção é única
+    (fechamento ATX `## ... ##` é o mesmo título). Elo
+    seguinte: o nome do item partido pela formatação da prosa
+    (`test-**a**.mjs`, ``test-`a`.mjs``, `test-<em>a</em>.mjs`,
+    entidade `test-&#97;.mjs`, formatação invisível no nome)
+    renderiza o script listado de novo, mas a extração crua
+    não via item nenhum — duplicidade invisível com cabeçalho,
+    soma e introdução conferindo, embora `scripts_mencionados`
+    já lesse o nome renderizado. Item que a forma crua não
+    casa passa pela mesma régua renderizada da menção
+    (`_inline_renderizado` + entidade fora de código);
+    entidade em código ou escapada é literal e não inventa
+    item, nem sufixo `.bak` vira o script.
+    """
+    linhas = _sem_codigo_markdown(texto, inline=False).splitlines()
+    inicios = [i for i, linha in enumerate(linhas)
+               if re.match(r"##\s+Catálogo por categoria"
+                           r"(?:\s+#+)?\s*$", linha)]
+    if not inicios:
+        return ["catálogo de scripts: seção "
+                "'## Catálogo por categoria' ausente"]
+    inicio = inicios[0]
+    categorias = []
+    soltos = []
+    atual = None
+    for linha in linhas[inicio + 1:]:
+        if re.match(r"##\s", linha):
+            break
+        m = re.match(r"###\s+(.+?)\s*$", linha)
+        if m:
+            titulo = re.sub(r"\s+#+$", "", m.group(1))
+            mc = re.search(r"\((\d+)\)\s*$", titulo)
+            atual = [titulo, int(mc.group(1)) if mc else None, []]
+            categorias.append(atual)
+            continue
+        mi = re.match(_PADRAO_ITEM_CATALOGO, linha, re.I)
+        if not mi:
+            # Nome partido pela formatação da prosa (ver
+            # docstring): mesma régua renderizada de
+            # `scripts_mencionados`, com a entidade escapada
+            # protegida antes — ela lê literal, não o script.
+            protegida = re.sub(
+                r"(?<!\\)\\&(?:#\d+|#[xX][0-9A-Fa-f]+"
+                r"|[A-Za-z][A-Za-z0-9]{1,31});", "\ue000", linha)
+            renderizada = re.sub(
+                r"\\(.)", r"\1",
+                _sem_formatacao_invisivel(_decodificar_entidades(
+                    _inline_renderizado(protegida),
+                    apenas=lambda c: c.isalnum() or c in "._-/\\"
+                    or unicodedata.category(c) == "Cf")))
+            mi = re.match(_PADRAO_ITEM_CATALOGO, renderizada, re.I)
+        if mi:
+            if atual is None:
+                soltos.append(mi.group(1))
+            else:
+                atual[2].append(mi.group(1))
+    erros = []
+    if len(inicios) != 1:
+        erros.append("catálogo de scripts: esperado exatamente uma "
+                     "seção '## Catálogo por categoria', "
+                     f"achei {len(inicios)}")
+    if not categorias:
+        erros.append("catálogo de scripts: nenhuma categoria "
+                     "'### ... (N)' na seção do catálogo")
+    vistos = {}
+    for titulo, declarado, itens in categorias:
+        if declarado is None:
+            erros.append(
+                f"categoria do catálogo sem contagem '(N)': {titulo}")
+        elif declarado != len(itens):
+            erros.append(
+                f"categoria do catálogo '{titulo}': "
+                f"declarada={declarado} itens={len(itens)}")
+        for item in itens:
+            if item in vistos:
+                erros.append(
+                    f"script listado duas vezes no catálogo: {item} "
+                    f"({vistos[item]} e {titulo})")
+            else:
+                vistos[item] = titulo
+    for item in soltos:
+        erros.append(
+            f"item do catálogo fora de categoria: {item}")
+        if item in vistos:
+            erros.append(
+                f"script listado duas vezes no catálogo: {item} "
+                f"(fora de categoria e {vistos[item]})")
+    total, _erros_total = contagem_scripts_declarada(texto)
+    if total is not None and categorias and len(vistos) != total:
+        erros.append(
+            "soma das categorias do catálogo diverge do total "
+            f"declarado: categorias={len(vistos)} total={total}")
+    intro = "\n".join(linhas[:inicio])
+    parenteticos = re.findall(
+        r"\(\d+\s+[^();]+(?:;\s*\d+\s+[^();]+)+\)", intro)
+    if len(parenteticos) != 1:
+        erros.append("catálogo de scripts: esperado exatamente um "
+                     "parentético de categorias da introdução, "
+                     f"achei {len(parenteticos)}")
+    else:
+        numeros = [int(n) for n in re.findall(
+            r"(?:^|;)\s*(\d+)\s", parenteticos[0][1:-1])]
+        declaradas = [d for _, d, _ in categorias]
+        if numeros != declaradas:
+            erros.append(
+                "categorias da introdução divergem das seções: "
+                f"introdução={numeros} seções={declaradas}")
+    return erros
 
 def flags_fantasma(documentadas, codigo):
     """Documentadas que o código não lê e ninguém declarou inexistentes."""
@@ -3951,9 +4226,12 @@ def frases_proibidas(texto):
     a remoção de tag colava as metades); escapado é literal.
     Formatação invisível dentro da frase
     (`Modelagem atual: B\\u200b40`) não aparece para o leitor e
-    não esconde a frase morta.
+    não esconde a frase morta. Comentário HTML inline idem:
+    `B<!--x-->40` lê B40 e a remoção com espaços quebrava a
+    frase; comentário em linha própria segue separando.
     """
-    texto = _sem_definicoes_referencia(_sem_comentarios_html(texto))
+    texto = _sem_definicoes_referencia(
+        _sem_comentarios_html(texto, colar=True))
     linhas = []
     cerca = None
     for linha in texto.split("\n"):
@@ -4108,8 +4386,15 @@ def parametros_tabela_readme(texto):
     ``| ru`as` |``, `| ru[as](x) |`): a leitura só aceitava o
     nome inteiro num único invólucro — quem conta é o texto
     renderizado da célula (`_nome_primeira_celula`), com código
-    inline literal sem inventar nome. Cabeçalho (`Parâmetro`)
-    e separador (`---`) não são parâmetro.
+    inline literal sem inventar nome. Tabela HTML dentro do
+    bloco renderiza igual (`<table><tr><td>ruas</td>...`): só a
+    linha Markdown era lida, então a duplicada contraditória e
+    até parâmetro fantasma em `<td>` passavam verdes fora da
+    fonte única. A primeira célula de cada `<tr>` entra na
+    mesma régua, inclusive com fechamento de célula/linha
+    omitido, que o navegador completa; exemplo em código ou
+    comentário segue fora pela régua acima. Cabeçalho
+    (`Parâmetro`) e separador (`---`) não são parâmetro.
     """
     inicios = texto.count("<!-- params:inicio -->")
     fins = texto.count("<!-- params:fim -->")
@@ -4122,22 +4407,138 @@ def parametros_tabela_readme(texto):
             f"bloco params:inicio/fim, achei {inicios} início(s) e "
             f"{fins} fim(ns)")
     linhas = []
+
+    def registrar(bruto):
+        nome_linha = _nome_primeira_celula(bruto)
+        # Cabeçalho e separador da tabela não são parâmetro;
+        # nome só de hífens também não.
+        if nome_linha \
+                and nome_linha.lower() not in ("parâmetro", "parametro",
+                                               "parameter") \
+                and re.search(r"[\w]", nome_linha.replace("-", "")):
+            linhas.append(nome_linha)
+
     for bloco in blocos:
+        renderizado = _sem_formatacao_invisivel(
+            _entidades_fora_de_codigo(
+                _sem_codigo_markdown(bloco, inline=False)))
         for grupos in re.findall(
                 r"^[ ]{0,3}(?:>[ \t]?)*"
                 r"(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?"
                 r"(?:\|([^|\n]*?)(?:\||\r?$)|([^|\n]*?)\|)",
-                _sem_formatacao_invisivel(_entidades_fora_de_codigo(
-                    _sem_codigo_markdown(bloco, inline=False))), re.M):
-            bruto = next((g for g in grupos if g), "")
-            nome_linha = _nome_primeira_celula(bruto)
-            # Cabeçalho e separador da tabela não são parâmetro;
-            # nome só de hífens também não.
-            if nome_linha \
-                    and nome_linha.lower() not in ("parâmetro", "parametro",
-                                                   "parameter") \
-                    and re.search(r"[\w]", nome_linha.replace("-", "")):
-                linhas.append(nome_linha)
+                renderizado, re.M):
+            registrar(next((g for g in grupos if g), ""))
+        # Tabela HTML é a mesma tabela renderizada. Só célula
+        # dentro de <table> conta (tr/td solto o navegador
+        # descarta; td direto na tabela ganha linha implícita),
+        # exemplo em código inline/escape é literal e conteúdo
+        # de template/script/style/textarea/title não renderiza
+        # como tabela. Fechamento omitido de célula/linha é
+        # completado pelo navegador na próxima célula/linha ou
+        # no fecho da tabela, inclusive aninhada.
+        codigo_inline = [
+            (m.start(), m.end()) for m in re.finditer(
+                r"(`+)(?:(?!\1|\n\s*\n).)*?\1", renderizado, re.S)]
+        atributo = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
+        profundidade_tabela = 0
+        indice_codigo = 0
+        ignorados = []
+        trechos_ignorados = []
+        linhas_html = {}
+        celulas_html = {}
+
+        def fechar_celula_html(profundidade, fim):
+            celula_html = celulas_html.pop(profundidade, None)
+            if celula_html is None:
+                return
+            if celula_html["primeira"] \
+                    and not celula_html["aninhada"]:
+                conteudo = renderizado[celula_html["inicio"]:fim]
+                for inicio, fim_ignorado in reversed(
+                        trechos_ignorados):
+                    if fim_ignorado <= celula_html["inicio"] \
+                            or inicio >= fim:
+                        continue
+                    conteudo = (
+                        conteudo[:max(
+                            0, inicio - celula_html["inicio"])]
+                        + conteudo[max(
+                            0, fim_ignorado
+                            - celula_html["inicio"]):])
+                registrar(conteudo)
+            if profundidade in linhas_html:
+                linhas_html[profundidade][
+                    "primeira_concluida"] = True
+
+        def fechar_linha_html(profundidade, fim):
+            fechar_celula_html(profundidade, fim)
+            linhas_html.pop(profundidade, None)
+
+        for tag in re.finditer(
+                rf"<(/?)(table|tr|t[dh]|template|script|style"
+                rf"|textarea|title)\b{atributo}>",
+                renderizado, re.I):
+            nome_tag = tag.group(2).lower()
+            fechando = bool(tag.group(1))
+            barras = 0
+            while tag.start() > barras \
+                    and renderizado[tag.start() - barras - 1] == "\\":
+                barras += 1
+            while indice_codigo < len(codigo_inline) \
+                    and codigo_inline[indice_codigo][1] <= tag.start():
+                indice_codigo += 1
+            if barras % 2 or (
+                    indice_codigo < len(codigo_inline)
+                    and codigo_inline[indice_codigo][0]
+                    <= tag.start()):
+                continue
+            if ignorados:
+                if nome_tag == ignorados[-1][0]:
+                    if fechando:
+                        trechos_ignorados.append(
+                            (ignorados.pop()[1], tag.end()))
+                    elif nome_tag == "template":
+                        ignorados.append((nome_tag, tag.start()))
+                continue
+            if nome_tag in ("template", "script", "style",
+                            "textarea", "title") and not fechando:
+                ignorados.append((nome_tag, tag.start()))
+            elif nome_tag == "table":
+                if fechando:
+                    if profundidade_tabela:
+                        fechar_linha_html(
+                            profundidade_tabela, tag.start())
+                        profundidade_tabela -= 1
+                else:
+                    if profundidade_tabela in celulas_html:
+                        celulas_html[profundidade_tabela][
+                            "aninhada"] = True
+                    profundidade_tabela += 1
+            elif nome_tag == "tr" and profundidade_tabela:
+                fechar_linha_html(profundidade_tabela, tag.start())
+                if not fechando:
+                    linhas_html[profundidade_tabela] = {
+                        "primeira_concluida": False}
+            elif nome_tag in ("td", "th") and profundidade_tabela:
+                if fechando:
+                    fechar_celula_html(
+                        profundidade_tabela, tag.start())
+                else:
+                    if profundidade_tabela not in linhas_html:
+                        linhas_html[profundidade_tabela] = {
+                            "primeira_concluida": False}
+                    fechar_celula_html(
+                        profundidade_tabela, tag.start())
+                    celulas_html[profundidade_tabela] = {
+                        "inicio": tag.end(),
+                        "primeira": not linhas_html[
+                            profundidade_tabela][
+                                "primeira_concluida"],
+                        "aninhada": False}
+        trechos_ignorados.extend(
+            (inicio, len(renderizado)) for _, inicio in ignorados)
+        for profundidade in sorted(linhas_html, reverse=True):
+            fechar_linha_html(profundidade, len(renderizado))
     duplicados = sorted({n for n in linhas if linhas.count(n) > 1})
     if duplicados:
         erros.append(
@@ -4202,6 +4603,7 @@ def main():
     mencionados = scripts_mencionados(cat)
     if scripts - mencionados: erros.append(f"scripts fora do catálogo: {sorted(scripts-mencionados)}")
     if mencionados - scripts: erros.append(f"scripts fantasmas no catálogo: {sorted(mencionados-scripts)}")
+    erros += erros_catalogo_categorias(cat)
     # 4. revisões Bxx citadas como atuais no PROJECT_STATUS existem no catálogo
     try:
         conhecidas = revisoes_conhecidas_catalogo(

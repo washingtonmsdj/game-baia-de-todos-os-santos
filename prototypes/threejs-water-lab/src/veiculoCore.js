@@ -109,8 +109,15 @@ export function pontoSaidaVeiculo(v,lado=1){
  const heading=normalizarRumo(finito(ler(v,'heading'),0));
  const r={x:Math.cos(heading),z:-Math.sin(heading)};
  const pos=ler(v,'pos');
- const px=finito(ler(pos,'x'),0),py=finito(ler(pos,'y'),0);
- const pz=finito(ler(pos,'z'),0);
+ // Finito nao basta: posicao mutada/restaurada absurda (1e308)
+ // saia crua no ponto de saida (e no posicao do sair), pondo o
+ // jogador fora do mundo — era o elo restante dos tetos SSOT ja
+ // fechados em podeEntrar/passo/chase. Fora do teto vale a origem
+ // saneada, mesma regua da cameraChase.
+ const coord=(valor,teto)=>Number.isFinite(valor)&&Math.abs(valor)<=teto?valor:0;
+ const px=coord(ler(pos,'x'),VEICULO_LIMITES.coordMaxM);
+ const py=coord(ler(pos,'y'),VEICULO_LIMITES.alturaMaxM);
+ const pz=coord(ler(pos,'z'),VEICULO_LIMITES.coordMaxM);
  const largura=ler(ler(v,'config'),'largura');
  // Sem largura do asset nao ha lateral provada: vale a posicao do
  // carro saneada, nunca ponto NaN no snapshot/restore.
@@ -362,9 +369,14 @@ export function resetVeiculo(v,spawn){
  if(!v||typeof v!=='object')return;
  const s=ehArray(spawn)?spawn:[];
  const posAtual=ler(v,'pos');
- const dentro=(valor,teto,atual)=>Number.isFinite(valor)&&Math.abs(valor)<=teto?valor:atual;
- escrever(v,'pos',{x:dentro(ler(s,0),VEICULO_LIMITES.coordMaxM,finito(ler(posAtual,'x'),0)),
-  y:dentro(ler(s,1),VEICULO_LIMITES.alturaMaxM,finito(ler(posAtual,'y'),0)),
-  z:dentro(ler(s,2),VEICULO_LIMITES.coordMaxM,finito(ler(posAtual,'z'),0))});
+ // O fallback tambem precisa provar o teto: posicao atual mutada/
+ // restaurada absurda (1e308) era mantida crua quando o spawn vinha
+ // invalido, embora saida/chase/passo ja a tratassem como fora do
+ // mundo. Atual valida segue exata; invalida vale a origem saneada.
+ const dentro=(valor,teto,atual)=>Number.isFinite(valor)&&Math.abs(valor)<=teto?valor
+  :Number.isFinite(atual)&&Math.abs(atual)<=teto?atual:0;
+ escrever(v,'pos',{x:dentro(ler(s,0),VEICULO_LIMITES.coordMaxM,ler(posAtual,'x')),
+  y:dentro(ler(s,1),VEICULO_LIMITES.alturaMaxM,ler(posAtual,'y')),
+  z:dentro(ler(s,2),VEICULO_LIMITES.coordMaxM,ler(posAtual,'z'))});
  escrever(v,'heading',normalizarRumo(finito(ler(s,3),0)));
  escrever(v,'velocidade',0);escrever(v,'esterco',0);}

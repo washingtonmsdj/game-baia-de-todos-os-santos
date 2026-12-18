@@ -175,6 +175,15 @@ await test('C11: flag sombra padrão desligada, inválida recusada declarada', (
   assert.deepEqual(resolverFlagSombra(Object.create(null)), { optIn: false, erro: null });
   assert.deepEqual(resolverFlagSombra(new URLSearchParams('sombra=1')),
     { optIn: true, erro: null });
+  // Proxy revogado lançava no instanceof cru; params real atrás de
+  // proxy com get hostil idem. Ilegível desliga declarado.
+  const revogado = Proxy.revocable({}, {}); revogado.revoke();
+  assert.deepEqual(resolverFlagSombra(revogado.proxy),
+    { optIn: false, erro: null });
+  const hostil = new Proxy(new URLSearchParams('sombra=1'), {
+    get() { throw new Error('boom'); },
+  });
+  assert.deepEqual(resolverFlagSombra(hostil), { optIn: false, erro: null });
 });
 
 await test('C11: marcarSombras opaco projeta, transparente só recebe; tier tem destino', () => {

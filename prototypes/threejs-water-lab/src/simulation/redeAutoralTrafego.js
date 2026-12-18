@@ -37,10 +37,16 @@ const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const dist3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 const round=(n,casas=1)=>+n.toFixed(casas);
 // Por indice, nao p.every: every pula buraco esparso e ponto [x,,z]
-// aprovava — rota saia com y NaN (mesma regua do npcGrafo).
-const finite3=p=>Array.isArray(p)&&p.length===3
-  &&[0,1,2].every(i=>Number.isFinite(p[i]));
-const pontoValido=p=>finite3(p)&&p.every(v=>Math.abs(v)<=COORD_MAX_M);
+// aprovava — rota saia com y NaN (mesma regua do npcGrafo). Leitura
+// protegida: ponto revogado/hostil vale invalido, sem lancar.
+const finite3=p=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(p);}catch{return false;}
+  return ehLista&&lerRede(p,'length')===3
+    &&[0,1,2].every(i=>Number.isFinite(lerRede(p,i)));
+};
+const pontoValido=p=>finite3(p)
+  &&[0,1,2].every(i=>Math.abs(lerRede(p,i))<=COORD_MAX_M);
 // Opcoes lidas campo a campo, uma unica vez e protegidas (mesma
 // regua de campoPedonal/campoCalcada nos preparadores irmaos):
 // getter hostil derrubava a decisao inteira com o erro cru,
@@ -50,15 +56,113 @@ const campoTrafego=(opcoes,chave,padrao)=>{
   try{const valor=opcoes?.[chave];return valor===undefined?padrao:valor;}
   catch{return padrao;}
 };
-// Por indice tambem na lista: points.every pula buraco esparso
-// ([p0,,p1] aprovava) e a polilinha lancava TypeError no ponto
-// undefined em vez de {erro} fail-closed p/ o fallback declarado —
-// o chamador (fiacaoRedeAutoral) nao captura excecao daqui.
-const pontosValidos=points=>{
-  if(!Array.isArray(points)||points.length<2)return false;
-  for(let i=0;i<points.length;i++)if(!pontoValido(points[i]))return false;
-  return true;
+// Fronteira do doc na mesma regua: getter hostil/revogado em
+// approved/road_network/lanes/faixa/conector lancava o erro cru em
+// vez do {erro} fail-closed — e a fiacao nao captura excecao daqui,
+// entao o boot caia em vez de cair no fallback declarado. Campo
+// ilegivel vale ausente (reprova nomeado rio abaixo); o fotografado
+// campo a campo, uma unica vez, e o valor conferido/usado (getter
+// mutante validava speed/pontos saos e o spread publicava outros).
+const ILEGIVEL_REDE=Symbol('ilegivel-rede');
+const lerRede=(obj,campo)=>{
+  try{return obj?.[campo];}catch{return ILEGIVEL_REDE;}
 };
+// Teto de contagem das listas do doc (real vigente: 425 faixas,
+// 647 conectores, pontos por faixa dezenas — folga de ordens de
+// magnitude p/ cidade maior em qualquer tier; GTX 750 e piso, nao
+// teto). Lista esparsa gigante fotografava buraco por segundos e
+// densa gigante idem na polilinha: acima do teto reprova inteira
+// nomeada, nunca trunca fingindo cobertura da rede.
+const ITENS_REDE_MAX=1_000_000;
+const itensRede=v=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(v);}catch{return null;}
+  if(!ehLista)return null;
+  const tamanho=lerRede(v,'length');
+  if(!Number.isSafeInteger(tamanho)||tamanho<0||tamanho>ITENS_REDE_MAX)
+    return null;
+  const itens=[];
+  for(let i=0;i<tamanho;i++){
+    const item=lerRede(v,i);
+    itens.push(item===ILEGIVEL_REDE?undefined:item);
+  }
+  return itens;
+};
+// Eco de diagnostico so primitivo seguro com teto: approved
+// BigInt/circular lancava no JSON.stringify, role Symbol no
+// template e texto gigante inchava o erro/resumo serializado.
+const rotuloRede=v=>(typeof v==='string'||typeof v==='number'
+  ||typeof v==='boolean')?String(v).slice(0,160):'ilegivel';
+// Debt fotografado saneado p/ o resumo (snapshot/configEfetiva
+// serializaveis): cru por referencia, mutar o doc adulterava o
+// resumo publicado (e vice-versa), circular/hostil quebrava o
+// JSON.stringify do snapshot e texto gigante ecoava inteiro.
+// So primitivo JSON sao entra (texto no teto de eco de 160);
+// ramo circular/revogado/acima dos tetos vale null declarado,
+// chave ilegivel vale ausente e o sao ao lado fica — nunca
+// truncar lista/objeto fingindo a divida inteira. Tetos de
+// sanidade do dado (real vigente: 3 chaves, lista de 39 larguras
+// — folga p/ cidade maior em qualquer tier; GTX 750 e piso).
+const DEBT_PROFUNDIDADE_MAX=6,DEBT_CHAVES_MAX=64,
+  DEBT_ITENS_MAX=1000,DEBT_NOS_MAX=4096;
+const fotoDebt=(valor,profundidade=0,ancestrais=new Set(),orcamento={nos:0})=>{
+  if(typeof valor==='string')return valor.slice(0,160);
+  if(typeof valor==='boolean'||valor===null)return valor;
+  if(typeof valor==='number')
+    return Number.isFinite(valor)?valor:ILEGIVEL_REDE;
+  if(!valor||typeof valor!=='object'||profundidade>DEBT_PROFUNDIDADE_MAX
+     ||ancestrais.has(valor)||++orcamento.nos>DEBT_NOS_MAX)
+    return valor&&typeof valor==='object'?null:ILEGIVEL_REDE;
+  ancestrais.add(valor);
+  try{
+    let ehLista=false;
+    try{ehLista=Array.isArray(valor);}catch{return null;}
+    if(ehLista){
+      const tamanho=lerRede(valor,'length');
+      if(!Number.isSafeInteger(tamanho)||tamanho<0
+         ||tamanho>DEBT_ITENS_MAX)return null;
+      const foto=[];
+      for(let i=0;i<tamanho;i++){
+        const item=lerRede(valor,i);
+        const fotoItem=item===ILEGIVEL_REDE?ILEGIVEL_REDE
+          :fotoDebt(item,profundidade+1,ancestrais,orcamento);
+        foto.push(fotoItem===ILEGIVEL_REDE?null:fotoItem);
+      }
+      return foto;
+    }
+    let chaves;
+    try{chaves=Object.keys(valor);}catch{return null;}
+    if(chaves.length>DEBT_CHAVES_MAX)return null;
+    const foto={};
+    for(const chave of chaves){
+      if(chave.length>160)continue;
+      const bruto=lerRede(valor,chave);
+      if(bruto===ILEGIVEL_REDE)continue;
+      const fotoValor=fotoDebt(bruto,profundidade+1,ancestrais,orcamento);
+      if(fotoValor===ILEGIVEL_REDE)continue;
+      Object.defineProperty(foto,chave,{value:fotoValor,
+        enumerable:true,writable:true,configurable:true});
+    }
+    return foto;
+  }finally{ancestrais.delete(valor);}
+};
+// Pontos fotografados indice a indice: ponto revogado/hostil vale
+// invalido nomeado, sem reler o dado cru na polilinha.
+const fotoPontosRede=points=>{
+  const lista=itensRede(points);
+  if(!lista||lista.length<2)return null;
+  const foto=[];
+  for(const p of lista){
+    let ehLista=false;
+    try{ehLista=Array.isArray(p);}catch{return null;}
+    if(!ehLista||lerRede(p,'length')!==3)return null;
+    const ponto=[lerRede(p,0),lerRede(p,1),lerRede(p,2)];
+    if(!pontoValido(ponto))return null;
+    foto.push(ponto);
+  }
+  return foto;
+};
+const fotoPontoRede=p=>fotoPontosRede([p,p])?.[0]??null;
 // Mesmo hash determinístico de escolherDestinoIa (roadNetwork.js).
 function hashSeed(seed){
   let h=(seed>>>0)||1;
@@ -123,42 +227,63 @@ export function prepararRedeAutoralTrafego(doc,opcoes={}){
   const larguraCarroM=campoTrafego(opcoes,'larguraCarroM',null);
   const erro=mensagem=>({erro:mensagem});
   if(!doc||typeof doc!=='object')return erro('doc autoral ausente');
-  if(doc.approved!==false)
-    return erro(`candidata sem approved=false (approved=${JSON.stringify(doc.approved??null)}): tráfego autoral não entra em silêncio`);
+  const approved=lerRede(doc,'approved');
+  if(approved!==false)
+    return erro(`candidata sem approved=false (approved=${rotuloRede(approved??null)}): tráfego autoral não entra em silêncio`);
   // >0 sozinho aceitava Infinity/string/boolean coagidos (1e999 no
   // JSON): largura infinita marcava toda faixa estreita e speed
   // infinita virava velocidade-alvo infinita no trecho da rota.
   if(larguraCarroM!==null&&!(Number.isFinite(larguraCarroM)&&larguraCarroM>0))
-    return erro(`larguraCarroM inválida: ${larguraCarroM}`);
-  const rn=doc.road_network;
-  if(!rn||rn.role!=='traffic')
-    return erro(`road_network ausente ou role inesperado: ${rn?.role??'ausente'}`);
-  if(!Array.isArray(rn.lanes)||!rn.lanes.length)return erro('road_network sem faixas');
-  if(!Array.isArray(rn.connectors))return erro('road_network sem conectores');
+    return erro(`larguraCarroM inválida: ${rotuloRede(larguraCarroM)}`);
+  const rn=lerRede(doc,'road_network');
+  const role=rn&&typeof rn==='object'?lerRede(rn,'role'):undefined;
+  if(role!=='traffic')
+    return erro(`road_network ausente ou role inesperado: ${role==null?'ausente':rotuloRede(role)}`);
+  const lanesBrutas=itensRede(lerRede(rn,'lanes'));
+  if(!lanesBrutas||!lanesBrutas.length)return erro('road_network sem faixas');
+  const conectoresBrutos=itensRede(lerRede(rn,'connectors'));
+  if(!conectoresBrutos)return erro('road_network sem conectores');
   const lanes=new Map();
-  for(const lane of rn.lanes){
+  for(const bruta of lanesBrutas){
+    // Faixa fotografada campo a campo: o registro guarda so o
+    // contrato consumido rio abaixo, nao o objeto cru do dado.
+    const lane={id:lerRede(bruta,'id'),
+      points:fotoPontosRede(lerRede(bruta,'points')),
+      speed_m_s:lerRede(bruta,'speed_m_s'),
+      width_m:lerRede(bruta,'width_m')};
     // Id numérico passava aqui e explodia em escolherSpawns
     // ([...lane.id] não iterável), sem fallback: id é string ou recusa.
-    if(typeof lane?.id!=='string'||!lane.id)return erro('faixa sem id');
-    if(lanes.has(lane.id))return erro(`faixa duplicada: ${lane.id}`);
-    if(!pontosValidos(lane.points))
-      return erro(`faixa ${lane.id} com pontos inválidos`);
+    if(typeof lane.id!=='string'||!lane.id)return erro('faixa sem id');
+    if(lanes.has(lane.id))return erro(`faixa duplicada: ${rotuloRede(lane.id)}`);
+    if(!lane.points)
+      return erro(`faixa ${rotuloRede(lane.id)} com pontos inválidos`);
     if(!(Number.isFinite(lane.speed_m_s)&&lane.speed_m_s>0&&lane.speed_m_s<=SPEED_MAX_M_S))
-      return erro(`faixa ${lane.id} com speed_m_s inválido`);
+      return erro(`faixa ${rotuloRede(lane.id)} com speed_m_s inválido`);
     if(lane.width_m!=null&&!(Number.isFinite(lane.width_m)&&lane.width_m>0&&lane.width_m<=WIDTH_MAX_M))
-      return erro(`faixa ${lane.id} com width_m inválido`);
-    const linha=polilinha(lane.points.map(p=>p.slice()));
-    if(!(linha.length>0))return erro(`faixa ${lane.id} com comprimento zero`);
+      return erro(`faixa ${rotuloRede(lane.id)} com width_m inválido`);
+    const linha=polilinha(lane.points);
+    if(!(linha.length>0))return erro(`faixa ${rotuloRede(lane.id)} com comprimento zero`);
     if(!(linha.length<=COMPRIMENTO_MAX_TRECHO_M))
-      return erro(`faixa ${lane.id} com comprimento absurdo: ${linha.length}`);
+      return erro(`faixa ${rotuloRede(lane.id)} com comprimento absurdo: ${linha.length}`);
     lanes.set(lane.id,{...lane,linha,length_m:linha.length});
   }
   const connectors=new Map(),saidas=new Map(),entradas=new Map();
-  for(const conn of rn.connectors){
-    if(typeof conn?.id!=='string'||!conn.id)return erro('conector sem id');
-    if(connectors.has(conn.id))return erro(`conector duplicado: ${conn.id}`);
+  for(const bruta of conectoresBrutos){
+    const restricaoBruta=lerRede(bruta,'turn_restrictions');
+    const conn={id:lerRede(bruta,'id'),
+      from_lane:lerRede(bruta,'from_lane'),to_lane:lerRede(bruta,'to_lane'),
+      junction:lerRede(bruta,'junction'),
+      points:fotoPontosRede(lerRede(bruta,'points')),
+      depart_before_end_m:lerRede(bruta,'depart_before_end_m'),
+      join_after_start_m:lerRede(bruta,'join_after_start_m'),
+      // So o veredito da restricao e consumido (contagem no resumo):
+      // objeto/texto gigante cru nao fica retido no registro.
+      turn_restrictions:restricaoBruta==='aplicadas'?'aplicadas'
+        :restricaoBruta?'nao_aplicadas_pendente':null};
+    if(typeof conn.id!=='string'||!conn.id)return erro('conector sem id');
+    if(connectors.has(conn.id))return erro(`conector duplicado: ${rotuloRede(conn.id)}`);
     if(!lanes.has(conn.from_lane)||!lanes.has(conn.to_lane))
-      return erro(`conector órfão ${conn.id}: ${conn.from_lane} -> ${conn.to_lane}`);
+      return erro(`conector órfão ${rotuloRede(conn.id)}: ${rotuloRede(conn.from_lane)} -> ${rotuloRede(conn.to_lane)}`);
     // Junction presente e id texto nao-vazio por contrato (dado real:
     // 647/647 strings). Numerico/objeto/boolean passava aqui, virava
     // junctionSpan.junctionId na viagem e a Route lancava
@@ -167,22 +292,22 @@ export function prepararRedeAutoralTrafego(doc,opcoes={}){
     // if(conn.junction) e a reserva sumia em silencio. Ausente/null
     // segue conector sem junction, como antes.
     if(conn.junction!=null&&(typeof conn.junction!=='string'||!conn.junction))
-      return erro(`conector ${conn.id} com junction inválido`);
-    if(!pontosValidos(conn.points))
-      return erro(`conector ${conn.id} com pontos inválidos`);
+      return erro(`conector ${rotuloRede(conn.id)} com junction inválido`);
+    if(!conn.points)
+      return erro(`conector ${rotuloRede(conn.id)} com pontos inválidos`);
     for(const campo of ['depart_before_end_m','join_after_start_m'])
       if(!Number.isFinite(conn[campo])||conn[campo]<0)
-        return erro(`conector ${conn.id} com ${campo} inválido`);
-    const linha=polilinha(conn.points.map(p=>p.slice()));
-    if(!(linha.length>0))return erro(`conector ${conn.id} com comprimento zero`);
+        return erro(`conector ${rotuloRede(conn.id)} com ${campo} inválido`);
+    const linha=polilinha(conn.points);
+    if(!(linha.length>0))return erro(`conector ${rotuloRede(conn.id)} com comprimento zero`);
     if(!(linha.length<=COMPRIMENTO_MAX_TRECHO_M))
-      return erro(`conector ${conn.id} com comprimento absurdo: ${linha.length}`);
+      return erro(`conector ${rotuloRede(conn.id)} com comprimento absurdo: ${linha.length}`);
     // depart/join além da faixa: o Dijkstra nunca alcançava o destino
     // e a viagem caía em sem-destino sem nomear o dado quebrado.
     if(conn.depart_before_end_m>lanes.get(conn.from_lane).length_m)
-      return erro(`conector ${conn.id} com depart_before_end_m além da faixa ${conn.from_lane}`);
+      return erro(`conector ${rotuloRede(conn.id)} com depart_before_end_m além da faixa ${rotuloRede(conn.from_lane)}`);
     if(conn.join_after_start_m>lanes.get(conn.to_lane).length_m)
-      return erro(`conector ${conn.id} com join_after_start_m além da faixa ${conn.to_lane}`);
+      return erro(`conector ${rotuloRede(conn.id)} com join_after_start_m além da faixa ${rotuloRede(conn.to_lane)}`);
     // Extremos do conector sao o ponto de depart da faixa de origem e
     // o de join da de destino (no dado vigente batem a <1 cm). Sem
     // conferir, conector com points longe das faixas passava e a
@@ -196,7 +321,7 @@ export function prepararRedeAutoralTrafego(doc,opcoes={}){
     const fimEsperado=pontoEm(faixaPara.linha,conn.join_after_start_m);
     if(dist3(conn.points[0],inicioEsperado)>1||
        dist3(conn.points.at(-1),fimEsperado)>1)
-      return erro(`conector ${conn.id} com extremos fora do depart/join `
+      return erro(`conector ${rotuloRede(conn.id)} com extremos fora do depart/join `
         +`(${round(dist3(conn.points[0],inicioEsperado),1)} m / `
         +`${round(dist3(conn.points.at(-1),fimEsperado),1)} m)`);
     const registro={...conn,linha,length_m:linha.length};
@@ -212,6 +337,12 @@ export function prepararRedeAutoralTrafego(doc,opcoes={}){
   const junctions=new Set([...connectors.values()].map(c=>c.junction).filter(Boolean));
   const restricoes=[...connectors.values()]
     .filter(c=>c.turn_restrictions&&c.turn_restrictions!=='aplicadas').length;
+  const debtBruto=lerRede(rn,'debt');
+  const debtBrutoFoto=debtBruto===ILEGIVEL_REDE?null:fotoDebt(debtBruto??null);
+  const debt=debtBrutoFoto===ILEGIVEL_REDE?null:debtBrutoFoto;
+  // Status lido da foto publicada, nao do dado cru: getter
+  // mutante nao declara um status e publica outro no resumo.
+  const statusRestricoes=lerRede(lerRede(debt,'turn_restrictions'),'status');
   const resumo={
     fonte:'rede-autoral-candidata',approved:false,erro:null,
     faixas:lanes.size,conectores:connectors.size,junctions:junctions.size,
@@ -231,11 +362,13 @@ export function prepararRedeAutoralTrafego(doc,opcoes={}){
       :[...lanes.values()].filter(l=>l.width_m<larguraCarroM).length,
     larguraCarroReferenciaM:larguraCarroM,
     // Dívida declarada consumida sem resolver (prep §3.9): o resumo ecoa
-    // a estrutura do dado; restrição aplicada por conector, um dia, é
-    // respeitada pelo grafo sem mudança de API.
-    debt:rn.debt??null,
+    // a estrutura do dado fotografada saneada (fotoDebt); restrição
+    // aplicada por conector, um dia, é respeitada pelo grafo sem
+    // mudança de API.
+    debt,
     restricoesConversao:restricoes
-      ?(rn.debt?.turn_restrictions?.status??'nao_aplicadas_pendente'):'aplicadas',
+      ?(typeof statusRestricoes==='string'&&statusRestricoes
+        ?statusRestricoes.slice(0,160):'nao_aplicadas_pendente'):'aplicadas',
     restricoesConversaoConectores:restricoes,
   };
   return {lanes,connectors,saidas,entradas,sccMaior,componentes,resumo,approved:false};
@@ -364,7 +497,7 @@ function atribuirSinal(points,sinais,junction){
   // Junction malformado (sem z, NaN) vale como ausente, sem NaN
   // vazando p/ o gate; sinais nao-lista lancava TypeError no
   // for-of (fiacao nao captura daqui).
-  const junctionValido=pontoValido(junction)?junction:null;
+  const junctionValido=fotoPontoRede(junction);
   // Projecao no segmento, mesma regua da linha de parada: o s do
   // centro do junction era o do VERTICE mais proximo, entao num
   // trecho longo sem vertice intermediario o gate invertia — linha
@@ -387,7 +520,12 @@ function atribuirSinal(points,sinais,junction){
   };
   const sJunction=junctionValido
     ?(projetar(junctionValido)?.s??Infinity):Infinity;
-  for(const sinal of Array.isArray(sinais)?sinais:[]){
+  for(const bruto of itensRede(sinais)??[]){
+    // Sinal fotografado campo a campo: getter hostil/revogado vale
+    // sinal ausente, sem derrubar a viagem nem o sinal sao ao lado.
+    const sinal={group:lerRede(bruto,'group'),
+      stop_position:fotoPontoRede(lerRede(bruto,'stop_position')),
+      approach_direction:lerRede(bruto,'approach_direction')};
     // Grupo veicular e vocabulario fechado (fases main/side do
     // slice, mesma regua do validarRede): 'ped' fazia o carro
     // arrancar no verde pedonal e typo/numero virava signal_group
@@ -395,18 +533,18 @@ function atribuirSinal(points,sinais,junction){
     // stop_position finito absurdo (1,5e308) passava no finite3 e a
     // distancia minima transbordava p/ Infinity no resumo da viagem
     // (JSON null); teto SSOT de coordenada, como o junction acima.
-    if((sinal?.group!=='main'&&sinal?.group!=='side')||
-       !pontoValido(sinal.stop_position))continue;
+    if((sinal.group!=='main'&&sinal.group!=='side')||
+       !sinal.stop_position)continue;
     const melhor=projetar(sinal.stop_position);
     if(!melhor)continue;
     distanciaMinima=distanciaMinima===null?melhor.d:Math.min(distanciaMinima,melhor.d);
-    const refBruta=sinal.approach_direction
-      ??(junctionValido?[junctionValido[0]-sinal.stop_position[0],junctionValido[2]-sinal.stop_position[2]]:null);
+    const refBruta=itensRede(sinal.approach_direction
+      ??(junctionValido?[junctionValido[0]-sinal.stop_position[0],junctionValido[2]-sinal.stop_position[2]]:null));
     // Direcao declarada malformada (string, esparsa, NaN) nao
     // qualifica; extrema valida ([1,5e308,1,5e308], diagonal)
     // transbordava a norma p/ Infinity e o alinhamento zerava —
     // escala pelo maior componente, so a direcao importa.
-    if(!Array.isArray(refBruta)||refBruta.length!==2||
+    if(!refBruta||refBruta.length!==2||
        !Number.isFinite(refBruta[0])||!Number.isFinite(refBruta[1]))continue;
     const maiorRef=Math.max(Math.abs(refBruta[0]),Math.abs(refBruta[1]));
     if(!(maiorRef>0))continue;
@@ -595,7 +733,11 @@ export function gerarViagensAutorais(rede,opcoes={}){
     viagens.push(viagem);
   }
   const distancias=viagens.map(v=>v.sinalDistanciaMinimaM).filter(v=>v!==null);
+  // Debt refotografado: spread raso compartilharia a foto da rede
+  // e mutar este resumo adulteraria o resumo da rede (e vice-versa).
+  const debtViagens=fotoDebt(rede.resumo?.debt??null);
   return {viagens,resumo:{...rede.resumo,
+    debt:debtViagens===ILEGIVEL_REDE?null:debtViagens,
     viagens:viagens.map(v=>({id:v.id,origem:v.origem,destino:v.destino,
       signal_group:v.signal_group,faixas:v.lane_ids.length,
       conectores:v.connector_ids.length,length_m:v.length_m})),
@@ -613,7 +755,7 @@ export function gerarViagensAutorais(rede,opcoes={}){
 // pelo da última aresta homônima (válido virava o malformado da
 // duplicada) e desfazia o saneamento — fonte única é a extração.
 export function travessiasCedenciaAutorais(doc){
-  const nav=doc?.navigation;
-  if(!nav||!Array.isArray(nav.edges))return [];
+  const nav=lerRede(doc,'navigation');
+  if(!nav||typeof nav!=='object'||!itensRede(lerRede(nav,'edges')))return [];
   return travessiasDeCedencia(nav);
 }

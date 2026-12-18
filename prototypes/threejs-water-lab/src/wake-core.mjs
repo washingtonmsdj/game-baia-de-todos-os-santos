@@ -394,14 +394,24 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
     || historico === null || splash === null) {
     return zero;
   }
+  // Escalares no domínio que o setter GPU publica (setWake clampa
+  // velocidade ±9, alcance ≤64 e raio ≤50 km nos uniformes): o
+  // espelho lia os crus e snapshot manual absurdo divergia da GPU
+  // — alcance 1e308 dobrava a turbidez (envelope sem decaimento) e
+  // velocidade 1e308 esticava o λ transversal p/ infinito. O
+  // produtor (snapshotWake) já nasce dentro do domínio; caminho
+  // válido inalterado.
+  const velocidade = Math.max(-9, Math.min(9, barco.velocidade));
+  const alcanceM = Math.min(barco.alcanceM, alcanceWakeM(9));
+  const raioM = Math.min(centro.raioM, COORD_MAX_M);
   const dx = x - centro.x;
   const dz = z - centro.z;
-  if (dx * dx + dz * dz > centro.raioM ** 2) return zero;
+  if (dx * dx + dz * dz > raioM ** 2) return zero;
   const quebra = 0.55 + 0.45 * clamp01(ruido);
   // Referencial do movimento, não da proa: de ré o V/colar/churn
   // viram p/ o lado da popa que lidera (intensidade já usa |v|;
   // sem o sinal, o rastro nascia à frente do barco andando p/ trás).
-  const sinal = barco.velocidade < 0 ? -1 : 1;
+  const sinal = velocidade < 0 ? -1 : 1;
   const s = Math.sin(barco.heading) * sinal;
   const c = Math.cos(barco.heading) * sinal;
   const relX = x - barco.x;
@@ -423,8 +433,8 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
     if (atrasDaProa > 0) {
       const bracoLateral = Math.tan(WAKE.anguloKelvinRad) * atrasDaProa;
       const largura = 0.35 + 0.045 * atrasDaProa;
-      const envelope = Math.exp(-Math.max(atrasDaPopa, 0) / (barco.alcanceM * 0.6))
-        * (1 - smoothstep(barco.alcanceM * 0.8, barco.alcanceM, atrasDaPopa));
+      const envelope = Math.exp(-Math.max(atrasDaPopa, 0) / (alcanceM * 0.6))
+        * (1 - smoothstep(alcanceM * 0.8, alcanceM, atrasDaPopa));
       // Ondas divergentes ao longo do braço (listras estacionárias).
       const listras = 0.75 + 0.25 * Math.sin(atrasDaProa * 2.1);
       const braco = gauss((Math.abs(lateral) - bracoLateral) / largura)
@@ -435,7 +445,7 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
       if (atrasDaPopa > 0) {
         const dentro = 1 - smoothstep(bracoLateral * 0.55, bracoLateral,
           Math.abs(lateral));
-        const lambda = Math.max(3, 0.9 * Math.abs(barco.velocidade));
+        const lambda = Math.max(3, 0.9 * Math.abs(velocidade));
         const transversal = 0.5 + 0.5 * Math.sin(
           (atrasDaPopa / lambda) * Math.PI * 2);
         turbidez = Math.max(turbidez, dentro * envelope * intensidade * 0.55);

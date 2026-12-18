@@ -39,6 +39,12 @@ export function shoreFoamQuality(quality) {
 // NaN vira 0 declarado (mesma régua de wake/som-agua): clamp de NaN
 // é NaN e a intensidade envenenava o uniforme do shader.
 const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+// Número não-NaN satura na curva (mesma régua do submerso): blend
+// submerso infinito é o limite (câmera totalmente submersa), não
+// ausência — valia superfície e a espuma voltava cheia, enquanto
+// 1e308 já saturava no blend 1.
+const saturacao01 = (v) => (typeof v === 'number' && !Number.isNaN(v)
+  ? Math.min(1, Math.max(0, v)) : 0);
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -170,7 +176,7 @@ export function shoreFoamIntensity(entrada) {
   const sun = smooth((sunElevationDeg + 4) / 34); // noite: espuma some
   // Blend inválido = superfície (0), como nos núcleos irmãos — NaN
   // aqui envenenava a intensidade inteira.
-  const view = 1 - 0.75 * clamp01(finite(underwaterBlend) ? underwaterBlend : 0);
+  const view = 1 - 0.75 * saturacao01(underwaterBlend);
   return clamp01(band * pulse * sun * view * q * config.strength);
 }
 

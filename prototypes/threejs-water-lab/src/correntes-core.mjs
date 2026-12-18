@@ -26,6 +26,11 @@ export const CORRENTE_LIMITES = Object.freeze({
   // (sonda: >10 s sem retornar). Candidato tem 1 zona; 256 é folga
   // de sobra p/ canais da baía inteira.
   zonasMax: 256,
+  // Identidade da zona (snapshot zonaMare da maré visual): id real
+  // tem dezenas de caracteres; sem teto, id corrompido de 1 MB
+  // passava no validador e ecoava inteiro no snapshot serializado.
+  // Mesmo teto de texto do diagnóstico (160) dos ecos irmãos.
+  idZonaMax: 160,
   coordMaxM: 50000,
   extensaoZonaMaxM: 5000,
   featherMaxM: 1000,
@@ -210,7 +215,9 @@ export function validateCurrents(doc) {
     // espaços idem. Lido uma vez: getter mutante não troca a identidade.
     const id = ler(z, 'id');
     const idAparado = typeof id === 'string' ? id.trim() : '';
-    if (!idAparado) errors.push(`zones[${i}].id`);
+    if (!idAparado || idAparado.length > CORRENTE_LIMITES.idZonaMax) {
+      errors.push(`zones[${i}].id`);
+    }
     else if (ids.has(idAparado)) errors.push(`zones[${i}].id duplicado`);
     else ids.add(idAparado);
     const shape = ler(z, 'shape');

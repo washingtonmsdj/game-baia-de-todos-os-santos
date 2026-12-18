@@ -46,7 +46,22 @@ export const TETO_SOMBRA_PADRAO = Object.freeze({
   triangulos: 300000,
 });
 
-const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
+// Domínio físico do teto declarado (mesma régua de calls/triângulos
+// do orçamento de runtime): teto é decisão de integração por tier,
+// mas 1e308 não é tier — é config corrompida aprovando qualquer
+// medição no gate "medir antes de ligar". Folga de sobra p/ tier
+// alto em qualquer hardware; GTX 750 segue piso, não teto.
+export const TETO_SOMBRA_MAX = Object.freeze({
+  drawCalls: 1_000_000,
+  triangulos: 1_000_000_000,
+});
+
+// Número não-NaN entra na curva e o clamp de cada campo satura:
+// Infinity valia o padrão (caixa 140, mapa 1024, opacidade 0,
+// cobertura total) enquanto 1e308 já saturava no teto —
+// descontinuidade exatamente no limite, mesma régua do som da
+// água/reflexo. NaN/não-número segue o padrão declarado.
+const finito = (v, padrao) => (typeof v === 'number' && !Number.isNaN(v) ? v : padrao);
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 export function configSombra(opcoes = {}) {
@@ -283,10 +298,14 @@ export function avaliarOrcamentoSombra(medicao, tetoBruto = TETO_SOMBRA_PADRAO) 
   const campoTeto = (chave) => campoOpcoesCeu(tetoBruto ?? {}, chave, null);
   const tetoDraw = campoTeto('drawCalls');
   const tetoTri = campoTeto('triangulos');
+  // Teto é contagem: fração/subnormal não é teto declarado (fração
+  // de draw call aprovava zero medido com fracao Infinity no JSON)
+  // e acima do domínio físico vale o padrão, como o ilegível.
+  const tetoValido = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
   const teto = {
-    drawCalls: Number.isFinite(tetoDraw) && tetoDraw > 0
+    drawCalls: tetoValido(tetoDraw, TETO_SOMBRA_MAX.drawCalls)
       ? tetoDraw : TETO_SOMBRA_PADRAO.drawCalls,
-    triangulos: Number.isFinite(tetoTri) && tetoTri > 0
+    triangulos: tetoValido(tetoTri, TETO_SOMBRA_MAX.triangulos)
       ? tetoTri : TETO_SOMBRA_PADRAO.triangulos,
   };
   // Medição ausente/malformada NÃO é medição zero: finito(...,0)

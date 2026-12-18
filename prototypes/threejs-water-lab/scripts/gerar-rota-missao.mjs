@@ -20,8 +20,8 @@ import {createHash} from 'node:crypto';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseJsonEstrito} from './gerar-notices.mjs';
-import {validarRotaMissao,TOLERANCIA_ANCORA_ROTA_M}
-  from '../src/objetivoTutorial.js';
+import {validarRotaMissao,TOLERANCIA_ANCORA_ROTA_M,
+  TOLERANCIA_ANCORA_Y_ROTA_M} from '../src/objetivoTutorial.js';
 
 const raiz=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const FONTES={
@@ -221,6 +221,29 @@ export function montarRotaMissao(redeBruta,marcosBruto,sliceBruto,hashes={}){
       `encaixe de ${e.rotulo} a ${arred(e.no.d,1)} m da navigation `
       +`(>${TOLERANCIA_ANCORA_ROTA_M} m) — rota nao ancora no marco `
       +'(fail-closed, sem waypoint longe do destino)');
+  // Idem a ancora vertical dos extremos de chao (sinal/Mercado/
+  // spawn, tolerancia SSOT do runtime): so o encaixe XZ conferia
+  // e navigation em outro datum de Y (nos a 100 m dos marcos,
+  // encaixe XZ zero) gravava com rc 0 e --check verde, mas o
+  // extrairEtapas derrubava a completa p/ o tutorial curto pela
+  // ancora Y. O no do Lacerda nao ancora no marco (topo x base
+  // a pe, ~55 m legitimos), mas ancora no nivel do no do
+  // Mercado, como no runtime: emenda deslocada sozinha gravava
+  // rota cuja chegada do Lacerda nunca fecha no nivel.
+  for(const nome of ['sinal','mercado','spawn']){
+    const e=extremos[nome];
+    const dy=Math.abs(e.no.posicao[1]-e.ponto[1]);
+    if(dy>TOLERANCIA_ANCORA_Y_ROTA_M)erro(
+      `encaixe vertical de ${e.rotulo} a ${arred(dy,1)} m do marco `
+      +`(>${TOLERANCIA_ANCORA_Y_ROTA_M} m) — rota nao ancora no nivel `
+      +'(fail-closed, sem waypoint em outro datum)');
+  }
+  const dyEmendaLacerda=Math.abs(extremos.lacerda.no.posicao[1]
+    -extremos.mercado.no.posicao[1]);
+  if(dyEmendaLacerda>TOLERANCIA_ANCORA_Y_ROTA_M)erro(
+    `encaixe vertical de elevador-lacerda a ${arred(dyEmendaLacerda,1)} m `
+    +`do nivel do Mercado (>${TOLERANCIA_ANCORA_Y_ROTA_M} m) — rota nao `
+    +'ancora no nivel (fail-closed, sem waypoint em outro datum)');
   const definicoes=[
     ['lacerda',extremos.sinal,extremos.lacerda],
     ['mercado',extremos.lacerda,extremos.mercado],

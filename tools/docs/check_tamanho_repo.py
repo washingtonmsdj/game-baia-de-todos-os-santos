@@ -173,10 +173,14 @@ def _inventario(raiz: Path) -> list[tuple[str, int, bool]]:
             if stat is not None and not caminho.is_symlink() \
                     and caminho.is_file():
                 tamanho = max(tamanho, stat.st_size)
-                if not eh_lfs and tamanho_indice <= MAX_POINTER_BYTES \
+                if tamanho_indice <= MAX_POINTER_BYTES \
                         and stat.st_size <= MAX_POINTER_BYTES:
                     # Ponteiro malformado só no worktree é o próximo
                     # commit: reprova nomeado, não espera o stage.
+                    # Vale também com ponteiro válido no índice: a
+                    # isenção eh_lfs é do blob staged, e o malformado
+                    # em disco a herdava sem conferência (sonda 18/12:
+                    # índice válido + worktree quebrado saía 0).
                     try:
                         eh_ponteiro_lfs(caminho)
                     except ValueError as exc:

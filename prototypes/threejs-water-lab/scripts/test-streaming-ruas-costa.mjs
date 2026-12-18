@@ -13,9 +13,10 @@ import {
   carregarRecortePreparado, aplicarRecortePreparado, assinaturaGeometria,
   aplicarAuthoredStreets,
   criarObjetoAuthoredStreets, amostradorPista, amostradorMalhas, camadasFisicas,
-  ligarColisaoStreaming, validarAuthoredStreets,
+  camadasFisicasDoSetor,
+  ligarColisaoStreaming, validarAuthoredStreets, streamingAtivoDoc,
 } from '../src/authoredStreets.js';
-import { carregarCostaSetores, criarObjetoCosta, aplicarCostaColisao, boundsSetorCosta, mundoAguaComCosta, COSTA_GRADE } from '../src/coastRuntime.js';
+import { carregarCostaSetores, criarObjetoCosta, aplicarCostaColisao, boundsSetorCosta, mundoAguaComCosta, comporChaoComCosta, recortarCenaPelaCosta, COSTA_GRADE } from '../src/coastRuntime.js';
 import { clipMeshBySea, createBoatClearance, createCoast, createMeshSampler, createRingQuery, createSeaIndex, validateCoast } from '../src/coastCore.mjs';
 import { extrairRedeAutoral } from '../src/minimapaCorredor.js';
 import { authoredSidewalkPlacements } from '../src/visualLife.js';
@@ -297,6 +298,20 @@ async function pacoteRuas({ corromper = null } = {}) {
   const { costa, erro, boundsDerivados } = await carregarCostaSetores(fetchFn, '/costa/');
   ok(costa && !erro && boundsDerivados === true, 'costa sintética carrega, derivação declarada');
   ok(costa.doc.meshes.length === 4, 'colisão/sampler residentes: todas as malhas presentes');
+  // Rede fora de ordem não pode reordenar colisão/visual: o primeiro
+  // setor responde por último, mas as malhas seguem o manifesto.
+  const costaAtrasada = await carregarCostaSetores(async (url) => {
+    const r = await fetchFn(url);
+    if (!url.endsWith('sector_2_3.json')) return r;
+    return { ...r, arrayBuffer: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return r.arrayBuffer();
+    } };
+  }, '/costa/');
+  ok(costaAtrasada.costa?.meshes.map((m) => m.id).join() ===
+       'cais-a,espuma-a,cais-b,fundo-b' &&
+     costaAtrasada.costa.setoresInfo.map((s) => s.id).join() === '2_3,5_3',
+     'setor da costa atrasado não reordena malhas do manifesto');
 
   const objeto = criarObjetoCosta(THREE, costa,
     { streaming: true, posicaoInicial: [20, 1, 20], permanenciaMinimaMs: 0 });
@@ -681,9 +696,26 @@ async function pacoteRuas({ corromper = null } = {}) {
      boundsSetorCosta({id: '0_0', bounds_xz: arrMutante}, {}).bounds_xz.join() === '0,0,10,10' &&
      boundsSetorCosta({id: '0_0', get bounds_xz() { throw new Error('boom'); }}, {}).bounds_xz === null &&
      boundsSetorCosta({get id() { throw new Error('boom'); }}, {}).bounds_xz === null &&
+     // id sem-protótipo/toString hostil lançava no String(id) cru.
+     boundsSetorCosta({id: Object.create(null)}, {}).bounds_xz === null &&
+     boundsSetorCosta({id: {toString() { throw new Error('boom'); }}}, {}).bounds_xz === null &&
+     boundsSetorCosta({id: '2_3' + 'x'.repeat(100000)}, {}).bounds_xz === null &&
      boundsSetorCosta({id: '2_3'}, {get origin_xz() { throw new Error('boom'); }}).bounds_xz === null &&
      boundsSetorCosta({id: '0_0', bounds_xz: [0, 0, 10, 10]}, {}).bounds_xz.join() === '0,0,10,10',
      'bounds da costa: mutante lido 1× com fotografia exata, hostil vira null sem lançar');
+  // Bounds revogado lançava no Array.isArray cru e esparso gigante era
+  // espalhado antes da checagem de comprimento (sonda: 20M em ~0,3 s),
+  // derrubando/atrasando o fallback p/ merge global. Fotografia SSOT
+  // do controlador confere comprimento primeiro: null imediato.
+  const boundsRevogado = Proxy.revocable([0, 0, 10, 10], {});
+  boundsRevogado.revoke();
+  const boundsEsparso = [];
+  boundsEsparso.length = 20_000_000;
+  boundsEsparso[0] = 0; boundsEsparso[1] = 0; boundsEsparso[2] = 10; boundsEsparso[3] = 10;
+  ok(boundsSetorCosta({id: '0_0', bounds_xz: boundsRevogado.proxy}, {}).bounds_xz === null &&
+     boundsSetorCosta({id: '0_0', bounds_xz: boundsEsparso}, {}).bounds_xz === null &&
+     boundsSetorCosta({id: '0_0', bounds_xz: [0, 0, 10, 10]}, {}).bounds_xz.join() === '0,0,10,10',
+     'bounds da costa revogado/esparso gigante vira null sem lançar, são exato');
   // COSTA_GRADE era freeze raso: origemXz mutável deslocava os bounds
   // derivados de todo setor sem metadado p/ todo consumidor.
   ok(Object.isFrozen(COSTA_GRADE) && Object.isFrozen(COSTA_GRADE.origemXz) &&
@@ -960,6 +992,28 @@ async function pacoteRuas({ corromper = null } = {}) {
        .sample(0, 0, Infinity, 'false') === 9 &&
      chao.sample(1e308, 0) === null,
      'chão oficial hostil reprova nomeado; role ilegível vale ausente, roadOnly só true');
+  // Teto de contagem SSOT: positions/indices/meshes esparsos com
+  // length de 50 milhões travavam o boot fotografando buraco.
+  // Acima do teto reprova nomeado; no teto exato segue amostrando.
+  const posGigante = new Array(50_000_000);
+  posGigante[0] = 0; posGigante[1] = 0; posGigante[2] = 0;
+  const idxGigante = new Array(50_000_000);
+  idxGigante[0] = 0; idxGigante[1] = 1; idxGigante[2] = 2;
+  const meshesGigante = new Array(50_000_000);
+  meshesGigante[0] = tri('terrain', 2);
+  for (const meshes of [
+    [{role: 'terrain', positions: posGigante, indices: [0, 1, 2]}],
+    [{role: 'terrain', positions: tri('terrain', 2).positions,
+      indices: idxGigante}],
+    meshesGigante,
+  ]) assert.throws(() => criarAmostradorChao(meshes),
+    /superfícies oficiais/);
+  const posTeto = tri('terrain', 6).positions;
+  posTeto.length = 999_999; // múltiplo de 3 dentro do teto de 1 milhão
+  posTeto.fill(0, 9);
+  ok(criarAmostradorChao([{role: 'terrain', positions: posTeto,
+       indices: [0, 1, 2]}]).sample(0, 0) === 6,
+     'chão oficial: lista gigante reprova nomeado sem travar, teto exato segue');
 }
 
 // Fronteira terrain.js (chão composto com a costa): consulta que lança
@@ -1077,7 +1131,37 @@ async function pacoteRuas({ corromper = null } = {}) {
   assert.ok(hostil.supported(2, 2, 0));
   assert.equal(createSupportIndex({}).stats.triangles, 0);
   assert.equal(createSupportIndex('abc').stats.triangles, 0);
-  ok(true, 'suporte: getter hostil/mutante degrada sem travar nem perder o são');
+  // Proxy revogado: o próprio Array.isArray lança nele — surfaces/
+  // positions/indices revogados derrubavam o índice inteiro em vez
+  // de valer ausentes com a mesh sã ao lado suportando.
+  const revogarSup = (v) => { const p = Proxy.revocable(v, {});
+    p.revoke(); return p.proxy; };
+  assert.equal(createSupportIndex(revogarSup([chaoSao])).stats.triangles, 0);
+  const revogadas = createSupportIndex([
+    {positions: revogarSup([...chaoSao.positions]), indices: [0, 1, 2]},
+    {positions: chaoSao.positions, indices: revogarSup([0, 1, 2])},
+    chaoSao,
+  ]);
+  assert.equal(revogadas.stats.triangles, 1);
+  assert.ok(revogadas.supported(2, 2, 0));
+  ok(true, 'suporte: getter hostil/mutante/revogado degrada sem travar nem perder o são');
+  // Teto de contagem SSOT: surfaces/indices esparsos de 50 milhões
+  // travavam a criação fotografando buraco, mesmo com o são no
+  // índice 0. Lista gigante vale ilegível inteira; mesh gigante
+  // sai sem apagar a sã ao lado; teto exato segue suportando.
+  const surfacesGigante = new Array(50_000_000);
+  surfacesGigante[0] = chaoSao;
+  assert.equal(createSupportIndex(surfacesGigante).stats.triangles, 0);
+  const idxGiganteSup = new Array(50_000_000);
+  idxGiganteSup[0] = 0; idxGiganteSup[1] = 1; idxGiganteSup[2] = 2;
+  const mistaGigante = createSupportIndex([
+    {positions: chaoSao.positions, indices: idxGiganteSup}, chaoSao]);
+  assert.equal(mistaGigante.stats.triangles, 1);
+  assert.ok(mistaGigante.supported(2, 2, 0));
+  const surfacesTeto = new Array(1_000_000);
+  surfacesTeto[0] = chaoSao;
+  ok(createSupportIndex(surfacesTeto).supported(2, 2, 0),
+     'suporte: lista gigante ilegível sem travar, sã ao lado e teto exato seguem');
   // y presente mas ilegível não é consulta de planta: só patamar da
   // Alta (68) no índice, e y NaN/Infinity/string/objeto autorizava
   // como se fosse sem y. Planta (null/ausente) e y são seguem.
@@ -1111,6 +1195,25 @@ async function pacoteRuas({ corromper = null } = {}) {
   ]);
   ok(quebrado(1, 1) === null && amostradorMalhas(null)(0, 0) === null,
      'amostrador autoral: NaN/absurdo/índice quebrado sem chão inventado');
+  // Fronteira revogada/hostil: lista/malha/positions/doc revogados
+  // ou com getter hostil lançavam o erro cru e derrubavam o
+  // amostrador do veículo/spawn, inclusive a malha sã ao lado.
+  // Ilegível vale ausente declarado (null); são segue exato.
+  const revogar = (v) => { const p = Proxy.revocable(v, {}); p.revoke(); return p.proxy; };
+  const pistaTri = {layer: 'visual', role: 'carriageway',
+    positions: [0, 5, 0, 10, 5, 0, 0, 5, 10], indices: [0, 1, 2]};
+  ok(amostradorMalhas(revogar([pistaTri]))(1, 1) === null &&
+     amostradorMalhas([{get positions() { throw new Error('boom'); },
+       indices: [0, 1, 2]}, pistaTri])(1, 1) === 5 &&
+     amostradorMalhas([{positions: revogar(pistaTri.positions),
+       indices: [0, 1, 2]}, pistaTri])(1, 1) === 5,
+     'amostrador autoral: malha revogada/hostil não derruba a sã ao lado');
+  ok(amostradorPista(revogar({meshes: [pistaTri]}))(1, 1) === null &&
+     amostradorPista({get meshes() { throw new Error('boom'); }})(1, 1) === null &&
+     amostradorPista({meshes: [{layer: 'visual',
+       get role() { throw new Error('boom'); }}, pistaTri]})(1, 1) === 5 &&
+     amostradorPista({meshes: [pistaTri]})(1, 1) === 5,
+     'amostrador de pista: doc revogado/hostil declara sem pista, são exato');
 }
 
 // Kind da costa fora do vocabulário ou collision divergente passava
@@ -1380,6 +1483,40 @@ async function pacoteRuas({ corromper = null } = {}) {
   }
 }
 
+// Fronteira hostil de opções/streaming: proxy revogado e getter
+// hostil lançavam o erro cru (Array.isArray/desestruturação fora do
+// try dos loaders, régua streamingAtivoDoc) em vez de cair no padrão
+// declarado / carga total / resumo de falha.
+{
+  const revogado = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+  ok(streamingAtivoDoc(revogado()) === false &&
+     streamingAtivoDoc({get streaming() { throw new Error('boom'); }}) === false &&
+     streamingAtivoDoc({streaming: {ativo: true,
+       get controlador() { throw new Error('boom'); }}}) === false,
+     'streaming revogado/hostil declara inativo sem lançar');
+  ok(ligarColisaoStreaming({streaming: {ativo: 'false'}}, revogado()).ligado === false,
+     'ligarColisaoStreaming com alvos revogados declara inativo sem lançar');
+  const rede = await carregarRedeAutoral(async () => { throw new Error('net'); },
+    '/rede/manifest.json', revogado());
+  ok(!rede.doc && rede.resumo.loaded === false,
+     'carregarRedeAutoral com opções revogadas cai no resumo de falha');
+  const ruas = await carregarRuasAutorais(async () => { throw new Error('net'); },
+    {rede: false, get aceitarParcial() { throw new Error('boom'); }});
+  ok(!ruas.doc && ruas.resumo.tentativas.length === 1,
+     'opção hostil vale ausente e a sã ao lado (rede:false) segue valendo');
+  // Streaming congelado: sem marca gravável, não registra hook (a
+  // próxima chamada duplicaria a colisão).
+  let registrou = false;
+  const docCongelado = {meshes: [], streaming: Object.freeze({ativo: true,
+    controlador: {registrarHooks() { registrou = true; }},
+    stats: () => ({residentes: 0}), update() {}, ensureReadyAt() {},
+    prontoEm() {}})};
+  const fis = {adicionarColisores() {}, removerColisores() {}};
+  ok(ligarColisaoStreaming(docCongelado, {physics: fis}).ligado === false &&
+     !registrou,
+     'streaming congelado reprova nomeado sem registrar hook');
+}
+
 // Malha inteiramente degenerada (área zero) aprovava nos validadores
 // das ruas e da costa: visual invisível, chão/parede rejeitados pela
 // física e setor residente sem nada. Triângulo degenerado ao lado de
@@ -1569,6 +1706,69 @@ async function pacoteRuas({ corromper = null } = {}) {
     '/costa/');
   ok(!costaSetor.costa && /s\.json: HTTP 404/.test(costaSetor.erro),
      'setor costa 404 ok=false-string não carrega: ' + costaSetor.erro);
+  // Status cru no template: hostil declarava o erro trocado e texto
+  // gigante ecoava inteiro no erro da costa (régua rotuloValorSeguro).
+  const costaStatusHostil = await carregarCostaSetores(async () =>
+    ({ok: false, get status() { throw new Error('boom-status'); },
+      headers: {get: () => 'application/json'}}), '/costa/');
+  const costaStatusGigante = await carregarCostaSetores(async () =>
+    ({ok: false, status: 'x'.repeat(100000),
+      headers: {get: () => 'application/json'}}), '/costa/');
+  ok(costaStatusHostil.erro === 'HTTP status-ilegivel' &&
+     costaStatusGigante.erro.length === 165,
+     'status da costa hostil/gigante declara truncado: ' +
+     costaStatusHostil.erro + ' / ' + costaStatusGigante.erro.length);
+  // Mesma régua nos 5 ecos das ruas (corredor, manifesto, arquivo do
+  // pacote, recorte json/bin): status hostil/sem-protótipo/Symbol
+  // declarava o erro trocado, gigante ecoava inteiro e ausente virava
+  // 'HTTP undefined'; ok hostil idem declarava o erro cru da leitura.
+  const statusHostil = () => ({ok: false,
+    get status() { throw new Error('boom-status'); }});
+  const corredorHostil = await carregarAuthoredStreets(
+    async () => statusHostil(), '/x/ruas.json');
+  const redeHostil = await carregarRedeAutoral(
+    async () => statusHostil(), '/rede/manifest.json');
+  const redeArquivoHostil = await carregarRedeAutoral(async (url) =>
+    url.endsWith('manifest.json')
+      ? {ok: true, status: 200, text: async () => JSON.stringify(man)}
+      : statusHostil(),
+    '/rede/manifest.json', {verificarHash: false});
+  const recorteHostil = await carregarRecortePreparado(
+    async () => statusHostil(), '/x/recorte.json');
+  const recorteBinHostil = await carregarRecortePreparado(async (url) =>
+    url.endsWith('.json')
+      ? {ok: true, status: 200, text: async () => '{"bin_bytes":0}'}
+      : statusHostil(), '/x/recorte.json');
+  ok(corredorHostil.resumo.erro === 'HTTP status-ilegivel em /x/ruas.json' &&
+     redeHostil.resumo.erro ===
+       'HTTP status-ilegivel em /rede/manifest.json' &&
+     /^HTTP status-ilegivel em /.test(redeArquivoHostil.resumo.erro) &&
+     recorteHostil.erro === 'HTTP status-ilegivel' &&
+     recorteBinHostil.erro === 'HTTP status-ilegivel (bin)',
+     'status hostil declara ilegível nos 5 ecos das ruas: ' +
+     [corredorHostil.resumo.erro, redeHostil.resumo.erro,
+      redeArquivoHostil.resumo.erro, recorteHostil.erro,
+      recorteBinHostil.erro].join(' | '));
+  const corredorGigante = await carregarAuthoredStreets(
+    async () => ({ok: false, status: 'x'.repeat(100000)}), '/x/ruas.json');
+  const corredorSemProto = await carregarAuthoredStreets(
+    async () => ({ok: false, status: Object.create(null)}), '/x/ruas.json');
+  const corredorSimbolo = await carregarAuthoredStreets(
+    async () => ({ok: false, status: Symbol('s')}), '/x/ruas.json');
+  const corredorSemStatus = await carregarAuthoredStreets(
+    async () => ({ok: false}), '/x/ruas.json');
+  const corredorOkHostil = await carregarAuthoredStreets(
+    async () => ({get ok() { throw new Error('boom-ok'); }, status: 500}),
+    '/x/ruas.json');
+  ok(corredorGigante.resumo.erro.length === 181 &&
+     corredorSemProto.resumo.erro === 'HTTP object em /x/ruas.json' &&
+     corredorSimbolo.resumo.erro === 'HTTP symbol em /x/ruas.json' &&
+     corredorSemStatus.resumo.erro === 'HTTP sem-resposta em /x/ruas.json' &&
+     corredorOkHostil.resumo.erro === 'HTTP 500 em /x/ruas.json',
+     'status gigante/sem-protótipo/Symbol/ausente e ok hostil declarados: ' +
+     [corredorGigante.resumo.erro.length, corredorSemProto.resumo.erro,
+      corredorSimbolo.resumo.erro, corredorSemStatus.resumo.erro,
+      corredorOkHostil.resumo.erro].join(' | '));
 }
 
 // Valor lançado ilegível (Object.create(null), getter de message que
@@ -2053,6 +2253,56 @@ async function pacoteRuas({ corromper = null } = {}) {
      'mantém os bounds do mundo sem lançar');
 }
 
+// Fronteira crua restante da costa: comporChaoComCosta/mundoAguaComCosta
+// espalhavam chão/mundo crus (getter hostil/revogado lançava no boot,
+// source Symbol lançava na concatenação, source gigante ecoava
+// inteiro) e recortarCenaPelaCosta concatenava nome cru (Symbol/hostil
+// derrubava o recorte, gigante ecoava em escondidos). Fotografia SSOT
+// + nomeObjeto: ilegível vale ausente/declarado e o são segue exato.
+{
+  const costa = {isWater: (x) => x > 0, sample: () => -6,
+    oceanBoundsCosta: null};
+  const hostil = {source: 'oficial', sample: () => 2,
+    get lixo() { throw new Error('boom'); }};
+  const revogado = Proxy.revocable({source: 'oficial'}, {});
+  revogado.revoke();
+  const chao = comporChaoComCosta(hostil, costa);
+  const mundoHostil = {oceanBounds: {minX: 0}, foo: 1,
+    get lixo() { throw new Error('boom'); }};
+  const mundo = mundoAguaComCosta(mundoHostil, costa);
+  const cena = (malhas) => ({updateMatrixWorld() {},
+    traverse(cb) { for (const m of malhas) cb(m); }});
+  const malha = (name) => ({isMesh: true, name, visible: true,
+    userData: {}, parent: null, geometry: null});
+  const nomeHostil = malha('predio');
+  Object.defineProperty(nomeHostil, 'name',
+    {get() { throw new Error('boom'); }});
+  const substituida = malha('CAIS | contenção costeira ' +
+    'x'.repeat(100000));
+  const recorte = recortarCenaPelaCosta(
+    cena([malha(Symbol('s')), nomeHostil, substituida,
+      malha('CAIS | contenção costeira')]), costa, THREE);
+  ok(chao.source === 'oficial+costa' && chao.sample(-1, 0) === 2 &&
+     chao.sample(1, 0) === -6 &&
+     comporChaoComCosta({source: Symbol('s')}, costa).source ===
+       'chao+costa' &&
+     comporChaoComCosta({source: 'x'.repeat(100000)}, costa).source ===
+       'chao+costa' &&
+     comporChaoComCosta({source: 'x'.repeat(160)}, costa).source ===
+       'x'.repeat(160) + '+costa' &&
+     comporChaoComCosta(revogado.proxy, costa).sample(-1, 0) === null &&
+     mundo.oceanBounds.minX === 0 && mundo.foo === 1 &&
+     mundo.shore_edge_url === '/data/coast/shore-edge.json' &&
+     mundoAguaComCosta(revogado.proxy, costa).ocean_reaches_coast ===
+       true &&
+     recorte.escondidos.length === 2 &&
+     recorte.escondidos[0].length === 1024 &&
+     recorte.escondidos[1] === 'CAIS | contenção costeira' &&
+     substituida.visible === false,
+     'costa: chão/mundo fotografados e nome protegido, hostil/' +
+     'revogado/Symbol/gigante degradam sem lançar e o são segue exato');
+}
+
 // resolveBoat lia prev/next crus: getter hostil/revogado lançava no
 // frame, extra hostil lançava no spread da colisão e mutante validava
 // na água devolvendo estado relido em terra com collided:false.
@@ -2081,15 +2331,74 @@ async function pacoteRuas({ corromper = null } = {}) {
   const rExtra = barco.resolveBoat(prev, extraHostil);
   const rSao = barco.resolveBoat(prev,
     {x: 10, z: 0, heading: 0, speed: 2, extra: 'fica'});
+  // '__proto__' enumerável (JSON) não vira protótipo da foto nem
+  // injeta speed herdado; pose acima do teto SSOT de chaves só
+  // fotografa os campos conhecidos (inchaço não se perpetua).
+  const rProto = barco.resolveBoat(prev, JSON.parse(
+    '{"x":10,"z":0,"heading":0,"__proto__":{"speed":9}}'));
+  const inchada = {x: 10, z: 0, heading: 0, speed: 1, extra: 'some'};
+  for (let i = 0; i < 300; i++) inchada['k' + i] = i;
+  const rInchada = barco.resolveBoat(prev, inchada);
+  const noTeto = {x: 10, z: 0, heading: 0, speed: 1, extra: 'fica'};
+  for (let i = 0; i < 251; i++) noTeto['k' + i] = i;
+  const rNoTeto = barco.resolveBoat(prev, noTeto);
   ok(rHostil.collided && rHostil.state.x === 0 &&
      rRevogado.collided && rRevogado.state.x === 0 &&
      leituras === 1 && !rMutante.collided && rMutante.state.x === 0 &&
      rMutante.state.extra === 'fica' &&
      rExtra.collided && rExtra.state.x === 0 &&
      !('extra' in rExtra.state) &&
-     !rSao.collided && rSao.state.x === 10 && rSao.state.extra === 'fica',
+     !rSao.collided && rSao.state.x === 10 && rSao.state.extra === 'fica' &&
+     !rProto.collided && rProto.state.speed === 0 &&
+     Object.hasOwn(rProto.state, '__proto__') &&
+     Object.getPrototypeOf(rProto.state) === Object.prototype &&
+     !rInchada.collided && rInchada.state.x === 10 &&
+     Object.keys(rInchada.state).length <= 7 &&
+     !('extra' in rInchada.state) &&
+     !rNoTeto.collided && rNoTeto.state.extra === 'fica',
      'resolveBoat: pose fotografada 1x, hostil/revogado degradam sem ' +
-     'lançar, mutante não devolve terra como livre');
+     'lançar, mutante não devolve terra como livre, __proto__ não ' +
+     'injeta speed e pose inchada não se perpetua');
+}
+
+// camadasFisicas era a leitura crua restante do doc: meshes revogadas,
+// malha null/hostil ou metadado com getter hostil lançava o erro cru e
+// derrubava aplicar/cobertura/hook inteiros, sem o chão são ao lado.
+{
+  const tri = {layer: 'collision', collision: 'ground', sector: '0_0',
+    positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, 2]};
+  const lat = {layer: 'collision', collision: 'lateral', sector: '0_0',
+    positions: new Float32Array(tri.positions),
+    indices: new Uint32Array([0, 1, 2])};
+  const revogadas = Proxy.revocable([tri], {}); revogadas.revoke();
+  const esparsa = []; esparsa.length = 50_000_000; esparsa[0] = tri;
+  const sao = camadasFisicas({id: 'rede1', generated_by: 'gen',
+    provenance: {slice_source: {revision: 10}}, meshes: [tri, lat]});
+  const hostil = camadasFisicas({meshes: [null,
+    {get layer() { throw new Error('boom'); }},
+    {layer: 'collision', collision: 'ground',
+      positions: [0, 0, 0], indices: [0, 1, 99]}, tri]});
+  const metaHostil = camadasFisicasDoSetor([tri, lat], '0_0', {
+    get generated_by() { throw new Error('boom-doc'); },
+    get id() { throw new Error('boom-id'); },
+    get provenance() { throw new Error('boom-prov'); }});
+  ok(sao.ground[0].id === 'authored-streets:0_0:ground' &&
+     sao.ground[0].source === 'gen' &&
+     sao.lateral[0].sourceObject === 'authored-streets:rede1' &&
+     sao.lateral[0].sourceRevision === 10 &&
+     sao.lateral[0].positions.join() === tri.positions.join() &&
+     camadasFisicas(null).ground.length === 0 &&
+     camadasFisicas({meshes: revogadas.proxy}).ground.length === 0 &&
+     camadasFisicas({meshes: esparsa}).ground.length === 0 &&
+     hostil.ground.length === 1 &&
+     hostil.ground[0].id === 'authored-streets:0_0:ground' &&
+     metaHostil.ground.length === 1 && metaHostil.lateral.length === 1 &&
+     metaHostil.ground[0].source === null &&
+     metaHostil.lateral[0].sourceObject === 'authored-streets:rede' &&
+     metaHostil.lateral[0].sourceRevision === null &&
+     camadasFisicasDoSetor('x', Symbol('s')).ground.length === 0,
+     'camadasFisicas: fronteira fotografada, hostil/revogado/esparsa ' +
+     'degradam sem lançar e o são ao lado segue exato');
 }
 
 console.log(n + '/' + n + ' verdes');

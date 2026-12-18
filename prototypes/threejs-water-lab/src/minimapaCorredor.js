@@ -153,10 +153,16 @@ export const LISTA_PAINEL_MAX_ITENS=250000;
 export const fotografarListaPainel=v=>{
   if(!listaDoPainel(v))return{itens:[],absurda:false};
   const tamanho=campoDadoPainel(v,'length');
+  // Teto antes da integralidade: length Infinity ou fracionario
+  // acima do teto (proxy/montado fora) caia no nao-inteiro e
+  // voltava vazio sem absurda — erro de setor/omitido atras de
+  // um length impossivel virava painel 'ok' silencioso, o mesmo
+  // que a lista esparsa gigante ja declarava. Length ilegivel/
+  // negativo segue ausente declarado, como antes.
+  if(typeof tamanho==='number'&&tamanho>LISTA_PAINEL_MAX_ITENS)
+    return{itens:[],absurda:true};
   if(!Number.isInteger(tamanho)||tamanho<0)
     return{itens:[],absurda:false};
-  if(tamanho>LISTA_PAINEL_MAX_ITENS)
-    return{itens:[],absurda:true};
   const itens=[];
   for(let i=0;i<tamanho;i++)itens.push(campoDadoPainel(v,i));
   return{itens,absurda:false};
@@ -184,8 +190,20 @@ export const subelementoDoPainel=(el,seletor)=>{
     typeof el?.querySelector==='function'
       ?el.querySelector(seletor):null);}catch{return null;}
 };
+// Atributo/campo identico nao reescreve: os paineis atualizam
+// 10x/s e reatribuir o mesmo textContent troca o no de texto e
+// o mesmo aria-label/title churnava o DOM a toa, interrompendo
+// a leitura do rotulo pelo leitor de tela — mesma regua ja
+// fechada no HUD runtime (sem reescrever DOM identico) e no
+// aria-valuenow do objetivo (valor so quando muda). Leitura do
+// vigente ilegivel (getter que lanca/sem getAttribute) nao prova
+// igualdade: segue p/ a escrita, como antes.
 export const definirAtributoPainel=(el,nome,valor)=>{
-  try{if(typeof el?.setAttribute==='function')
+  try{if(typeof el?.setAttribute!=='function')return;
+    let vigente;let legivel=false;
+    try{if(typeof el.getAttribute==='function'){
+      vigente=el.getAttribute(nome);legivel=true;}}catch{/* ilegivel */}
+    if(legivel&&vigente===valor)return;
     el.setAttribute(nome,valor);}catch{/* sem atributo */}};
 // Escrita DOM do painel (SSOT minimapa/bussola/objetivo): setter
 // hostil/congelado em hidden/textContent/innerHTML/display/width
@@ -194,7 +212,11 @@ export const definirAtributoPainel=(el,nome,valor)=>{
 // fechado no HUD runtime. Escrita que lanca vale sem DOM naquele
 // campo; o snapshot calculado volta igual.
 export const escreverCampoPainel=(el,campo,valor)=>{
-  try{if(el)el[campo]=valor;}catch{/* sem DOM neste campo */}};
+  try{if(!el)return;
+    let vigente;let legivel=true;
+    try{vigente=el[campo];}catch{legivel=false;}
+    if(legivel&&Object.is(vigente,valor))return;
+    el[campo]=valor;}catch{/* sem DOM neste campo */}};
 // Dataset idem, campo a campo: dataset congelado/setter hostil
 // num campo nao apaga os demais campos do snapshot.
 export const escreverDatasetPainel=(el,campos)=>{
@@ -308,10 +330,20 @@ const lista=itensDadoPainel;
 // via OSM). Objeto/booleano/array coagidos na chave do mapa de
 // nomes casavam com '[object Object]'/'true' e inventavam nome de
 // rua; ' 7 ' nao casava com a chave '7' e a rua nomeada sumia.
-// Fora da regua e null declarado: a geometria segue via sem nome,
-// nunca nome por coercao.
-const wayIdValido=v=>typeof v==='string'&&v.trim()?v.trim()
-  :finito(v)?String(v):null;
+// Identidade aparada acima do teto do painel (id OSM real tem
+// poucos digitos; folga p/ qualquer cidade futura) e dado
+// corrompido: ia crua p/ o snapshot da rua atual a cada update
+// (wayId de 1M de caracteres = JSON de 1M) e casava nome pela
+// chave gigante. Acima do teto vale null declarado — nunca
+// truncar, que fingiria a identidade de outra via com o mesmo
+// prefixo. Fora da regua e null declarado: a geometria segue via
+// sem nome, nunca nome por coercao.
+const wayIdValido=v=>{
+  if(finito(v))return String(v);
+  if(typeof v!=='string')return null;
+  const id=v.trim();
+  return id&&id.length<=TEXTO_PAINEL_MAX_CHARS?id:null;
+};
 // Mapa de nomes de rua (SSOT injecao/carga/consulta): so objeto
 // nao-array e mapa wayId->nome. String/numero/array injetados
 // viravam 'mapa-injetado', bloqueavam a carga do mapa real e o
@@ -357,8 +389,7 @@ export function extrairCorredor(config,rede=null,marcosDoc=null){
   // aresta e a rua sumia do mapa. Duplicado: primeiro valido
   // vence, como nos marcos — o ultimo deslocava a rua p/ a
   // posicao repetida e esticava os bounds do minimapa ate ela.
-  const idNo=v=>typeof v==='string'&&v.trim()?v.trim()
-    :finito(v)?String(v):null;
+  const idNo=wayIdValido;
   // Fronteira da extracao fotografada campo a campo (campoDadoPainel,
   // a regua do estado/desenho): getter hostil em config/rede/doc ou
   // num item derrubava a criacao dos tres paineis inteiros, apagando
@@ -574,17 +605,30 @@ export function extrairRedeAutoral(doc){
   // positions ausente derrubava a extracao e NaN virava ponto do mapa.
   // Vetor comum fotografado por indice (length/indice hostil lancava
   // e mutante validava um vertice e segmentava outro); typed array
-  // segue direto, sem getter por indice.
-  const vetor=v=>ArrayBuffer.isView(v)?v
-    :listaDoPainel(v)?itensDadoPainel(v):[];
+  // segue direto, sem getter por indice, mas nao foge do teto da
+  // lista do painel: positions/indices de milhoes de elementos
+  // travavam a extracao por segundos (a lista comum acima do teto
+  // ja voltava vazia). Acima do teto vale vetor quebrado vazio,
+  // nunca malha parcial fingida; o length e fotografado uma vez
+  // (subclasse com getter mutante nao amplia o laco depois).
+  const vetor=v=>{
+    if(ArrayBuffer.isView(v)){
+      const tamanho=campo(v,'length');
+      return Number.isInteger(tamanho)&&tamanho>=0
+        &&tamanho<=LISTA_PAINEL_MAX_ITENS
+        ?{dados:v,tamanho}:{dados:[],tamanho:0};
+    }
+    const itens=listaDoPainel(v)?itensDadoPainel(v):[];
+    return {dados:itens,tamanho:itens.length};
+  };
   const malhas=lista(campo(doc,'meshes'))
     .filter(m=>campo(m,'layer')==='visual'
       &&['carriageway','intersection'].includes(campo(m,'role')))
     .map(m=>({positions:vetor(campo(m,'positions')),
       indices:vetor(campo(m,'indices'))}));
   for(const m of malhas){
-    const p=m.positions;
-    for(let i=0;i+2<p.length;i+=3){
+    const p=m.positions.dados;
+    for(let i=0;i+2<m.positions.tamanho;i+=3){
       const x=p[i],z=p[i+2];
       if(!pontoValido(x,z))continue;
       if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
@@ -598,10 +642,10 @@ export function extrairRedeAutoral(doc){
   // salto de dado, nao rua, e fica fora).
   const segVistos=new Set();let segmentosRede=[];
   for(const m of malhas){
-    const p=m.positions;
-    const idx=m.indices;
-    const nVertices=Math.floor(p.length/3);
-    for(let i=0;i+2<idx.length;i+=3){
+    const p=m.positions.dados;
+    const idx=m.indices.dados;
+    const nVertices=Math.floor(m.positions.tamanho/3);
+    for(let i=0;i+2<m.indices.tamanho;i+=3){
       const vs=[idx[i],idx[i+1],idx[i+2]];
       if(!vs.every(v=>Number.isInteger(v)&&v>=0&&v<nVertices))continue;
       for(let e=0;e<3;e++){
@@ -877,6 +921,29 @@ const marcosDistantesValidos=corredor=>{
   return validos;
 };
 
+// Contagem da rede no snapshot na mesma regua do desenho: buraco
+// esparso/null/texto/coordenada absurda nao e ponto/segmento/linha
+// desenhavel, mas o length cru publicava pontosRede:1000 de uma
+// lista so de buracos (mesmo elo dos erros de setor do HUD, que ja
+// nao contam buraco). Linha so conta com um trecho desenhavel
+// (dois pontos validos seguidos, como o tracar quebra na lacuna);
+// o produtor (extrairCorredor/extrairRedeAutoral) so emite itens
+// validos, entao a contagem real nao muda em nenhum tier.
+const parRedeValido=q=>listaDoPainel(q)
+  &&pontoValido(campoDadoPainel(q,0),campoDadoPainel(q,1));
+const segmentoRedeValido=s=>listaDoPainel(s)
+  &&parRedeValido(campoDadoPainel(s,0))
+  &&parRedeValido(campoDadoPainel(s,1));
+const linhaRedeValida=l=>{
+  let anteriorValido=false;
+  for(const q of itensDadoPainel(campoDadoPainel(l,'pontos'))){
+    const valido=parRedeValido(q);
+    if(valido&&anteriorValido)return true;
+    anteriorValido=valido;
+  }
+  return false;
+};
+
 // headingRad: 0 = norte (-Z), positivo girando para leste (+X),
 // como atan2(dir.x,-dir.z) da camera no main.
 export function estadoMinimapa(corredor,opcoes={}){
@@ -959,18 +1026,19 @@ export function estadoMinimapa(corredor,opcoes={}){
     // Polilinha do trecho restante da missao (waypoints futuros +
     // destino final), quando o objetivo a publica; sem rota, null.
     rotaRestante}:null;
-  const contagem=campo=>itensDadoPainel(
-    campoDadoPainel(corredor,campo)).length;
+  const contagem=(campo,valido)=>itensDadoPainel(
+    campoDadoPainel(corredor,campo)).filter(valido).length;
   return {enabled:Boolean(bounds),visible:visivel===true,
     fonte:textoMetadado(campoDadoPainel(corredor,'fonte')),
     status:textoMetadado(campoDadoPainel(corredor,'status')),
     escopo:escopoDoCorredor(campoDadoPainel(corredor,'escopo')),
-    pontosRede:contagem('pontosRede'),
-    segmentosRede:contagem('segmentosRede'),objetivo:obj,
+    pontosRede:contagem('pontosRede',parRedeValido),
+    segmentosRede:contagem('segmentosRede',segmentoRedeValido),
+    objetivo:obj,
     ruaAtual:p?ruaMaisProxima(campoDadoPainel(corredor,'vias'),
       campoDadoPainel(corredor,'nomesRuas'),p[0],p[1]):null,
     ruaFonte:textoMetadado(campoDadoPainel(corredor,'ruaFonte')),
-    linhas:contagem('linhas'),
+    linhas:contagem('linhas',linhaRedeValida),
     marcos:marcosCircuitoValidos(corredor).map(m=>m.id),
     marcosDistantes:marcosDistantesValidos(corredor)
       .map(m=>({id:m.id,label:m.label,
@@ -1242,6 +1310,21 @@ export function criarMinimapaCorredor(el,opcoes={}){
       :`${base} · área do jogo <span>M aproxima</span>`);};
   atualizarTitulo();
   let ultimo=estadoMinimapa(corredor,{visivel,modoZoom}),ultimoObjetivo=null,ultimaRua=null;
+  // Estado publicado e fotografia (mesma regua do objetivo/bussola):
+  // update/snapshot devolviam o objeto guardado cru — mutar o retorno
+  // (jogador.x/visible/marcos/bounds/ruaAtual.nome) adulterava o
+  // snapshot seguinte e o toggle/setVisible, que releem ultimo.jogador,
+  // reaplicavam a posicao adulterada sem update novo no meio.
+  const fotoUltimo=()=>({...ultimo,
+    objetivo:ultimo.objetivo?{...ultimo.objetivo,
+      rotaRestante:ultimo.objetivo.rotaRestante
+        ?ultimo.objetivo.rotaRestante.map(q=>[...q]):null}:null,
+    ruaAtual:ultimo.ruaAtual?{...ultimo.ruaAtual}:null,
+    marcos:[...ultimo.marcos],
+    marcosDistantes:ultimo.marcosDistantes.map(m=>({...m})),
+    boundsVisao:ultimo.boundsVisao?{...ultimo.boundsVisao}:null,
+    bounds:ultimo.bounds?{...ultimo.bounds}:null,
+    jogador:ultimo.jogador?{...ultimo.jogador}:null});
   // Mapa de nomes (pequeno, candidato) carrega fora do caminho do boot:
   // ate chegar, ruaAtual declara 'nomes-carregando'; se falhar, o motivo
   // fica no snapshot/dataset e o minimapa segue sem nome fingido.
@@ -1298,7 +1381,15 @@ export function criarMinimapaCorredor(el,opcoes={}){
     const jogador=campoOpcoesPainel(entrada,'jogador');
     const headingRad=campoOpcoesPainel(entrada,'headingRad');
     const objetivo=campoOpcoesPainel(entrada,'objetivo',undefined);
-    if(objetivo!==undefined)ultimoObjetivo=objetivo;
+    // Objetivo guardado fotografado (mesma regua da bussola): a etapa
+    // viva mutada apos o update fazia toggle/setVisible/aplicarNomes
+    // reaplicarem waypoint/rota de outro instante sem update novo.
+    if(objetivo!==undefined)ultimoObjetivo=objetivo==null?null:{
+      x:campoDadoPainel(objetivo,'x'),z:campoDadoPainel(objetivo,'z'),
+      label:campoDadoPainel(objetivo,'label'),
+      rotaRestante:itensDadoPainel(campoDadoPainel(objetivo,'rotaRestante'))
+        .map(q=>listaDoPainel(q)
+          ?[campoDadoPainel(q,0),campoDadoPainel(q,1)]:null)};
     ultimo=estadoMinimapa(corredor,{jogador,headingRad,visivel,modoZoom,objetivo:ultimoObjetivo});
     // Histerese do nome: em esquina nao troca de rua a cada update;
     // so troca se a nova estiver claramente mais perto ou a antiga
@@ -1320,8 +1411,10 @@ export function criarMinimapaCorredor(el,opcoes={}){
         &&ultimo.ruaAtual.distanciaM>segurada-3)
         ultimo.ruaAtual={...ultimaRua,distanciaM:segurada};
     }
-    ultimaRua=ultimo.ruaAtual?.nome?ultimo.ruaAtual:null;
-    corredor.ruaAtual=ultimo.ruaAtual;
+    // Copias proprias: corredor e exposto no retorno do componente e
+    // mutar corredor.ruaAtual nao pode envenenar a histerese guardada.
+    ultimaRua=ultimo.ruaAtual?.nome?{...ultimo.ruaAtual}:null;
+    corredor.ruaAtual=ultimo.ruaAtual?{...ultimo.ruaAtual}:null;
     if((ultimo.ruaAtual?.nome??null)!==ruaTitulo){
       ruaTitulo=ultimo.ruaAtual?.nome??null;atualizarTitulo();}
     if(el){
@@ -1362,7 +1455,7 @@ export function criarMinimapaCorredor(el,opcoes={}){
       if(preparado)desenharMinimapa(preparado.ctx,corredor,ultimo,
         preparado.largura,preparado.altura);
     }
-    return ultimo;
+    return fotoUltimo();
   }
   return {corredor,update,setNomesRuas:aplicarNomes,
     setVisible(v){visivel=v===true;return update({jogador:ultimo.jogador?[ultimo.jogador.x,0,ultimo.jogador.z]:null,headingRad:ultimo.jogador?.headingRad});},
@@ -1375,5 +1468,5 @@ export function criarMinimapaCorredor(el,opcoes={}){
       return update({jogador:ultimo.jogador?[ultimo.jogador.x,0,ultimo.jogador.z]:null,
         headingRad:ultimo.jogador?.headingRad});
     },
-    snapshot:()=>ultimo};
+    snapshot:fotoUltimo};
 }

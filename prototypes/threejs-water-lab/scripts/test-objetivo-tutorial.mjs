@@ -313,6 +313,26 @@ ok('anti-travamento: atalho perto de waypoint posterior salta indice',()=>{
   const s=passo(190); // >120 do wp atual (30), <60 do posterior (200)
   assert.equal(s.waypointIndice,2);assert.equal(s.etapa.x,140);
 });
+ok('waypoint vencido pela calcada paralela nao guia p/ tras',()=>{
+  // Jogador a 12 m ao lado da rota (fora do raio de 10 m do no):
+  // so o raio consumia e a guia apontava p/ tras por >100 m, com
+  // o checkpoint preso no inicio do trecho.
+  const {est,passo}=ateLacerda();
+  passo(32); // consome o waypoint 30, alvo vira o de 60
+  let s=passo(55,12); // ainda nao passou do plano do waypoint 60
+  assert.equal(s.waypointIndice,1);assert.equal(s.etapa.x,60);
+  s=passo(65,25); // passou do plano, mas fora do corredor (25 m)
+  assert.equal(s.waypointIndice,1);assert.equal(s.etapa.x,60);
+  s=avancarObjetivo(est,{jogador:[65,50,12],headingRad:1,
+    agoraMs:10000}); // passou ao lado, mas 50 m acima do nivel
+  assert.equal(s.waypointIndice,1);assert.equal(s.etapa.x,60);
+  s=passo(65,12); // calcada paralela, ja passou do waypoint 60
+  assert.equal(s.waypointIndice,2);
+  assert.equal(s.etapa.x,100); // alvo segue p/ o fim da rota
+  // Checkpoint na posicao provada do jogador, nao no no da rota.
+  assert.deepEqual(s.missao.checkpoint.posicao,[65,0,12]);
+  assert.equal(s.missao.checkpoint.waypointIndice,2);
+});
 ok('contrato main/index/css',()=>{
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
   const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');

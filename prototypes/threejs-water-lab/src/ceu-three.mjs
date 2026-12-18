@@ -57,10 +57,12 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import {
   calibracaoIluminacao, campoOpcoesCeu, chaveIBL, estadoCeu,
-  gerarRuidoNuvem, mesclarEstadosCeu, validarEstadoCeu,
+  gerarRuidoNuvem, mesclarEstadosCeu, normalizarTamanhoRuidoNuvem,
+  validarEstadoCeu,
 } from './ceu-core.mjs';
 import { TIERS_CEU } from './qualidadeAdaptativa.js';
 import { mensagemDeErro } from './bootScreen.js';
+import { chaveProgramaAnterior } from './espuma-margem.mjs';
 
 // Tier válido é o da tabela SSOT, pelo nome: objeto forjado/velho
 // ({}, NaN nos campos) envenenava tierAtual/ruido e devolvia
@@ -288,7 +290,7 @@ export function criarFogDirecional() {
       || chaveBruta === ILEGIVEL_CEU) return false;
     const anterior = typeof anteriorBruto === 'function'
       ? anteriorBruto : () => {};
-    const chaveAnterior = typeof chaveBruta === 'function'
+    let chaveAnterior = typeof chaveBruta === 'function'
       ? chaveBruta : () => '';
     const ligado = (shader, renderer) => {
       anterior(shader, renderer);
@@ -318,9 +320,21 @@ uniform float uBoasFogAlturaForca;
         '#include <fog_fragment>', GLSL_FOG_DIRECIONAL);
     };
     // Programa próprio: sem isto o cache do three reusa shader sem
-    // a injeção p/ material igual sem fog direcional.
-    const chaveBase = chaveAnterior.bind(material);
-    const chaveLigada = () => `${chaveBase() ?? ''}|boas-fog-direcional`;
+    // a injeção p/ material igual sem fog direcional. O retorno da
+    // chave anterior é fronteira igual ao getter (régua SSOT
+    // chaveProgramaAnterior, a mesma de espuma/caústicas): função
+    // que lança, Symbol/sem-protótipo/toString hostil derrubava a
+    // consulta do cache no render pelo template cru, e chave
+    // gigante inchava o cache a cada consulta. Ilegível vale base
+    // vazia declarada; texto são segue exato e gigante vira
+    // comprimento+hash, sem colidir prefixo igual. Bind de função
+    // revogada lançava já no aplicar: vale o padrão inócuo, que é
+    // também o que o remover restaura.
+    let chaveBase = null;
+    try { chaveBase = chaveAnterior.bind(material); } catch {
+      chaveAnterior = () => '';
+    }
+    const chaveLigada = () => `${chaveProgramaAnterior(chaveBase)}|boas-fog-direcional`;
     // Atômico: material congelado/setter que lança não registra nem
     // conta, e o que já foi trocado volta ao anterior — sem isso o
     // snapshot declarava aplicado um fog que nunca entrou (e o
@@ -590,7 +604,12 @@ export function criarCeuThree(opcoes = {}) {
   // custo, domo idêntico ao item 2); tamanhoRuidoNuvem 128 é o
   // degrau de boot/tier baixo.
   let nuvens = campo('nuvens', true);
-  const tamanhoRuidoNuvem = campo('tamanhoRuidoNuvem', 256);
+  // Normalizado na leitura (SSOT do núcleo): sem gerar a textura
+  // (nuvens desligadas/âncora ausente) o pedido cru ficava no
+  // ruidoAtual e vazava p/ o snapshot do tier — BigInt quebrava
+  // o JSON do diagnóstico, 1e308/texto declarava tamanho fingido.
+  const tamanhoRuidoNuvem = normalizarTamanhoRuidoNuvem(
+    campo('tamanhoRuidoNuvem', 256));
   let escalaNuvem = campo('escalaNuvem', 0.35);
   const tamanhoIBL = campo('tamanhoIBL', 256);
   let sigmaIBL = campo('sigmaIBL', 0.04); // espalha o disco no env
@@ -704,7 +723,16 @@ export function criarCeuThree(opcoes = {}) {
   let texturaRuidoNuvem = null;
   // Tier aplicado (item 8): null = padrões de criação declarados.
   let tierAtual = null;
-  let ruidoAtual = { tamanho: tamanhoRuidoNuvem, oitavas: 4 };
+  // Ruído nasce já no tier de criação: gerar o padrão cheio
+  // (256/4) e regenerar no tier media (128/2) fazia criar o céu
+  // no piso GTX 750 custar MAIS que no alta (~205 ms contra
+  // ~113 ms medidos na VM) — o tier existe p/ cortar esse custo
+  // de geração, não p/ pagá-lo duas vezes. Sem tier, padrões de
+  // criação declarados (opção tamanhoRuidoNuvem, 4 oitavas).
+  let ruidoAtual = {
+    tamanho: tier?.tamanhoRuidoNuvem ?? tamanhoRuidoNuvem,
+    oitavas: tier?.oitavasNuvem ?? 4,
+  };
   function subirRuidoNuvem({ tamanho: tam, oitavas }) {
     const ruido = gerarRuidoNuvem({ tamanho: tam, oitavas });
     const textura = new THREE.DataTexture(
@@ -739,7 +767,7 @@ export function criarCeuThree(opcoes = {}) {
   };
   if (nuvens !== false) {
     if (domo.material.fragmentShader.includes(ANCORA_NUVEM_SKY)) {
-      subirRuidoNuvem({ tamanho: tamanhoRuidoNuvem, oitavas: 4 });
+      subirRuidoNuvem(ruidoAtual);
       Object.assign(domo.material.uniforms, uniformsNuvem);
       domo.material.fragmentShader = GLSL_NUVENS + domo.material.fragmentShader.replace(
         ANCORA_NUVEM_SKY,
@@ -817,7 +845,10 @@ export function criarCeuThree(opcoes = {}) {
   const iblAtivo = () => Boolean(iblHabilitado && alvoIBL);
 
   function registrarErroIBL(erro, { avisar = true } = {}) {
-    erroIBL = mensagemDeErro(erro);
+    // Teto de 160 do snapshot saneado (mesma régua do bus/chuva/
+    // água): PMREM que lança mensagem de megabytes ia cru p/ o
+    // snapshot e p/ o console.warn, inchando o diagnóstico.
+    erroIBL = mensagemDeErro(erro).slice(0, 160);
     if (avisar && !avisouErroIBL) {
       avisouErroIBL = true;
       console.warn(`ceu-three: IBL PMREM inativo (${erroIBL}); vale calibracao sem IBL`);
@@ -965,8 +996,13 @@ export function criarCeuThree(opcoes = {}) {
     if (!opcoes || typeof opcoes !== 'object') opcoes = {};
     // Getter hostil nas opções dos métodos derrubava a chamada,
     // apagando o campo são ao lado: régua única do núcleo do céu.
-    const forcarIBL = campoOpcoesCeu(opcoes, 'forcarIBL', false);
-    const adiarIBL = campoOpcoesCeu(opcoes, 'adiarIBL', false);
+    // Booleano estrito (família URL/save, mesma régua de
+    // definirIBLHabilitado/nuvens): 'false' truthy forçava PMREM
+    // novo a cada aplicarEstado (hitch no tier que o IBL existe
+    // p/ poupar) e adiarIBL 'false' adiava p/ sempre, deixando
+    // o PMREM do clima anterior com o estado já trocado.
+    const forcarIBL = campoOpcoesCeu(opcoes, 'forcarIBL', false) === true;
+    const adiarIBL = campoOpcoesCeu(opcoes, 'adiarIBL', false) === true;
     // Dispose é terminal: céu morto não volta a escrever fog/fundo/
     // luzes/exposição da cena (definirClima pós-dispose ressuscitava).
     if (descartado) return copiarEstadoAtual();
@@ -1142,7 +1178,10 @@ export function criarCeuThree(opcoes = {}) {
     // Regeneração manual (boot tardio do renderer, troca de tier).
     atualizarIBL(opcoes = {}) {
       if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-      const forcar = campoOpcoesCeu(opcoes, 'forcar', true);
+      // Ausente/ilegível vale o forçado manual declarado; presente
+      // só o true de verdade força — 'false' truthy regenerava o
+      // PMREM contra o pedido (mesma régua do aplicarEstado).
+      const forcar = campoOpcoesCeu(opcoes, 'forcar', true) === true;
       if (descartado) return false;
       const gerou = gerarIBL(estadoAtual, { forcar });
       if (gerou || forcar) aplicarEstado(estadoAtual, { adiarIBL: true });
@@ -1172,6 +1211,15 @@ export function criarCeuThree(opcoes = {}) {
           || novoTier.oitavasNuvem !== ruidoAtual.oitavas);
       if (mudouRuido) {
         subirRuidoNuvem({ tamanho: novoTier.tamanhoRuidoNuvem, oitavas: novoTier.oitavasNuvem });
+      } else if (!nuvensAtivas) {
+        // Sem textura gerada (nuvens desligadas/âncora ausente) o
+        // ruidoAtual é só a declaração do pedido: acompanha o
+        // tier em vez de declarar 256/4 com tier media aplicado
+        // (texturaRuido: 0 segue declarando que nada foi gerado).
+        ruidoAtual = {
+          tamanho: novoTier.tamanhoRuidoNuvem,
+          oitavas: novoTier.oitavasNuvem,
+        };
       }
       const tamanhoNovo = novoTier.pmrem === false
         ? tamanho : normalizarTamanhoIBL(novoTier.tamanhoIBL || tamanho);

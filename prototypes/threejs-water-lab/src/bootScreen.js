@@ -70,6 +70,19 @@ const PESO_TOTAL = ETAPAS_BOOT.reduce((soma, etapa) => soma + etapa.peso, 0);
 // importava daqui segue importando daqui.
 export { escaparHtml };
 
+// Teto de texto da fronteira do boot (mesma regua de eco dos
+// snapshots irmaos): detalhe/mensagem gigantes (dado corrompido,
+// erro com payload) inchavam innerHTML, historico e o JSON do
+// snapshot sem limite (sonda: 5 MB de detalhe + 5 MB de mensagem
+// = JSON de 15 MB). Detalhe real e curto ('12/25 setores');
+// mensagem de erro segue generosa p/ a causa caber na tela. O eco
+// curto (id de etapa, rotulo, valor de override) segue o teto do
+// detalhe: id/rotulo/valor de 1 MB viravam mensagem de erro de
+// 1 MB, e a etapa publicada do BootTimeoutError idem.
+export const DETALHE_BOOT_MAX = 160;
+export const MENSAGEM_ERRO_BOOT_MAX = 1000;
+const ecoBoot = (texto) => texto.slice(0, DETALHE_BOOT_MAX);
+
 export class BootTimeoutError extends Error {
   constructor(etapaId, rotulo, timeoutMs) {
     // Fronteira do construtor: rotulo/etapa Symbol ou objeto e
@@ -80,9 +93,9 @@ export class BootTimeoutError extends Error {
     // 'desconhecida', rotulo da etapa, timeoutMs null) — o
     // classificarErroBoot ja omitia etapa/prazo fora do contrato.
     const etapa = typeof etapaId === 'string' && etapaId.trim()
-      ? etapaId : 'desconhecida';
+      ? ecoBoot(etapaId) : 'desconhecida';
     const rotuloValido = typeof rotulo === 'string' && rotulo.trim()
-      ? rotulo : etapa;
+      ? ecoBoot(rotulo) : etapa;
     const prazo = timeoutValido(timeoutMs) ? timeoutMs : null;
     super(`Tempo esgotado na etapa "${rotuloValido}" (${etapa}): sem progresso ${prazo === null ? '(prazo inválido)' : `por ${Math.round(prazo / 1000)}s`}; fetch abortado.`);
     this.name = 'BootTimeoutError';
@@ -152,7 +165,9 @@ const campoErro = (error, chave) => {
 // causa: sem padrão conhecido, tipo 'desconhecido' e a mensagem crua
 // continua visível na tela.
 export function classificarErroBoot(error) {
-  const mensagem = mensagemDeErro(error);
+  // Classifica no texto inteiro; o eco publicado tem teto acima.
+  const mensagemBruta = mensagemDeErro(error);
+  const mensagem = mensagemBruta.slice(0, MENSAGEM_ERRO_BOOT_MAX);
   const nomeBruto = campoErro(error, 'name');
   const nome = typeof nomeBruto === 'string' ? nomeBruto : '';
   // Timeout estruturado (tipo/nome do proprio boot) classifica antes
@@ -184,7 +199,7 @@ export function classificarErroBoot(error) {
   if (campoErro(error, 'tipo') === 'tempo-esgotado' || nome === 'BootTimeoutError') {
     return classeTimeout();
   }
-  if (/git-lfs|Unexpected token 'v'|"version https/i.test(mensagem)) {
+  if (/git-lfs|Unexpected token 'v'|"version https/i.test(mensagemBruta)) {
     return {
       tipo: 'asset-lfs',
       titulo: 'Asset ainda é ponteiro Git LFS',
@@ -192,7 +207,7 @@ export function classificarErroBoot(error) {
       mensagem,
     };
   }
-  if (/webgl|context.*lost|renderiza/i.test(mensagem)) {
+  if (/webgl|context.*lost|renderiza/i.test(mensagemBruta)) {
     return {
       tipo: 'webgl',
       titulo: 'Renderização WebGL interrompida',
@@ -200,10 +215,10 @@ export function classificarErroBoot(error) {
       mensagem,
     };
   }
-  if (nome === 'AbortError' || /timeout|timed out|tempo esgotado/i.test(mensagem)) {
+  if (nome === 'AbortError' || /timeout|timed out|tempo esgotado/i.test(mensagemBruta)) {
     return classeTimeout();
   }
-  if (/\b404\b|not found|não encontrado|nao encontrado|pacote de runtime ausente|manifesto incompleto|contrato de runtime/i.test(mensagem)) {
+  if (/\b404\b|not found|não encontrado|nao encontrado|pacote de runtime ausente|manifesto incompleto|contrato de runtime/i.test(mensagemBruta)) {
     return {
       tipo: 'asset-ausente',
       titulo: 'Arquivo do mundo não encontrado',
@@ -211,7 +226,7 @@ export function classificarErroBoot(error) {
       mensagem,
     };
   }
-  if (/failed to fetch|networkerror|load failed|err_connection|fetch/i.test(mensagem)) {
+  if (/failed to fetch|networkerror|load failed|err_connection|fetch/i.test(mensagemBruta)) {
     return {
       tipo: 'rede',
       titulo: 'Falha de rede ao carregar o mundo',
@@ -221,7 +236,7 @@ export function classificarErroBoot(error) {
   }
   let sintaxe = false;
   try { sintaxe = error instanceof SyntaxError; } catch { /* proxy ilegivel */ }
-  if (sintaxe || /unexpected token|is not valid json|json/i.test(mensagem)) {
+  if (sintaxe || /unexpected token|is not valid json|json/i.test(mensagemBruta)) {
     return {
       tipo: 'dado-invalido',
       titulo: 'Dado do mundo inválido',
@@ -266,7 +281,7 @@ function resolverTimeoutOverride(valor, origem) {
     // com elemento assim) nao pode trocar a reprovacao nomeada por
     // TypeError cru dentro do String() da propria mensagem.
     let descricao;
-    try { descricao = String(valor); } catch { descricao = typeof valor; }
+    try { descricao = ecoBoot(String(valor)); } catch { descricao = typeof valor; }
     throw new Error(`bootScreen: ${origem} inválido ${descricao} (teto ${TIMEOUT_MAX_MS}ms; >= 2^31 transborda o setTimeout)`);
   }
   return valor > 0 ? valor : null;
@@ -280,9 +295,9 @@ function resolverTimeoutOverride(valor, origem) {
 // 'ilegivel' declarado, sem toString alheio.
 const rotuloIdBoot = (id) => {
   try {
-    if (typeof id === 'string') return id;
+    if (typeof id === 'string') return ecoBoot(id);
     if (id === null || id === undefined || typeof id === 'number'
-      || typeof id === 'boolean' || typeof id === 'bigint') return String(id);
+      || typeof id === 'boolean' || typeof id === 'bigint') return ecoBoot(String(id));
   } catch { /* proxy revogado: ilegivel abaixo */ }
   return 'ilegivel';
 };
@@ -391,9 +406,19 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
   const assinantes = new Set();
   function notificar() {
     if (!assinantes.size && typeof onChangeBruto !== 'function') return;
-    const snap = api.snapshot();
-    try { onChangeBruto?.(snap); } catch { /* assinante nao derruba o boot */ }
-    for (const fn of [...assinantes]) { try { fn(snap); } catch { /* idem */ } }
+    // Foto propria por destinatario, tirada na entrega: o mesmo
+    // snapshot compartilhado fazia o onChange/assinante que muta o
+    // recebido (status='pronto', progresso=1) envenenar o menu
+    // espelho seguinte, que entrava como se a cidade estivesse
+    // pronta com o boot ainda carregando — mesma regua "snapshot
+    // e fotografia" dos paineis. Tirar na entrega tambem fecha a
+    // notificacao aninhada: assinante que avanca a etapa dentro
+    // do callback fazia o seguinte receber a etapa nova e depois
+    // a velha da notificacao externa, regredindo o espelho.
+    try { onChangeBruto?.(api.snapshot()); } catch { /* assinante nao derruba o boot */ }
+    for (const fn of [...assinantes]) {
+      try { fn(api.snapshot()); } catch { /* idem */ }
+    }
   }
   // Execucoes podem se sobrepor (etapas em paralelo): conjunto, nao
   // um slot unico — slot unico vazava o wrapper de fetch da primeira
@@ -479,7 +504,9 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
   }
 
   function registrarErroRuntime(error, extra = {}) {
-    estado.erroRuntime = { mensagem: mensagemDeErro(error), em: agora(), ...extra };
+    estado.erroRuntime = {
+      mensagem: mensagemDeErro(error).slice(0, MENSAGEM_ERRO_BOOT_MAX),
+      em: agora(), ...extra };
   }
   // Prefetches nascem ANTES da etapa que os aguarda (paralelismo do main);
   // sem signal na criacao, timeout/erro da etapa nao abortava o download
@@ -570,7 +597,8 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       // quebrava o JSON do snapshot de diagnostico. Nao-texto vale
       // sem detalhe declarado, como omitido (cobre o detalhe que
       // executar() repassa das opcoes da etapa).
-      const detalheNorm = typeof detalhe === 'string' ? detalhe : null;
+      const detalheNorm = typeof detalhe === 'string'
+        ? detalhe.slice(0, DETALHE_BOOT_MAX) : null;
       const fracao = fracaoEtapaValida(fracaoEtapa);
       // Repetir declaracao ja vista (mesma etapa+detalhe, fracao sem
       // avancar alem da maior ja vista) nao e progresso: renovava o
@@ -662,9 +690,17 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       // Id nao-string registrado no Map fazia o timer de timeout da
       // etapa lancar TypeError em idPrefetch.startsWith (nao capturado)
       // e o executar() nunca rejeitava: boot pendurado sem erro.
-      if (typeof id !== 'string' || !id) {
+      // Id gigante idem fora da regua: a identidade era publicada
+      // crua em prefetchesPendentes a cada snapshot (sonda: id de
+      // 1 milhao de caracteres = JSON de 1.000.242) — mesmo teto de
+      // identidade dos ecos irmaos (DETALHE_BOOT_MAX); acima dele
+      // vale invalido declarado, nunca truncado fingindo a
+      // identidade de outro prefetch com o mesmo prefixo (o abort
+      // por etapa/sub-id casa pelo id inteiro). Id real e curto
+      // ('npc-real'); teto e sanidade do dado, nao qualidade/tier.
+      if (typeof id !== 'string' || !id || id.length > DETALHE_BOOT_MAX) {
         const rejeitada = Promise.reject(new Error(
-          'bootScreen: prefetch com id invalido (esperado string nao vazia): nao iniciado'));
+          `bootScreen: prefetch com id invalido (esperado string nao vazia de ate ${DETALHE_BOOT_MAX} caracteres): nao iniciado`));
         rejeitada.catch(() => {});
         return rejeitada;
       }

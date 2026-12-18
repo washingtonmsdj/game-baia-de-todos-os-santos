@@ -3,7 +3,7 @@
 // retry/backoff, ensureReadyAt e stats — relógio e carga falsos.
 // Roda: node scripts/test-sector-streaming-core.mjs
 import assert from 'node:assert';
-import { criarControladorSetores, distanciaBoundsXZ, setoresStreamingValidos, STREAMING_PADRAO } from '../src/runtime/sectorStreamingCore.mjs';
+import { criarControladorSetores, distanciaBoundsXZ, normalizarBoundsXZ, setoresStreamingValidos, STREAMING_PADRAO } from '../src/runtime/sectorStreamingCore.mjs';
 
 let n = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); console.log('ok', ++n, msg); };
@@ -284,6 +284,22 @@ ok(STREAMING_PADRAO.raioCargaM === 160 && STREAMING_PADRAO.raioDescargaM === 230
   ok(distanciaBoundsXZ({ x: 0, z: 0 }, [0, 0, NaN, 1]) === Infinity &&
      distanciaBoundsXZ({ x: 0, z: 0 }, [10, 0, 0, 1]) === Infinity,
      'bounds malformados: distância infinita, nunca NaN');
+  // Bounds esparso gigante não materializa no gate (spread levava
+  // 18,6 s com 50M) e revogado/hostil vale Infinity/null declarado,
+  // sem lançar; são segue exato nos dois formatos.
+  const gigante = new Array(50_000_000);
+  gigante[0] = 0; gigante[1] = 0; gigante[2] = 10; gigante[3] = 10;
+  const revogavel = Proxy.revocable([0, 0, 10, 10], {}); revogavel.revoke();
+  const hostil = [0, 0, 10, 10];
+  Object.defineProperty(hostil, '1', { get() { throw new Error('boom'); } });
+  ok(normalizarBoundsXZ({ bounds_xz: gigante }) === null &&
+     !setoresStreamingValidos([{ id: 'a', bounds_xz: gigante }]) &&
+     distanciaBoundsXZ({ x: 5, z: 5 }, revogavel.proxy) === Infinity &&
+     distanciaBoundsXZ({ x: 5, z: 5 }, hostil) === Infinity &&
+     normalizarBoundsXZ({ bounds_xz: [0, 0, 10, 10] }).join() === '0,0,10,10' &&
+     normalizarBoundsXZ({ bounds: [[0, 5, 0], [10, 9, 10]] }).join() === '0,0,10,10' &&
+     distanciaBoundsXZ({ x: 15, z: 5 }, [0, 0, 10, 10]) === 5,
+     'bounds gigante/revogado/hostil: ilegível declarado, são exato');
   c.dispose();
   const vazio = criarControladorSetores({
     setores: [setor('a', 0)], carregar: async () => null, descarregar: () => {},

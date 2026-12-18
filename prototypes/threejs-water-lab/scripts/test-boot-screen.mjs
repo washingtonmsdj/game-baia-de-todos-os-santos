@@ -108,6 +108,12 @@ teste('fracao/detalhe coagidos nao fabricam avanco nem [object Object]', () => {
   // Caminho valido intacto: fracao numerica e detalhe texto exatos.
   const valido = boot.etapa('cidade', '12/25 setores', 0.48);
   assert.equal(valido.detalhe, '12/25 setores');
+  // Detalhe gigante tem teto de eco: 5 MB inchavam innerHTML,
+  // historico e o JSON do snapshot sem limite.
+  const gigante = boot.etapa('cidade', 'x'.repeat(5000000), 0.5);
+  assert.equal(gigante.detalhe.length, 160, 'detalhe truncado no teto');
+  assert.ok(el.innerHTML.length < 10000, 'render sem o detalhe gigante');
+  assert.ok(JSON.stringify(gigante).length < 10000, 'snapshot sem o detalhe gigante');
   assert.ok(valido.progresso > inicioCidade, 'fracao real segue avancando');
   boot.dispose();
 });
@@ -136,6 +142,21 @@ teste('classificacao cobre rede, 404, json, webgl e desconhecido', () => {
   assert.equal(classificarErroBoot(new SyntaxError('Unexpected token < in JSON')).tipo, 'dado-invalido');
   assert.equal(classificarErroBoot(new Error('WebGL context lost')).tipo, 'webgl');
   assert.equal(classificarErroBoot(new Error('boom')).tipo, 'desconhecido');
+  // Mensagem gigante tem teto de eco sem perder a classificacao
+  // (o padrao conhecido pode estar alem do teto publicado).
+  const gigante = classificarErroBoot(
+    new Error(`${'y'.repeat(5000000)} Failed to fetch`));
+  assert.equal(gigante.tipo, 'rede', 'classifica no texto inteiro');
+  assert.equal(gigante.mensagem.length, 1000, 'eco truncado no teto');
+  const el = elementoFalso();
+  const boot = createBootScreen(el, { timer: false });
+  const snap = boot.falhar(new Error('y'.repeat(5000000)));
+  assert.equal(snap.erro.mensagem.length, 1000);
+  assert.ok(el.innerHTML.length < 10000, 'tela de erro sem a mensagem gigante');
+  assert.ok(JSON.stringify(snap).length < 10000, 'snapshot sem a mensagem gigante');
+  assert.equal(boot.contextoPerdido(new Error('z'.repeat(5000000)))
+    .erroRuntime.mensagem.length, 1000, 'erroRuntime idem');
+  boot.dispose();
 });
 
 teste('valor lancado ilegivel nao quebra a tela de erro', () => {
@@ -1147,11 +1168,12 @@ teste('erro global durante etapa opcional nao some no pronto do fim do boot', as
 teste('prefetch com id nao-string rejeita nomeado e nao quebra o timeout da etapa', async () => {
   const boot = createBootScreen(elementoFalso(), { timer: false });
   let rodou = 0;
-  for (const id of [42, null, undefined, {}, ['npc'], '']) {
+  for (const id of [42, null, undefined, {}, ['npc'], '', 'x'.repeat(100000)]) {
     await assert.rejects(boot.prefetch(id, async () => { rodou++; }), /prefetch com id invalido/);
   }
   assert.equal(rodou, 0, 'id invalido nao dispara carga');
-  assert.deepEqual(boot.snapshot().prefetchesPendentes, []);
+  assert.deepEqual(boot.snapshot().prefetchesPendentes, [],
+    'id gigante nao ecoa em prefetchesPendentes');
   // O timer de timeout varre os prefetches pendentes: sem id
   // envenenado no registro, rejeita BootTimeoutError em vez de
   // lancar TypeError nao capturado e pendurar o executar().
@@ -1159,6 +1181,10 @@ teste('prefetch com id nao-string rejeita nomeado e nao quebra o timeout da etap
     boot.executar('npc', () => new Promise(() => {}), { timeoutMs: 20 }),
     (error) => error instanceof BootTimeoutError && error.etapa === 'npc',
   );
+  // Id no teto exato (160) segue valendo e pendente declarado.
+  const idTeto = 'x'.repeat(160);
+  boot.prefetch(idTeto, () => new Promise(() => {}));
+  assert.deepEqual(boot.snapshot().prefetchesPendentes, [idTeto]);
   boot.dispose();
 });
 
@@ -1378,6 +1404,11 @@ teste('escaparHtml e BootTimeoutError degradam entrada ilegivel', () => {
     assert.doesNotMatch(erro.message, /NaN|object Object|Symbol/);
     assert.equal(classificarErroBoot(erro).tipo, 'tempo-esgotado');
   }
+  // Eco curto com o teto do detalhe (160): etapa/rotulo de 1 MB
+  // viravam mensagem e etapa publicada de 1 MB.
+  const gigante = new BootTimeoutError('e'.repeat(1000000), 'z'.repeat(1000000), 30000);
+  assert.equal(gigante.etapa.length, 160);
+  assert.ok(gigante.message.length < 500, `mensagem gigante: ${gigante.message.length}`);
 });
 
 // Id ilegivel lancava TypeError/boom cru na interpolacao da
@@ -1408,7 +1439,14 @@ teste('id ilegivel reprova nomeado sem conversao do chamador', async () => {
     /etapa desconhecida "typo-etapa"/);
   await assert.rejects(boot.executar(123, async () => 1),
     /etapa desconhecida "123"/);
+  // Id gigante ecoa so ate o teto do detalhe (160), nao 1 MB.
+  await assert.rejects(boot.executar('y'.repeat(1000000), async () => 1),
+    (erro) => erro.message.length < 300 && erro.message.includes('y'.repeat(160)));
   boot.dispose();
+  // Valor de override gigante idem na reprovacao nomeada.
+  assert.throws(
+    () => createBootScreen(elementoFalso(), { timer: false, timeoutMs: 'x'.repeat(1000000) }),
+    (erro) => erro.message.length < 400 && /inválido x{160} /.test(erro.message));
 });
 
 // Getter hostil em target/error/message/reason lancava dentro dos

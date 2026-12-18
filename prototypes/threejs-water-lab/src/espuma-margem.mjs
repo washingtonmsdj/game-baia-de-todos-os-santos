@@ -27,22 +27,82 @@ const campo = (obj, chave, padrao) => {
     ? padrao : valor;
 };
 // Só texto vale nome; ilegível/não-texto vale '' (sem nome declarado).
+// Teto de sanidade do dado, não de qualidade: nome real de mesh/
+// material do GLB tem dezenas de caracteres (1024 é folga de sobra
+// p/ qualquer setor/tier), mas nome corrompido de dezenas de MB
+// era normalizado (NFKD+replace+lowercase) uma vez por token na
+// coleta — sonda: 20 MB = ~2,4 s num mesh só da coleta de
+// cáusticas, travando o loader do setor. Acima do teto a busca de
+// token lê só o prefixo declarado; token além dele não prova
+// identidade (nome assim é dado quebrado, não halo/fundo).
+export const NOME_OBJETO_ESPUMA_MAX = 1024;
 export const nomeObjetoEspuma = (obj) => {
   const nome = lerCampoEspuma(obj, 'name');
-  return typeof nome === 'string' ? nome : '';
+  return typeof nome === 'string'
+    ? nome.slice(0, NOME_OBJETO_ESPUMA_MAX) : '';
 };
+// Eco público da identidade do setor (id/role) nas coletas de
+// espuma/caústicas: cru, id gigante inchava o retorno/diagnóstico
+// na mesma proporção e BigInt/Symbol/objeto quebravam a
+// serialização JSON de quem consome a coleta. Só texto são até o
+// teto de 160 da identidade do runtime (fotoSetor) ecoa exato;
+// acima dele vale null declarado, nunca truncado — prefixo igual
+// de setores distintos não pode colidir fingindo o mesmo setor.
+export const IDENTIDADE_SETOR_MAX = 160;
+export const identidadeSetorPublica = (valor) => (
+  typeof valor === 'string' && valor
+    && valor.length <= IDENTIDADE_SETOR_MAX ? valor : null);
 const escrever = (obj, chave, valor) => {
   try { obj[chave] = valor; return true; } catch { return false; }
+};
+
+// Chave de programa anterior (SSOT espuma + caústicas): o retorno do
+// customProgramCacheKey alheio é fronteira igual ao getter — função
+// que lança, Symbol ou toString hostil derrubava a compilação do
+// material no render (template cru), e chave gigante inchava o
+// cache de programas do Three a cada consulta. Ilegível vale base
+// vazia declarada (o sufixo nosso segue distinguindo a injeção);
+// texto são segue exato e, acima do teto, vira comprimento+hash do
+// texto inteiro — identidade preservada sem truncar em silêncio
+// (prefixo igual de callback diferente não colide no cache).
+export const CHAVE_PROGRAMA_ANTERIOR_MAX = 4096;
+export const chaveProgramaAnterior = (prevKey) => {
+  let bruto;
+  try { bruto = prevKey?.() ?? ''; } catch { return ''; }
+  // Só texto de verdade (e primitivo numérico/booleano, que o
+  // template antigo convertia exato): Symbol/objeto não são chave
+  // do contrato do Three e valem base vazia, sem toString alheio.
+  const texto = typeof bruto === 'string' ? bruto
+    : ['number', 'boolean', 'bigint'].includes(typeof bruto)
+      ? String(bruto) : '';
+  if (texto.length <= CHAVE_PROGRAMA_ANTERIOR_MAX) return texto;
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < texto.length; i += 1) {
+    const c = texto.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2, 33) ^ c;
+  }
+  return `prev:${texto.length}:`
+    + `${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
 };
 
 const norm = (text) => String(text ?? '')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+// Régua única de token de nome (SSOT espuma + cáusticas de fundo):
+// normaliza uma vez só — por token, nome grande pagava a
+// normalização inteira a cada token da lista.
+export const temTokenNomeEspuma = (text, tokens) => {
+  const normalizado = norm(text);
+  return tokens.some((t) => normalizado.includes(t));
+};
+
 // Só foam/halo/linha costeira. 'water' genérico fica fora de propósito:
 // superfície da baía não é margem.
 const FOAM_TOKENS = ['foam', 'espuma', 'halo costeiro', 'linha costeira',
   'shore_foam', 'shorefoam', 'margem'];
-const hasToken = (text) => FOAM_TOKENS.some((t) => norm(text).includes(t));
+const hasToken = (text) => temTokenNomeEspuma(text, FOAM_TOKENS);
 
 // Material que aceita a injeção: padrão do GLB (Standard), Lambert/
 // Phong e Basic (halo costuma ser Basic/transparent). ShaderMaterial
@@ -430,8 +490,8 @@ export function collectFoamMaterials(root, entry) {
   let meshes = 0;
   const role = lerCampoEspuma(entry, 'role');
   const idBruto = lerCampoEspuma(entry, 'id');
-  const sector = idBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (idBruto ?? null);
-  const rolePublico = role === CAMPO_ILEGIVEL_ESPUMA ? null : (role ?? null);
+  const sector = identidadeSetorPublica(idBruto);
+  const rolePublico = identidadeSetorPublica(role);
   const traverse = lerCampoEspuma(root, 'traverse');
   if (typeof traverse !== 'function' || role !== 'water-core') {
     return { materials: [], meshes: 0, sector, role: rolePublico };
@@ -453,7 +513,7 @@ export function collectFoamMaterials(root, entry) {
       if (counted) meshes++;
     });
   } catch { /* traverse que lança: vale o já coletado declarado */ }
-  return { materials: [...materials], meshes, sector, role };
+  return { materials: [...materials], meshes, sector, role: rolePublico };
 }
 
 // GLSL espelha foamPattern() do núcleo (mesmas constantes): CPU é a
@@ -491,8 +551,12 @@ float boasShoreFoam(vec3 worldPos) {
 
 // Nível inválido (NaN/Infinity/coagido) ia cru p/ o uniforme e o
 // smoothstep do fade vertical devolvia NaN com força > 0 — alpha
-// envenenado no halo. Sem prova de nível, vale o padrão declarado.
-const nivelValido = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0.35);
+// envenenado no halo. Finito absurdo idem: 1e308 vira Infinity no
+// float32 do uniforme e o fade apaga a espuma inteira. Mesmo
+// domínio do nível da água (water.js/causticas-fundo: -10..10 m);
+// fora dele, vale o padrão declarado.
+const nivelValido = (v) => (typeof v === 'number' && Number.isFinite(v)
+  && v >= -10 && v <= 10 ? v : 0.35);
 
 function makeUniforms(config, waterLevel) {
   return {
@@ -547,9 +611,21 @@ export function applyShoreFoam(material, opcoes) {
   const injetou = escrever(material, 'onBeforeCompile', (shader, renderer) => {
     previous?.(shader, renderer);
     Object.assign(shader.uniforms, uniforms);
+    // transformed NÃO inclui instanceMatrix (o project_vertex só a
+    // aplica no mvPosition): halo instanciado coletado pela mesma
+    // régua de desenho calculava fade vertical/padrão/pulso na
+    // origem do mesh, não na instância — mesma régua do fog
+    // direcional (ceu-three) e das caústicas.
     shader.vertexShader = 'varying vec3 vBoasFoamWorldPos;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\n  vBoasFoamWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+      '#include <project_vertex>\n'
+      + '  {\n'
+      + '    vec4 boasFoamPos = vec4(transformed, 1.0);\n'
+      + '    #ifdef USE_INSTANCING\n'
+      + '      boasFoamPos = instanceMatrix * boasFoamPos;\n'
+      + '    #endif\n'
+      + '    vBoasFoamWorldPos = (modelMatrix * boasFoamPos).xyz;\n'
+      + '  }',
     );
     let fragment = SHORE_FOAM_GLSL + shader.fragmentShader;
     // Alpha+cor no diffuse: vale p/ Basic e Standard. Emissive só
@@ -593,7 +669,7 @@ export function applyShoreFoam(material, opcoes) {
       ? prevKeyBruta.bind(material) : null;
   } catch { prevKey = null; }
   escrever(material, 'customProgramCacheKey',
-    () => `${prevKey?.() ?? ''}|boas-shore-foam-${q}`);
+    () => `${chaveProgramaAnterior(prevKey)}|boas-shore-foam-${q}`);
   escrever(material, 'needsUpdate', true);
   return material;
 }

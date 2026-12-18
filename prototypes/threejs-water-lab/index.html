@@ -259,7 +259,13 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
       :(e.key==='ArrowUp'||e.key==='ArrowLeft')?-1:0;
     var home=e.key==='Home',end=e.key==='End';
     if(!nav&&!home&&!end)return;
+    /* Retry so com o painel de erro visivel (hidden proprio segue
+       false fora dele): fora da lista, a seta no retry focado pelo
+       watchdog era morta e o ciclo pulava a acao primaria do erro
+       (mesma regra do modulo). */
+    var erro=q('[data-menu-erro]');
     var acoes=['[data-menu-jogar]','[data-menu-recomecar]','[data-menu-controles]','[data-menu-opcoes]','[data-menu-creditos]']
+      .concat(erro&&!erro.hidden?['[data-menu-retry]']:[])
       .map(q).filter(function(b){return b&&!b.hidden&&!b.disabled;});
     var i=acoes.indexOf(document.activeElement);
     if(i<0)return; /* seta fora das acoes e do controle focado */

@@ -707,5 +707,89 @@ ok('opções hostis degradam no padrão, campo são ao lado segue valendo',()=>{
   const {proxy,revoke}=Proxy.revocable({},{});revoke();
   assert.deepEqual(prepararRedeAutoralTrafego(null,proxy),{erro:'doc autoral ausente'});
   assert.deepEqual(gerarViagensAutorais(null,proxy),gerarViagensAutorais(null,{}));
+  // Doc hostil/revogado reprova {erro} nomeado, sem lancar: a
+  // fiacao nao captura excecao daqui e o boot caia em vez de cair
+  // no fallback declarado. approved BigInt/circular idem (JSON
+  // lancava), role Symbol/gigante idem no eco do erro.
+  const revogada=()=>{const r=Proxy.revocable([],{});r.revoke();return r.proxy;};
+  const circular={};circular.self=circular;
+  for(const doc of [{approved:10n},{approved:circular},
+      {get approved(){throw new Error('boom');}},proxy,
+      {approved:false,get road_network(){throw new Error('boom');}},
+      {approved:false,road_network:{role:Symbol('x')}},
+      {approved:false,road_network:{role:'traffic',lanes:revogada(),connectors:[]}},
+      {approved:false,road_network:{role:'traffic',lanes:[],connectors:revogada()}}])
+    assert.ok(prepararRedeAutoralTrafego(doc).erro);
+  assert.ok(prepararRedeAutoralTrafego(
+    {approved:false,road_network:{role:'x'.repeat(100000)}}).erro.length<300);
+  assert.ok(prepararRedeAutoralTrafego(docFixture(),
+    {larguraCarroM:Symbol('x')}).erro);
+  // Faixa/conector hostis e lista acima do teto reprovam nomeados;
+  // mutante de speed e lido 1x (conferido = publicado no registro).
+  const faixaHostil=docFixture();
+  Object.defineProperty(faixaHostil.road_network.lanes[0],'speed_m_s',
+    {get(){throw new Error('boom');}});
+  assert.match(prepararRedeAutoralTrafego(faixaHostil).erro,/speed_m_s inválido/);
+  const connHostil=docFixture();
+  Object.defineProperty(connHostil.road_network.connectors[0],'junction',
+    {get(){throw new Error('boom');}});
+  assert.match(prepararRedeAutoralTrafego(connHostil).erro,/junction inválido/);
+  const listaGigante=docFixture();
+  listaGigante.road_network.lanes.length=1_000_001;
+  assert.match(prepararRedeAutoralTrafego(listaGigante).erro,/sem faixas/);
+  let leiturasSpeed=0;
+  const mutanteSpeed=docFixture();
+  Object.defineProperty(mutanteSpeed.road_network.lanes[0],'speed_m_s',
+    {get(){leiturasSpeed++;return leiturasSpeed===1?5:1e308;}});
+  const redeMutante=prepararRedeAutoralTrafego(mutanteSpeed);
+  assert.equal(redeMutante.erro,undefined);
+  assert.equal(redeMutante.lanes.get('lane:A').speed_m_s,5);
+  assert.equal(leiturasSpeed,1);
+  // Debt do resumo e fotografia saneada, nao o objeto cru do doc:
+  // mutar doc/resumo nao adultera o outro lado, circular/hostil/
+  // gigante nao quebra nem incha o JSON do snapshot, e o resumo
+  // das viagens nao compartilha a foto com o resumo da rede.
+  const docDebt=docFixture();
+  docDebt.road_network.debt.extra={lista:[1,2],texto:'y'.repeat(100000)};
+  docDebt.road_network.debt.self=docDebt.road_network.debt;
+  Object.defineProperty(docDebt.road_network.debt,'boom',
+    {enumerable:true,get(){throw new Error('boom-debt');}});
+  const redeDebt=prepararRedeAutoralTrafego(docDebt);
+  assert.equal(redeDebt.erro,undefined);
+  assert.notEqual(redeDebt.resumo.debt,docDebt.road_network.debt);
+  assert.equal(redeDebt.resumo.debt.self,null);
+  assert.equal('boom' in redeDebt.resumo.debt,false);
+  assert.equal(redeDebt.resumo.debt.extra.texto.length,160);
+  assert.ok(JSON.stringify(redeDebt.resumo).length<2000);
+  docDebt.road_network.debt.turn_restrictions.status='ADULTERADO';
+  docDebt.road_network.debt.extra.lista.push(999);
+  assert.equal(redeDebt.resumo.debt.turn_restrictions.status,
+    'nao_aplicadas_pendente');
+  assert.deepEqual(redeDebt.resumo.debt.extra.lista,[1,2]);
+  redeDebt.resumo.debt.turn_restrictions.connectors_affected=777;
+  assert.equal(docDebt.road_network.debt.turn_restrictions
+    .connectors_affected,5);
+  const geradoDebt=gerarViagensAutorais(redeDebt,
+    {quantidade:1,minLengthM:100});
+  assert.notEqual(geradoDebt.resumo.debt,redeDebt.resumo.debt);
+  geradoDebt.resumo.debt.turn_restrictions.status='ADULTERADO';
+  assert.equal(redeDebt.resumo.debt.turn_restrictions.status,
+    'nao_aplicadas_pendente');
+  // Travessia autoral com navigation hostil/revogado: sem cedencia
+  // declarada, sem lancar; doc sao segue declarando.
+  assert.deepEqual(travessiasCedenciaAutorais(
+    {get navigation(){throw new Error('boom');}}),[]);
+  assert.deepEqual(travessiasCedenciaAutorais(
+    {navigation:{edges:revogada()}}),[]);
+  assert.equal(travessiasCedenciaAutorais(docFixture()).length,1);
+  // Sinais/junction hostis no planejador: sem grupo declarado, sem
+  // lancar; sinal sao ao lado segue qualificando.
+  const viagemHostil=planejarViagemAutoral(rede,
+    {de:'lane:A@10',para:'lane:C@94',sinais:revogada(),junction:revogada()});
+  assert.equal(viagemHostil.signal_group,null);
+  const sinalHostil={get group(){throw new Error('boom');}};
+  assert.equal(planejarViagemAutoral(rede,{de:'lane:A@10',para:'lane:C@94',
+    sinais:[sinalHostil,{group:'main',stop_position:[50,0,0],
+      approach_direction:[1,0]}],junction:[100,0,0]}).signal_group,'main');
 });
 console.log(`\n${n}/${n} testes de tráfego na rede autoral (unidade) verdes`);
