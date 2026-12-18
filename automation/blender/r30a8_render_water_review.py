@@ -1,4 +1,4 @@
-import bpy
+import bpy, os
 from pathlib import Path
 
 scene = bpy.context.scene
@@ -19,7 +19,7 @@ try:
     scene.render.resolution_y = 540
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = 'PNG'
-    output = Path(r'C:\Users\TONECOS\AppData\Local\Ordax\DevAgent\artifacts\bay-of-all-saints\r30a8-ocean-render.png')
+    output = Path(os.environ.get('BOAS_RENDER_OUT', 'artifacts/r30a8-ocean-render.png'))
     scene.render.filepath = str(output)
     bpy.ops.render.render(write_still=True)
     print('RENDERED', output)

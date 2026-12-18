@@ -1,6 +1,6 @@
 // Capturas antes/depois da costa (Chrome headless via CDP + Vite do lab).
 import {mkdirSync, writeFileSync} from 'node:fs';
-const endpoint='http://127.0.0.1:9223/json', base='http://127.0.0.1:5173', out=process.env.OUT_DIR||'/home/claude/coast/shots';
+const endpoint='http://127.0.0.1:9223/json', base='http://127.0.0.1:5173', out=process.env.OUT_DIR||'artifacts/coast/shots';
 mkdirSync(out,{recursive:true});
 const VIEWS={
  'td-cairu':[[-262,150,-300],[-262,0,-301]],

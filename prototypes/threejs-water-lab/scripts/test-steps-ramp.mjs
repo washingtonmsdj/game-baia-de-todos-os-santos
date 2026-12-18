@@ -73,4 +73,49 @@ check('mesh degenerada não gera collider quebrado', () => {
   assert.equal(reports[0].climbable, false);
 });
 
-console.log(`${passed}/6 verdes`);
+check('report nomeia a mesh da escada (id) p/ snapshot/smoke', () => {
+  const escada = { ...staircase(4, 0.18, 0.28), id: 'escada-teste-1' };
+  const { report } = stepsToRamp(escada);
+  assert.equal(report.id, 'escada-teste-1');
+  const { reports } = collisionSurfaces([escada]);
+  assert.equal(reports[0].id, 'escada-teste-1');
+  assert.equal(stepsToRamp(staircase(4, 0.18, 0.28)).report.id, null);
+});
+
+check('triângulo inválido não envenena a rampa nem finge subível', () => {
+  const base = staircase(4, 0.18, 0.28);
+  const limpa = stepsToRamp(base);
+  // Índice negativo/fracionário/fora da malha: área XZ NaN passava
+  // no filtro de espelho e a rampa saía com posição NaN.
+  for (const idxRuim of [[-1, 1, 2], [0.5, 1, 2], [9999, 1, 2], ['1', 1, 2]]) {
+    const { mesh, report } = stepsToRamp(
+      { ...base, indices: [...base.indices, ...idxRuim] });
+    assert.equal(report.invalidTrianglesRemoved, 1, JSON.stringify(idxRuim));
+    assert.equal(report.rampTriangles, limpa.report.rampTriangles);
+    assert.ok(mesh.positions.every(Number.isFinite), 'posição NaN na rampa');
+    assert.equal(report.climbable, true); // a escada válida segue subível
+    assert.ok(Number.isFinite(report.maxDeviation));
+  }
+  // Vértice NaN/absurdo num triângulo extra: sai inteiro, sem NaN.
+  for (const vertice of [[NaN, 0, 0], [1e308, 0, 0], [0, Infinity, 0]]) {
+    const positions = [...base.positions, ...vertice];
+    const topo = positions.length / 3 - 1;
+    const { mesh, report } = stepsToRamp(
+      { ...base, positions, indices: [...base.indices, topo, 1, 2] });
+    assert.equal(report.invalidTrianglesRemoved, 1, JSON.stringify(vertice));
+    assert.ok(mesh.positions.every(Number.isFinite));
+    assert.ok(Number.isFinite(report.slopeDeg));
+  }
+  // Só triângulo inválido: sem collider, sem fingir subível.
+  const soRuim = stepsToRamp({ role: 'steps',
+    positions: [0, 0, 0, 1, 0, 0, 1, 0, 1], indices: [-1, 1, 2] });
+  assert.equal(soRuim.mesh, null);
+  assert.equal(soRuim.report.climbable, false);
+  assert.equal(soRuim.report.invalidTrianglesRemoved, 1);
+  // Limite de subida absurdo não autoriza escada íngreme.
+  const ingreme = staircase(8, 0.25, 0.20);
+  assert.equal(stepsToRamp(ingreme, { maxSlopeDeg: Infinity }).report.climbable, false);
+  assert.equal(stepsToRamp(ingreme, { maxSlopeDeg: NaN }).report.climbable, false);
+});
+
+console.log(`${passed} verdes`);

@@ -79,7 +79,7 @@ teste('600 s: sem deadlock, progresso ate o fim', () => {
     signals: rede.signals, junction: rede.junction, crossing: { points: rede.crossings[0].points },
     phases: fases, routes: fixture.routes, viagens,
     planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
-  }, 4.8, null, null);
+  },{comprimento:4.8,largura:2.05}, null, null);
   let ultimoValor = -1, ultimoProgresso = 0, esperaPedMax = 0;
   const espera = {};
   for (let i = 0; i < 600 * 60; i++) {

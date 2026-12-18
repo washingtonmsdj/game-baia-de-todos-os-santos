@@ -1,0 +1,10 @@
+Rapier (@dimforge/rapier3d-compat 0.17.3)
+Copyright Dimforge / Sébastien Crozet
+
+Licensed under the Apache License, Version 2.0 (see LICENSE in this
+directory). Upstream: https://github.com/dimforge/rapier.js (archived;
+moved to dimforge/rapier, typescript/ directory).
+
+Local modification (Bay of All Saints, 2026-12-15): rapier.es.js wasm init
+changed from the deprecated mA(bytes) form to mA({module_or_path: ...}).
+Details in PATCH-LOCAL.md in this directory.

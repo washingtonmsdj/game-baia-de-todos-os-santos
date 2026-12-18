@@ -113,5 +113,13 @@ class DrapeTest(unittest.TestCase):
         self.assertIsNone(bad)
 
 
+    def test_entrada_json_estrito(self):
+        import drape_crossing_geometry as dg
+        for txt in (b'{"approved":true,"approved":false}',
+                    b'{"x":NaN}', b'{"x":1e999}', b'[]'):
+            with self.assertRaises(ValueError):
+                dg._ler_doc_objeto(txt, "geometria")
+        self.assertEqual(dg._ler_doc_objeto(b'{"a":1}', "geo"), {"a": 1})
+
 if __name__ == "__main__":
     unittest.main()

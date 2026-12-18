@@ -1,5 +1,7 @@
 # Handoff Codex — R30A.1
 
+> **Histórico:** handoff do projeto (nome "CODEX_" é legado, ver `README.md` deste diretório). Não é estado atual — estado vivo em [`PROJECT_STATUS.md`](PROJECT_STATUS.md) (consolidação) e [`BUILD_CANONICO.md`](BUILD_CANONICO.md). Não seguir instruções daqui sem conferir nas fontes vivas.
+
 ## Objetivo
 
 Reexecutar o diagnóstico estrutural corrigindo três falsos sinais da R30A original:

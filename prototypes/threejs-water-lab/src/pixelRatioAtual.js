@@ -23,9 +23,12 @@ export function createPixelRatioState({ tetoManifesto = 1 } = {}) {
   // Nos dois modos o DPR do monitor atual limita por cima.
   function desejado(devicePixelRatio) {
     const dpr = finitoPositivo(devicePixelRatio, 1);
-    return modo === 'manual'
-      ? Math.min(dpr, tetoManualAtual)
-      : Math.max(0.35, Math.min(dpr, teto) * escalaAtual);
+    if (modo === 'manual') return Math.min(dpr, tetoManualAtual);
+    // Piso 0,35 nunca fura o teto: manifesto com max_pixel_ratio
+    // < 0,35 (ou DPR menor que o piso) renderizava ACIMA do teto
+    // declarado — teto é teto nos dois modos.
+    const tetoEfetivo = Math.min(dpr, teto);
+    return Math.min(tetoEfetivo, Math.max(0.35, tetoEfetivo * escalaAtual));
   }
   function snapshot() {
     return { modo, escalaAtual, tetoManualAtual, tetoManifesto: teto };
@@ -35,12 +38,16 @@ export function createPixelRatioState({ tetoManifesto = 1 } = {}) {
     snapshot,
     aplicarAutomatica(escala) {
       modo = 'automatica';
-      escalaAtual = finitoPositivo(escala, escalaAtual);
+      // Escala é fração do teto (ESCALAS_QUALIDADE <= 1): escala > 1
+      // furava o teto do manifesto (escala 10 -> pixelRatio 12,5).
+      escalaAtual = Math.min(1, finitoPositivo(escala, escalaAtual));
       return snapshot();
     },
     aplicarManual(tetoManual) {
       modo = 'manual';
-      tetoManualAtual = finitoPositivo(tetoManual, tetoManualAtual);
+      // Teto do manifesto é teto nos dois modos: manual "media" (1)
+      // não pode passar de um manifesto com max_pixel_ratio < 1.
+      tetoManualAtual = Math.min(teto, finitoPositivo(tetoManual, tetoManualAtual));
       return snapshot();
     },
   };

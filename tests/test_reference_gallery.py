@@ -54,6 +54,57 @@ class ReferenceGalleryTests(unittest.TestCase):
             self.assertEqual(summaries["a"]["missing_views"], [])
             self.assertEqual(summaries["b"]["missing_views"], [])
 
+    def test_area_fora_do_slug_reprova_antes_de_ler_disco(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for area in ("../fora", "a/b", "/absoluta", "", "Maiuscula"):
+                with self.assertRaises(SystemExit, msg=area):
+                    MODULE.build_gallery(root, area, root / "media", root / "out.html")
+
+    def test_href_so_http_https_e_logical_path_confinado_ao_acervo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media_root = root / "media"
+            media_root.mkdir()
+            (root / "segredo.jpg").write_bytes(b"x")
+            card = MODULE.render_media_card(
+                {
+                    "media_id": "m1",
+                    "storage": {"logical_path": "../segredo.jpg"},
+                    "provenance": {"source_url": "javascript:alert(1)"},
+                },
+                "front",
+                True,
+                media_root,
+                root / "out",
+            )
+            self.assertNotIn("<img", card)
+            self.assertIn("caminho fora do acervo recusado", card)
+            self.assertNotIn('href="javascript:', card)
+            self.assertIn("URL de fonte recusada", card)
+
+            candidato = MODULE.render_candidate_card(
+                {
+                    "candidate_id": "c1",
+                    "file_title": "File:X.jpg",
+                    "page_url": "data:text/html,<script>1</script>",
+                    "notes": "nota solta",
+                },
+                "front",
+                True,
+            )
+            self.assertNotIn('href="data:', candidato)
+            self.assertIn("URL da página recusada", candidato)
+            self.assertIn("nota solta", candidato)
+
+    def test_url_segura_exige_host(self):
+        self.assertIsNone(MODULE.url_segura("https:///sem-host"))
+        self.assertIsNone(MODULE.url_segura("//example.org/proto-relativa"))
+        self.assertEqual(
+            MODULE.url_segura("https://commons.wikimedia.org/wiki/File:X.jpg"),
+            "https://commons.wikimedia.org/wiki/File:X.jpg",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

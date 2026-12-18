@@ -10,6 +10,7 @@ Papéis residentes:
 - ``water-core``: superfície da baía e foam visual-only da costa.
 Setores por célula são ``visual-cell`` (não residentes).
 """
+import re
 import unicodedata
 
 GROUND_CORE = "ground-core"
@@ -44,20 +45,45 @@ def _norm(text):
     return "".join(c for c in text if not unicodedata.combining(c)).lower()
 
 
+def _has_token(text, tokens):
+    # Token só casa fora de outra palavra: "cais" em "bancais" e
+    # "water" em "waterfall" não declaram papel nenhum. Separadores
+    # (_, -, :, +, |) seguem valendo: "foam_halo", "composite:...".
+    return any(re.search(rf"(?<![a-z]){re.escape(token)}(?![a-z])", text)
+               for token in tokens)
+
+
 def core_role(node):
     """Papel core de um nó GLB, ou None se não for chão nem água."""
-    extras = node.get("extras") or {}
+    extras = node.get("extras")
+    if not isinstance(extras, dict):
+        extras = {}
     declared = " ".join(_norm(extras.get(key)) for key in (
         "game_role", "boas_runtime_role", "ordax_semantic_roles",
         "boas_water_role", "boas_source", "ordax_semantic_layer",
     ))
     name = _norm(node.get("name"))
+    # Papel exato declarado é o vocabulário deste módulo: quem segue a
+    # mensagem de classify_big_node e declara "ground-core" tem de ser
+    # reconhecido (antes só "water-core" passava, por substring).
+    # Os dois papéis declarados ao mesmo tempo é conflito: sem papel,
+    # o nó grande falha fechado nomeado em vez de escolher um lado.
+    exact = [role for role in CORE_ROLES if _has_token(declared, (role,))]
+    if len(exact) == 1:
+        if exact[0] == GROUND_CORE and extras.get("boas_visual_only") is True:
+            return None
+        return exact[0]
+    if len(exact) > 1:
+        return None
     # Foam/costa visual-only nunca é chão, mesmo encostando no cais.
-    if extras.get("boas_visual_only") or any(t in declared or t in name for t in _WATER_TOKENS):
+    # visual-only só vale booleano de verdade: "false" (string do
+    # GLB/exportador) não pode transformar chão em água residente.
+    if extras.get("boas_visual_only") is True or _has_token(declared, _WATER_TOKENS) \
+            or _has_token(name, _WATER_TOKENS):
         # "water" solto em layer de gameplay não basta se for colisão.
-        if "collision_source" not in declared and "gameplay_terrain" not in declared:
+        if not _has_token(declared, ("collision_source", "gameplay_terrain")):
             return WATER_CORE
-    if any(t in declared or t in name for t in _GROUND_TOKENS):
+    if _has_token(declared, _GROUND_TOKENS) or _has_token(name, _GROUND_TOKENS):
         return GROUND_CORE
     return None
 

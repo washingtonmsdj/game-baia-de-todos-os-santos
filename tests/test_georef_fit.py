@@ -1,5 +1,9 @@
 import importlib.util
+import json
 import math
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -61,6 +65,60 @@ class GeorefFitTests(unittest.TestCase):
         self.assertAlmostEqual(result["scale_blender_units_per_meter"], 1.003, places=8)
         self.assertAlmostEqual(result["rotation_epsg3857_to_blender_deg"], 7.25, places=7)
         self.assertLess(result["rms_residual_blender_units"], 1e-5)
+
+    def test_cli_hints_estrito_e_limiares(self):
+        # "objects" duplicado fazia a última vencer no json.loads cru e
+        # trocava os anchors; centro NaN saía literal no relatório; raiz
+        # lista crashava opaco; --target-rms inf aprovava RMS qualquer
+        # como candidate (sonda 18/12).
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            osm = d / "map.osm"
+            osm.write_text(
+                '<osm><node id="1" lat="-12.97" lon="-38.51"/>'
+                '<node id="2" lat="-12.96" lon="-38.50"/>'
+                '<way id="10"><nd ref="1"/><nd ref="2"/>'
+                '<tag k="building" v="yes"/></way></osm>',
+                encoding="utf-8",
+            )
+            hints = d / "hints.json"
+            out = d / "fit.json"
+
+            def rodar(*extra):
+                out.write_text("SENTINEL", encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(MODULE_PATH), "--hints", str(hints),
+                     "--osm", str(osm), "--output", str(out), *extra],
+                    capture_output=True, text=True,
+                )
+                return proc, out.read_text(encoding="utf-8")
+
+            valido = {"objects": [{"name": "a", "osm_ids": [10],
+                                    "bounds_world": {"center": [0, 0, 0]}}]}
+            for texto in (
+                '{"objects":[],"objects":[{"name":"a","osm_ids":[10],'
+                '"bounds_world":{"center":[0,0,0]}}]}',
+                '{"objects":[{"name":"a","osm_ids":[10],'
+                '"bounds_world":{"center":[NaN,0,0]}}]}',
+                "[]",
+            ):
+                hints.write_text(texto, encoding="utf-8")
+                proc, gravado = rodar()
+                self.assertNotEqual(proc.returncode, 0, texto)
+                self.assertEqual(gravado, "SENTINEL", texto)
+                self.assertIn("entrada inválida", proc.stderr, texto)
+
+            hints.write_text(json.dumps(valido), encoding="utf-8")
+            for extra in (("--target-rms", "inf"), ("--max-residual", "nan"),
+                          ("--target-rms", "-1")):
+                proc, gravado = rodar(*extra)
+                self.assertNotEqual(proc.returncode, 0, extra)
+                self.assertEqual(gravado, "SENTINEL", extra)
+
+            # Caminho válido inalterado: 1 anchor < mínimo declarado.
+            proc, gravado = rodar()
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertEqual(json.loads(gravado)["matched_anchor_count"], 1)
 
 
 if __name__ == "__main__":

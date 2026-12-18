@@ -28,7 +28,7 @@ function rodar(modo,extra={}){
     config.viagens=gerarViagensIa(rede,{quantidade:8}).viagens;
     config.planejarProximaViagem=({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia});
   }
-  const sim=new UrbanSimulation(config,4.8,prepararFonteCalcada({doc,config,quantidade:6}),null);
+  const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},prepararFonteCalcada({doc,config,quantidade:6}),null);
   let esperaTotal=0,paradoMax=0;
   for(let i=0;i<240*60;i++){
     sim.update(1/60,null);

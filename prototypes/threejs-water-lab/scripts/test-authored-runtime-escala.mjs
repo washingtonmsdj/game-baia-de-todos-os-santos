@@ -20,7 +20,8 @@ const docSint = {id: 'sintetico', approved: false, decals: {items: []}, meshes: 
 ]};
 const obj = criarObjetoAuthoredStreets(docSint);
 ok(obj.userData.stats.triangles === verts / 3, 'criarObjeto sintetico grande sem RangeError');
-ok(obj.children[0].geometry.attributes.position.array instanceof Float32Array,
+// Estrutura do streaming: grupo -> subgrupo (setor/rede inteira) -> mesh.
+ok(obj.children[0].children[0].geometry.attributes.position.array instanceof Float32Array,
    'posicoes pre-alocadas Float32Array');
 
 const rede = new URL('../public/world/releases/authored-streets/mvp-network.json', import.meta.url);
@@ -69,6 +70,11 @@ t = Date.now();
 const r = recortarMalhaExata({positions: tp, indices: ti}, cob);
 const msRecorte = Date.now() - t;
 console.log(`recorte bounds ${ti.length / 3} tris -> ${r.mesh.indices.length / 3} em ${msRecorte} ms (tocados ${r.tocados})`);
+// Marcador da assinatura do vermelho conhecido declarado no agregador
+// (run-tests-core.mjs): só sai quando o teto abaixo estoura, para o
+// agregador distinguir esta falha de qualquer outra morte deste arquivo.
+if (msRecorte >= 20000)
+  console.log(`BOAS-VERMELHO-CONHECIDO: recorte-escala ms=${msRecorte} teto-ms=20000`);
 ok(msRecorte < 20000, 'recorte da rede inteira em segundos, nao minutos');
 
 // Equivalencia: 20 mil pontos deterministicos; dentro da cobertura autoral

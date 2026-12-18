@@ -63,8 +63,27 @@ check('contrato main: guarda estado, reaplica no resize e vigia DPR', () => {
     'pixelRatioAtual.aplicarManual(tetoPixel)',
     'renderer.setPixelRatio(pixelRatioAtual.desejado(devicePixelRatio))',
     'pixelRatioAtual:pixelRatioAtual.snapshot()',
-    'verificarDpr();const elapsed',
+    'verificarDpr();sincronizarAudio();',
   ]) assert.ok(main.includes(trecho), `main sem: ${trecho}`);
+});
+
+check('escala >1 e manual acima do manifesto nao furam o teto', () => {
+  const s = createPixelRatioState({ tetoManifesto: 1.25 });
+  s.aplicarAutomatica(10);
+  assert.ok(perto(s.desejado(2), 1.25));
+  const fraco = createPixelRatioState({ tetoManifesto: 0.75 });
+  fraco.aplicarManual(1); // manual media nao passa do manifesto
+  assert.ok(perto(fraco.desejado(2), 0.75));
+});
+
+check('piso 0.35 nao fura teto do manifesto nem DPR menor', () => {
+  const fraco = createPixelRatioState({ tetoManifesto: 0.25 });
+  fraco.aplicarAutomatica(0.7);
+  assert.ok(perto(fraco.desejado(2), 0.25));
+  assert.ok(perto(fraco.desejado(0.2), 0.2));
+  const s = createPixelRatioState({ tetoManifesto: 1.25 });
+  s.aplicarAutomatica(0.7);
+  assert.ok(perto(s.desejado(0.2), 0.2)); // DPR limita, piso nao sobe
 });
 
 console.log(`\n${passou}/${passou} verdes`);

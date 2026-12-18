@@ -1,0 +1,7 @@
+# Config do gitleaks (nº 16). Sem allowlist: exceção futura exige
+# justificativa na mesma linha e registro em docs/reports/seguranca/.
+# Allowlist genérica é proibida (prep-16 §9).
+title = "Bay of All Saints"
+
+[extend]
+useDefault = true

@@ -1,5 +1,7 @@
 # Área `mvp-centro-lacerda`
 
+> **Estado (17/12/2026):** produção B30 · autoria B41 · validação B56 · candidata local B57, candidatas com `approved=false`. Fonte viva: `production.json` + `blender-revisions.json` desta pasta (não duplicar a tabela aqui).
+
 ## Objetivo
 
 Concentrar o primeiro vertical slice de **Bay of All Saints** no corredor Cidade Alta → Elevador Lacerda → Cidade Baixa → Praça Cairu → Mercado Modelo com fidelidade espacial e visual alta.
@@ -15,9 +17,9 @@ Os arquivos canônicos desta área são:
 - `locations.json` — locais/assets que precisam existir e seu nível de fidelidade;
 - `media-manifest.json` — referências visuais catalogadas e sua proveniência.
 
-## Revisão veicular do terreno — B40
+## Revisão veicular do terreno — B40 (histórico, 04/10/2026)
 
-A candidata de modelagem registrada é B40; produção continua B30. A Rondesp V25
+À época, a candidata de modelagem registrada era B40; produção continua B30. Estado atual no bloco do topo. A Rondesp V25
 permanece como biblioteca separada, com câmera de revisão sobre o motorista.
 A prévia contínua da Montanha ocupa frames 241–1038 (97,79 m). Espaço reproduz
 na janela do Blender. Trata-se de movimento cinemático; suspensão e física

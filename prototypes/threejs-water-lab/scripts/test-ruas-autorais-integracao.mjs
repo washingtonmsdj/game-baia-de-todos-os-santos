@@ -34,4 +34,42 @@ const redeBaixa = {spawn: [0, 68.36, 0], surfaces: [
 ]};
 ok(Math.abs(limiteQueda(redeBaixa) - 2.25) < 1e-9, 'Cidade Baixa (7,25 m) nao reseta: limite 2,25 m, nao spawn-20=48,36');
 ok(limiteQueda({spawn: [0, 68.36, 0], surfaces: []}) === 68.36 - 20, 'sem superficies, fallback declarado spawn-20');
+// C3: limite nasce da particao real — mesh invalida (sem indices validos)
+// ou lateral vazada com vertice a -100 m nao derruba o limite.
+const comLixo = {spawn: [0, 68.36, 0], surfaces: [
+  ...redeBaixa.surfaces,
+  {role: 'authored_ground', positions: [0, -100, 0, 1, -100, 0, 0, -100, 1], indices: [0, 1, 9]},
+  {role: 'lateral_collision', positions: [0, -100, 0, 1, -100, 0, 0, -100, 1], indices: [0, 1, 2]},
+]};
+ok(Math.abs(limiteQueda(comLixo) - 2.25) < 1e-9, 'mesh invalida/lateral a -100 m nao altera limiteQueda (particao, nao surfaces cru)');
+// Vertice finito absurdo em mesh VALIDA (indices ok) nao nasce limite:
+// -1e308 desligava o reset de queda para sempre, +1e308 sozinho
+// resetava em loop e spawn NaN gerava limite NaN (comparacao falsa).
+const meshY = (y) => ({role: 'authored_ground',
+  positions: [0, y, 0, 1, y, 0, 0, y, 1], indices: [0, 1, 2]});
+ok(Math.abs(limiteQueda({spawn: [0, 68.36, 0],
+  surfaces: [meshY(7.25), meshY(-1e308), meshY(-10000)]}) - 2.25) < 1e-9,
+  'Y absurdo em mesh valida nao derruba limiteQueda');
+ok(limiteQueda({spawn: [0, 68.36, 0], surfaces: [meshY(1e308)]}) === 68.36 - 20,
+  'so Y absurdo alto: fallback spawn-20, sem reset em loop');
+ok(limiteQueda({spawn: [0, NaN, 0], surfaces: []}) === -20,
+  'spawn NaN sem chao: limite finito declarado -20');
+ok(limiteQueda({spawn: [0, 1e308, 0], surfaces: []}) === -20,
+  'spawn absurdo sem chao: limite finito declarado -20');
+ok(Math.abs(limiteQueda({spawn: [0, 68.36, 0],
+  surfaces: [meshY(-16)]}) - -21) < 1e-9,
+  'chao baixo legitimo (-16, batimetria) segue contando');
+// Validador fail-closed: NaN/índice fora/mesh vazia não viram chão sumido.
+// positions ausente/null com índices válidos lançava TypeError (a checagem
+// de faixa lia positions.length sem guarda) em vez de reprovar nomeada.
+for (const mesh of [
+  {role: 'x', positions: [0,0,0, NaN,0,0, 0,0,1], indices: [0,1,2]},
+  {role: 'x', positions: [0,0,0, 1,0,0, 0,0,1], indices: [0,1,99]},
+  {role: 'x', positions: [], indices: []},
+  {role: 'x', indices: [0,1,2]},
+  {role: 'x', positions: null, indices: [0,1,2]},
+]) ok(!validarAuthoredStreets({schema: 'boas/authored-streets-v1',
+  approved: false, gates: {passed: true}, meshes: [mesh]}).ok,
+  'mesh autoral inválida reprova nomeada');
+
 console.log(n + '/' + n + ' verdes');

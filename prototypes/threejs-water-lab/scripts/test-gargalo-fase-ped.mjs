@@ -29,7 +29,7 @@ const novaSim = () => new UrbanSimulation({
   crossing: { points: rede.crossings[0].points },
   phases: fasesReais, routes: fixture.routes, viagens,
   planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
-}, 4.8);
+},{comprimento:4.8,largura:2.05});
 
 const grafoReta = () => new GrafoNPC({
   schema: 'boas/pedestrian-runtime-v1', coordinate_space: 'X,Z,-Y',

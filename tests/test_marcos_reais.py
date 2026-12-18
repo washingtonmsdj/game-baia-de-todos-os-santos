@@ -55,6 +55,28 @@ class TestMarcosReais(unittest.TestCase):
         self.assertEqual([a['id'] for a in doc['ausentes']],
                          ['praca-castro-alves', 'praca-tome-de-sousa', 'palacio-rio-branco'])
 
+    def test_fonte_malformada_reprova_sem_inventar_marco(self):
+        # json.loads cru: chave duplicada fazia a ultima "city" vencer e
+        # NaN virava posicao, gerando marcos.json invalido p/ o runtime.
+        for texto in (
+            '{"city":{"buildings":[]},"city":{"buildings":['
+            '{"name":"Mercado Modelo","polygon":[[0,0],[10,0],[10,10]]}]}}',
+            '{"city":{"buildings":[{"name":"Mercado Modelo",'
+            '"polygon":[[NaN,0],[10,0],[10,10]]}]}}',
+            '[]',
+        ):
+            root = self.repo(com_glb=False)
+            (root / 'prototypes/threejs-water-lab/public/data/'
+                    'foundation_runtime.json').write_text(texto)
+            with self.assertRaises(ValueError):
+                mr.gerar(root)
+        root = self.repo(com_glb=False)
+        (root / 'world/areas/mvp-centro-lacerda/locations.json').write_text(
+            '{"locations":[],"locations":[{"location_id":"mercado-modelo",'
+            '"osm":{"id":59392558}}]}')
+        with self.assertRaises(ValueError):
+            mr.gerar(root)
+
     def test_sem_fonte_falha_fechado(self):
         with self.assertRaises(SystemExit):
             mr.gerar(self.repo(com_glb=False, com_foundation=False))

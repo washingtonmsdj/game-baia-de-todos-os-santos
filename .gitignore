@@ -51,3 +51,21 @@ captures/
 prototypes/threejs-water-lab/scripts/inspect-visual.cjs
 automation/blender/r30a13_extract_route_anchors.py
 docs/reports/blender/r30a13/
+
+# Segredos (nº 16): nunca versionar credencial/chave local.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials*
+*secret*
+.envrc
+.netrc
+.npmrc

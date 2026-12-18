@@ -1,10 +1,19 @@
 """Contrato de produção compartilhado pelos exportadores; sem dependência de engine."""
 import hashlib
-import json
+import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.runtime.json_estrito import carregar_json_estrito
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / 'world/areas/mvp-centro-lacerda/production.json'
+# Mesmo teto de sanidade de coordenada dos demais gates (50 km): célula
+# ou raio acima disso não é streaming, é dado absurdo que colapsa a
+# setorização (divisão por célula infinita põe a cidade numa célula só).
+DISTANCIA_MAX_M = 50000.0
+MAX_FPS_MAX = 1000.0
 
 
 def sha256(path):
@@ -16,33 +25,74 @@ def sha256(path):
 
 
 def resolve(relative):
+    if not isinstance(relative, str) or not relative:
+        raise ValueError(f'Caminho fora do repositório: {relative!r}')
     path = (ROOT / relative).resolve()
     if not path.is_relative_to(ROOT) or Path(relative).is_absolute():
         raise ValueError(f'Caminho fora do repositório: {relative}')
     return path
 
 
+def _objeto(valor, nome):
+    if not isinstance(valor, dict):
+        raise ValueError(f'Contrato de produção: {nome} deve ser objeto')
+    return valor
+
+
+def _numero(valor, nome, maximo):
+    # Bool não é número, texto não coage e NaN/Infinity não atravessam
+    # comparação: ``max_fps: NaN`` passava no antigo ``<= 0`` e ia parar
+    # no pacote de runtime como JSON que o JSON.parse rejeita; idem
+    # ``cell_m: Infinity``/``concurrency: 2.5``/``True`` (sonda 17/12).
+    # O schema não valida o interior de streaming/render: este é o gate.
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ValueError(f'Contrato de produção: {nome} não-numérico: {valor!r}')
+    if not math.isfinite(valor) or not 0 < valor <= maximo:
+        raise ValueError(
+            f'Contrato de produção: {nome} fora do domínio (0, {maximo}]: {valor!r}')
+    return valor
+
+
 def load_contract():
-    data = json.loads(CONTRACT.read_text(encoding='utf-8'))
-    if data['schema'] != 'boas/production-v1':
+    # Parser estrito SSOT: NaN/Infinity e chave duplicada (última vencia
+    # em silêncio) reprovam nomeados, como nos demais gates de dados.
+    data = _objeto(
+        carregar_json_estrito(CONTRACT.read_text(encoding='utf-8')), 'raiz')
+    if data.get('schema') != 'boas/production-v1':
         raise ValueError('Contrato de produção incompatível')
-    if data['coordinates']['runtime'] != 'X,Z,-Y' or data['coordinates']['meters_per_unit'] != 1:
+    coordinates = _objeto(data.get('coordinates'), 'coordinates')
+    meters = coordinates.get('meters_per_unit')
+    if (coordinates.get('runtime') != 'X,Z,-Y'
+            or isinstance(meters, bool)
+            or not isinstance(meters, (int, float)) or meters != 1):
         raise ValueError('Conversão de coordenadas não suportada; exige migração explícita')
-    for source in (data['world_source'], data['vehicle']['source']):
-        resolve(source['file'])
-        if len(source['sha256']) != 64 or any(c not in '0123456789abcdef' for c in source['sha256']):
+    vehicle = _objeto(data.get('vehicle'), 'vehicle')
+    for source in (_objeto(data.get('world_source'), 'world_source'),
+                   _objeto(vehicle.get('source'), 'vehicle.source')):
+        resolve(source.get('file'))
+        digest = source.get('sha256')
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(c not in '0123456789abcdef' for c in digest)):
             raise ValueError('Hash de fonte inválido')
-        if not source.get('scene'):
+        if not isinstance(source.get('scene'), str) or not source['scene']:
             raise ValueError('Cena-fonte não declarada')
-    for path in data['staging'].values():
+    for path in _objeto(data.get('staging'), 'staging').values():
         resolve(path)
-    streaming = data['runtime']['streaming']
-    if not (0 < streaming['cell_m'] and 0 < streaming['load_radius_m'] < streaming['unload_radius_m']):
+    runtime = _objeto(data.get('runtime'), 'runtime')
+    streaming = _objeto(runtime.get('streaming'), 'runtime.streaming')
+    _numero(streaming.get('cell_m'), 'streaming.cell_m', DISTANCIA_MAX_M)
+    load_radius = _numero(
+        streaming.get('load_radius_m'), 'streaming.load_radius_m', DISTANCIA_MAX_M)
+    unload_radius = _numero(
+        streaming.get('unload_radius_m'), 'streaming.unload_radius_m', DISTANCIA_MAX_M)
+    if not load_radius < unload_radius:
         raise ValueError('Raio/histerese de streaming inválidos')
-    if not 1 <= streaming['concurrency'] <= 8:
+    concurrency = streaming.get('concurrency')
+    if (isinstance(concurrency, bool) or not isinstance(concurrency, int)
+            or not 1 <= concurrency <= 8):
         raise ValueError('Concorrência inválida')
-    if data['runtime']['render']['max_fps'] <= 0:
-        raise ValueError('Orçamento de frames inválido')
+    render = _objeto(runtime.get('render'), 'runtime.render')
+    _numero(render.get('max_fps'), 'render.max_fps', MAX_FPS_MAX)
     return data
 
 

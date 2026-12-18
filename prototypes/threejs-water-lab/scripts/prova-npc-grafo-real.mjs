@@ -10,7 +10,7 @@ const config=JSON.parse(readFileSync(new URL('../public/data/urban_slice.json',i
 const fonte=prepararFontePedonal({real,config});
 console.log('fonte',JSON.stringify(fonte.resumo,null,1));
 if(fonte.fonte!=='real-drapeado'){console.error('FALHOU: caiu para slice:',fonte.motivo);process.exit(1);}
-const sim=new UrbanSimulation(config,4.8,fonte);
+const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonte);
 let maxPasso=0,antes=sim.pedestrians.map(p=>p.p.slice());
 for(let i=0;i<60*600;i++){
   sim.updatePedestrians(1/60,null);

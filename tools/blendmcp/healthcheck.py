@@ -4,11 +4,15 @@ import argparse
 import json
 import socket
 import sys
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.runtime.json_estrito import carregar_json_estrito
 
 
 def request(host: str, port: int, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-    data = json.dumps(payload).encode("utf-8")
+    data = json.dumps(payload, allow_nan=False).encode("utf-8")
     with socket.create_connection((host, port), timeout=timeout) as sock:
         sock.settimeout(timeout)
         sock.sendall(data)
@@ -19,9 +23,20 @@ def request(host: str, port: int, payload: dict[str, Any], timeout: float) -> di
                 break
             buffer.extend(chunk)
             try:
-                return json.loads(buffer.decode("utf-8"))
+                # Parser estrito SSOT: chave duplicada fazia a última
+                # vencer ("status":"error","status":"success" fingia
+                # sucesso) e NaN/Infinity/overflow atravessavam para o
+                # relatório; raiz não-objeto crashava os chamadores
+                # no .get. JSONDecodeError segue sendo "incompleto,
+                # espera o próximo chunk"; o resto reprova nomeado.
+                doc = carregar_json_estrito(buffer.decode("utf-8"))
             except json.JSONDecodeError:
                 continue
+            except ValueError as exc:
+                raise RuntimeError(f"BlendMCP invalid JSON response: {exc}") from None
+            if not isinstance(doc, dict):
+                raise RuntimeError("BlendMCP invalid JSON response: root must be an object")
+            return doc
     raise RuntimeError("BlendMCP closed connection without a complete JSON response")
 
 
@@ -74,7 +89,7 @@ def main() -> int:
         version, version_method = addon_version(args.host, args.port, args.timeout)
         blend_file = scene_file(args.host, args.port, args.timeout)
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2, allow_nan=False))
         return 2
 
     scene_result = scene.get("result") if scene.get("status") == "success" else None
@@ -97,7 +112,7 @@ def main() -> int:
         "scene": scene_result,
         "checks": checks,
     }
-    print(json.dumps(output, ensure_ascii=False, indent=2))
+    print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
     return 0 if ok else 1
 
 

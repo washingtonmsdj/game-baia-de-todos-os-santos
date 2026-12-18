@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +41,53 @@ class TerrainRoadProfileTests(unittest.TestCase):
         self.assertIn("nodata", result["flags"])
         self.assertIsNone(result["max_abs_grade"])
         self.assertEqual(result["flagged_segments"], [])
+
+    def test_cli_reprova_entrada_e_limiares_invalidos_sem_escrever(self):
+        script = ROOT / "tools/terrain/audit_road_profiles.py"
+        valida = (
+            '{"schema":"bay-of-all-saints/osm-structure-v2","features":[]}'
+        )
+        casos = [
+            # schema duplicado: a última vencia e aprovava o não suportado
+            ('{"schema":"lixo","schema":"bay-of-all-saints/osm-structure-v2",'
+             '"features":[]}', []),
+            ("[]", []),
+            ('{"schema":"bay-of-all-saints/osm-structure-v2",'
+             '"features":{}}', []),
+            (valida, ["--spacing-m", "nan"]),
+            (valida, ["--grade-review", "inf"]),
+            (valida, ["--jump-review-m", "nan"]),
+            (valida, ["--max-samples-per-feature", "1"]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            estrutura = base / "structure.json"
+            saida = base / "out.json"
+            for texto, extras in casos:
+                estrutura.write_text(texto, encoding="utf-8")
+                saida.write_text("sentinela", encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--dem", str(base / "x.tif"),
+                     "--structure", str(estrutura), "--output", str(saida),
+                     *extras],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, (texto, extras))
+                self.assertNotIn("Traceback", proc.stderr, (texto, extras))
+                self.assertEqual(
+                    saida.read_text(encoding="utf-8"), "sentinela",
+                    (texto, extras),
+                )
+            # Entrada sã passa da fronteira (para no rasterio ausente ou
+            # no DEM inexistente, nunca em reprovação da estrutura).
+            estrutura.write_text(valida, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), "--dem", str(base / "x.tif"),
+                 "--structure", str(estrutura), "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertNotIn("entrada inválida", proc.stderr)
+            self.assertNotIn("schema estrutural não suportado", proc.stderr)
 
 
 if __name__ == "__main__":

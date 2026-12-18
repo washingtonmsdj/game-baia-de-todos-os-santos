@@ -2,7 +2,7 @@
 import fs from 'fs';
 import {createCoast} from '../src/coastCore.mjs';
 const root=process.argv[2]||'public';
-const doc=JSON.parse(fs.readFileSync(root+'/data/coast/coast.json'));
+const doc=(()=>{const d=root+'/data/coast/setores/';const g=JSON.parse(fs.readFileSync(d+'global.json'));const meshes=[];for(const e of g.setores){const s=JSON.parse(fs.readFileSync(d+e.file));for(const m of s.meshes)meshes.push({...m,setor:s.id});}return {...g,meshes};})();
 const coast=createCoast(doc); if(!coast.ok){console.log(coast.problems);process.exit(1);}
 const surf=JSON.parse(fs.readFileSync(root+'/data/official_surfaces.json'));
 const m=surf.meshes.find(m=>m.role==='terrain');

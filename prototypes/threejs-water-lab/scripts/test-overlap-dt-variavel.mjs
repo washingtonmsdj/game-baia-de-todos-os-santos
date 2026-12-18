@@ -29,7 +29,7 @@ function novaSim(modo){
     config.viagens=gerarViagensIa(rede,{quantidade:8}).viagens;
     config.planejarProximaViagem=({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia});
   }
-  return new UrbanSimulation(config,4.8,prepararFonteCalcada({doc,config,quantidade:6}),null);
+  return new UrbanSimulation(config,{comprimento:4.8,largura:2.05},prepararFonteCalcada({doc,config,quantidade:6}),null);
 }
 function rodar(modo,dtFn,segundos){
   const sim=novaSim(modo);let t=0,i=0;

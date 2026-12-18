@@ -52,5 +52,32 @@ ok(pecasForaDaFaixa, 'nenhuma peça restante fica dentro da faixa sobre a pista'
 r = recortarTrianguloExato(T(40, 0, 40, 46, 0, 40, 40, 0, 46), cob);
 ok(r === null, 'terreno fora da planta da pista fica intacto');
 
+// 8) triângulo de cobertura gigante (20 km, válido no teto de 50 km):
+// não itera ~100 milhões de células de 2 m na criação (travava o boot);
+// vai p/ `grandes` e segue recortando dentro/fora/igual, sem célula.
+const cobGrande = criarCoberturaExata({meshes: [{layer: 'collision', collision: 'ground',
+  positions: [0, 0, 0, 20000, 0, 0, 0, 0, 20000], indices: [0, 1, 2]}]});
+ok(cobGrande.grandes.length === 1 && cobGrande.cells.size === 0,
+  'cobertura gigante vai p/ grandes, sem explodir células');
+r = recortarTrianguloExato(T(10, 0, 10, 20, 0, 10, 10, 0, 20), cobGrande);
+ok(r !== null && areaDe(r) < 1e-6, 'terreno dentro da cobertura gigante é apagado');
+r = recortarTrianguloExato(T(30000, 0, 30000, 30010, 0, 30000, 30000, 0, 30010), cobGrande);
+ok(r === null, 'terreno fora da cobertura gigante fica intacto');
+r = recortarTrianguloExato(T(0, 0, 0, 20000, 0, 0, 0, 0, 20000), cobGrande);
+ok(r !== null && areaDe(r) < 1e-6, 'terreno igual à cobertura gigante é apagado sem varrer células vazias');
+
+// 9) grande + cobertura densa (caminho por células): o grande continua
+// candidato em cada célula e o terreno dentro dele some.
+const posDensa = [0, 0, 0, 20000, 0, 0, 0, 0, 20000], idxDensa = [0, 1, 2];
+for (let i = 0; i < 100; i++) {
+  const x = i % 10, z = (i / 10) | 0, b = posDensa.length / 3;
+  posDensa.push(x, 0, z, x + 1, 0, z, x, 0, z + 1); idxDensa.push(b, b + 1, b + 2);
+}
+const cobDensa = criarCoberturaExata({meshes: [{layer: 'collision', collision: 'ground',
+  positions: posDensa, indices: idxDensa}]});
+r = recortarTrianguloExato(T(2, 0, 2, 8, 0, 2, 2, 0, 8), cobDensa);
+ok(cobDensa.grandes.length === 1 && r !== null && areaDe(r) < 1e-6,
+  'grande segue candidato no caminho denso por células');
+
 console.log(falhas ? falhas + ' falha(s)' : 'OK: recorte sensível a altura e inclinação');
 process.exit(falhas ? 1 : 0);

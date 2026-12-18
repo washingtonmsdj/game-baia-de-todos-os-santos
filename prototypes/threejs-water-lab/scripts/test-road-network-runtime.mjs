@@ -12,6 +12,19 @@ ok(r.rotas.length===2&&r.rotas.every(x=>x.length_m>0&&x.arestas>0),'rotas somada
 // 2 spawn inválido não vira posição inventada
 ok(spawnVeiculoDoDado({spawns:{vehicle:{position:[1,2],heading:0}}})===null,'spawn curto rejeitado');
 ok(spawnVeiculoDoDado(null)===null,'sem doc, sem spawn');
+// Finito absurdo passava com a rede loaded e o criarVeiculo lancava
+// no teto de coordenada: spawn invalido vira null (fallback projecao
+// da rota chile), nunca posicao/direcao inventada.
+for(const mut of [
+  d=>{d.spawns.vehicle.position=[1e308,0,0];},
+  d=>{d.spawns.vehicle.position=[60000,0,0];},
+  d=>{d.spawns.vehicle.heading=1e308;},
+  d=>{d.spawns.vehicle.distance_from_player_spawn_m=-5;},
+  d=>{d.spawns.vehicle.edge_id={};},
+]){const d=structuredClone(doc);mut(d);
+  ok(spawnVeiculoDoDado(d)===null&&resumirRedeRuntime(d).vehicleSpawn===null,
+    'spawn absurdo rejeitado sem derrubar a rede');}
+ok(spawnVeiculoDoDado(doc).heading===doc.spawns.vehicle.heading,'spawn real segue valido');
 // 3 schema errado reprova declarado
 ok(resumirRedeRuntime({schema:'outro'}).loaded===false,'schema errado');
 // 4 rede quebrada reprova na revalidação do runtime
@@ -23,4 +36,18 @@ ok(bom.resumo.loaded&&bom.rede===doc,'fetch ok');
 // 6 HTTP 404 é declarado, não escondido
 const falta=await carregarRoadNetwork(async()=>({ok:false,status:404}));
 ok(!falta.resumo.loaded&&/404/.test(falta.resumo.erro)&&falta.rede===null,'404 declarado');
+// ok coagido ('false'/1/[], truthy) nao carrega rede de HTTP de erro.
+for(const okCoagido of ['false',1,[]]){
+  const r=await carregarRoadNetwork(async()=>({ok:okCoagido,status:404,json:async()=>doc}));
+  ok(!r.resumo.loaded&&/404/.test(r.resumo.erro)&&r.rede===null,`ok coagido ${JSON.stringify(okCoagido)} nao carrega`);
+}
+// Valor lancado ilegiveis nao quebra o catch (loader nunca lanca).
+for(const valor of [Object.create(null),{get message(){throw new Error('getter')}}]){
+  const r=await carregarRoadNetwork(async()=>{throw valor});
+  ok(!r.resumo.loaded&&/ileg/.test(r.resumo.erro)&&r.rede===null,'erro ilegiveis declarado');
+}
+{
+  const r=await carregarRoadNetwork(async()=>{throw new Error('rede caiu')});
+  ok(!r.resumo.loaded&&r.resumo.erro==='rede caiu','erro real exato');
+}
 console.log(`road-network runtime ${n}/${n}`);

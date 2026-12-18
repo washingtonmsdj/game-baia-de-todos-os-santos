@@ -29,7 +29,7 @@ function rodar(modo,extra={}){
     config.viagens=gerarViagensIa(rede,{quantidade:8}).viagens;
     config.planejarProximaViagem=({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia});
   }
-  const sim=new UrbanSimulation(config,4.8,prepararFonteCalcada({doc,config,quantidade:6}),null);
+  const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},prepararFonteCalcada({doc,config,quantidade:6}),null);
   let paradoMax=0,esperaTotal=0,esperaPedMax=0;const esperaPed={};
   for(let i=0;i<240*60;i++){
     sim.update(1/60,null);
@@ -50,7 +50,7 @@ ok('snapshot declara demanda veicular e tempo fixo desliga o gap-out',()=>{
   const config={signals:rede.signals,junction:rede.junction,
     crossing:{points:rede.crossings[0].points},phases:fases,routes:fixture.routes,
     veiculoSobDemanda:false};
-  const sim=new UrbanSimulation(config,4.8,prepararFonteCalcada({doc,config,quantidade:6}),null);
+  const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},prepararFonteCalcada({doc,config,quantidade:6}),null);
   for(let i=0;i<60*60;i++)sim.update(1/60,null);
   assert.equal(sim.metrics.veiculoGapOuts,0);
   const snap=sim.snapshot();

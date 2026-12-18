@@ -6,7 +6,7 @@ const config={status:'terrain_review',junction:[0,0,0],
  signals:[{group:'main',stop_position:[0,0,-20]},{group:'side',stop_position:[-16,0,0]}],
  phases:[{name:'ped',group:'ped',seconds:1000},{name:'main',group:'main',seconds:5}],
  crossing:{points:[[0,0,-4],[0,0,4]]}};
-const sim=new UrbanSimulation(config);
+const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05});
 assert.equal(sim.pedestrians.length,6);
 let crossed=false;
 for(let i=0;i<60*90;i++){sim.updatePedestrians(1/60,null);if(sim.pedestrians.some(p=>p.crossing))crossed=true;if(sim.metrics.pedestrianCrossings>=1)break;}

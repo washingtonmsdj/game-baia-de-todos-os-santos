@@ -1,8 +1,62 @@
 """Executa script versionável na janela BlendMCP existente; nunca abre Blender."""
 import argparse
 import json
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from healthcheck import request
+from tools.runtime.json_estrito import carregar_json_estrito
+
+
+def _doc_objeto_estrito(texto, rotulo):
+    # Parser estrito SSOT: chave duplicada fazia a última vencer em
+    # silêncio (dois "file"/"source_file" trocavam a janela adotada) e
+    # NaN atravessava para o current-session.json regravado; raiz
+    # não-objeto crashava com TypeError opaco em vez de reprovar nomeado.
+    try:
+        doc = carregar_json_estrito(texto)
+    except ValueError as exc:
+        raise ValueError(f'{rotulo} inválido: {exc}') from None
+    if not isinstance(doc, dict):
+        raise ValueError(f'{rotulo} inválido: raiz deve ser objeto')
+    return doc
+
+
+def adotar_sessao(result, root, port):
+    """Registra a janela observada em current-session.json; devolve o doc."""
+    bruto = result.get('result', {}).get('result') if isinstance(result.get('result'), dict) else None
+    if not isinstance(bruto, str):
+        raise ValueError('Sessão observada inválida: resultado deve ser texto JSON')
+    observed = _doc_objeto_estrito(bruto.strip(), 'Sessão observada')
+    arquivo = observed.get('file')
+    if not isinstance(arquivo, str) or not arquivo:
+        raise ValueError('Sessão observada inválida: file deve ser texto não-vazio')
+    pid = observed.get('pid')
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ValueError('Sessão observada inválida: pid deve ser inteiro positivo')
+    cena = observed.get('scene')
+    if not isinstance(cena, str) or not cena:
+        raise ValueError('Sessão observada inválida: scene deve ser texto não-vazio')
+    observed_path = Path(arquivo).resolve()
+    if not observed_path.is_relative_to(root / 'blender'):
+        raise ValueError('Janela de outro projeto; não adotar')
+    session = root / 'artifacts/blender-sessions/current-session.json'
+    existing = _doc_objeto_estrito(session.read_text(encoding='utf8'), 'Sessão atual') if session.exists() else {}
+    if 'source_file' in existing:
+        existing['recovered_source_file'] = existing.pop('source_file')
+    if 'source_sha256' in existing:
+        existing['recovered_source_sha256'] = existing.pop('source_sha256')
+    existing.update({'pid': pid, 'mcp_port': port,
+                     'observed_file': observed_path.relative_to(root).as_posix(), 'scene': cena})
+    # Serializa antes de escrever: não-finito herdado da sessão anterior
+    # reprova sem gravar parcial nem literal NaN no arquivo.
+    texto = json.dumps(existing, ensure_ascii=False, indent=2, allow_nan=False)
+    session.parent.mkdir(parents=True, exist_ok=True)
+    session.write_text(texto, encoding='utf8')
+    return existing
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -32,17 +86,7 @@ if __name__ == '__main__':
     code+='runpy.run_path('+repr(str(script))+', run_name="__main__", init_globals='+repr(values)+')'
     result = request('127.0.0.1', args.port, {'type':'execute_code','params':{'code':code}}, args.timeout)
     if script.name=='inspect_authoring_session.py' and result.get('status')=='success':
-        observed=json.loads(result['result']['result'].strip())
-        observed_path=Path(observed['file']).resolve()
-        if not observed_path.is_relative_to(root/'blender'):
-            raise ValueError('Janela de outro projeto; não adotar')
-        session=root/'artifacts/blender-sessions/current-session.json'
-        existing=json.loads(session.read_text(encoding='utf8')) if session.exists() else {}
-        if 'source_file' in existing:existing['recovered_source_file']=existing.pop('source_file')
-        if 'source_sha256' in existing:existing['recovered_source_sha256']=existing.pop('source_sha256')
-        existing.update({'pid':observed['pid'],'mcp_port':args.port,'observed_file':observed_path.relative_to(root).as_posix(),'scene':observed['scene']})
-        session.parent.mkdir(parents=True,exist_ok=True)
-        session.write_text(json.dumps(existing,ensure_ascii=False,indent=2),encoding='utf8')
-    print(json.dumps(result, ensure_ascii=False))
+        adotar_sessao(result, root, args.port)
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     if result.get('status') != 'success':
         raise SystemExit(1)

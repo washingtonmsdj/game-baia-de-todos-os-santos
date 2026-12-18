@@ -1,10 +1,14 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { validarEntradaAsset } from './assetsCore.mjs';
 
 let manifestPromise;
 export function loadRuntimeManifest() {
   if (!manifestPromise) manifestPromise = fetch('/world/runtime.json', {cache:'no-store'})
     .then(async response => {
-      if (!response.ok) throw new Error('Pacote de runtime ausente. Execute tools/runtime/package_world.py após exportar a fonte ativa.');
+      // ok só vale booleano true (mesma régua dos loaders de
+      // ruas/costa): 404 com ok:'false'/1/[] e JSON válido no corpo
+      // de erro carregava o manifesto como se o pacote existisse.
+      if (response?.ok !== true) throw new Error('Pacote de runtime ausente. Execute tools/runtime/package_world.py após exportar a fonte ativa.');
       const data = await response.json();
       if (data.schema !== 'boas/runtime-world-v1' || data.coordinates?.runtime !== 'X,Z,-Y') {
         throw new Error('Contrato de runtime/coordenadas incompatível');
@@ -23,9 +27,9 @@ export function loadRuntimeManifest() {
 }
 
 export async function loadAssetBytes(entry) {
-  if (!entry?.url?.startsWith('/world/releases/')) throw new Error('Asset fora da release');
-  const response = await fetch(entry.url);
-  if (!response.ok) throw new Error(`${entry.id}: HTTP ${response.status}`);
+  const url = validarEntradaAsset(entry);
+  const response = await fetch(url);
+  if (response?.ok !== true) throw new Error(`${entry.id}: HTTP ${response?.status}`);
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength !== entry.bytes) throw new Error(`${entry.id}: tamanho divergente`);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -39,16 +43,25 @@ export async function loadJsonAsset(entry) {
 }
 
 export async function loadGlbAsset(entry) {
-  return new GLTFLoader().parseAsync(await loadAssetBytes(entry), entry.url.slice(0,entry.url.lastIndexOf('/')+1));
+  const url = validarEntradaAsset(entry);
+  return new GLTFLoader().parseAsync(await loadAssetBytes(entry), url.slice(0,url.lastIndexOf('/')+1));
 }
 
 export function disposeScene(root) {
   const geometries=new Set(), materials=new Set(), textures=new Set();
+  const coletarTextura=(value)=>{
+    if(value?.isTexture) textures.add(value);
+    else if(Array.isArray(value)) for(const item of value) coletarTextura(item);
+  };
   root.traverse(object=>{
     if(object.geometry) geometries.add(object.geometry);
+    if(object.skeleton?.boneTexture) textures.add(object.skeleton.boneTexture);
     for(const material of object.material ? (Array.isArray(object.material)?object.material:[object.material]) : []) {
       materials.add(material);
-      for(const value of Object.values(material)) if(value?.isTexture) textures.add(value);
+      for(const value of Object.values(material)) coletarTextura(value);
+      // ShaderMaterial: textura vive em uniforms.{nome}.value, fora
+      // das propriedades diretas — vazava GPU a cada unload/reload.
+      for(const uniform of Object.values(material.uniforms??{})) coletarTextura(uniform?.value);
     }
   });
   for(const resource of [...geometries,...materials,...textures]) resource.dispose();

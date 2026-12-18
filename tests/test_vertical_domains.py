@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -64,6 +68,61 @@ class VerticalDomainsTests(unittest.TestCase):
         self.assertIn(result["quality"], {"candidate", "strong_candidate"})
         self.assertAlmostEqual(result["fit"]["scale_z_blender_units_per_dem_meter"], 1.0, places=6)
         self.assertAlmostEqual(result["fit"]["z_offset_blender_units"], 2.0, places=6)
+
+    def test_cli_reprova_entrada_e_limiares_invalidos_sem_escrever(self):
+        script = ROOT / "tools/terrain/analyze_vertical_domains.py"
+        samples = json.dumps({
+            "schema": "bay-of-all-saints/blender-terrain-samples-v1",
+            "objects": [{"object_name": "terrain",
+                         "points_world": [[float(i), 0.0, float(i)] for i in range(60)]}],
+        })
+        fit = json.dumps({
+            "quality": "candidate",
+            "robust_fit": {"scale_blender_units_per_meter": 1.0,
+                           "rotation_epsg3857_to_blender_deg": 0.0,
+                           "translation_blender": [0.0, 0.0]},
+        })
+        casos = [
+            # quality duplicada: a última vencia e aprovava fit fraco
+            (samples, '{"quality":"weak","quality":"candidate","robust_fit":{'
+                      '"scale_blender_units_per_meter":1,'
+                      '"rotation_epsg3857_to_blender_deg":0,'
+                      '"translation_blender":[0,0]}}', []),
+            ("[]", fit, []),
+            (samples, fit, ["--grid-size-m", "nan"]),
+            (samples, fit, ["--sea-level-m", "inf"]),
+            (samples, fit, ["--residual-floor", "inf"]),
+            (samples, fit, ["--review-median-abs-residual", "inf"]),
+            (samples, fit, ["--min-points", "1"]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            amostras, ajuste, saida = base / "samples.json", base / "fit.json", base / "out.json"
+            for texto_samples, texto_fit, extras in casos:
+                amostras.write_text(texto_samples, encoding="utf-8")
+                ajuste.write_text(texto_fit, encoding="utf-8")
+                saida.write_text("sentinela", encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--samples", str(amostras),
+                     "--fit", str(ajuste), "--dem", str(base / "x.tif"),
+                     "--output", str(saida), *extras],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, extras)
+                self.assertNotIn("Traceback", proc.stderr, extras)
+                self.assertEqual(saida.read_text(encoding="utf-8"), "sentinela", extras)
+            # Entrada sã passa da fronteira (para no rasterio ausente ou
+            # no DEM inexistente, nunca em reprovação da entrada).
+            amostras.write_text(samples, encoding="utf-8")
+            ajuste.write_text(fit, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), "--samples", str(amostras),
+                 "--fit", str(ajuste), "--dem", str(base / "x.tif"),
+                 "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertNotIn("entrada inválida", proc.stderr)
+            self.assertNotIn("fit XY precisa", proc.stderr)
 
 
 if __name__ == "__main__":

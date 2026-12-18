@@ -17,26 +17,54 @@ import { createHash } from 'node:crypto';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { montarDocumento } from '../src/roadNetwork.js';
+import { parseJsonEstrito } from './gerar-notices.mjs';
 
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// Argumento desconhecido/sem valor reprova: "--chek" digitado errado
+// escrevia o arquivo em vez de só conferir, e "--input" sem valor
+// caía no padrão em silêncio e regravava a saída versionada.
 const args = process.argv.slice(2);
-const opt = (nome, padrao) => {
-  const i = args.indexOf(nome);
-  return i >= 0 && args[i + 1] ? resolve(raiz, args[i + 1]) : padrao;
-};
-const check = args.includes('--check');
-const pretty = args.includes('--pretty');
-const input = opt('--input', resolve(raiz, 'public/data/urban_slice.json'));
-const output = opt('--output', resolve(raiz, 'public/data/road-network.json'));
+const opcoes = { check: false, pretty: false, input: null, output: null };
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--check' || a === '--pretty') {
+    const chave = a.slice(2);
+    if (opcoes[chave]) { console.error(`road-network: argumento repetido: ${a}`); process.exit(2); }
+    opcoes[chave] = true;
+  } else if (a === '--input' || a === '--output') {
+    const chave = a.slice(2);
+    if (opcoes[chave] || !args[i + 1] || args[i + 1].startsWith('--')) {
+      console.error(`road-network: ${a} exige um caminho (uso: --input <path> --output <path> [--check] [--pretty])`);
+      process.exit(2);
+    }
+    opcoes[chave] = resolve(raiz, args[++i]);
+  } else {
+    console.error(`road-network: argumento desconhecido: ${a} (uso: --input <path> --output <path> [--check] [--pretty])`);
+    process.exit(2);
+  }
+}
+const { check, pretty } = opcoes;
+const input = opcoes.input ?? resolve(raiz, 'public/data/urban_slice.json');
+const output = opcoes.output ?? resolve(raiz, 'public/data/road-network.json');
 
 let bruto;
 try { bruto = readFileSync(input); }
 catch { console.error(`road-network: entrada não encontrada: ${input}`); process.exit(1); }
-const slice = JSON.parse(bruto.toString('utf8'));
-const doc = montarDocumento(slice, {
-  sourceFile: relative(raiz, input).replaceAll('\\', '/'),
-  sourceSha256: createHash('sha256').update(bruto).digest('hex'),
-});
+// Parser estrito SSOT: chave duplicada ("speed_m_s":5,"speed_m_s":39)
+// fazia a última vencer no JSON.parse cru e a rede saía com a
+// velocidade lavada, rc 0 (sonda 18/12).
+let slice, doc;
+try {
+  slice = parseJsonEstrito(bruto.toString('utf8'));
+  doc = montarDocumento(slice, {
+    sourceFile: relative(raiz, input).replaceAll('\\', '/'),
+    sourceSha256: createHash('sha256').update(bruto).digest('hex'),
+  });
+} catch (e) {
+  console.error(`road-network erro: ${relative(raiz, input).replaceAll('\\', '/')}: ${e?.message ?? e}`);
+  console.error('road-network: nada escrito.');
+  process.exit(1);
+}
 const { erros, avisos, stats } = doc.validation;
 for (const a of avisos) console.warn(`road-network aviso: ${a}`);
 if (erros.length) {

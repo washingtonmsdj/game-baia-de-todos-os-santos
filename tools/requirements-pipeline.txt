@@ -1,0 +1,47 @@
+# Dependências Python do pipeline geoespacial — pins exatos, só diretas.
+#
+# Quem precisa instalar: só quem roda os geradores/auditorias geoespaciais
+# abaixo. O núcleo do pipeline é stdlib por desenho e NÃO instala nada:
+# tools/world/authored_streets.py, tools/world/package_authored_network.py,
+# tools/runtime/package_world.py, tools/runtime/slice_provenance.py,
+# tools/runtime/validate_release_assets.py e a suíte tests/ rodam num
+# Python limpo (é o que a CI valida sem pip no job `validation`).
+#
+# Instalação (um comando, venv fora do repo — recomendado na VM):
+#   python3 -m venv ~/.venvs/boas-pipeline
+#   ~/.venvs/boas-pipeline/bin/pip install -r tools/requirements-pipeline.txt
+# Smoke de importação (imprime as versões instaladas):
+#   ~/.venvs/boas-pipeline/bin/python -c "import numpy, shapely, rasterio, PIL, mapbox_earcut, scipy; print(numpy.__version__, shapely.__version__, rasterio.__version__, PIL.__version__, mapbox_earcut.__version__, scipy.__version__)"
+#
+# Pins escolhidos em 17/12/2026: versão mais recente com wheel manylinux
+# x86_64 para Python 3.11 (CI) E 3.12 (VM) — conferido no PyPI e
+# instalando de fato na VM (3.12.3); a CI prova o 3.11 no job
+# `pipeline-geo` de .github/workflows/validate-python.yml. Pin exato
+# porque versão de shapely/mapbox-earcut muda união de polígonos e
+# triangulação, ou seja, muda a saída geométrica. Sem lockfile com
+# hashes por enquanto: se um pin exato um dia não bastar, evoluir para
+# pip-tools registrando a decisão aqui.
+#
+# Fora do manifesto, de propósito:
+# - bpy/mathutils: scripts de tools/blender/ e automation/blender/ rodam
+#   no Python do próprio Blender (janela única no PC); não são pip.
+# - Aleph: ferramenta externa pinada por commit
+#   (Belluxx/Aleph@d24c61507481a91a0dd6afac4f97626a4e5ea780), não é pip.
+#
+# Dependência -> quem importa (inventário por grep em tools/+tests/):
+# - numpy: build_coast, build_shore_skirt, audit_terrain_coast,
+#   build_foundation_runtime, tools/terrain/build_coastal_* e refine_*
+# - shapely: tools/world/build_coast.py (união de polígonos da costa)
+# - mapbox-earcut: tools/world/build_coast.py (triangulação; ausência
+#   avisa alto e reprova com --strict-deps, nunca degrada em silêncio)
+# - rasterio: tools/terrain/build_coastal_*_b48/b52 e auditorias de DEM
+# - Pillow: tools/terrain/inspect_conceicao_source.py,
+#   sample_misericordia_dem_profile.py, mapa de audit_terrain_coast.py
+# - scipy: tools/world/audit_terrain_coast.py (cKDTree; ausência declara
+#   degradação no relatório e reprova com --strict-deps)
+numpy==2.4.6
+shapely==2.2.0
+mapbox-earcut==2.1.0
+rasterio==1.4.4
+Pillow==13.0.0
+scipy==1.17.1

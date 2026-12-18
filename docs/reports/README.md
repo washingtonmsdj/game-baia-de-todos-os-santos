@@ -1,12 +1,27 @@
-# Relatórios do Blender
+# Relatórios por sistema (índice)
 
-Esta pasta recebe relatórios exportados das cenas reais do Blender depois que o Codex aplica e valida uma revisão.
+> **Estado (17/12/2026):** evidência gerada por sistema, não fonte de estado.
+> Estado vivo em [`../PROJECT_STATUS.md`](../PROJECT_STATUS.md). Pasta nova sem
+> linha aqui faz `python3 tools/docs/check_docs.py` falhar.
 
-O objetivo é permitir que o estado técnico da cena volte para o GitHub em formato legível, sem versionar obrigatoriamente o `.blend` binário.
+| Pasta | Sistema / evidência | Doc do sistema |
+|---|---|---|
+| [`aleph/`](aleph/) | captura Aleph da área MVP | [`../../world/areas/mvp-centro-lacerda/README.md`](../../world/areas/mvp-centro-lacerda/README.md) |
+| [`blender/`](blender/) | revisões Blender (B23–B56, auditorias e relatórios de cena) | [`../BLENDER_REVISION_POLICY.md`](../BLENDER_REVISION_POLICY.md) |
+| [`calcada/`](calcada/) | rede de calçadas e auditoria de suporte pedonal | [`../NPCS_PEDESTRES.md`](../NPCS_PEDESTRES.md) |
+| [`camera/`](camera/) | modos de câmera (teste real) | [`../CAMERA_MODES.md`](../CAMERA_MODES.md) |
+| [`canonical/`](canonical/) | build canônico v0 (registro legível por máquina) | [`../BUILD_CANONICO.md`](../BUILD_CANONICO.md) |
+| [`coast/`](coast/) | costa autoral candidata | [`../COSTA_AUTORAL.md`](../COSTA_AUTORAL.md) |
+| [`human-gate/`](human-gate/) | gate humano das candidatas | [`../PROJECT_STATUS.md`](../PROJECT_STATUS.md) |
+| [`perf/`](perf/) | performance (relatório candidato, `approved: false`) | [`../PROJECT_STATUS.md`](../PROJECT_STATUS.md) |
+| [`runtime/`](runtime/) | pacote de runtime | [`../RUNTIME_PACKAGE.md`](../RUNTIME_PACKAGE.md) |
+| [`seguranca/`](seguranca/) | varredura de segredos (gitleaks histórico pendente de CI) | [`../PROJECT_STATUS.md`](../PROJECT_STATUS.md) |
+| [`streets/`](streets/) | ruas autorais candidatas | [`../AUTHORED_STREETS.md`](../AUTHORED_STREETS.md) |
+| [`terrain/`](terrain/) | terreno/DEM | [`../DEM_BLENDER_VERTICAL_FIT.md`](../DEM_BLENDER_VERTICAL_FIT.md) |
 
-## Exportação
+## Relatórios do Blender (fluxo histórico preservado)
 
-Use:
+Esta pasta também recebe relatórios exportados das cenas reais do Blender depois que uma revisão é aplicada e validada, para o estado técnico da cena voltar ao Git em formato legível, sem versionar obrigatoriamente o `.blend` binário.
 
 ```bash
 blender cena_r29.blend --background \
@@ -14,29 +29,6 @@ blender cena_r29.blend --background \
   -- --output-dir docs/reports/blender/r29
 ```
 
-No Windows, o comando equivalente pode ser executado em uma única linha.
+O exportador gera `scene_summary.json` e arquivos `.txt` para datablocks internos de auditoria, relatório e README das revisões. Depois de aplicar uma revisão: reabrir o `.blend`, validar visualmente, executar o exportador, revisar os gerados, salvar/commitá-los aqui e atualizar o documento da revisão com as métricas reais.
 
-O exportador gera:
-
-- `scene_summary.json` com contagens gerais, classes da R28, totais de geometria e propriedades de revisão;
-- arquivos `.txt` para datablocks internos de auditoria, relatório e README das revisões.
-
-## Fluxo esperado para o Codex
-
-Depois de aplicar uma revisão:
-
-1. reabrir o `.blend` resultante;
-2. validar visualmente e verificar o console;
-3. executar `export_revision_reports.py`;
-4. revisar os arquivos gerados;
-5. salvar/commitá-los nesta pasta;
-6. atualizar o documento da revisão com as métricas reais obtidas.
-
-Assim, revisões posteriores podem usar dados reais do Blender sem depender de copiar manualmente informações da interface.
-
-## O que não deve ser colocado aqui
-
-- caches grandes;
-- renders temporários em massa;
-- `.blend` completos sem decisão explícita de versionamento;
-- arquivos gerados que contenham caminhos locais sensíveis sem necessidade.
+Não colocar aqui: caches grandes; renders temporários em massa; `.blend` completos sem decisão explícita de versionamento; arquivos com caminhos locais sensíveis sem necessidade.

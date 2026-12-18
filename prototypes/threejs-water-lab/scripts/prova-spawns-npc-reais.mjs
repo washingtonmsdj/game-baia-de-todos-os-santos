@@ -26,7 +26,7 @@ assert.equal(fonte.resumo.spawn_autoral.aceitos,4,'4 spawns autorais reais aceit
 assert.equal(fonte.resumo.spawn_autoral.rejeitados,0);
 assert.ok(fonte.pares.every(p=>p.dist_jogador_m<=120),'todo par nasce a <=120 m do jogador');
 
-const sim=new UrbanSimulation(config,4.8,fonte);
+const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonte);
 const distJogador=p=>Math.hypot(p[0]-config.spawn[0],p[2]-config.spawn[2]);
 const distInicial=sim.pedestrians.map(p=>Math.round(distJogador(p.p)*10)/10);
 console.log('dist_inicial_jogador_m',distInicial);

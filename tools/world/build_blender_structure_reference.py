@@ -9,7 +9,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 SUPPORTED_STRUCTURE_SCHEMAS = {
     "bay-of-all-saints/osm-structure-v1",
@@ -18,12 +27,26 @@ SUPPORTED_STRUCTURE_SCHEMAS = {
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "quality" duplicada (weak depois candidate)
+    # fazia a última vencer no json.loads cru e aprovava fit fraco sem
+    # --allow-weak-fit; "schema" duplicado idem, coordenada NaN saía
+    # literal no artefato (JSON que o runtime rejeita) e raiz lista
+    # lançava AttributeError em vez de reprovar nomeado (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def transform_point(point: list[float], fit: dict) -> list[float]:
@@ -51,7 +74,7 @@ def main() -> int:
     fit_report = load_json(args.fit)
     robust = fit_report.get("robust_fit")
     quality = fit_report.get("quality")
-    if not robust:
+    if not isinstance(robust, dict) or not robust:
         raise SystemExit("georef_fit.json não contém robust_fit")
     if quality not in {"candidate", "strong_candidate"} and not args.allow_weak_fit:
         raise SystemExit(f"fit geográfico fraco/insuficiente: {quality}; use --allow-weak-fit apenas para diagnóstico")
@@ -97,7 +120,7 @@ def main() -> int:
         ],
     }
     write_json(args.output, payload)
-    print(json.dumps({"features": len(transformed), "fit_quality": quality, **payload["fit_summary"]}, ensure_ascii=False, indent=2))
+    print(json.dumps({"features": len(transformed), "fit_quality": quality, **payload["fit_summary"]}, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

@@ -1,6 +1,8 @@
 node_modules/
 dist/
-*.png
+# Capturas de scripts/smokes; asset PNG em public/ versiona normalmente
+scripts/*.png
+captures/
 .vite/
 
 # Heavy authoring GLB staged locally after SHA verification

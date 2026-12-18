@@ -2,7 +2,7 @@
 // lane e relativa ao heading; alternar sinal punha opostos no mesmo
 // lado fisico -> frente a frente -> voltando/sem-rota em ciclo.
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {NPCGrafo} from '../src/simulation/npcGrafo.js';
 import {paresParadasCalcada} from '../src/simulation/sidewalkSource.js';
 
@@ -31,7 +31,6 @@ teste('opostos com lane de mesmo sinal passam sem aguardar passagem',()=>{
 
 teste('pares da calcada usam lane de mesmo sinal (keep-right)',()=>{
   const url=new URL('../public/data/sidewalk-network.json',import.meta.url);
-  if(!existsSync(url)){console.log('   (sem sidewalk-network.json neste checkout)');return;}
   const doc=JSON.parse(readFileSync(url,'utf8'));
   const {pares}=paresParadasCalcada(doc,6);
   assert.ok(pares.length>0);

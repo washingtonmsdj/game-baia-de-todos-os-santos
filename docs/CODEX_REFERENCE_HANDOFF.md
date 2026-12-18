@@ -1,5 +1,7 @@
 # Handoff do Codex — Referências e Fidelidade Urbana
 
+> **Histórico:** handoff do projeto (nome "CODEX_" é legado, ver `README.md` deste diretório). Não é estado atual — estado vivo em [`PROJECT_STATUS.md`](PROJECT_STATUS.md) (consolidação) e [`BUILD_CANONICO.md`](BUILD_CANONICO.md). Não seguir instruções daqui sem conferir nas fontes vivas.
+
 ## Objetivo
 
 Dar ao Codex um processo determinístico para melhorar a fidelidade de Salvador no Blender sem depender de imagens soltas, memória humana ou offsets locais não documentados.

@@ -1,16 +1,28 @@
 ﻿"""B55: corrige localmente o crossfall residual da Rua Manoel VitÃ³rino, preservando a hard-boundary."""
-import json,math
+import json,math,os,sys
 from pathlib import Path
 import numpy as np
+
+try:
+    from tools.terrain.contrato_costeiro_b51 import ler_vias_contrato_b51
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0,os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.terrain.contrato_costeiro_b51 import ler_vias_contrato_b51  # noqa: E402
 
 root=Path(__file__).resolve().parents[2]
 d=np.load(root/"artifacts/waterfront/coastal_integrated_surface_b54.npz")
 gx=d["gx"].copy();gy=d["gy"].copy();H=d["H"].copy();mask=d["mask"].copy()
 surface=d["surface"].copy();under=d["underwater"].copy();waymap=d["waymap"].copy()
-contract=json.loads((root/"world/areas/mvp-centro-lacerda/coastal-gameplay-b51.json").read_text(encoding="utf8"))
-rec=next(r for r in contract["roads"] if r["osm_way_id"]==456471269)
+vias=ler_vias_contrato_b51(root/"world/areas/mvp-centro-lacerda/coastal-gameplay-b51.json")
+rec=next((r for r in vias if r["osm_way_id"]==456471269),None)
+if rec is None:
+    raise SystemExit("contrato costeiro B51 sem a via 456471269 (Manoel Vitórino)")
 a=np.asarray(rec["blender_xy"][0],dtype=float);b=np.asarray(rec["blender_xy"][1],dtype=float)
-v=b-a;L=float(np.linalg.norm(v));tangent=v/L
+v=b-a;L=float(np.linalg.norm(v))
+if not L>0:
+    raise SystemExit("via 456471269 com dois primeiros pontos coincidentes")
+tangent=v/L
 normal=np.asarray([-tangent[1],tangent[0]])
 half=float(rec["gameplay_width_m"])/2
 step=2.0
@@ -105,7 +117,8 @@ meta={
  "problem_probe_max_crossfall":max(r["crossfall"] or 0.0 for r in probe),
  "target_vehicle_crossfall_gate":0.15
 }
+texto=json.dumps(meta,ensure_ascii=False,indent=2,allow_nan=False)+"\n"
 np.savez_compressed(root/"artifacts/waterfront/coastal_integrated_surface_b55.npz",gx=gx,gy=gy,H=H2,mask=mask,surface=surface,underwater=under,waymap=waymap)
-(root/"artifacts/waterfront/coastal_integrated_surface_b55.json").write_text(json.dumps(meta,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
-print(json.dumps(meta,ensure_ascii=False))
+(root/"artifacts/waterfront/coastal_integrated_surface_b55.json").write_text(texto,encoding="utf8")
+print(json.dumps(meta,ensure_ascii=False,allow_nan=False))
 

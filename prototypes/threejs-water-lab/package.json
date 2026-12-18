@@ -12,9 +12,15 @@
     "preview": "vite preview --host 0.0.0.0",
     "stage:bus": "node scripts/stage-integra-bus.mjs",
     "smoke:de": "node scripts/runtime-smoke-gates-de.mjs",
+    "smoke:canonico": "node scripts/smoke-canonico.mjs",
     "test": "node scripts/run-tests.mjs",
+    "test:rapidos": "node scripts/run-tests.mjs --rapidos",
+    "test:pesados": "node scripts/run-tests.mjs --pesados",
+    "test:manifesto": "node scripts/validar-manifesto.mjs",
     "test:gates-de": "node scripts/test-gates-de.mjs",
-    "check:all": "node scripts/run-tests.mjs --check-all"
+    "check:all": "node scripts/run-tests.mjs --check-all",
+    "bench:canonico": "node scripts/bench-canonico.mjs",
+    "check:chunk": "node scripts/check-chunk-budget.mjs"
   },
   "dependencies": {
     "three": "^0.180.0"

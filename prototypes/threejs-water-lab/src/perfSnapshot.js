@@ -2,15 +2,30 @@
 // intervalos de frame e custo de CPU; o snapshot() devolve agregados honestos
 // para o gate D / smoke. Campo sem amostra = null, nunca zero inventado.
 export function createPerfTracker({ capacity = 240, longFrameMs = 50 } = {}) {
+  // Opção inválida não vira vazamento: capacity NaN fazia
+  // length>NaN ser sempre falso e o array crescer 1x/frame para
+  // sempre; capacity<=0 esvaziava toda amostra em silêncio.
+  // Teto também: capacity gigante (1e9) era vazamento com outro
+  // nome — array e shift() O(n) por frame. 3600 = 2 min a 30 FPS.
+  if (!Number.isInteger(capacity) || capacity < 1) capacity = 240;
+  capacity = Math.min(capacity, 3600);
+  if (!Number.isFinite(longFrameMs) || longFrameMs <= 0) longFrameMs = 50;
   const intervals = []; // ms entre renders (inclui o teto de FPS)
   const cpu = [];       // ms de CPU do trecho update+render
   let longFrames = 0;
+  // Total monotônico de intervalos aceitos: `samples` é o tamanho
+  // da janela capada (240) e satura; quem calcula % de long frames
+  // num trecho (bench) precisa do denominador real, senão o delta
+  // de samples vira 0/pequeno e o % sai null ou fabricado alto.
+  let totalSamples = 0;
   const pushCapped = (arr, v) => { arr.push(v); if (arr.length > capacity) arr.shift(); };
   const agg = (arr) => {
     if (!arr.length) return { avg: null, p95: null, max: null };
     const s = [...arr].sort((a, b) => a - b);
     return {
-      avg: arr.reduce((a, b) => a + b, 0) / arr.length,
+      // Média estável: somar amostras gigantes estourava p/
+      // Infinity com avg finito de verdade.
+      avg: arr.reduce((a, b) => a + b / arr.length, 0),
       p95: s[Math.min(s.length - 1, Math.floor(s.length * 0.95))],
       max: s[s.length - 1],
     };
@@ -19,6 +34,7 @@ export function createPerfTracker({ capacity = 240, longFrameMs = 50 } = {}) {
     push(intervalMs, cpuMs) {
       if (Number.isFinite(intervalMs) && intervalMs > 0) {
         pushCapped(intervals, intervalMs);
+        totalSamples++;
         if (intervalMs > longFrameMs) longFrames++;
       }
       if (Number.isFinite(cpuMs) && cpuMs >= 0) pushCapped(cpu, cpuMs);
@@ -26,12 +42,12 @@ export function createPerfTracker({ capacity = 240, longFrameMs = 50 } = {}) {
     snapshot() {
       const f = agg(intervals), c = agg(cpu);
       return {
-        samples: intervals.length,
+        samples: intervals.length, totalSamples,
         frameMsAvg: f.avg, frameMsP95: f.p95, frameMsMax: f.max,
         cpuMsAvg: c.avg, cpuMsP95: c.p95, cpuMsMax: c.max,
         longFrames, longFrameMs,
       };
     },
-    reset() { intervals.length = 0; cpu.length = 0; longFrames = 0; },
+    reset() { intervals.length = 0; cpu.length = 0; longFrames = 0; totalSamples = 0; },
   };
 }

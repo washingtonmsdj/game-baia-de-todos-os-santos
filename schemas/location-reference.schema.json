@@ -21,6 +21,7 @@
           "priority",
           "model_status",
           "reference_status",
+          "required_views",
           "production_rules"
         ],
         "properties": {
@@ -90,6 +91,7 @@
           },
           "required_views": {
             "type": "array",
+            "minItems": 1,
             "uniqueItems": true,
             "items": {
               "enum": [

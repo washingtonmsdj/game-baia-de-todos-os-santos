@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {prepararFontePedonal} from '../src/simulation/pedestrianSource.js';
+import {prepararFontePedonalAutoral} from '../src/simulation/authoredPedestrianSource.js';
 import {UrbanSimulation} from '../src/simulation/urban.js';
 
 const real=JSON.parse(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
@@ -17,7 +18,7 @@ assert.equal(fonte.fonte,'real-drapeado');
 
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
 
-const sim=new UrbanSimulation(config,4.8,fonte);
+const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonte);
 const dist=sim.pedestrians.map(p=>Math.hypot(p.p[0]-config.spawn[0],p.p[2]-config.spawn[2]));
 console.log('  dist_inicial_jogador_m',dist.map(d=>Math.round(d*10)/10));
 ok('todo NPC inicial nasce a <=121 m do jogador (rotina inclusa)',()=>{
@@ -44,5 +45,23 @@ ok('NPCs andam a partir do spawn perto, sem teleporte',()=>{
   }
   assert.ok(maxPasso<1,`passo max ${maxPasso}`);
   assert.ok(sim.pedestrians.some(p=>p.walked>20),'alguem andou de verdade');
+});
+// Nº 12: na rede autoral a costura Alta↔Baixa e a propria malha — a
+// trava acima (aplicadas=0) continua valendo p/ npc=real, e aqui a
+// expectativa autoral medida e aplicadas=4 com spawn perto. Prova no
+// nucleo (adaptador); a fiacao urban/main e patch de integracao.
+ok('rede autoral: aplicadas=4 com spawns a <=120 m do jogador',()=>{
+  const ruasDoc=JSON.parse(readFileSync(new URL(
+    '../public/data/authored-streets/network/global.json',import.meta.url),'utf8'));
+  const marcosDoc=JSON.parse(readFileSync(new URL(
+    '../public/data/marcos.json',import.meta.url),'utf8'));
+  const autoral=prepararFontePedonalAutoral({ruasDoc,ruasFonte:'rede',config,marcosDoc});
+  assert.equal(autoral.fonte,'rede-autoral',autoral.motivo);
+  assert.equal(autoral.pares.length,6);
+  assert.ok(autoral.pares.every(p=>p.dist_jogador_m>=6&&p.dist_jogador_m<=120));
+  assert.equal(autoral.resumo.rotinasNPC.aplicadas,4);
+  assert.equal(autoral.resumo.rotinasNPC.motivoNaoAplicada,null);
+  console.log('  autoral spawns',autoral.pares.map(p=>p.dist_jogador_m),
+    'primeirasParadas',JSON.stringify(autoral.resumo.rotinasNPC.primeirasParadas));
 });
 console.log(`${n}/${n} verdes`);

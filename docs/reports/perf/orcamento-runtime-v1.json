@@ -1,0 +1,153 @@
+{
+  "schema": "boas/perf-budget-v1",
+  "versao": 1,
+  "data": "2026-12-17",
+  "status": "candidate",
+  "approved": false,
+  "buildCanonico": "v0",
+  "hardwareAlvo": {
+    "piso": "GTX 750",
+    "resolucao": [
+      1920,
+      1080
+    ],
+    "pixelRatioMax": 1.25,
+    "janelaFocada": true,
+    "sombras": "desligadas",
+    "nota": "D5 pendente: piso = única máquina com medição (16/12); aceite de FPS só no PC focado."
+  },
+  "cenas": [
+    {
+      "nome": "spawn-dia",
+      "canonica": true,
+      "callsMax": {
+        "valor": 500,
+        "origem": "proposto",
+        "calibrado": false,
+        "nota": "spawn-dia medido 408 pré-canônico completo (16/12); calibrar na remedida"
+      }
+    },
+    {
+      "nome": "waterfront",
+      "canonica": true,
+      "callsMax": {
+        "valor": 600,
+        "origem": "gate-d-atual",
+        "calibrado": true
+      }
+    },
+    {
+      "nome": "spawn-chuva",
+      "canonica": false,
+      "callsMax": {
+        "valor": 600,
+        "origem": "comentario-599-de-600",
+        "calibrado": true,
+        "nota": "confirmar/derrubar o 599/600 na remedida"
+      }
+    },
+    {
+      "nome": "overview-topdown",
+      "canonica": true,
+      "callsMax": {
+        "valor": 600,
+        "origem": "gate-d-atual",
+        "calibrado": true,
+        "nota": "passe de reflexo entra na conta"
+      }
+    }
+  ],
+  "tetosCena": {
+    "fpsMedianoMin": {
+      "valor": 30,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "perfil declara max_fps=30; 60 sustentado inviável com >=2 substeps (teto medido ~53)"
+    },
+    "frameMsP95Max": {
+      "valor": 40,
+      "origem": "proposto",
+      "calibrado": false
+    },
+    "cpuMsP95Max": {
+      "valor": 26,
+      "origem": "derivado",
+      "calibrado": false,
+      "nota": "33,3 ms (30 FPS) menos margem p/ GC/compositor"
+    },
+    "triangulosMax": {
+      "valor": 2500000,
+      "origem": "gate-d-atual",
+      "calibrado": true,
+      "nota": "meta pós-remedida: <=1,5 M"
+    },
+    "longFramesPctMax": {
+      "valor": 1,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "long frame = >50 ms, fora do warmup"
+    },
+    "escalaQualidadeMin": {
+      "valor": 0.75,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "piso do código hoje é 0,7 (qualidadeAdaptativa.js); não passar degradando"
+    }
+  },
+  "boot": {
+    "duracaoMsMax": {
+      "valor": 45000,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "p95 alvo; p50 alvo 20 s; episódio de 89 s vira regressão detectável"
+    },
+    "bytesAteJogavelMax": {
+      "valor": null,
+      "origem": "pendente-pos-streaming",
+      "calibrado": false,
+      "nota": "sem teto honesto antes da 1ª medição pós-nº 9; baseline pré-streaming ~45 MB ruas+costa"
+    }
+  },
+  "chunk": {
+    "inicialGzipBytesMax": {
+      "valor": 600000,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "grafo inicial sem Rapier; dist VM 17/12: chunk index 3.680.257 B/gzip 1.264.503 B, soma assets gzip 1.308.836 B"
+    },
+    "rapierGzipBytesMax": {
+      "valor": 900000,
+      "origem": "proposto",
+      "calibrado": false,
+      "nota": "Rapier em chunk próprio cacheável (Fase C)"
+    }
+  },
+  "gateD": {
+    "minFpsMedian": {
+      "valor": 24,
+      "origem": "gate-d-atual",
+      "calibrado": true,
+      "nota": "piso sustentado do smoke; alvo de aceite é 30 (tetosCena)"
+    },
+    "maxCalls": {
+      "valor": 600,
+      "origem": "gate-d-atual",
+      "calibrado": true
+    },
+    "maxTriangles": {
+      "valor": 2500000,
+      "origem": "gate-d-atual",
+      "calibrado": true
+    },
+    "maxFrameMsP95": {
+      "valor": 50,
+      "origem": "gate-d-atual",
+      "calibrado": true,
+      "nota": "alvo de aceite é 40 (tetosCena)"
+    },
+    "minSamples": 5
+  },
+  "memoria": {
+    "nota": "v1 só registra geometries/textures/programs/setores residentes e heap JS; teto na v2 após medir."
+  }
+}

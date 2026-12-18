@@ -1,5 +1,7 @@
 # Handoff Codex — R30A.2
 
+> **Histórico:** handoff do projeto (nome "CODEX_" é legado, ver `README.md` deste diretório). Não é estado atual — estado vivo em [`PROJECT_STATUS.md`](PROJECT_STATUS.md) (consolidação) e [`BUILD_CANONICO.md`](BUILD_CANONICO.md). Não seguir instruções daqui sem conferir nas fontes vivas.
+
 ## Objetivo
 
 Executar diagnóstico vertical por domínio no `.blend` versionado via Git LFS, sem alterar geometria.

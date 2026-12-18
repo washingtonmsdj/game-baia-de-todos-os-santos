@@ -6,7 +6,8 @@ import RAPIER from '../vendor/rapier3d-compat/rapier.es.js';
 import {createUrbanPhysics} from './physics/urbanWorld.js';
 import {UrbanPlayer} from './urbanPlayer.js';
 import {createTopDownCamera, createPlayerAvatar} from './cameraTopDown.js';
-import {criarCameraModos, criarRaycastRapier, MODOS} from './cameraModos.js';
+import {criarCameraModos, criarRaycastRapier} from './cameraModos.js';
+import {MODOS} from './cameraVocabulario.js';
 
 const slice = await (await fetch('/data/urban_slice.json')).json();
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0xbdd5e0); scene.fog = new THREE.Fog(0xbdd5e0, 220, 900);
@@ -18,7 +19,8 @@ scene.add(new THREE.HemisphereLight(0xd6ebff, 0x726954, 2.5));
 const sun = new THREE.DirectionalLight(0xfff0d5, 2.8); sun.position.set(-80, 200, -100); scene.add(sun);
 scene.add((await new GLTFLoader().loadAsync('/assets/city/salvador_lacerda_mvp_r30a11_full.glb')).scene);
 
-const physics = await createUrbanPhysics(slice, [2.05, 1.514, 5.125]);
+const carDims = (await (await fetch('/assets/vehicles/car-v14.json')).json()).dimensions_m; // SSOT (V8)
+const physics = await createUrbanPhysics(slice, carDims);
 const player = new UrbanPlayer(camera, {unlock() {}, lock() {}}, physics, slice);
 const avatar = createPlayerAvatar(scene);
 const topDown = createTopDownCamera({camera, domElement: renderer.domElement});

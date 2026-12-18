@@ -6,15 +6,17 @@
 // triângulos verticais + pisos em níveis discretos) para promoção autoral
 // com role `steps` na fonte — nunca renomear por chute no runtime.
 import { readFileSync } from 'node:fs';
+import { parseJsonEstrito } from './gerar-notices.mjs';
 
 export function triangleStats(mesh) {
-  const p = mesh?.positions || [], idx = mesh?.indices || [];
+  const p = Array.isArray(mesh?.positions) ? mesh.positions : [];
+  const idx = Array.isArray(mesh?.indices) ? mesh.indices : [];
   let vertical = 0, floor = 0, ramp = 0, tris = 0;
   const levels = new Set();
   let minY = Infinity, maxY = -Infinity;
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const ids = [idx[i], idx[i + 1], idx[i + 2]];
-    if (ids.some(k => k * 3 + 2 >= p.length)) continue;
+    if (ids.some(k => !Number.isInteger(k) || k < 0 || k * 3 + 2 >= p.length)) continue;
     const v = ids.map(k => [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]]);
     if (!v.flat().every(Number.isFinite)) continue;
     tris++;
@@ -42,16 +44,21 @@ export function isStairCandidate(stats) {
 }
 
 export function auditSurfaces(surfaces) {
-  const roles = {}, rows = [];
+  if (surfaces != null && !Array.isArray(surfaces))
+    throw new TypeError('superfícies do slice: esperado lista de meshes');
+  // Map + fromEntries: role '__proto__'/'constructor' é dado, não pode
+  // sumir nem virar a função herdada na contagem da auditoria.
+  const contagem = new Map(), rows = [];
   for (const mesh of surfaces || []) {
-    const role = mesh?.role || '(sem-role)';
-    roles[role] = (roles[role] || 0) + 1;
+    const bruto = typeof mesh?.role === 'string' ? mesh.role.trim() : '';
+    const role = bruto || '(sem-role)';
+    contagem.set(role, (contagem.get(role) || 0) + 1);
     const stats = triangleStats(mesh);
     rows.push({ role, id: mesh?.id ?? mesh?.name ?? null, ...stats,
                 stairCandidate: role !== 'steps' && isStairCandidate(stats) });
   }
   return {
-    total: rows.length, roles,
+    total: rows.length, roles: Object.fromEntries(contagem),
     stepsMeshes: rows.filter(r => ['steps', 'escada', 'stairs'].includes(r.role)),
     stairCandidates: rows.filter(r => r.stairCandidate),
     rows,
@@ -60,13 +67,23 @@ export function auditSurfaces(surfaces) {
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('audit-slice-surfaces.mjs') ||
     process.argv[1]?.endsWith('auditar-superficies-slice.mjs')) {
-  if (!process.argv[2]) {
+  if (process.argv.length !== 3) {
     console.error('Uso: node scripts/audit-slice-surfaces.mjs <urban_slice.json|runtime.json>');
     process.exit(2);
   }
-  const data = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  const surfaces = data.surfaces || data.meshes || data.config?.surfaces ||
-                   data.urban_slice?.surfaces || [];
-  const { rows, ...summary } = auditSurfaces(surfaces);
-  console.log(JSON.stringify(summary, null, 2));
+  try {
+    // Parser estrito SSOT: chave duplicada ("surfaces" com a escada e
+    // depois "surfaces":[]) fazia a última vencer e a auditoria
+    // declarava zero escadas com rc 0.
+    const data = parseJsonEstrito(readFileSync(process.argv[2], 'utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new TypeError('documento do slice: esperado objeto JSON');
+    const surfaces = [data.surfaces, data.meshes, data.config?.surfaces,
+                      data.urban_slice?.surfaces].find(v => v !== undefined) ?? [];
+    const { rows, ...summary } = auditSurfaces(surfaces);
+    console.log(JSON.stringify(summary, null, 2));
+  } catch (erro) {
+    console.error(`audit-slice-surfaces: ${erro?.message ?? erro}`);
+    process.exit(1);
+  }
 }

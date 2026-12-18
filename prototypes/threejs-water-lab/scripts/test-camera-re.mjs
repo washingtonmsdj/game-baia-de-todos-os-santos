@@ -8,7 +8,7 @@ const r2=(v)=>Math.round(v*100)/100;
 // dada por funcao do tempo; camera segue com headingCam/re guardados e o
 // lerp 10/s que o veiculoDirigivel aplica na posicao.
 function sim(velFn,segundos,dt=1/60){
-  const carro=criarVeiculo({x:0,y:0,z:0,heading:0});
+  const carro=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5});
   let headingCam=null,re=0,cam=null,prevCam=null,prevVista=null;
   let maiorPasso=0,maiorGiroVista=0,tempoEngate=null,tempoVolta=null,ultima=null;
   for(let i=0;i<segundos/dt;i++){
@@ -33,8 +33,8 @@ function sim(velFn,segundos,dt=1/60){
 
 // --- regressao: sem re, identico ao comportamento anterior ---
 {
-  const parado=criarVeiculo({x:0,y:0,z:0,heading:0});
-  const re6=criarVeiculo({x:0,y:0,z:0,heading:0}); re6.velocidade=-6;
+  const parado=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5});
+  const re6=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5}); re6.velocidade=-6;
   const c0=cameraChase(parado), c2=cameraChase(re6);
   check('regressao parado: dist 8,5 pos atras', c0.distancia===8.5&&Math.abs(c0.pos[2]+8.5)<1e-9&&c0.re===0);
   check('regressao re sem dt: antecipacao -2,1 e nao engata', Math.abs(c2.antecipacao+2.1)<1e-9&&c2.re===0&&c2.cameraRe===false);

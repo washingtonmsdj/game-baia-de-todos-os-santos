@@ -1,0 +1,24 @@
+Bay of All Saints — Créditos e licenças
+
+Dados do mapa
+- OpenStreetMap: © OpenStreetMap contributors. Vias, footprints e POIs obtidos via Geofabrik, sob a Open Database License (ODbL). (https://www.openstreetmap.org/copyright)
+
+Elevação
+- Mapzen/Tilezen Terrain Tiles: Relevo de referência dos Terrain Tiles (Mapzen/Tilezen, AWS Open Data), mosaico com SRTM em terra e ETOPO1 na batimetria. Atribuição/licença das fontes subjacentes do recorte ainda em verificação. (https://registry.opendata.aws/terrain-tiles/)
+
+Ortoimagem de referência
+- Prefeitura de Salvador: PROVISÓRIO: medições de traçado conferidas sobre ortoimagem da Prefeitura de Salvador (referência interna; tiles não redistribuídos; uso comercial proibido até autorização/decisão D4). Texto exato de citação pendente da fonte primária.
+
+Software de terceiros
+- Three.js: Motor 3D atual do protótipo, sob licença MIT. Avisos completos em THIRD_PARTY_NOTICES.txt. (https://threejs.org)
+- Rapier (@dimforge/rapier3d-compat 0.17.3): Física, sob Apache License 2.0 (Apache-2.0; vendor/rapier3d-compat/LICENSE e NOTICE), com patch local documentado em vendor/rapier3d-compat/PATCH-LOCAL.md. (https://rapier.rs)
+- Vite e demais dependências: Dependências de build/runtime sob MIT/ISC/BSD-3-Clause; lista gerada do lockfile em THIRD_PARTY_NOTICES.txt.
+
+Modelos de terceiros
+- Executive sedan (3DAssets.dev): Modelo-base CC0 1.0 Universal; prova arquivada em docs/references/provas/glb-executive-sedan-cc0.md. (https://3dassets.dev/assets/transport-collection-hd-executive-sedan-cfa7dfcf)
+- Four-door saloon (3DAssets.dev): Modelo-base CC0 1.0 Universal; prova arquivada em docs/references/provas/glb-premium-saloon-cc0.md. (https://3dassets.dev/assets/car-park-and-road-vehicle-fleet-saloon-ad831b1f)
+
+Projeto
+- Bay of All Saints: © Ordax — todos os direitos reservados. Nenhuma licença do projeto foi concedida até decisão D4; dados e software de terceiros mantêm as licenças acima.
+
+Gate de build público: node scripts/validar-licencas-build.mjs (fail-closed).
