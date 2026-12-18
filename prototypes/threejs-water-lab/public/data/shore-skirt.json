@@ -1,8 +1,0 @@
-{
- "status": "retired",
- "approved": false,
- "positions": [],
- "indices": [],
- "motivo": "Rev.7 inventava uma rampa de praia de ~53 m no corte reto da exportação; o dado não tem praia (toda a margem do MVP é cais a ~7 m). Substituída pela costa autoral (public/data/coast, tools/world/build_coast.py, ?costa=1).",
- "substituido_por": "public/data/coast/setores/global.json"
-}
