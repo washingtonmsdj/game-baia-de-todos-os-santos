@@ -343,6 +343,10 @@ uniform float uBrilhoJanela;
 uniform float uEspumaBandas;
 uniform float uSssCrista;
 uniform float uDitherForca;
+// Leva visual 2026-12-18 (print Ordax): glitter mais largo/vivo
+// e cobertura de espuma de superfície, forças por tier.
+uniform float uGlitterSol;
+uniform float uEspumaSuperficie;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vCrest;
@@ -443,7 +447,12 @@ void main() {
   // Glitter GGX com rugosidade = base + variância aposentada (espelho
   // de rugosidadeDeVariancia/lobeGGX em slope-map.mjs): longe/rasante
   // o caminho de sol alonga em vez de virar ponto cintilante.
-  float rugosidade = min(sqrt(0.13 * 0.13 + variancia), 0.65);
+  // Specular AA (Reddit item 6): variância aposentada + footprint
+  // alargam o lobo longe/de cima em vez de cintilar; base mais
+  // larga com a força do tier (caminho de sol, não ponto).
+  float baseGlitter = 0.13 + 0.07 * uGlitterSol;
+  float varianciaAA = variancia + footprintM * footprintM * 0.004;
+  float rugosidade = min(sqrt(baseGlitter * baseGlitter + varianciaAA), 0.65);
   vec3 H = normalize(V + uSunDirection);
   float ndh = clamp(dot(N, H), 0.0, 1.0);
   float alfa2 = rugosidade * rugosidade * rugosidade * rugosidade;
@@ -452,8 +461,10 @@ void main() {
   float denomGGX = (1.0 - ndh * ndh) + ndh * ndh * alfa2;
   float razaoGGX = alfa2 / denomGGX;
   float lobe = razaoGGX * razaoGGX;
-  float sun = lobe * mix(1.15, 0.5, clamp((rugosidade - 0.13) / 0.4, 0.0, 1.0))
-    + pow(max(dot(reflect(-uSunDirection, N), V), 0.0), 48.0) * 0.10;
+  float sun = lobe * mix(1.15, 0.5, clamp((rugosidade - baseGlitter) / 0.4, 0.0, 1.0))
+    * mix(0.8, 1.45, uGlitterSol)
+    + pow(max(dot(reflect(-uSunDirection, N), V), 0.0), 24.0) * 0.16
+      * mix(0.7, 1.3, uGlitterSol);
   float micro = s2.z;
   // Margem real do dado quando há segmentos (aShoreDist por vértice);
   // sem dado, a reta leste do retângulo segue como fallback declarado.
@@ -472,9 +483,9 @@ void main() {
   // é Beer-Lambert por canal: raso turquesa (in-scatter raso) virando
   // fundo escuro contínuo, vermelho morrendo primeiro.
   vec3 bodyProxy = mix(uDeepColor, uShallowColor,
-    clamp(.05 + N.y * .22 + micro * .10 + shoreBand * .45, 0.0, 1.0));
+    clamp(.05 + N.y * .22 + micro * .05 + shoreBand * .45, 0.0, 1.0));
   vec3 bodyBeer = (uDeepColor + (uShallowColor - uDeepColor) * optica.rgb)
-    * (0.94 + micro * .10);
+    * (0.97 + micro * .05);
   vec3 body = mix(bodyProxy, bodyBeer, uCampoProfundidade);
   // Céu gradiente compartilhado (item 5 ⭐): MESMA fórmula do domo
   // (visualLife) avaliada na direção refletida — zênite/horizonte/
@@ -486,12 +497,24 @@ void main() {
   ceuGradiente = mix(uSkyWarm, ceuGradiente, smoothstep(-0.08, 0.16, reflDir.y));
   vec3 reflected = ceuGradiente;
   reflected *= uReflectTint;
-  float foamNoise = s1.z * 0.6 + s2.z * 0.4;
+  // Quebra de tiling da espuma (print de cima 2026-12-18): 3ª
+  // escala ROTACIONADA (~37°) do mesmo slope map; sem ela as
+  // escalas alinhadas aos eixos repetiam o padrão azul/branco.
+  // Media (força baixa) reusa s2 e poupa o fetch na GTX 750.
+  float ruidoRot = s2.z;
+  if (uEspumaSuperficie > 0.55) {
+    vec2 xzRot = mat2(0.8, -0.6, 0.6, 0.8) * vWorldPos.xz;
+    ruidoRot = amostraSlope(xzRot / 9.7 + uTime * vec2(0.007, -0.013)).z;
+  }
+  float foamNoise = s1.z * 0.45 + s2.z * 0.30 + ruidoRot * 0.25;
   // Espuma de crista onde a superfície DOBRA (compressão do Jacobiano
   // das tangentes exatas), quebrada pelo ruído assado — não mais onde
   // está só alta (mancha redonda). vCrest só modula a intensidade.
-  float crestFoam = smoothstep(.035, .13,
-      vCompressao + (foamNoise - 0.5) * 0.055) * (0.35 + 0.65 * vCrest);
+  // Cobertura menor fora de margem/crista forte: limiar mais alto
+  // e força por tier (media = piso, espuma discreta de cima).
+  float crestFoam = smoothstep(.06, .18,
+      vCompressao + (foamNoise - 0.5) * 0.055) * (0.35 + 0.65 * vCrest)
+    * mix(0.45, 1.0, uEspumaSuperficie);
   // Halo oficial (meshes foam do water-core) já cobre a faixa
   // estreita junto à margem (widthM do candidato, 2,4 m): com ele
   // ativo (uHaloFoam=1, runtime liga só quando há mesh de halo
@@ -510,13 +533,13 @@ void main() {
   float bandaLavagem = 0.5 + 0.5 * sin(
     faseBanda * 4.5 - uTime * 2.2 + foamNoise * 6.2831);
   float fatorBandas = mix(1.0, 0.55 + 0.45 * bandaLavagem, uEspumaBandas);
-  float shoreFoam = shoreBand * smoothstep(.46, .79, foamNoise)
-    * haloYield * fatorBandas;
+  float shoreFoam = shoreBand * smoothstep(.52, .85, foamNoise)
+    * haloYield * fatorBandas * mix(0.6, 1.0, uEspumaSuperficie);
   // Espuma de interseção: anel onde o fundo está a <0,35 m (estaca,
   // píer, pé do cais), quebrada pelo mesmo ruído assado e cedendo a
   // faixa interna ao halo como a espuma de margem.
   float intersecaoFoam = espumaIntersecaoMascara
-    * smoothstep(.35, .75, foamNoise) * haloYield * uCampoProfundidade
+    * smoothstep(.40, .80, foamNoise) * haloYield * uCampoProfundidade
     * fatorBandas;
   float foam = max(max(crestFoam, shoreFoam * .68), intersecaoFoam * .8);
   // Anéis de chuva também clareiam levemente (impacto na superfície).
@@ -536,11 +559,13 @@ void main() {
   float sss = pow(max(dot(V, -uSunDirection), 0.0), 3.0)
     * mascaraCrista * uSssCrista;
   color += uShallowColor * uSunColor * sss * 0.55;
-  color += uSunColor * sun * 2.75;
+  // Clamp HDR pré-ACES (item 6): glitter vivo sem estourar p/
+  // branco chapado no ACES; teto por canal antes do tonemap.
+  color += min(uSunColor * sun * 2.75, vec3(4.0));
   // Espuma tingida pelo quente do céu (P1 2026-12-18): no entardecer
   // ela pega o laranja do uSkyWarm em vez de branco-azulado fixo.
-  vec3 corEspuma = mix(vec3(.84, .93, .95), uSkyWarm, .38);
-  color = mix(color, corEspuma, foam * .74);
+  vec3 corEspuma = mix(vec3(.72, .84, .86), uSkyWarm, .45);
+  color = mix(color, corEspuma, foam * .62);
   float alphaProxy = mix(mix(.82, .985, smoothstep(0.0, 26.0, shoreDist)), .995, fresnel);
   // Com profundidade: alpha do corpo Beer-Lambert (raso transparente,
   // fundo real aparece) × soft edge (some a linha dura na interseção).
@@ -718,6 +743,8 @@ export function createWaterMesh(entrada) {
       uEspumaBandas: { value: 1 },
       uSssCrista: { value: 1 },
       uDitherForca: { value: 1 },
+      uGlitterSol: { value: 1 },
+      uEspumaSuperficie: { value: 1 },
     },
   });
   const mesh = new THREE.Mesh(geometry, material);
@@ -752,7 +779,8 @@ export function createWaterMesh(entrada) {
   // approved:true com o uniforme do tier media — divergência
   // silenciosa shader x snapshot e promoção fingida da candidata.
   mesh.userData.qualidadeEfeitos = Object.freeze({
-    espumaBandas: 1, sssCrista: 1, dither: 1, approved: false,
+    espumaBandas: 1, sssCrista: 1, dither: 1,
+    glitterSol: 1, espumaSuperficie: 1, approved: false,
   });
   mesh.userData.submerso = { blend: 0, janelaSnell: true, approved: false };
   mesh.userData.ceuGradiente = {
@@ -807,14 +835,18 @@ export function setHaloFoamYield(mesh, active, widthM = 2.4) {
 // o campo são ao lado nunca aplicava. Campo presente fora de
 // 0..1 reprova tudo sem mexer (shader e snapshot nunca divergem).
 export function setQualidadeEfeitosAgua(mesh, opcoes) {
-  const foto = fotografarAgua(opcoes, ['espumaBandas', 'sssCrista', 'dither']);
+  const foto = fotografarAgua(opcoes, ['espumaBandas', 'sssCrista', 'dither',
+    'glitterSol', 'espumaSuperficie']);
   const destino = destinoAgua(mesh,
-    ['uEspumaBandas', 'uSssCrista', 'uDitherForca']);
+    ['uEspumaBandas', 'uSssCrista', 'uDitherForca',
+      'uGlitterSol', 'uEspumaSuperficie']);
   if (!destino) return false;
   const mapa = [
     ['espumaBandas', 'uEspumaBandas'],
     ['sssCrista', 'uSssCrista'],
     ['dither', 'uDitherForca'],
+    ['glitterSol', 'uGlitterSol'],
+    ['espumaSuperficie', 'uEspumaSuperficie'],
   ];
   const vigenteSa = (uniforme) => {
     const valor = lerAgua(destino.uniforms[uniforme], 'value');
@@ -825,6 +857,8 @@ export function setQualidadeEfeitosAgua(mesh, opcoes) {
     espumaBandas: vigenteSa('uEspumaBandas'),
     sssCrista: vigenteSa('uSssCrista'),
     dither: vigenteSa('uDitherForca'),
+    glitterSol: vigenteSa('uGlitterSol'),
+    espumaSuperficie: vigenteSa('uEspumaSuperficie'),
   };
   for (const [campo] of mapa) {
     const valor = foto[campo];

@@ -138,12 +138,14 @@ float boasCaustics(vec3 worldPos, vec3 worldNormal, float shoreDist) {
     padraoXZ += desloc;
   }
   float shoreFade = smoothstep(0.0, 0.15, depth);
+  // Máscara de raso (item 7): some entre 2,5 e 3,5 m de fundo.
+  float mascaraRaso = 1.0 - smoothstep(2.5, 3.5, depth);
   float attenuation = exp(-depth * (0.22 + uCausticsTurbidity));
   float p = boasCausticLayer(padraoXZ, uCausticsScale, uCausticsTime) * 0.75;
   #if BOAS_CAUSTICS_OCTAVES > 1
     p += boasCausticLayer(padraoXZ, uCausticsScale * 2.3, uCausticsTime * 1.3 + 1.7) * 0.45;
   #endif
-  return clamp(p, 0.0, 1.0) * shoreFade * attenuation
+  return clamp(p, 0.0, 1.0) * shoreFade * mascaraRaso * attenuation
     * uCausticsStrength * shoreFactor * normalFactor;
 }
 `;
@@ -400,6 +402,9 @@ export function createCausticsController(entrada) {
   // e o snapshot lê os padrões do candidato, como na espuma.
   const cfgOk = Boolean(config) && validateCaustics(config).ok;
   let state = { enabled: q !== 'off', quality: q, intensity: 0, time: 0 };
+  // Força por tier (SSOT TIERS_CEU.causticasRaso): alta cheio,
+  // media reduz sem desligar. Nascimento cheio declarado.
+  let forcaTier = 1;
   let direcaoSol = direcaoSolPadrao();
   const band = Array.isArray(config?.shoreBandM) && config.shoreBandM.length === 2
     ? config.shoreBandM : CANDIDATE_CAUSTICS.shoreBandM;
@@ -493,7 +498,7 @@ export function createCausticsController(entrada) {
       // Config inválida: força/tempo zerados (turbidity/speed NaN
       // viravam strength/tempo NaN nos uniformes).
       const ref = Math.exp(-(0.22 + num(config, 'turbidity'))) * Math.min(1, 1 / 0.15);
-      const strength = cfgOk ? intensity / Math.max(ref, 1e-6) : 0;
+      const strength = cfgOk ? intensity * forcaTier / Math.max(ref, 1e-6) : 0;
       // Tempo finito gigante × speed estoura p/ Infinity no float32
       // do uniforme (sin NaN no GLSL, com força > 0): produto fora
       // do float32 vira fase 0, mesma régua da espuma de margem.
@@ -519,9 +524,16 @@ export function createCausticsController(entrada) {
       state = { enabled: q !== 'off' && intensity > 0, quality: q, intensity, time: t, nivelMareM: nivel };
       return { ...state };
     },
+    // Força 0..1 do tier; fora do domínio não mexe.
+    definirForcaTier(forca) {
+      if (typeof forca !== 'number' || !Number.isFinite(forca)
+        || forca < 0 || forca > 1) return false;
+      forcaTier = forca;
+      return true;
+    },
     get snapshot() {
       return {
-        ...state, materials: materials.size,
+        ...state, forcaTier, materials: materials.size,
         shore: { ...campo }, campoCosta: { ...campo },
         molhado: { ...molhado }, direcaoSol: [...direcaoSol],
       };

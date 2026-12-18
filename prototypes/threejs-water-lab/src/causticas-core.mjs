@@ -338,6 +338,11 @@ export function causticsIntensity(entrada) {
     || depthM <= 0 || depthM > config.maxDepthM
     || !Number.isFinite(sunElevationDeg)) return 0;
   const shoreFade = smooth(depthM / 0.15); // não cola na linha d'água
+  // Máscara de raso (Reddit item 7, 2026-12-18): caústica falsa só
+  // onde o fundo aparece (<2,5 m cheio, some até 3,5 m) — sem
+  // passe novo, nos materiais de fundo já registrados. Espelhado
+  // no GLSL de causticas-three.mjs.
+  const mascaraRaso = 1 - smooth((depthM - 2.5) / 1.0);
   const attenuation = Math.exp(-depthM * (0.22 + config.turbidity));
   const sun = Math.pow(clamp01(Math.sin(sunElevationDeg * Math.PI / 180)), 0.7);
   // Blend inválido = superfície (0), como nos núcleos irmãos.
@@ -346,7 +351,7 @@ export function causticsIntensity(entrada) {
   const shore = shoreCausticsFactor(shoreDistM, config);
   // Parede vertical não recebe a rede do fundo (item 4).
   const normal = fatorNormalCaustica(normalY, config);
-  return clamp01(config.strength * q * shoreFade * attenuation * sun * view * shore * normal);
+  return clamp01(config.strength * q * shoreFade * mascaraRaso * attenuation * sun * view * shore * normal);
 }
 
 // Amostra completa p/ CPU (testes, partículas, HUD de debug): padrão ×

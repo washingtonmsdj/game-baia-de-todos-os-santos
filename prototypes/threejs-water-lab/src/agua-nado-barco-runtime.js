@@ -26,7 +26,7 @@ import {createWaterAmbientAudio} from './som-agua-webaudio.mjs';
 import {instalarUnlockPorGesto} from './audioBus.js';
 import {CANDIDATE_COASTLINE_DISTANCE,validateCoastlineDistance} from './distancia-coastline-core.mjs';
 import {CANDIDATE_SHORE_EDGE,validateShoreEdge,createShoreMargin} from './borda-cais-core.mjs';
-import {mensagemDeErro} from './erroCore.mjs';
+import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
 import {CAMPO_ILEGIVEL,campoEvento,ligarOuvinte,desligarOuvinte} from './dialogoFoco.js';
 import {normalizarRumo} from './avatarAnimCore.js';
 import {COORD_MAX_M} from './geometriaQuadCore.mjs';
@@ -41,7 +41,17 @@ export async function carregarJsonDeclarado(fetchFn,url){
     // ok só vale booleano true (mesma régua dos demais loaders):
     // 404 com ok:'false'/1/[] truthy carregava o corpo de erro
     // como foundation/shore-edge válido.
-    if(r?.ok!==true) return {doc:null,loaded:false,erro:`http-${r?.status??'sem-resposta'}`};
+    if(r?.ok!==true){
+      // Status cru na interpolação lançava (Symbol/sem-protótipo/
+      // toString hostil) e o catch declarava o erro trocado em vez
+      // do http-; texto gigante ecoava inteiro no snapshot. Mesma
+      // régua rotuloValorSeguro dos loaders irmãos, teto de 160 do
+      // diagnóstico; getter hostil vale status ilegível declarado.
+      let status,ilegivel=false;try{status=r?.status;}catch{ilegivel=true;}
+      const rotulo=ilegivel?'status-ilegivel'
+        :status==null?'sem-resposta':rotuloValorSeguro(status).slice(0,160);
+      return {doc:null,loaded:false,erro:`http-${rotulo}`};
+    }
     return {doc:await r.json(),loaded:true,erro:null};
   }catch(e){
     // Valor lançado ilegível (Object.create(null), getter de
@@ -635,7 +645,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     setWaterPalette:(opts)=>disposed?false:setWaterPalette(mesh,opts),
     // Forças por tier dos efeitos Reddit 1/3/4 (SSOT TIERS_CEU):
     // integrador chama junto do aplicarTierCeu, manual/adaptativo.
-    definirQualidadeEfeitos:(tier)=>disposed?false:setQualidadeEfeitosAgua(mesh,tier),
+    definirQualidadeEfeitos:(tier)=>{if(disposed)return false;const ok=setQualidadeEfeitosAgua(mesh,tier);if(ok&&tier&&typeof tier==='object'&&tier.causticasRaso!==undefined)caustics.definirForcaTier(tier.causticasRaso);return ok},
     // Fotografia, nunca o snapshot vivo (mesma régua do
     // aplicarTierCeu/current/boatSpawn): mutar o retorno não
     // declara força fora da tabela nem approved:true por cima

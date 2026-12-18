@@ -29,6 +29,21 @@ await ok('C4 404 declarado, sem doc', async () => {
       async () => ({ ok: okCoagido, status: 404, json: async () => ({ a: 1 }) }), '/x');
     assert.deepEqual(rc, { doc: null, loaded: false, erro: 'http-404' });
   }
+  // Status ilegível/hostil não troca o erro declarado nem ecoa sem
+  // teto no snapshot (mesma régua rotuloValorSeguro dos loaders).
+  for (const [status, erro] of [
+    [Object.create(null), 'http-object'],
+    [Symbol('x'), 'http-symbol'],
+    [{ toString() { throw new Error('boom-status'); } }, 'http-object'],
+    ['x'.repeat(100000), `http-${'x'.repeat(160)}`],
+  ]) {
+    const rs = await carregarJsonDeclarado(
+      async () => ({ ok: false, status, json: async () => ({}) }), '/x');
+    assert.deepEqual(rs, { doc: null, loaded: false, erro });
+  }
+  const getterStatus = { ok: false, get status() { throw new Error('boom'); } };
+  const rg = await carregarJsonDeclarado(async () => getterStatus, '/x');
+  assert.deepEqual(rg, { doc: null, loaded: false, erro: 'http-status-ilegivel' });
 });
 await ok('C4 abort/timeout nomeado', async () => {
   const e = new Error('aborted'); e.name = 'AbortError';
@@ -562,7 +577,7 @@ await ok('P0+P1 2026-12-18: corSol ao vivo + paleta entardecer', async () => {
   const frag = mesh.material.fragmentShader;
   assert.ok(frag.includes('0.03 + 0.97 * pow(1.0 - ndv, 5.0)'));
   assert.ok(frag.includes('.05 + N.y * .22'));
-  assert.ok(frag.includes('mix(vec3(.84, .93, .95), uSkyWarm, .38)'));
+  assert.ok(frag.includes('mix(vec3(.72, .84, .86), uSkyWarm, .45)'));
   mesh.geometry.dispose(); mesh.material.dispose();
 });
 
@@ -759,7 +774,7 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
   assert.equal(u.uEspumaBandas.value, 0.4);
   assert.equal(u.uSssCrista.value, 0.6);
   assert.deepEqual(mesh.userData.qualidadeEfeitos,
-    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, approved: false });
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, glitterSol: 1, espumaSuperficie: 1, approved: false });
   // Fora do domínio reprova tudo, uniforme e snapshot intactos.
   assert.equal(setQualidadeEfeitosAgua(mesh, { sssCrista: 2 }), false);
   assert.equal(u.uSssCrista.value, 0.6);
@@ -767,7 +782,7 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
   // Parcial são mantém o vigente são dos campos ausentes.
   assert.equal(setQualidadeEfeitosAgua(mesh, { espumaBandas: 0.7 }), true);
   assert.deepEqual(mesh.userData.qualidadeEfeitos,
-    { espumaBandas: 0.7, sssCrista: 0.6, dither: 1, approved: false });
+    { espumaBandas: 0.7, sssCrista: 0.6, dither: 1, glitterSol: 1, espumaSuperficie: 1, approved: false });
   // Vigente envenenado por escrita direta (NaN/'false') não barra
   // o parcial são p/ sempre: cura p/ o nascimento cheio (1) e o
   // campo são ao lado aplica, snapshot são de novo.
@@ -778,9 +793,17 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
   assert.equal(u.uSssCrista.value, 1);
   assert.equal(u.uDitherForca.value, 1);
   assert.deepEqual(mesh.userData.qualidadeEfeitos,
-    { espumaBandas: 0.4, sssCrista: 1, dither: 1, approved: false });
+    { espumaBandas: 0.4, sssCrista: 1, dither: 1, glitterSol: 1, espumaSuperficie: 1, approved: false });
   // Shader carrega os três efeitos (bandas, SSS, dither).
-  for (const trecho of ['bandaLavagem', 'mascaraCrista', 'uDitherForca / 255.0']) {
+  // Leva visual 2026-12-18: glitter/espuma por tier + shader.
+  assert.equal(setQualidadeEfeitosAgua(mesh,
+    { glitterSol: 0.6, espumaSuperficie: 0.4 }), true);
+  assert.equal(u.uGlitterSol.value, 0.6);
+  assert.equal(u.uEspumaSuperficie.value, 0.4);
+  assert.equal(setQualidadeEfeitosAgua(mesh, { glitterSol: 2 }), false);
+  assert.equal(u.uGlitterSol.value, 0.6);
+  for (const trecho of ['bandaLavagem', 'mascaraCrista', 'uDitherForca / 255.0',
+    'varianciaAA', 'ruidoRot', 'min(uSunColor * sun * 2.75, vec3(4.0))']) {
     assert.ok(mesh.material.fragmentShader.includes(trecho), trecho);
   }
   // Snapshot não vaza por referência (mesma régua do retorno do
@@ -792,7 +815,7 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
   assert.throws(() => { mesh.userData.qualidadeEfeitos.approved = true; },
     TypeError);
   assert.deepEqual(mesh.userData.qualidadeEfeitos,
-    { espumaBandas: 0.4, sssCrista: 1, dither: 1, approved: false });
+    { espumaBandas: 0.4, sssCrista: 1, dither: 1, glitterSol: 0.6, espumaSuperficie: 0.4, approved: false });
   // Getter do runtime devolve fotografia: mutar o retorno não
   // toca o snapshot interno nem o uniforme do tier aplicado.
   globalThis.addEventListener ??= () => {};
@@ -811,12 +834,14 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
     fetchSinal: async () => ({ ok: false, status: 404,
       json: async () => ({}) }) });
   assert.equal(rt.definirQualidadeEfeitos(
-    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1 }), true);
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, glitterSol: 0.6,
+      espumaSuperficie: 0.4, causticasRaso: 0.45 }), true);
+  assert.equal(rt.caustics.forcaTier, 0.45);
   const publicado = rt.qualidadeEfeitos;
   publicado.espumaBandas = 99;
   publicado.approved = true;
   assert.deepEqual(rt.qualidadeEfeitos,
-    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, approved: false });
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, glitterSol: 0.6, espumaSuperficie: 0.4, approved: false });
   assert.equal(rt.mesh.material.uniforms.uEspumaBandas.value, 0.4);
   rt.dispose();
 });

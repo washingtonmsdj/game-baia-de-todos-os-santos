@@ -74,9 +74,12 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
     mieCoefficient: 0.005, mieDirectionalG: 0.8,
     coberturaNuvem: 0.25, atenuacaoSol: 0,
     opacidadeNuvem: 0.85, suavidadeNuvem: 0.22, corNuvem: 0xffffff, ventoNuvem: Object.freeze([0.006, 0.002]),
-    fogNear: 220, fogFar: 900,
-    corHorizonte: 0xd9f0f7, corZenite: 0x3f8fd2, corFog: 0xc7e3ee,
-    exposicaoBase: 0.75, intensidadeHemiBase: 2.5,
+    // Fog far 900->1400 (P2/P3 2026-12-18, menos leitoso); near
+    // fica 220 e NÃO vai a 320: descarga de setor é 230 m
+    // (sectorStreamingCore) e near maior exporia o pop-in.
+    fogNear: 220, fogFar: 1400,
+    corHorizonte: 0xcfe9f4, corZenite: 0x3f8fd2, corFog: 0xb9d9e8,
+    exposicaoBase: 0.82, intensidadeHemiBase: 2.5,
     intensidadeIBLBase: 0.5, fracaoHemiComIBL: 0.3, fatorSolComIBL: 1.15, deltaExposicaoComIBL: -0.05,
   }),
   crepusculo: Object.freeze({
@@ -84,9 +87,9 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
     mieCoefficient: 0.008, mieDirectionalG: 0.85,
     coberturaNuvem: 0.35, atenuacaoSol: 0.1,
     opacidadeNuvem: 0.8, suavidadeNuvem: 0.2, corNuvem: 0xf6c9a8, ventoNuvem: Object.freeze([0.005, 0.002]),
-    fogNear: 220, fogFar: 900,
+    fogNear: 220, fogFar: 1400,
     corHorizonte: 0xf2b27d, corZenite: 0x2e4370, corFog: 0xd9a37e,
-    exposicaoBase: 0.85, intensidadeHemiBase: 1.6,
+    exposicaoBase: 0.88, intensidadeHemiBase: 1.6,
     intensidadeIBLBase: 0.35, fracaoHemiComIBL: 0.35, fatorSolComIBL: 1.2, deltaExposicaoComIBL: -0.03,
   }),
   nevoa: Object.freeze({

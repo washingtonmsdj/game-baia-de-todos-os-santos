@@ -162,13 +162,17 @@ check('efeitos Reddit 1-4 escalam por tier (GTX 750 é piso)', () => {
   // baixa); fog de altura/bandas/SSS reduzem sem sumir no media.
   for (const nivel of ['alta', 'media-alta', 'media']) {
     assert.equal(TIERS_CEU[nivel].dither, 1);
-    for (const campo of ['fogAltura', 'espumaBandas', 'sssCrista']) {
+    for (const campo of ['fogAltura', 'espumaBandas', 'sssCrista',
+      'glitterSol', 'espumaSuperficie', 'causticasRaso']) {
       assert.ok(TIERS_CEU[nivel][campo] > 0 && TIERS_CEU[nivel][campo] <= 1);
     }
   }
   assert.ok(TIERS_CEU.alta.fogAltura > TIERS_CEU.media.fogAltura);
   assert.ok(TIERS_CEU.alta.espumaBandas > TIERS_CEU.media.espumaBandas);
   assert.ok(TIERS_CEU.alta.sssCrista > TIERS_CEU.media.sssCrista);
+  assert.ok(TIERS_CEU.alta.glitterSol > TIERS_CEU.media.glitterSol);
+  assert.ok(TIERS_CEU.alta.espumaSuperficie > TIERS_CEU.media.espumaSuperficie);
+  assert.ok(TIERS_CEU.alta.causticasRaso > TIERS_CEU.media.causticasRaso);
   const { ceu } = montar();
   assert.equal(ceu.snapshot().dither.ativo, true);
   ceu.aplicarTierCeu(TIERS_CEU.media);

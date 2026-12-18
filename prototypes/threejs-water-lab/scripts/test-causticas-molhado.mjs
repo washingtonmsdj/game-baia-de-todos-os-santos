@@ -93,6 +93,11 @@ test('máscara por normal: fundo cheio, parede só o piso, teto zero', () => {
   assert.equal(causticsIntensity({ depthM: 1, sunElevationDeg: NaN }), 0);
   assert.equal(causticsIntensity({ depthM: 1, config: null }), 0);
   assert.ok(Number.isFinite(causticsIntensity({ depthM: 1, underwaterBlend: NaN })));
+  // Máscara de raso (item 7): cheio <2,5 m, zero a 3,5 m+.
+  assert.ok(causticsIntensity({ depthM: 2 }) > 0);
+  assert.ok(causticsIntensity({ depthM: 3 }) < causticsIntensity({ depthM: 2 }));
+  assert.equal(causticsIntensity({ depthM: 3.5 }), 0);
+  assert.equal(causticsIntensity({ depthM: 10 }), 0);
 });
 
 test('deslocamento do padrão ao longo do sol, com teto e sem NaN', () => {
@@ -559,13 +564,14 @@ test('getter hostil/mutante degrada sem lançar, são ao lado segue valendo', ()
   assert.deepEqual(sampleCaustics(0, 0, -1, 0,
     hostil('config', { quality: 'high' })), sao);
   // Mutante lido 1×: o maxDepthM validado (18) é o usado — reler
-  // devolvia 1 e zerava a intensidade de profundidade 10 válida.
+  // devolvia 1 e zerava a intensidade de profundidade 2 válida
+  // (10 m hoje é zero pela máscara de raso, não pelo maxDepth).
   let leituras = 0;
   const mutante = { ...CANDIDATE_CAUSTICS };
   Object.defineProperty(mutante, 'maxDepthM', {
     enumerable: true, get() { leituras++; return leituras === 1 ? 18 : 1; },
   });
-  assert.ok(causticsIntensity({ depthM: 10, quality: 'high', config: mutante }) > 0);
+  assert.ok(causticsIntensity({ depthM: 2, quality: 'high', config: mutante }) > 0);
   assert.equal(leituras, 1);
   // Qualidade não-texto hostil vale 'off', sem lançar no hasOwn.
   assert.equal(causticsQuality({ toString() { throw new Error('boom'); } }), 'off');

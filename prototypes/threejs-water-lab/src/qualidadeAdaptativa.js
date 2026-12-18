@@ -41,11 +41,14 @@ export const NIVEIS_QUALIDADE = Object.freeze(['alta', 'media-alta', 'media']);
 // aqui como força 0..1: dither fica 1 em todos (custo ~0 e o
 // banding é pior justamente na resolução baixa); fog de altura,
 // bandas de espuma de margem e SSS de crista gastam cheio no
-// alta e reduzem a força (não somem) no media.
+// alta e reduzem a força (não somem) no media. Leva visual
+// 2026-12-18 (print Ordax: padrão repetitivo de cima, sem
+// reflexo dourado): glitterSol/espumaSuperficie/causticasRaso
+// seguem a mesma régua — alta cheio, media reduz sem sumir.
 export const TIERS_CEU = Object.freeze({
-  alta: Object.freeze({ nivel: 'alta', oitavasNuvem: 4, tamanhoRuidoNuvem: 256, pmrem: true, tamanhoIBL: 256, mapaSombra: 2048, dither: 1, fogAltura: 1, espumaBandas: 1, sssCrista: 1 }),
-  'media-alta': Object.freeze({ nivel: 'media-alta', oitavasNuvem: 3, tamanhoRuidoNuvem: 128, pmrem: true, tamanhoIBL: 128, mapaSombra: 1024, dither: 1, fogAltura: 0.7, espumaBandas: 0.7, sssCrista: 0.85 }),
-  media: Object.freeze({ nivel: 'media', oitavasNuvem: 2, tamanhoRuidoNuvem: 128, pmrem: false, tamanhoIBL: 0, mapaSombra: 512, dither: 1, fogAltura: 0.4, espumaBandas: 0.4, sssCrista: 0.6 }),
+  alta: Object.freeze({ nivel: 'alta', oitavasNuvem: 4, tamanhoRuidoNuvem: 256, pmrem: true, tamanhoIBL: 256, mapaSombra: 2048, dither: 1, fogAltura: 1, espumaBandas: 1, sssCrista: 1, glitterSol: 1, espumaSuperficie: 1, causticasRaso: 1 }),
+  'media-alta': Object.freeze({ nivel: 'media-alta', oitavasNuvem: 3, tamanhoRuidoNuvem: 128, pmrem: true, tamanhoIBL: 128, mapaSombra: 1024, dither: 1, fogAltura: 0.7, espumaBandas: 0.7, sssCrista: 0.85, glitterSol: 0.85, espumaSuperficie: 0.7, causticasRaso: 0.7 }),
+  media: Object.freeze({ nivel: 'media', oitavasNuvem: 2, tamanhoRuidoNuvem: 128, pmrem: false, tamanhoIBL: 0, mapaSombra: 512, dither: 1, fogAltura: 0.4, espumaBandas: 0.4, sssCrista: 0.6, glitterSol: 0.6, espumaSuperficie: 0.4, causticasRaso: 0.45 }),
 });
 
 // Aceita nome do nível ou índice; desconhecido cai p/ alta
