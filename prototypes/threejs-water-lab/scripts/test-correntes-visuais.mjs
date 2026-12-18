@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   CANDIDATE_CORRENTES_VISUAIS, validateCorrentesVisuais,
-  vetorBaseCorrente, estadoMare, codificarVetorCorrente,
+  vetorBaseCorrente, criarAmostradorVetorBase, estadoMare,
+  codificarVetorCorrente,
   decodificarVetorCorrente, anelChuva, correntesVisuaisGLSL,
 } from '../src/correntes-visuais-core.mjs';
 import {
@@ -69,6 +70,31 @@ test('vetor base = sampleCurrent com maré=1 (mesma fonte do gameplay)', () => {
     assert.equal(vetorBaseCorrente({ zones }, -440, 80).speed, 0,
       JSON.stringify(zones));
   }
+  // Amostrador do bake fotografa as zonas uma vez: o campo-costa
+  // chama por texel (até 512²) e refotografar a cada texel custava
+  // ~4x o sampleCurrent direto. Resultado idêntico ao vetor avulso;
+  // mutar o doc depois não muda o amostrador (fotografia do bake),
+  // mas a chamada avulsa segue lendo o doc atual.
+  let leiturasZones = 0;
+  const zonaFoto = { id: 'z', shape: 'rect', bounds: [-10, -10, 10, 10],
+    direction: [1, 0], speed_m_s: 1,
+    tide: { period_s: 21600, phase0: 0, reverse: true } };
+  const docFoto = {};
+  Object.defineProperty(docFoto, 'zones', {
+    enumerable: true,
+    get() { leiturasZones += 1; return [zonaFoto]; },
+  });
+  const amostrador = criarAmostradorVetorBase(docFoto);
+  assert.equal(amostrador(0, 0).speed, 1);
+  assert.equal(amostrador(0, 0).speed, 1);
+  assert.equal(amostrador(5000, 5000).speed, 0);
+  assert.equal(leiturasZones, 1, 'zones lido uma vez p/ o bake inteiro');
+  zonaFoto.speed_m_s = 2;
+  assert.equal(amostrador(0, 0).speed, 1, 'fotografia do bake não muda');
+  assert.equal(vetorBaseCorrente(docFoto, 0, 0).speed, 2,
+    'chamada avulsa lê o doc atual');
+  assert.equal(criarAmostradorVetorBase(null)(0, 0).speed, 0);
+  assert.equal(criarAmostradorVetorBase({ zones: 'x' })(0, 0).speed, 0);
 });
 
 test('maré: fator reverte, nível ±0,15 defasado da corrente', () => {
@@ -152,7 +178,7 @@ test('GLSL gerado das constantes + guarda de ligação water/runtime', () => {
   }
   const runtime = readFileSync(
     new URL('../src/agua-nado-barco-runtime.js', import.meta.url), 'utf8');
-  for (const trecho of ['vetorBaseCorrente', 'estadoMare',
+  for (const trecho of ['criarAmostradorVetorBase(currentsDoc)', 'estadoMare',
     'setCorrentesVisuais', "clima==='chuva'", 'nivelMareM:atualizarCorrentesVisuais()']) {
     assert.ok(runtime.includes(trecho), `runtime contém ${trecho}`);
   }
@@ -263,6 +289,14 @@ test('dado de correntes malformado reprova e nunca gera deriva NaN', () => {
     docZonas([zona, { ...zona, id: 'outra' }])).ok, 'ids distintos valem');
   assert.ok(validateCurrents(doc({ ...zona, id: ' z ' })).ok,
     'id aparado único vale');
+  // Id acima do teto SSOT reprova no gate (não só some do snapshot
+  // da maré); no teto exato segue válido.
+  assert.equal(validateCurrents(doc({
+    ...zona, id: 'z'.repeat(CORRENTE_LIMITES.idZonaMax + 1),
+  })).ok, false, 'id acima do teto reprova');
+  assert.ok(validateCurrents(doc({
+    ...zona, id: 'z'.repeat(CORRENTE_LIMITES.idZonaMax),
+  })).ok, 'id no teto exato vale');
   const mareAparada = estadoMare(doc({
     ...zona, id: ' z ',
     tide: { period_s: 21600, phase0: 0, reverse: true },
@@ -272,6 +306,23 @@ test('dado de correntes malformado reprova e nunca gera deriva NaN', () => {
     ...zona, id: '   ',
     tide: { period_s: 21600, phase0: 0, reverse: true },
   }), 5400).zonaId, null, 'id só de espaços não identifica zona');
+  // Id gigante não ecoa no snapshot (1 MB por frame) nem trunca
+  // fingindo outra zona: não identifica, fator segue exato; no
+  // teto exato (160) a identidade segue valendo.
+  const mareIdGigante = estadoMare(doc({
+    ...zona, id: 'z'.repeat(100000),
+    tide: { period_s: 21600, phase0: 0, reverse: true },
+  }), 5400);
+  assert.equal(mareIdGigante.zonaId, null, 'id gigante não identifica zona');
+  perto(mareIdGigante.fator, 1, 1e-9, 'fator da dominante sem identidade');
+  assert.equal(estadoMare(doc({
+    ...zona, id: 'z'.repeat(161),
+    tide: { period_s: Number.NaN },
+  }), 0).zonaId, null, 'id acima do teto não identifica nem na maré inválida');
+  assert.equal(estadoMare(doc({
+    ...zona, id: 'z'.repeat(160),
+    tide: { period_s: 21600, phase0: 0, reverse: true },
+  }), 5400).zonaId, 'z'.repeat(160), 'id no teto exato segue identificando');
   assert.equal(sampleCurrent({ zones: 5 }, 0, 0, 0).speed, 0);
   assert.equal(sampleCurrent(doc(zona), Number.NaN, 0, 0).speed, 0);
   assert.deepEqual(driftForMode('swim', { vx: Number.NaN, vz: 0 }, 1 / 60),

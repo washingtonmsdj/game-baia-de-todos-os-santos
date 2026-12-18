@@ -182,4 +182,42 @@ check('efeitos Reddit 1-4 escalam por tier (GTX 750 é piso)', () => {
   assert.equal(ceu.snapshot().fog.forcaAltura, 1);
 });
 
+check('criar já no tier media gera o ruído uma vez só, no tamanho do tier', () => {
+  // Antes gerava o padrão cheio 256/4 e regenerava 128/2: criar
+  // no piso GTX 750 custava mais que no alta. Textura intermediária
+  // descartada na criação = geração dupla (contagem determinística,
+  // sem depender de relógio).
+  let descartes = 0;
+  const disposeOriginal = THREE.Texture.prototype.dispose;
+  THREE.Texture.prototype.dispose = function () {
+    descartes += 1;
+    return disposeOriginal.call(this);
+  };
+  try {
+    for (const nivel of ['media', 'media-alta', 'alta']) {
+      descartes = 0;
+      const { ceu } = montar({ tier: TIERS_CEU[nivel] });
+      assert.equal(descartes, 0, nivel);
+      assert.equal(ceu.snapshot().tier.ruido.tamanho,
+        TIERS_CEU[nivel].tamanhoRuidoNuvem);
+      assert.equal(ceu.snapshot().tier.ruido.oitavas,
+        TIERS_CEU[nivel].oitavasNuvem);
+      assert.equal(ceu.snapshot().nuvens.texturaRuido,
+        TIERS_CEU[nivel].tamanhoRuidoNuvem);
+      ceu.dispose();
+    }
+  } finally {
+    THREE.Texture.prototype.dispose = disposeOriginal;
+  }
+  // Nuvens desligadas: nenhuma textura gerada (texturaRuido 0
+  // declarado), mas a declaração do ruído acompanha o tier
+  // aplicado em vez de seguir no padrão cheio 256/4.
+  const semNuvens = montar({ nuvens: false });
+  semNuvens.ceu.aplicarTierCeu(TIERS_CEU.media);
+  assert.equal(semNuvens.ceu.snapshot().nuvens.texturaRuido, 0);
+  assert.deepEqual(semNuvens.ceu.snapshot().tier.ruido,
+    { tamanho: 128, oitavas: 2 });
+  semNuvens.ceu.dispose();
+});
+
 console.log(`test-ceu-tier: ${passou} ok`);

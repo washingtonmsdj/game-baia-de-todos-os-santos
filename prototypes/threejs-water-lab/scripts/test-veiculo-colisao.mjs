@@ -271,6 +271,26 @@ const paredeFrente = [{ bounds: [[-10, 0, 10], [10, 5, 12]] }];
     velocidade: 5, contatosEm: () => ({ a: { profundidade: 1e9, normal: [1, 0] } }) });
   check('resolver profundidade absurda nao teleporta',
     resAbsurdo.tipo === 'livre' && resAbsurdo.pos.x === 0 && resAbsurdo.pos.z === 0);
+  // Contato real do produtor acima do teto antigo de 100 m: carro no
+  // centro do maior obstaculo aceito (2000x2000) emite profundidade
+  // ~1001 m; o resolver descartava como invalido e declarava 'livre'
+  // dentro do predio. Agora resolve e empurra p/ fora; o absurdo
+  // 1e9 acima segue descartado sem teleportar.
+  {
+    const indiceGrande = indexarObstaculos([
+      { bounds: [[-1000, 0, -1000], [1000, 10, 1000]] }]);
+    const contatosGrande = (p) => contatosEnvelope({ x: p.x, y: 0, z: p.z,
+      heading: 0, comprimento: COMP, largura: LARG, altura: ALT,
+      obstaculosIndexados: indiceGrande, carrosIA: [] });
+    const produzido = contatosGrande({ x: 0, z: 0 });
+    const resGrande = resolverContatosEnvelope({ pos: { x: 0, z: 0 },
+      heading: 0, velocidade: 5, dt, contatosAntes: {},
+      contatosEm: contatosGrande });
+    check('profundidade real >100 do produtor resolve (nao livre)',
+      Object.values(produzido)[0]?.profundidade > 100
+      && resGrande.tipo !== 'livre' && resGrande.profundidade > 100
+      && resGrande.pos.x > 1000);
+  }
   let lancou = false;
   try { criarEnvelope({ x: 0, z: 0, comprimento: 1e308, largura: LARG }); }
   catch { lancou = true; }
@@ -349,6 +369,24 @@ const paredeFrente = [{ bounds: [[-10, 0, 10], [10, 5, 12]] }];
     Object.keys(obsInvalido).length === 2
     && obsInvalido['obstaculo:0'].tipo === 'obstaculo'
     && obsInvalido['obstaculo:1'].tipo === 'obstaculo');
+  // Id '__proto__': na atribuicao comum virava o prototipo do mapa
+  // e o contato sumia (carro atravessava); no resolver, idem no
+  // mapa do callback. Chave propria, prototipo intacto.
+  const obsProto = contatosEnvelope({ x: 0, y: 0, z: 0, heading: 0,
+    comprimento: COMP, largura: LARG, altura: ALT,
+    obstaculosIndexados: [obsSemId('__proto__')] });
+  const mapaProto = JSON.parse('{"__proto__":{"profundidade":0.5,'
+    + '"normal":[1,0],"tipo":"obstaculo"}}');
+  const resProto = resolverContatosEnvelope({ pos: { x: 0, z: 0 },
+    heading: 0, velocidade: 0, dt, contatosAntes: {},
+    contatosEm: (p) => (p.x < 0.5 ? mapaProto : {}) });
+  check("contato id '__proto__' e chave propria e resolve",
+    Object.hasOwn(obsProto, '__proto__')
+    && obsProto['__proto__'].tipo === 'obstaculo'
+    && Object.getPrototypeOf(obsProto) === Object.prototype
+    && resProto.tipo === 'deslizou' && resProto.pos.x === 0.501
+    && Object.hasOwn(resProto.contatosIniciais, '__proto__')
+    && ({}).profundidade === undefined);
   // Getter hostil/mutante nas opcoes: mesma regua dos nucleos
   // irmaos — campo ilegivel vale ausente/padrao, sem derrubar o
   // passo; contato mutante e lido 1x (validado = resolvido).

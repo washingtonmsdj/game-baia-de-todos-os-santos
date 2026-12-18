@@ -11,7 +11,8 @@ import {
 } from './som-agua-core.mjs';
 import {
   createAudioBus, busAudioValido, campoOpcoesAudio, protegerBusAudio,
-  estadoContextoAudio, paramDoNoAudio, aplicarParamAudio,
+  estadoContextoAudio, paramDoNoAudio, aplicarParamAudio, taxaAmostragemAudio,
+  tetoAmostrasBufferAudio,
 } from './audioBus.js';
 import { mensagemDeErro } from './bootScreen.js';
 
@@ -26,12 +27,14 @@ const LAYER_DEFS = {
 // PRNG determinístico (mulberry32): mesmo buffer em todo load,
 // sem Math.random — teste e escuta reproduzíveis.
 function noiseBuffer(ctx, seed, seconds = 4) {
-  const rate = ctx.sampleRate || 44100;
-  const buffer = ctx.createBuffer(1, Math.floor(rate * seconds), rate);
+  const rate = taxaAmostragemAudio(ctx);
+  const amostras = Math.floor(rate * seconds);
+  const buffer = ctx.createBuffer(1, amostras, rate);
   const data = buffer.getChannelData(0);
+  const total = tetoAmostrasBufferAudio(data, amostras);
   let a = seed >>> 0;
   let last = 0;
-  for (let i = 0; i < data.length; i++) {
+  for (let i = 0; i < total; i++) {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
@@ -48,10 +51,14 @@ function noiseBuffer(ctx, seed, seconds = 4) {
 // som e o snapshot publicava o absurdo. Mesma régua do núcleo
 // (ganhos 0..1 via clamp01, pan do StereoPanner -1..1); filtro só
 // frequência audível de verdade, inválida mantém a anterior (como
-// o 0 já fazia). Não-finito vira 0, como o setParam já declarava.
-const ganho01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
-const panOk = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(-1, v)) : 0);
-const freqOk = (v) => (Number.isFinite(v) && v > 0 ? Math.min(v, 20000) : null);
+// o 0 já fazia). Infinito satura no limite da curva, como o
+// volume do núcleo: ganho/pan/filtro infinitos valiam 0/centro/
+// anterior enquanto 1e308 já saturava — descontinuidade no limite
+// que silenciava o mix inteiro. NaN/não-número segue 0/null.
+const numeroSaturavel = (v) => typeof v === 'number' && !Number.isNaN(v);
+const ganho01 = (v) => (numeroSaturavel(v) ? Math.min(1, Math.max(0, v)) : 0);
+const panOk = (v) => (numeroSaturavel(v) ? Math.min(1, Math.max(-1, v)) : 0);
+const freqOk = (v) => (numeroSaturavel(v) && v > 0 ? Math.min(v, 20000) : null);
 function normalizarMix(mix) {
   // Mix não-objeto (null/'false' de frame corrompido) vale mix zero
   // declarado, como campo ausente: devolver null fazia o update
@@ -143,7 +150,14 @@ export function createWaterAmbientAudio(opcoes = {}) {
     erro: erroEfetivo,
     bus: busSnap,
     unlocked: Boolean(ctx),
-    muted,
+    // Mudo efetivo: esta fonte nasce sem opção de mudo e o bus nasce
+    // mutado do mudo persistido (main só sincroniza em mudança de
+    // configuração) — snapshot declarava muted:false/'running' com
+    // o master do bus em zero (sonda 18/12). Mesma régua da chuva.
+    // Qualidade off/config inválida/descartada declara só a intenção
+    // local: o mudo do bus alheio não é dela.
+    muted: muted || (Boolean(preset?.layers.length && valid)
+      && !descartado && busSnap.muted),
     suspenso,
     layers: [...layers.keys()],
     gains: lastMix ? {

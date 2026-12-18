@@ -84,10 +84,19 @@ export function avaliarOrcamentoStreaming(medicao, orcamento = ORCAMENTO_STREAMI
   const fotografarTeto = (nome) => {
     const t = campo(orcamento, nome);
     if (!t || typeof t !== 'object') return null;
+    const origem = campo(t, 'origem');
     return {
       nome,
       valor: campo(t, 'valor'),
-      origem: campo(t, 'origem'),
+      // Teto de 160 no texto ecoado (mesma régua do
+      // orcamento-runtime-core): origem de 1 MB saía crua na
+      // falha/aviso e inchava o veredito serializado inteiro
+      // (sonda: falha de 1.000.035 caracteres). Origem real
+      // ('prep-9 §6/D-9.2...') é curta e segue exata; acima do
+      // teto trunca só o eco, sem mudar a decisão — sanidade do
+      // diagnóstico, não teto de qualidade (GTX 750 é piso).
+      // Não-texto segue cru p/ o tetoValido reprovar nomeado.
+      origem: typeof origem === 'string' ? origem.slice(0, 160) : origem,
       calibrado: campo(t, 'calibrado'),
     };
   };
@@ -100,17 +109,39 @@ export function avaliarOrcamentoStreaming(medicao, orcamento = ORCAMENTO_STREAMI
   // Bytes/montagem negativos são medição impossível, não "abaixo do
   // teto": sem esta guarda, -5 bytes passava no orçamento. Só
   // drawsExtras pode ser negativo (streaming com menos draws que o
-  // pré-streaming é ganho real) — mas é diferença de contagens:
+  // pré-streaming é ganho real) — mas é diferença de contagens, e
+  // bytes também são contagem: fracionário nos dois é impossível:
   // fracionário ou abaixo de -1e6 (mesmo domínio físico do teto de
   // draws, generoso p/ cidade maior/qualquer tier) é medição
   // impossível, não ganho. Sem o piso, drawsExtras -1e308 aprovava
   // ok:true em silêncio, pois na direção 'max' ele nunca estoura.
   const conferir = (rotulo, valor, t, direcao,
-    { naoNegativo = true, contagem = false } = {}) => {
+    { naoNegativo = true, contagem = false, minExclusivo = false } = {}) => {
     if (!finito(valor)) { falhas.push(`${rotulo}: sem medição (ausente/null)`); return; }
     if (naoNegativo && valor < 0) { falhas.push(`${rotulo}: medição negativa impossível (${valor})`); return; }
+    // Bytes zerados são nada carregado/residente, não medição
+    // perfeita (mesma régua do calls/boot/chunk zerados do
+    // orçamento de runtime): zero passa em todo teto "max" e a
+    // medição vazia aprovava ok:true. drawsExtras/montagemMsP95
+    // zerados seguem legítimos (sem draws extras, montagem
+    // sub-ms) — só bytes exigem > 0, em qualquer tier/hardware.
+    if (minExclusivo && valor === 0) {
+      falhas.push(`${rotulo}: medição impossível (0)`); return;
+    }
     if (!tetoValido(t)) { falhas.push(`${rotulo}: teto inválido no orçamento`); return; }
     if (contagem && (!Number.isInteger(valor) || valor < -DOMINIO_TETO[t.nome])) {
+      falhas.push(`${rotulo}: medição impossível (${valor})`); return;
+    }
+    // Domínio físico também p/ a medição (mesma régua da faixa do
+    // orçamento de runtime): teto já tinha domínio, mas medição
+    // 1e308 em bytes/ms/draws só estourava teto não calibrado e
+    // saía ok:true com avisos — snapshot corrompido fingindo
+    // medição de aceite. Acima do domínio reprova nomeado nos
+    // dois modos de calibração; são acima do teto segue
+    // aviso/falha conforme calibração, como antes. Domínios
+    // generosos p/ cidade maior/qualquer tier (GTX 750 é piso,
+    // não teto): é sanidade do dado, não teto de qualidade novo.
+    if (direcao === 'max' && valor > DOMINIO_TETO[t.nome]) {
       falhas.push(`${rotulo}: medição impossível (${valor})`); return;
     }
     const estourou = direcao === 'max' ? valor > t.valor : valor < t.valor;
@@ -132,17 +163,31 @@ export function avaliarOrcamentoStreaming(medicao, orcamento = ORCAMENTO_STREAMI
     montagemMsP95: campo(ruasCru, 'montagemMsP95'),
   };
   if (finito(ruas.bytesBoot) && ruas.bytesBoot >= 0 && finito(ruas.bytesBootBaseline) && ruas.bytesBootBaseline > 0) {
-    // Redução negativa é medição legítima (boot pior que o baseline),
-    // não impossível: os bytes já foram validados >= 0 acima. Sem
-    // naoNegativo:false, ela virava falha dura mesmo com teto não
-    // calibrado, enquanto redução 0 (igualmente abaixo do teto) era
-    // só aviso — pior medição, tratamento incoerente.
-    conferir('ruas redução bytesBoot', 1 - ruas.bytesBoot / ruas.bytesBootBaseline,
-      fotografarTeto('reducaoBytesBootRuasMin'), 'min', { naoNegativo: false });
+    // Bytes do boot/baseline também têm domínio físico (1e12,
+    // mesma régua dos residentes): 1e308/1e308 gerava redução 0
+    // "medida" e baseline minúsculo transbordava a razão p/
+    // -Infinity — medição impossível reprova nomeada, não vira
+    // redução fingida nem "sem medição".
+    const reducao = 1 - ruas.bytesBoot / ruas.bytesBootBaseline;
+    // bytesBoot 0 é boot sem nada baixado: redução de 100%
+    // fingida, mesma régua dos bytes zerados do conferir.
+    if (ruas.bytesBoot === 0
+        || ruas.bytesBoot > 1e12 || ruas.bytesBootBaseline > 1e12 || !finito(reducao)
+        || !Number.isInteger(ruas.bytesBoot) || !Number.isInteger(ruas.bytesBootBaseline)) {
+      falhas.push(`ruas bytesBoot/baseline: medição impossível (${ruas.bytesBoot}/${ruas.bytesBootBaseline})`);
+    } else {
+      // Redução negativa é medição legítima (boot pior que o baseline),
+      // não impossível: os bytes já foram validados >= 0 acima. Sem
+      // naoNegativo:false, ela virava falha dura mesmo com teto não
+      // calibrado, enquanto redução 0 (igualmente abaixo do teto) era
+      // só aviso — pior medição, tratamento incoerente.
+      conferir('ruas redução bytesBoot', reducao,
+        fotografarTeto('reducaoBytesBootRuasMin'), 'min', { naoNegativo: false });
+    }
   } else {
     falhas.push('ruas bytesBoot/baseline: sem medição (ausente/null)');
   }
-  conferir('ruas bytesResidentes', ruas.bytesResidentes, fotografarTeto('bytesResidentesRuasMax'), 'max');
+  conferir('ruas bytesResidentes', ruas.bytesResidentes, fotografarTeto('bytesResidentesRuasMax'), 'max', { contagem: true, minExclusivo: true });
   conferir('ruas drawsExtras', ruas.drawsExtras, fotografarTeto('drawsExtrasRuasMax'), 'max', { naoNegativo: false, contagem: true });
   conferir('ruas montagemMsP95', ruas.montagemMsP95, fotografarTeto('montagemMsP95Max'), 'max');
 
@@ -153,8 +198,8 @@ export function avaliarOrcamentoStreaming(medicao, orcamento = ORCAMENTO_STREAMI
     drawsExtras: campo(costaCru, 'drawsExtras'),
     montagemMsP95: campo(costaCru, 'montagemMsP95'),
   };
-  conferir('costa bytesBoot', costa.bytesBoot, fotografarTeto('bytesBootCostaMax'), 'max');
-  conferir('costa bytesResidentes', costa.bytesResidentes, fotografarTeto('bytesResidentesCostaMax'), 'max');
+  conferir('costa bytesBoot', costa.bytesBoot, fotografarTeto('bytesBootCostaMax'), 'max', { contagem: true, minExclusivo: true });
+  conferir('costa bytesResidentes', costa.bytesResidentes, fotografarTeto('bytesResidentesCostaMax'), 'max', { contagem: true, minExclusivo: true });
   conferir('costa drawsExtras', costa.drawsExtras, fotografarTeto('drawsExtrasCostaMax'), 'max', { naoNegativo: false, contagem: true });
   conferir('costa montagemMsP95', costa.montagemMsP95, fotografarTeto('montagemMsP95Max'), 'max');
 

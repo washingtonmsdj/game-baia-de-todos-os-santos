@@ -249,6 +249,33 @@ await ok('validador calcada: entradas nulas/length invalido reprovam sem lancar'
   assert.match(validarRedeCalcada(coagido).erros.join(';'),
     /bidirectional invalido: e1:false/);
   assert.equal(prepararFonteCalcada({doc:coagido,config}).fonte,'slice-urbano');
+  // Lista esparsa gigante iterava buraco a buraco e gerava milhoes
+  // de erros antes de reprovar; acima do teto SSOT vale ilegivel
+  // inteira, reprova nomeado e cai no fallback declarado.
+  for(const campo of ['nodes','edges','stops']){
+    const d=base();const gigante=[];gigante.length=2_000_000;d[campo]=gigante;
+    const v=validarRedeCalcada(d);
+    assert.equal(v.ok,false);
+    assert.match(v.erros.join(';'),new RegExp(`${campo} nao e lista`));
+    assert.ok(v.erros.length<5,`erros ${v.erros.length}`);
+    assert.equal(prepararFonteCalcada({doc:d,config}).fonte,'slice-urbano');
+  }
+  const revogada=Proxy.revocable([],{});revogada.revoke();
+  const dRev=base();dRev.nodes=revogada.proxy;
+  assert.equal(validarRedeCalcada(dRev).ok,false);
+  assert.match(validarRedeCalcada(dRev).erros.join(';'),/nodes nao e lista/);
+  // Getter mutante trocando a lista entre validar e converter:
+  // reler cru lancava o erro do proxy revogado ou montava grafo
+  // com milhoes de nos esparsos; fotografia reprova nomeado.
+  for(const [campo,troca] of [['edges',revogada.proxy],
+      ['nodes',Object.assign([],{length:2_000_000})]]){
+    const d=base();const sa=d[campo];let leituras=0;
+    Object.defineProperty(d,campo,{get(){leituras++;
+      return leituras<=1?sa:troca;}});
+    assert.throws(()=>grafoNPCDaCalcada(d),
+      new RegExp(`${campo} nao e lista`));
+  }
+  assert.equal(grafoNPCDaCalcada(base()).nodes.length,2);
   const f=prepararFonteCalcada({doc:base(),config,quantidade:NaN});
   assert.equal(f.fonte,'slice-urbano');assert.equal(f.pares.length,6);
   assert.match(f.motivo,/quantidade-calcada-invalida/);

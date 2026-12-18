@@ -9,22 +9,23 @@
 //   node scripts/verificar-canonico.mjs --gerar-manifesto  (JSON p/ stdout)
 // Exit 0 = íntegro; 1 = divergência/ausente; 2 = uso.
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJsonEstrito } from './gerar-notices.mjs';
+import { lerPonteiroLfs } from './lfs-pointer-core.mjs';
 
 const lab = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(lab, '..', '..');
 
 async function sha256Arquivo(caminhoAbs) {
   const bytes = await readFile(caminhoAbs);
-  const cabeca = bytes.subarray(0, 200).toString('utf8');
-  if (cabeca.startsWith('version https://git-lfs.github.com/spec/v1')) {
-    const m = cabeca.match(/oid sha256:([0-9a-f]{64})/);
-    if (!m) throw new Error('ponteiro LFS sem oid');
-    return { sha256: m[1], bytes: Number(cabeca.match(/size (\d+)/)?.[1] ?? 0), lfs: true };
-  }
+  // Parser estrito SSOT (lfs-pointer-core.mjs, espelho do Python): a
+  // leitura frouxa (prefixo + oid nos primeiros 200 bytes) aprovava
+  // arquivo comum com cabeçalho de ponteiro e payload arbitrário —
+  // o congelamento conferia o oid declarado, nunca o conteúdo.
+  const ponteiro = lerPonteiroLfs(bytes);
+  if (ponteiro) return { sha256: ponteiro.oid, bytes: ponteiro.size, lfs: true };
   return { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, lfs: false };
 }
 
@@ -65,9 +66,27 @@ async function verificar(registroRel) {
   if (total === 0) {
     throw new Error(`${registroRel}: nenhum carimbo arquivo+sha256`);
   }
+  const repoReal = await realpath(repo);
   for (const c of carimbos) {
     try {
-      const atual = await sha256Arquivo(resolve(repo, c.arquivo));
+      // Caminho lexical dentro do repo não basta: symlink (final ou
+      // de diretório intermediário) p/ fora fazia readFile hashear o
+      // alvo externo e o congelamento aprovava 1/1 conteúdo que não
+      // está no repo (sonda 18/12) — mesma régua do manifesto gerado,
+      // que já reprova symlink nas raízes. Arquivo especial (FIFO)
+      // idem: readFile nele penduraria o verificador. Exige arquivo
+      // regular cujo caminho real é exatamente o declarado.
+      const abs = resolve(repo, c.arquivo);
+      const st = await lstat(abs);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        falhas.push(`${c.arquivo}: carimbo fora do congelamento (symlink ou não-regular)`);
+        continue;
+      }
+      if (await realpath(abs) !== join(repoReal, relative(repo, abs))) {
+        falhas.push(`${c.arquivo}: carimbo fora do congelamento (caminho real diverge do declarado: symlink intermediário)`);
+        continue;
+      }
+      const atual = await sha256Arquivo(abs);
       if (atual.sha256 !== c.sha256) {
         falhas.push(`${c.arquivo}: carimbo=${c.sha256.slice(0, 12)}… atual=${atual.sha256.slice(0, 12)}…`);
       } else if (c.bytes !== null && atual.bytes !== c.bytes) {

@@ -132,6 +132,44 @@ ok('no/aresta duplicados ou numericos nao declaram cedencia ambigua',()=>{
     [['trav-x','trav',[0,0,-10]]]);
 });
 
+ok('grafo hostil/revogado/esparso nao derruba a extracao de cedencia',()=>{
+  // nodes/edges eram lidos crus: getter hostil em nodes/id/control
+  // e proxy revogado lancavam o erro cru derrubando a extracao (e
+  // o construtor), e lista esparsa gigante travava fotografando
+  // buraco. Ilegivel vale ausente; a travessia sa ao lado segue.
+  const getterNodes=fonte().grafo;
+  Object.defineProperty(getterNodes,'nodes',
+    {get(){throw new Error('boom-nodes');}});
+  assert.equal(travessiasDeCedencia(getterNodes).length,0);
+  const revogado=Proxy.revocable([],{});
+  const edgesRevogadas=fonte().grafo;
+  edgesRevogadas.edges=revogado.proxy;revogado.revoke();
+  assert.equal(travessiasDeCedencia(edgesRevogadas).length,0);
+  const idHostil=fonte().grafo;
+  const mau={position:[5,0,0]};
+  Object.defineProperty(mau,'id',{get(){throw new Error('boom-id');}});
+  idHostil.nodes.push(mau);
+  assert.equal(travessiasDeCedencia(idHostil).length,1);
+  const controlHostil=fonte().grafo;
+  const aresta={...controlHostil.edges[0]};delete aresta.control;
+  Object.defineProperty(aresta,'control',
+    {get(){throw new Error('boom-control');}});
+  controlHostil.edges=[aresta];
+  assert.equal(travessiasDeCedencia(controlHostil).length,0);
+  const esparso=fonte().grafo;
+  const nodesEsparsos=new Array(50_000_000);
+  nodesEsparsos[0]=esparso.nodes[0];nodesEsparsos[1]=esparso.nodes[1];
+  esparso.nodes=nodesEsparsos;
+  assert.equal(travessiasDeCedencia(esparso).length,0);
+  // Conflito esparso gigante: desconhecido declarado (null), a
+  // cedencia segue declarando pela geometria.
+  const conflito=fonte().grafo;
+  conflito.edges[0].conflict_lane_ids=new Array(50_000_000);
+  const lista=travessiasDeCedencia(conflito);
+  assert.equal(lista.length,1);
+  assert.equal(lista[0].conflict_lane_ids,null);
+});
+
 ok('cedencia extra fora do contrato nao declara nem derruba a simulacao',()=>{
   // config.cedenciaCrossings entrava sem a validacao de
   // travessiasDeCedencia: sem from/to derrubava o construtor, width

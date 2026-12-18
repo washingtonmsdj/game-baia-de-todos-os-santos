@@ -13,6 +13,7 @@
 //   - hullClear()/resolveBoat(): casco do barco contra terra e estruturas.
 // Sem documento válido, ok=false e quem chama segue como antes.
 import { AREA_MINIMA_M2, malhaPlanaDegenerada, lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX } from './geometriaQuadCore.mjs';
+import { ESTADO_BARCO_CHAVES_MAX } from './agua-nado-barco-core.mjs';
 
 export const COAST_SCHEMA = 'boas/coast-authored-v1';
 
@@ -676,18 +677,31 @@ export function createBoatClearance(doc, water) {
   // getter hostil/revogado lançar no frame e mutante validar na água
   // e devolver estado relido em terra com collided:false. Extras
   // enumeráveis preservados; ilegível vale ausente declarado.
+  // Mesmo teto SSOT do fotoEstado (ESTADO_BARCO_CHAVES_MAX): pose
+  // inchada com milhões de chaves custava segundos por frame e o
+  // estado devolvido perpetuava o inchaço; acima do teto só os
+  // campos conhecidos da pose são fotografados. Atribuição via
+  // defineProperty: '__proto__' enumerável (JSON) virava o
+  // protótipo da foto e injetava speed herdado não declarado.
+  const CAMPOS_POSE = ['x', 'z', 'heading', 'speed', 'y', 'pitch', 'roll'];
   const fotoPose = (obj) => {
     if (!obj || typeof obj !== 'object') return null;
     const foto = {};
     let chaves = [];
     try { chaves = Reflect.ownKeys(obj); } catch { chaves = []; }
-    for (const chave of chaves) {
+    const acimaDoTeto = chaves.length > ESTADO_BARCO_CHAVES_MAX;
+    for (const chave of acimaDoTeto ? CAMPOS_POSE : chaves) {
       let enumeravel = false;
       try {
         enumeravel = Object.prototype.propertyIsEnumerable.call(obj, chave);
       } catch { enumeravel = false; }
       if (!enumeravel) continue;
-      try { foto[chave] = obj[chave]; } catch { /* ausente declarado */ }
+      try {
+        Object.defineProperty(foto, chave, {
+          value: obj[chave], enumerable: true, writable: true,
+          configurable: true,
+        });
+      } catch { /* ausente declarado */ }
     }
     return foto;
   };

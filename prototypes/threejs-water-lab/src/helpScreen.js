@@ -7,7 +7,7 @@
 import { textoObjetivoMissao } from './objetivoTutorial.js';
 import { creditosHtml } from './creditosCore.mjs';
 import { escaparHtml as escapar } from './erroCore.mjs';
-import { abrirDialogoFoco, fecharDialogoFoco, focaveisDialogo, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, escreverCampo, elementoAtivo, focarElemento } from './dialogoFoco.js';
+import { abrirDialogoFoco, fecharDialogoFoco, focaveisDialogo, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, ligarFecharCliqueFundo, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, atalhosTecla, escreverCampo, elementoAtivo, focarElemento } from './dialogoFoco.js';
 
 export const SECOES_AJUDA = [
   {
@@ -260,6 +260,7 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
       if (disposed) return api.snapshot();
       disposed = true;
       desligarOuvinte(el, 'click', aoClicar);
+      desligarCliqueFundo();
       desligarOuvinte(button, 'click', aoBotao);
       if (aoTecla) desligarOuvinte(globalThis, 'keydown', aoTecla);
       return api.snapshot();
@@ -276,9 +277,14 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
     // SSOT das telas): getter hostil em target derrubava o clique
     // em vez de valer sem acao, como ja valia na pausa.
     const alvo = campoEvento(event, 'target');
-    if (alvo === el || lerDataset(alvo, 'helpClose') !== undefined) api.close();
+    if (lerDataset(alvo, 'helpClose') !== undefined) api.close();
   };
   ligarOuvinte(el, 'click', aoClicar);
+  // Fundo so fecha com o gesto inteiro nele (dialogoFoco.js):
+  // arrastar selecao/scrollbar do cartao e soltar fora nao fecha.
+  const desligarCliqueFundo = ligarFecharCliqueFundo(el, () => {
+    if (!disposed) api.close();
+  });
   const aoBotao = () => { if (!disposed) api.toggle(); };
   ligarOuvinte(button, 'click', aoBotao);
   let aoTecla = null;
@@ -299,9 +305,12 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
       const alvo = campoEvento(event, 'target');
       const emCampo = campoEvento(alvo, 'isContentEditable') === true
         || ['INPUT', 'SELECT', 'TEXTAREA'].includes(campoEvento(alvo, 'tagName'));
-      const codigo = campoEvento(event, 'code');
-      if (codigo === 'KeyH' && !emCampo) api.toggle();
-      else if (codigo === 'Escape' && open && !emCampo) api.close();
+      // Atalho pela letra ou pela posicao (atalhosTecla, SSOT
+      // das telas): so-code ignorava teclado virtual/layout onde
+      // o H mora noutra posicao.
+      const atalho = atalhosTecla(event);
+      if (atalho.h && !emCampo) api.toggle();
+      else if (atalho.escape && open && !emCampo) api.close();
     };
     addEventListener('keydown', aoTecla);
   }

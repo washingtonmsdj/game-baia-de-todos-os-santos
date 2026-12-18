@@ -392,6 +392,32 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
       eventos:{batidas:0,quedas:0,vermelhos:0},
       distanciaPercorridaM:850,novoRecorde:false})})?.pontos===310,
     'resumo com eventos/distancia/novoRecorde coerentes segue aceito');
+  // Campo desconhecido do disco nao volta no resumo (mesma foto
+  // de lerRecorde): lixo gigante no topo e dentro de
+  // bonusVariaveis/penalidades/eventos vazava cru no retorno,
+  // inchando snapshot/log de quem consome o leitor. O contrato
+  // sao segue exato e opcional ausente segue ausente. Lixo de
+  // 50 mil por campo (200 mil no total) fica abaixo do teto do
+  // parseJsonStorage (262144): acima dele o leitor reprova o
+  // texto inteiro antes da foto, que e outra regua ja provada.
+  const resumoFoto=lerResumoMissao({getItem:()=>JSON.stringify(
+    {...resumoValido,lixo:'w'.repeat(50000),
+      bonusVariaveis:{...resumoValido.bonusVariaveis,
+        lixo:'x'.repeat(50000)},
+      penalidades:{...resumoValido.penalidades,
+        lixo:'y'.repeat(50000)},
+      eventos:{batidas:0,quedas:0,vermelhos:0,
+        lixo:'z'.repeat(50000)}})});
+  ok(resumoFoto?.pontos===935&&!('lixo' in resumoFoto)
+    &&!('lixo' in resumoFoto.bonusVariaveis)
+    &&!('lixo' in resumoFoto.penalidades)
+    &&!('lixo' in resumoFoto.eventos)
+    &&resumoFoto.bonusVariaveis.total===275
+    &&resumoFoto.penalidades.total===0
+    &&resumoFoto.eventos.batidas===0
+    &&!('novoRecorde' in resumoFoto)
+    &&JSON.stringify(resumoFoto).length<1000,
+    'resumo do disco volta so com os campos do contrato');
   // Chave duplicada nao lava o resumo (parser estrito): pontos
   // duplicado com soma coerente anunciava resultado fabricado.
   ok(lerResumoMissao({getItem:()=>'{"pontos":1,"pontos":310,'
@@ -409,6 +435,33 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
     bonusVariaveis:{total:1e308,prazo:100},duracaoMs:1e308});
   ok(!/entrega|extra|variáveis|tempo ativo|1e\+/.test(textoCoagido),
     'resumo com booleano coagido nao anuncia entrega/extra/variaveis');
+  // Curta declarada nao tem conflito nem extra (lerResumoMissao
+  // rejeita os dois): texto nao anuncia penalidade/extra dela,
+  // e a completa segue anunciando os dois exatos.
+  const textoCurtaIncoerente=textoResumoMissao({pontos:50,
+    completa:false,pontosEtapas:210,bonusConclusao:100,
+    penalidades:{total:260},extraConcluida:true});
+  ok(!/penalidades|extra/.test(textoCurtaIncoerente)
+    &&/penalidades −260/.test(textoResumoMissao({pontos:675,
+      completa:true,pontosEtapas:560,bonusConclusao:100,
+      penalidades:{total:260},extraConcluida:true}))
+    &&textoResumoMissao({pontos:675,completa:true,
+      penalidades:{total:260},extraConcluida:true})
+      .includes('extra Palácio concluída'),
+    'curta nao anuncia penalidade/extra, completa segue exata');
+  // Teto de etapas por modo: curta declarada com a soma da
+  // completa (660) anunciava etapas que ela nunca monta; o
+  // maximo real da curta (210), o da completa e o parcial sem
+  // modo seguem exatos.
+  ok(textoResumoMissao({pontos:310,completa:false,pontosEtapas:660,
+      bonusConclusao:100}).includes('etapas 0')
+    &&textoResumoMissao({pontos:310,completa:false,pontosEtapas:210,
+      bonusConclusao:100}).includes('etapas 210')
+    &&textoResumoMissao({pontos:1035,completa:true,pontosEtapas:660,
+      bonusConclusao:100}).includes('etapas 660')
+    &&textoResumoMissao({pontos:760,pontosEtapas:660,
+      bonusConclusao:100}).includes('etapas 660'),
+    'texto do resumo respeita o teto de etapas por modo');
   ok(textoResumoMissao({pontos:-50.5})===null
     &&textoResumoMissao({pontos:1e12})===null,
     'pontos fracionario/negativo/absurdo nao e resumo');

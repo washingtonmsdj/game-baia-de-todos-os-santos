@@ -5,6 +5,7 @@ O schema de production.json não valida o interior de streaming/render;
 ``cell_m`` e gravar o contrato no pacote. NaN/Infinity/bool/fracionário
 passavam nas comparações antigas (sonda 17/12).
 """
+import ast
 import copy
 import json
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.runtime import production
+from tools.runtime import package_world
 
 
 class LoadContractTest(unittest.TestCase):
@@ -118,6 +120,42 @@ class LoadContractTest(unittest.TestCase):
             '"max_fps": 30', '"max_fps": 30, "max_fps": 9999')
         with self.assertRaises(ValueError):
             self.carregar(texto=texto)
+
+
+class ReleaseAmarraModulosDeConteudoTest(unittest.TestCase):
+    def test_todo_import_local_classificado_no_id_da_release(self):
+        # glb_resources (poda do setor) e vehicle_staging
+        # (proveniência no manifesto) moldavam o conteúdo gravado
+        # sem entrar no hash da release: mudar qualquer um
+        # republicava conteúdo novo sob o id antigo. Todo módulo
+        # local importado pelo empacotador ou está em
+        # PACKAGER_CONTENT_MODULES (hash no id) ou é gate/parse/
+        # caminho declarado aqui; import novo sem classificação
+        # reprova em vez de escapar em silêncio.
+        fonte = Path(package_world.__file__).read_text(encoding='utf-8')
+        importados = {
+            no.module.rsplit('.', 1)[1] + '.py'
+            for no in ast.walk(ast.parse(fonte))
+            if isinstance(no, ast.ImportFrom) and no.module
+            and no.module.startswith('tools.runtime.')}
+        gate_parse_caminho = {
+            'validate_release_assets.py', 'lfs_pointer.py',
+            'json_estrito.py', 'production.py'}
+        self.assertEqual(
+            importados,
+            set(package_world.PACKAGER_CONTENT_MODULES)
+            | gate_parse_caminho)
+        self.assertIn('glb_resources.py',
+                      package_world.PACKAGER_CONTENT_MODULES)
+        self.assertIn('vehicle_staging.py',
+                      package_world.PACKAGER_CONTENT_MODULES)
+        # A constante é a que o main hasheia, não declaração morta.
+        self.assertGreaterEqual(
+            fonte.count('PACKAGER_CONTENT_MODULES'), 2)
+        for nome in package_world.PACKAGER_CONTENT_MODULES:
+            self.assertTrue(
+                (Path(package_world.__file__).parent / nome).is_file(),
+                nome)
 
 
 if __name__ == '__main__':

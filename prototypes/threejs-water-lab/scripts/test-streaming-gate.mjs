@@ -5,6 +5,7 @@ import { StreamingCity } from '../src/runtime/streamingCity.js';
 import {
   distanceToBoundsXZ, GROUND_ROLES, idSetorValido, isGroundSector, isReadyAt, isResidentSector,
   normalizePositionXZ, readinessAt, sectorLoadPriority, sortSectorsForLoad,
+  SETORES_STREAMING_MAX,
 } from '../src/runtime/streamingGate.mjs';
 import {
   STREAMING_PADRAO, idSetorValido as idSetorValidoNucleo,
@@ -708,5 +709,34 @@ test('getter hostil/mutante em bounds/role/id/opcoes nao lanca nem troca o valid
   cidade2.dispose();
   passed++; console.log(`ok ${passed} - ensureReadyAt da cidade fotografa posição/opções`);
 }
+
+test('lista de setores/ids revogada ou gigante nao lanca nem itera buraco', () => {
+  // Array.isArray cru fora de try lancava o erro cru com lista
+  // revogada, e lista esparsa de milhoes iterava buraco a buraco a
+  // cada chamada do gate (sort gerava uma entrada por buraco).
+  const revogada = Proxy.revocable([], {});
+  revogada.revoke();
+  assert.equal(readinessAt(revogada.proxy, new Set(), spawn).reason,
+    'no-ground-sector');
+  assert.deepEqual(sortSectorsForLoad(revogada.proxy, spawn), []);
+  // Acima do teto vale ilegivel inteira, nunca truncar fingindo
+  // manifesto completo: o ground sao no indice 0 nao prova chao.
+  const gigante = new Array(SETORES_STREAMING_MAX + 1);
+  gigante[0] = ground;
+  assert.equal(readinessAt(gigante, new Set(['ground-cell--1-0']), spawn)
+    .reason, 'no-ground-sector');
+  assert.deepEqual(sortSectorsForLoad(gigante, spawn), []);
+  // Ids carregados acima do teto idem: vazio declarado, faltante
+  // nomeado em vez de copiar milhoes de buracos p/ Set.
+  const loadedGigante = new Array(SETORES_STREAMING_MAX + 1);
+  loadedGigante[0] = 'ground-cell--1-0';
+  const r = readinessAt([ground], loadedGigante, spawn);
+  assert.equal(r.ready, false);
+  assert.deepEqual(r.missingGround, ['ground-cell--1-0']);
+  // Sao segue exato.
+  assert.equal(readinessAt(sectors,
+    new Set(['ground-cell--1-0', 'water-core', 'city-cell--1-0']),
+    spawn).ready, true);
+});
 
 console.log(`\n${passed}/${passed} testes verdes`);

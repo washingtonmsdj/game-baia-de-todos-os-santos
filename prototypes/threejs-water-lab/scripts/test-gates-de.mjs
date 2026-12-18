@@ -112,6 +112,45 @@ ok('D vermelho: amostra ilegivel/impossivel reprova nomeado, sem lancar', () => 
   const rCpuFronteira = evaluateGateD(cpuFronteira);
   assert.equal(rCpuFronteira.ok, true);
   assert.equal(rCpuFronteira.cpuMsP95Max, 10_000);
+  // Piso do produtor (FRAME_MS_MIN): frameMsP95 presente abaixo
+  // de 1 ms nao vem do perfSnapshot e aprovava pelo teto "max"
+  // como medicao perfeita; no piso exato segue verde em qualquer
+  // tier/hardware (monitor rapido nao e absurdo).
+  for (const frame of [0, 0.999]) {
+    const abaixo = Array.from({ length: 6 }, () => sample(30));
+    abaixo.forEach((x) => { x.render.frameMsP95 = frame; });
+    const rAbaixo = evaluateGateD(abaixo);
+    assert.equal(rAbaixo.ok, false, `frameMsP95 ${frame}`);
+    assert.match(rAbaixo.failures.join(), /render\.frameMsP95: valor impossível/);
+    assert.equal(rAbaixo.frameMsP95Max, null);
+  }
+  const framePiso = Array.from({ length: 6 }, () => sample(30));
+  framePiso.forEach((x) => { x.render.frameMsP95 = 1; });
+  const rFramePiso = evaluateGateD(framePiso);
+  assert.equal(rFramePiso.ok, true);
+  assert.equal(rFramePiso.frameMsP95Max, 1);
+  // p95 presente fora do formato evadia o teto como se fosse
+  // ausência: texto/NaN/Infinity/booleano em todas as amostras
+  // saía ok:true com max null. Presente malformado reprova
+  // nomeado; null (sem amostra do perfSnapshot) e ausente
+  // seguem o pendente declarado, sem reprovar.
+  for (const [campo, valor] of [
+    ['frameMsP95', '80'], ['frameMsP95', NaN],
+    ['frameMsP95', Infinity], ['frameMsP95', true],
+    ['cpuMsP95', '999'], ['cpuMsP95', Infinity],
+  ]) {
+    const malformado = Array.from({ length: 6 }, () => sample(30));
+    malformado.forEach((x) => { x.render[campo] = valor; });
+    const r = evaluateGateD(malformado);
+    assert.equal(r.ok, false, `${campo} ${String(valor)}`);
+    assert.match(r.failures.join(), new RegExp(`render\\.${campo}: valor impossível`));
+    assert.equal(campo === 'frameMsP95' ? r.frameMsP95Max : r.cpuMsP95Max, null);
+  }
+  const semAmostra = Array.from({ length: 6 }, () => sample(30));
+  semAmostra.forEach((x) => {
+    x.render.frameMsP95 = null; x.render.cpuMsP95 = null;
+  });
+  assert.equal(evaluateGateD(semAmostra).ok, true);
   // Lista esparsa absurda travava o gate iterando buraco a
   // buraco: acima do teto reprova nomeado, sem truncar.
   const esparsa = []; esparsa.length = 50_000_000;
@@ -163,12 +202,12 @@ ok('E vermelho: altura fora da faixa da onda / uTime congelado', () => {
 });
 
 ok('E vermelho: heightAtPlayer ausente reprova mesmo com grade de alturas', () => {
-  const r = evaluateGateE({ enabled: true, level: 0.35, mode: 'A PE', aboard: false }, [0.1, 0.35, 0.9], true);
+  const r = evaluateGateE({ enabled: true, level: 0.35, mode: 'A PÉ', aboard: false }, [0.1, 0.35, 0.9], true);
   assert.equal(r.ok, false); assert.match(r.failures.join(), /heightAtPlayer/);
   assert.equal(r.heightAtPlayer, null);
 });
 ok('E vermelho: heightAtPlayer fora da faixa da onda', () => {
-  const r = evaluateGateE({ enabled: true, level: 0.35, heightAtPlayer: 1.5, mode: 'A PE', aboard: false }, [0.35], true);
+  const r = evaluateGateE({ enabled: true, level: 0.35, heightAtPlayer: 1.5, mode: 'A PÉ', aboard: false }, [0.35], true);
   assert.equal(r.ok, false); assert.match(r.failures.join(), /faixa da onda/);
   assert.equal(r.heightAtPlayer, 1.5);
 });
@@ -177,7 +216,7 @@ ok('E vermelho: cfg/water/heights ilegíveis reprovam nomeados, sem lançar', ()
   // getter hostil em cfg/water/heights lançava o erro cru;
   // heights não-lista lançava no spread e lista longa estourava
   // a pilha no Math.min(...all) — mesma régua do gate D.
-  const bom = { enabled: true, level: 0.35, heightAtPlayer: 0.5, mode: 'A PE', aboard: false };
+  const bom = { enabled: true, level: 0.35, heightAtPlayer: 0.5, mode: 'A PÉ', aboard: false };
   for (const cfg of [
     { waterLevel: NaN, levelTolerance: Infinity, maxWaveAmplitude: Infinity },
     { waterLevel: '0.35', levelTolerance: -1, maxWaveAmplitude: 1e308 },
@@ -209,18 +248,45 @@ ok('E vermelho: cfg/water/heights ilegíveis reprovam nomeados, sem lançar', ()
   const rMutante = evaluateGateE(mutante, [0.35], true);
   assert.equal(rMutante.ok, true); assert.equal(rMutante.level, 0.35); assert.equal(leituras, 1);
   // mode/aboard fora do formato do produtor não ecoam crus
-  // (BigInt/circular quebravam o JSON do veredito) nem contam
-  // como nado/barco exposto; timeAdvanced lixo é pendente.
+  // (BigInt/circular quebravam o JSON do veredito) e presente
+  // malformado reprova nomeado, sem virar pendente de ausente;
+  // timeAdvanced lixo é pendente.
   const circular = {}; circular.eu = circular;
   for (const water of [
     { ...bom, mode: 10n, aboard: 10n },
     { ...bom, mode: circular, aboard: 'false' },
   ]) {
     const r = evaluateGateE(water, [0.35], 'false');
+    assert.equal(r.ok, false);
     assert.equal(r.mode, null); assert.equal(r.aboard, null);
-    assert.match(r.pending.join(), /nado\/barco/);
+    assert.match(r.failures.join(), /water\.mode/);
+    assert.doesNotMatch(r.pending.join(), /nado\/barco/);
     assert.match(r.pending.join(), /uTime nao medido/);
     assert.doesNotThrow(() => JSON.stringify(r));
+  }
+  // Vocabulário/coerência do produtor (classifyPlayer + BARCO):
+  // mode inventado/gigante e par incoerente saíam ok:true sem
+  // pendência fingindo nado/barco exposto (sonda 18/12).
+  for (const [water, padrao] of [
+    [{ ...bom, mode: 'INVENTADO', aboard: false }, /water\.mode/],
+    [{ ...bom, mode: 'x'.repeat(100_000), aboard: false }, /water\.mode/],
+    [{ ...bom, mode: 'BARCO', aboard: false }, /incoerente/],
+    [{ ...bom, mode: 'A PÉ', aboard: true }, /incoerente/],
+    [{ ...bom, mode: 'NADANDO', aboard: undefined }, /parcial/],
+    [{ ...bom, mode: undefined, aboard: false }, /parcial/],
+  ]) {
+    const r = evaluateGateE(water, [0.35], true);
+    assert.equal(r.ok, false); assert.match(r.failures.join(), padrao);
+    assert.ok(JSON.stringify(r).length < 1000);
+  }
+  // Controles sãos do produtor seguem verdes sem pendência, e
+  // ausente dos dois segue pendente honesto (teste E verde acima).
+  for (const [mode, aboard] of [
+    ['A PÉ', false], ['NADANDO', false], ['MERGULHO', false], ['BARCO', true],
+  ]) {
+    const r = evaluateGateE({ ...bom, mode, aboard }, [0.35], true);
+    assert.equal(r.ok, true); assert.equal(r.mode, mode);
+    assert.equal(r.aboard, aboard); assert.deepEqual(r.pending, []);
   }
 });
 console.log(`${n}/${n} testes gates D-E verdes`);

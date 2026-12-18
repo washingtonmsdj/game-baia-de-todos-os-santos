@@ -5,6 +5,7 @@ import {
 } from './ondas-core.mjs';
 import { criarTexturaSlopeMap } from './slope-map.mjs';
 import { estadoCeu } from './ceu-core.mjs';
+import { CLIMAS } from './clima.js';
 import {
   CANDIDATE_COAST_FIELD, campoCostaGLSL, campoCostaValido, criarTexturaCampoCosta,
 } from './campo-costa-core.mjs';
@@ -177,7 +178,11 @@ function aplicarAgua(escritas) {
         pegou = lerAgua(e.obj, e.campo) === e.valor;
       }
     } catch { pegou = false; }
-    if (!pegou) { desfazer(i); return false; }
+    // Desfaz também a escrita corrente: setter que transforma o
+    // valor (grava 0,99 p/ 0,4 do tier) não "pegou", mas já mexeu
+    // no uniforme — desfazer só as anteriores deixava shader em
+    // 0,99 com snapshot do tier velho, divergindo os dois.
+    if (!pegou) { desfazer(i + 1); return false; }
   }
   return true;
 }
@@ -1028,8 +1033,12 @@ export function setWaterSkyGradient(mesh, cores = {}) {
       zenite, horizonte, quente,
       corSol: hexOk(corSol) ? corSol
         : (hexOk(corSolAnterior) ? corSolAnterior : null),
+      // Só clima do vocabulário SSOT prova fonte ceu-core: schema
+      // válido com clima inventado/gigante ecoava cru no snapshot
+      // (proveniência fingida e diagnóstico inchado). Fora do
+      // vocabulário vale ilegível declarado, como não-texto.
       fonte: foto.schema === 'boas/ceu-v1'
-        ? `ceu-core:${typeof foto.clima === 'string' ? foto.clima : 'ilegivel'}`
+        ? `ceu-core:${CLIMAS.includes(foto.clima) ? foto.clima : 'ilegivel'}`
         : 'manual',
     } });
   return aplicarAgua(escritas);
@@ -1120,7 +1129,10 @@ export function setWake(mesh, snapshot) {
 export function setUnderwaterBlend(mesh, blend) {
   const destino = destinoAgua(mesh, ['uUnderwaterBlend']);
   if (!destino) return false;
-  if (typeof blend !== 'number' || !Number.isFinite(blend)) return false;
+  // Número não-NaN satura (mesma régua do submerso-core): blend
+  // infinito era recusado e a janela de Snell ficava no blend
+  // anterior, enquanto 1e308 já saturava em submerso cheio.
+  if (typeof blend !== 'number' || Number.isNaN(blend)) return false;
   const valor = Math.min(1, Math.max(0, blend));
   return aplicarAgua([
     { obj: destino.uniforms.uUnderwaterBlend, campo: 'value', valor },

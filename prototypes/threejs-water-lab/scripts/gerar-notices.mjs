@@ -55,6 +55,38 @@ export const VENDOR_RAPIER = {
   name: '@dimforge/rapier3d-compat', version: '0.17.3', license: 'Apache-2.0',
 };
 
+// Identidade do pacote é texto impresso nos notices e montado na URL
+// do tarball: nome/versão só valiam "texto não-vazio", então versão
+// "1.0.0\n- falso 9.9.9 — MIT — Copyright © invasor" (resolved
+// casando com a mesma string) injetava uma linha de pacote falso nos
+// notices distribuídos, e caminho node_modules/a/b/c, node_modules/..
+// ou @scope sem nome aceitava identidade que o npm nunca instala
+// (sonda 18/12). Nome vale a forma npm (simples ou @escopo/nome,
+// teto de 214 do registro), versão vale o alfabeto semver
+// (pré-lançamento/build inclusos) e o caminho é só a alternância
+// node_modules/<nome> — fora disso reprova sem ecoar o valor cru,
+// que injetaria a mesma linha no log do gate.
+const SEGMENTO_NOME = '[A-Za-z0-9][A-Za-z0-9._~-]*';
+const NOME_PACOTE_RE = new RegExp(`^(?:@${SEGMENTO_NOME}/)?${SEGMENTO_NOME}$`);
+const VERSAO_RE = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+const nomePacoteValido = (nome) => typeof nome === 'string'
+  && nome.length <= 214 && NOME_PACOTE_RE.test(nome);
+const versaoValida = (versao) => typeof versao === 'string'
+  && versao.length <= 160 && VERSAO_RE.test(versao);
+// Caminho do lock -> nome do pacote (último), ou null se fora da forma.
+function nomeDoCaminhoLock(caminho) {
+  const partes = caminho.split('/');
+  let nome = null;
+  for (let i = 0; i < partes.length;) {
+    if (partes[i] !== 'node_modules' || i + 1 >= partes.length) return null;
+    nome = partes[i + 1].startsWith('@')
+      ? `${partes[i + 1]}/${partes[i + 2] ?? ''}` : partes[i + 1];
+    if (!nomePacoteValido(nome)) return null;
+    i += nome.includes('/') ? 3 : 2;
+  }
+  return nome;
+}
+
 export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
   // Lock vazio/ausente gerava notices "válidos" com zero dependências:
   // o gate comparava o arquivo com a mesma geração vazia e aprovava.
@@ -64,18 +96,20 @@ export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
     throw new Error('package-lock.json sem packages/raiz: notices não geráveis');
   }
   if (vendor?.name !== VENDOR_RAPIER.name
-      || typeof vendor?.version !== 'string' || !vendor.version.trim()
+      || !versaoValida(vendor?.version)
       || vendor?.license !== 'Apache-2.0') {
     throw new Error(
-      `vendor Rapier divergente do declarado: ${vendor?.name}@${vendor?.version} ${vendor?.license}`);
+      'vendor Rapier divergente do declarado '
+      + `(${VENDOR_RAPIER.name}, versão semver, Apache-2.0)`);
   }
   const pacotes = [];
   for (const [caminho, info] of Object.entries(lock.packages)) {
     if (!caminho) continue; // raiz do projeto, não é terceiro
-    if (!/(^|\/)node_modules\/[^/]/.test(caminho)) {
-      throw new Error(`pacote fora de node_modules/ no lock: ${caminho}`);
+    const nome = nomeDoCaminhoLock(caminho);
+    if (!nome) {
+      throw new Error('pacote fora de node_modules/ no lock '
+        + '(caminho/nome fora da forma npm)');
     }
-    const nome = caminho.replace(/^.*node_modules\//, '');
     if (!info || typeof info !== 'object') {
       throw new Error(`entrada de lock inválida: ${caminho}`);
     }
@@ -86,17 +120,18 @@ export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
     // divergente do caminho reprova até o copyright do pacote real
     // ser registrado pelo nome dele.
     if ('name' in info && info.name !== nome) {
-      const real = typeof info.name === 'string' ? info.name : typeof info.name;
+      const real = nomePacoteValido(info.name) ? info.name : typeof info.name;
       throw new Error(
         `pacote alias no lock: ${caminho} é ${real}, `
         + `não ${nome} — notices não atribuem copyright pelo caminho`);
     }
+    if (!versaoValida(info.version)) {
+      throw new Error(`pacote sem versão textual válida no lock: ${nome} (${caminho})`);
+    }
     const licenca = info.license ?? null;
     if (!licenca || !LICENCAS_PERMITIDAS.has(licenca)) {
-      throw new Error(`licença não permitida/ausente: ${nome}@${info.version ?? '?'} = ${licenca}`);
-    }
-    if (typeof info.version !== 'string' || !info.version.trim()) {
-      throw new Error(`pacote sem versão textual no lock: ${nome} (${caminho})`);
+      const eco = typeof licenca === 'string' ? JSON.stringify(licenca) : typeof licenca;
+      throw new Error(`licença não permitida/ausente: ${nome}@${info.version} = ${eco}`);
     }
     if ('dev' in info && typeof info.dev !== 'boolean') {
       throw new Error(`pacote com dev não-booleano no lock: ${nome} (${caminho})`);
@@ -113,11 +148,27 @@ export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
       + `${nome.split('/').pop()}-${info.version}.tgz`;
     if (info.link || ('resolved' in info && info.resolved !== tarball)
         || (info.dev !== true && info.resolved !== tarball)) {
-      const origem = typeof info.resolved === 'string' ? info.resolved : 'ausente';
+      const origem = typeof info.resolved === 'string'
+        ? JSON.stringify(info.resolved) : 'ausente';
       throw new Error(
         `pacote sem proveniência do registry no lock: ${caminho} `
         + `(resolved=${origem}, esperado ${tarball}) — `
         + 'notices não atribuem copyright pelo caminho');
+    }
+    // URL do tarball sozinha não pina conteúdo: sem `integrity`
+    // sha512 (ou com integrity malformada), o lock aceita o que o
+    // registry servir p/ nome+versão e o build deixa de ser
+    // reproduzível — runtime e ferramenta de build (vite/esbuild)
+    // idem, o lock real traz sha512 em todos. Hash pinado é a outra
+    // metade da proveniência acima; ausente/fora da forma reprova.
+    const integridade = typeof info.integrity === 'string'
+      && /^sha512-[A-Za-z0-9+/]{86}==$/.test(info.integrity)
+      ? Buffer.from(info.integrity.slice('sha512-'.length), 'base64') : null;
+    if (!integridade || integridade.length !== 64
+        || integridade.toString('base64') !== info.integrity.slice('sha512-'.length)) {
+      throw new Error(
+        `pacote sem integrity sha512 no lock: ${caminho} — `
+        + 'tarball sem hash pinado não prova conteúdo reproduzível');
     }
     pacotes.push({ nome, versao: info.version, licenca, dev: info.dev === true });
   }

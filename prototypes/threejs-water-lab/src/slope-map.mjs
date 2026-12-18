@@ -36,9 +36,11 @@ const ler = (obj, campo) => {
 };
 // Valor inválido na mensagem sem invocar conversão do chamador:
 // Symbol/objeto com toString hostil trocava o erro nomeado por
-// TypeError/boom opaco.
-const descrever = (v) => (typeof v === 'number' || typeof v === 'string'
-  ? v : typeof v);
+// TypeError/boom opaco. Texto ecoa só até o teto de diagnóstico
+// de 160 dos ecos irmãos: opção textual gigante (config/save)
+// inchava a mensagem de erro na mesma proporção.
+const descrever = (v) => (typeof v === 'number' ? v
+  : typeof v === 'string' ? v.slice(0, 160) : typeof v);
 
 // LCG determinístico (mesma textura em todo boot/máquina).
 function criarRng(semente) {

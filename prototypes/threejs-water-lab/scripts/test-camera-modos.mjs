@@ -126,6 +126,22 @@ check('aliases de ?camera=', modoPorNome('tp') === 'terceira-pessoa' && modoPorN
 check('?camera=constructor/__proto__ cai no padrao (sem heranca de prototipo)', modoPorNome('constructor') === 'top-down' && modoPorNome('__proto__') === 'top-down' && modoPorNome('constructor', null) === null);
 check('modo so texto aparado; padrao na mesma regua, null sentinela', modoPorNome(' tp ') === 'terceira-pessoa' && modoPorNome({ toString: () => 'tp' }) === 'top-down' && modoPorNome(Object.create(null)) === 'top-down' && modoPorNome('x', ' fp ') === 'primeira-pessoa' && modoPorNome('x', 'lixo') === 'top-down' && modoPorNome('x', Object.create(null)) === 'top-down' && modoPorNome('x', null) === null);
 let lancou = false; try { cam.set('cinema'); } catch { lancou = true; } check('modo desconhecido lança erro', lancou);
+// Eco do destino ilegivel/gigante nao troca nem incha o erro
+// declarado: sem-prototipo/Symbol/toString hostil declaram o
+// tipo, texto de 100 mil trunca no teto de 160 do diagnostico.
+{
+  const mensagens = [];
+  for (const destino of [Object.create(null), Symbol('x'),
+    { toString() { throw new Error('boom-modo'); } }, 'x'.repeat(100000)]) {
+    try { cam.set(destino); mensagens.push('sem erro'); }
+    catch (e) { mensagens.push(e.message); }
+  }
+  check('destino ilegivel/gigante: erro declarado nomeado e truncado',
+    mensagens[0] === 'modo de câmera desconhecido: object'
+    && mensagens[1] === 'modo de câmera desconhecido: symbol'
+    && mensagens[2] === 'modo de câmera desconhecido: object'
+    && mensagens[3].length === 29 + 160);
+}
 // 6) veiculo: avatar some no top-down dirigindo; blend velho nao salta ao sair
 {
   const c4 = new THREE.PerspectiveCamera(68, 1.6, .08, 1100); c4.rotation.order = 'YXZ';
@@ -619,6 +635,16 @@ let lancou = false; try { cam.set('cinema'); } catch { lancou = true; } check('m
     leiturasSnap === 1 && snapValido.mode === 'top-down'
     && snapValido.yaw === 0.5 && snapValido.height === 42
     && snapValido.target.join(',') === '1,2,3');
+  // Modo fora do vocabulario SSOT nao finge proveniencia nem
+  // incha o snapshot: inventado/gigante valem null declarado,
+  // com o campo sao ao lado preservado.
+  const snapModoInventado = criarComTopDown({ active: false,
+    toggle() {}, update() {},
+    snapshot: () => ({ mode: 'x'.repeat(100000), active: false,
+      height: 42, yaw: 0 }) }).m.snapshot().topDown;
+  check('topDown mode inventado/gigante vale null, sao ao lado fica',
+    snapModoInventado.mode === null && snapModoInventado.height === 42
+    && JSON.stringify(snapModoInventado).length < 1000);
   // Camera injetada quebrada: getter hostil em fov/quaternion/
   // position/rotation e escrita congelada derrubavam troca/
   // quadro/shake com o erro cru; ilegivel vale o padrao

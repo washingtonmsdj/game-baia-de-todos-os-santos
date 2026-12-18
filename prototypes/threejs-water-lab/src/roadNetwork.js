@@ -348,12 +348,20 @@ export function spawnVeiculoDoDado(doc) {
   // ([-pi,pi]): 1e308 virava direcao de ruido de sin/cos. Distancia
   // negativa e id nao-string idem: snapshot mentindo sobre o spawn
   // que o runtime usa.
-  const idOk = (id) => id == null || (typeof id === 'string' && id.length > 0);
+  // Id sem teto ecoava inteiro no snapshot do veículo (spawnEdge/
+  // spawnLane a cada serialização): mesmo teto de 160 dos ecos
+  // irmãos, acima dele o spawn inteiro reprova p/ fallback — nunca
+  // truncado fingindo a aresta/faixa do prefixo. Distância idem:
+  // os dois spawns vivem no cubo de COORD_MAX_M, então acima da
+  // diagonal XZ máxima é medição impossível fingindo proveniência.
+  const idOk = (id) => id == null
+    || (typeof id === 'string' && id.length > 0 && id.length <= 160);
   if (!posicaoValida(position) || Math.abs(position[1]) > 5000 ||
       !Number.isFinite(heading) || Math.abs(heading) > Math.PI ||
       !idOk(edgeId) || !idOk(laneId) ||
       (distancia != null &&
-        !(Number.isFinite(distancia) && distancia >= 0))) return null;
+        !(Number.isFinite(distancia) && distancia >= 0
+          && distancia <= 2 * COORD_MAX_M * Math.SQRT2))) return null;
   return { position, heading,
     edge_id: edgeId ?? null, lane_id: laneId ?? null,
     distance_from_player_spawn_m: distancia ?? null };

@@ -975,7 +975,7 @@ COMANDOS_DE_GATE = {
     "validate-python.yml": (
         "python -P -m compileall -q tools tests",
         "python tools/docs/check_docs.py",
-        'python -P -m unittest discover -s tests -p "test_*.py" -v',
+        'python -P tools/docs/rodar_unittest_conferido.py -s tests -p "test_*.py"',
         "python tools/runtime/slice_provenance.py",
         "python tools/world/package_authored_network.py "
         "--root . --verify-manifest",
@@ -1055,8 +1055,8 @@ COMANDOS_DE_GATE = {
         "python -P -m py_compile tools/runtime/package_world.py "
         "tools/runtime/validate_release_assets.py "
         "tests/test_validate_release_assets.py",
-        'python -P -m unittest discover -s tests -p '
-        '"test_validate_release_assets.py" -v',
+        'python -P tools/docs/rodar_unittest_conferido.py -s tests -p '
+        '"test_validate_release_assets.py"',
         "python tools/runtime/package_world.py "
         "--sem-onibus --strict-budget",
         "python tools/runtime/validate_release_assets.py",
@@ -1093,6 +1093,7 @@ CAMINHOS_DE_GATILHO_DECLARADOS = {
     ),
     "package-validation.yml": (
         "tools/runtime/**",
+        "tools/docs/rodar_unittest_conferido.py",
         ".github/workflows/package-validation.yml",
     ),
 }
@@ -2248,14 +2249,23 @@ MODULOS_TERCEIROS_PIPELINE = frozenset({
 
 
 def violacoes_sombra_nos_diretorios_de_gate(raiz) -> list[str]:
-    """Módulo com nome de stdlib/dependência em tools/ ou tests/ reprova.
+    """Módulo com nome de stdlib/dependência em diretório de gate reprova.
 
     Sonda 18/12 (python real): script de gate rodado por caminho
     (`python tools/docs/check_docs.py`) põe o diretório dele à frente
     da stdlib — `tools/docs/re.py` com `sys.exit(0)` no import fazia
     o gate sair 0 sem rodar, e o contrato só cobria a raiz. Idem
     `tests/re.py` (o discover põe tests/ no sys.path) e dependência
-    do pipeline (`tools/terrain/numpy.py`). `-P` geral não serve:
+    do pipeline (`tools/terrain/numpy.py`). Elo restante (sonda
+    18/12): `test_curb_authoring` insere `automation/blender/` na
+    frente do sys.path e importa `curb_authoring_apply`, que importa
+    `json`/`hashlib`/`math` ainda não carregados — sombra
+    `automation/blender/json.py` executava no import do teste, mas a
+    régua só cobria tools/tests e o gatilho da CI só listava dois
+    arquivos de automation/, então a sombra sozinha nem disparava a
+    CI que a reprovaria. Só o topo de `automation/blender/` entra
+    (é o diretório no sys.path; subpasta não é importável por nome
+    curto). `-P` geral não serve:
     script que importa irmão pelo nome curto (json_estrito) quebra
     sem o diretório no caminho (sonda: build_foundation_runtime
     --help rc=1 com -P). Nome sem caixa (Windows) e pacote com
@@ -2269,11 +2279,17 @@ def violacoes_sombra_nos_diretorios_de_gate(raiz) -> list[str]:
     sombras = {nome.lower() for nome in sys.stdlib_module_names} \
         | MODULOS_TERCEIROS_PIPELINE
     violacoes = []
-    for base in ("tools", "tests"):
+    # tools/tests recursivos (script de gate em qualquer subpasta
+    # põe a sua no sys.path); automation/blender só o topo, que é o
+    # diretório que test_curb_authoring insere no sys.path.
+    for base, recursivo in (("tools", True), ("tests", True),
+                            ("automation/blender", False)):
         diretorio = Path(raiz) / base
         if not diretorio.is_dir():
             continue
-        for caminho in sorted(diretorio.rglob("*")):
+        caminhos = diretorio.rglob("*") if recursivo \
+            else diretorio.iterdir()
+        for caminho in sorted(caminhos):
             if "__pycache__" in caminho.parts:
                 continue
             if caminho.is_dir():
@@ -2614,7 +2630,13 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                              "tools/docs/json.pyc",
                              "tests/RE.PYC",
                              "tools/docs/os.cpython-311-x86_64-linux-gnu.so",
-                             "tests/sys.pyd"):
+                             "tests/sys.pyd",
+                             # Topo de automation/blender/ está no
+                             # sys.path de test_curb_authoring:
+                             # sombra lá executava no import.
+                             "automation/blender/json.py",
+                             "automation/blender/HASHLIB.PY",
+                             "automation/blender/math.pyc"):
                 caminho = raiz / relativo
                 caminho.parent.mkdir(parents=True, exist_ok=True)
                 caminho.write_text("", encoding="utf-8")
@@ -2634,9 +2656,43 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 violacoes_sombra_nos_diretorios_de_gate(raiz),
                 "pacote-sombra só com __init__.pyc passou no contrato",
             )
+            (pacote / "__init__.pyc").unlink()
+            pacote_auto = raiz / "automation" / "blender" / "json"
+            pacote_auto.mkdir(parents=True)
+            (pacote_auto / "__init__.py").write_text(
+                "", encoding="utf-8")
+            self.assertTrue(
+                violacoes_sombra_nos_diretorios_de_gate(raiz),
+                "pacote-sombra em automation/blender/ passou",
+            )
+            (pacote_auto / "__init__.py").unlink()
+            # Controle: subpasta de automation/blender/ não está no
+            # sys.path, nome de stdlib lá não sombreia nada.
+            aninhado = (raiz / "automation" / "blender" / "assets"
+                        / "json.py")
+            aninhado.parent.mkdir(parents=True)
+            aninhado.write_text("", encoding="utf-8")
+            self.assertEqual(
+                violacoes_sombra_nos_diretorios_de_gate(raiz), [])
         # Sombra sem caixa em tools/ sozinha dispara esta CI,
-        # inclusive bytecode solto/extensão em tools/ e tests/.
+        # inclusive bytecode solto/extensão em tools/ e tests/ e
+        # no topo de automation/blender/ (sys.path do teste de
+        # meio-fio; pacote-sombra entra pelo __init__).
         for padrao in ("tools/**/*.[pP][yY]",
+                       "automation/blender/*.[pP][yY]",
+                       "automation/blender/*.pyc",
+                       "automation/blender/*.[pP][yY][cC]",
+                       "automation/blender/*.so",
+                       "automation/blender/*.[sS][oO]",
+                       "automation/blender/*.pyd",
+                       "automation/blender/*.[pP][yY][dD]",
+                       "automation/blender/*/__init__.[pP][yY]",
+                       "automation/blender/*/__init__.pyc",
+                       "automation/blender/*/__init__.[pP][yY][cC]",
+                       "automation/blender/*/__init__.so",
+                       "automation/blender/*/__init__.[sS][oO]",
+                       "automation/blender/*/__init__.pyd",
+                       "automation/blender/*/__init__.[pP][yY][dD]",
                        "tools/**/*.pyc", "tests/**/*.pyc",
                        "tools/**/*.[pP][yY][cC]",
                        "tests/**/*.[pP][yY][cC]",
@@ -2805,8 +2861,8 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                            "        if: false\n", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "unittest virando eco": (
-                py.replace("python -P -m unittest discover",
-                           "true # python -P -m unittest discover", 1),
+                py.replace("python -P tools/docs/rodar_unittest_conferido.py",
+                           "true # python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "rapido engolindo reprovação": (
                 js.replace("  rapido:\n",
@@ -2853,10 +2909,10 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["validate-runtime.yml"]),
             "gate engolido com ; true": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v ; true', 1),
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py" ; true', 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "gate inalcançável com exit antes": (
                 pkg.replace(
@@ -3085,9 +3141,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["package-validation.yml"]),
             "atribuição LD_AUDIT antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "LD_AUDIT=.github/stub.so\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             # Provider .so via config do OpenSSL: mesma injeção
             # do LD_AUDIT sem LD_* nenhum (sonda 18/12: python3
@@ -3108,9 +3164,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["seguranca.yml"]),
             "atribuição OPENSSL_CONF antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "export OPENSSL_CONF=.github/openssl.cnf\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             # Atribuição sem `=` direto no bloco (sonda 18/12,
             # filho conferido no bash): builtin/laço escreve na
@@ -3119,9 +3175,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
             # demais saem com `export VAR` sem `=`.
             "printf -v PATH antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "printf -v PATH '.github/stubs:%s' \"$PATH\"\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "read LD_AUDIT e export sem igual antes do gate": (
                 seg.replace(
@@ -3142,40 +3198,40 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["validate-runtime.yml"]),
             "mapfile PATH antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "mapfile -t PATH <<< '.github/stubs'\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "declare -n p/ LD_AUDIT antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "declare -n ref=LD_AUDIT; "
                     "ref=.github/stub.so; export LD_AUDIT\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "PATH+= antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "PATH+=:.github/stubs\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "PATH[0]= antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "PATH[0]=.github/stubs\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "aritmética PATH antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "((PATH=1))\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "export de nome dinâmico antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "x=LD_AUDIT; export $x=.github/stub.so\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             # Aspa/prefixo não mudam a atribuição (sonda
             # 18/12, filho conferido no bash): o argumento
@@ -3185,42 +3241,42 @@ class TestWorkflowsSeguranca(unittest.TestCase):
             # destrói a sombra com o array de fds.
             "export com aspas antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     'export "LD_AUDIT=.github/stub.so"\n'
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "printf -v com aspas antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "printf -v \"PATH\" '.github/stubs:%s' "
                     "\"$PATH\"\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "declare -n com aspas antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     'declare -n ref="LD_AUDIT"; '
                     "ref=.github/stub.so; export LD_AUDIT\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "builtin export antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "builtin export "
                     "NODE_OPTIONS=--require=.github/stub.js\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "command export antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "command export PYTHONPATH=.github/stubs\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "coproc PATH antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "coproc PATH { cat; }\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             # Git desviado pelo ambiente fora da config e cd
             # desviado por CDPATH: GIT_INDEX_FILE esvazia a
@@ -3246,9 +3302,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["validate-runtime.yml"]),
             "atribuição CDPATH antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "CDPATH=.github/stub\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             # Interpretador desviado fora dos nomes listados:
             # PYTHONEXECUTABLE=/bin/true faz todo subprocesso
@@ -3303,9 +3359,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
             # runner com o gate vermelho).
             "função python stub no bloco": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "python() { return 0; }\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "function python3 stub no bloco": (
                 seg.replace(
@@ -3324,26 +3380,26 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["package-validation.yml"]),
             "trap exit 0 no EXIT antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "trap 'exit 0' EXIT\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "if false em volta do gate": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
                     "if false; then\n"
-                    "            python -P -m unittest discover "
-                    '-s tests -p "test_*.py" -v\n'
+                    "            python -P tools/docs/rodar_unittest_conferido.py "
+                    '-s tests -p "test_*.py"\n'
                     "          fi", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "gate como texto de heredoc": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
                     "cat <<'EOF'\n"
-                    "          python -P -m unittest discover "
-                    '-s tests -p "test_*.py" -v\n'
+                    "          python -P tools/docs/rodar_unittest_conferido.py "
+                    '-s tests -p "test_*.py"\n'
                     "          EOF", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "set +ex antes do gate": (
@@ -3361,83 +3417,83 @@ class TestWorkflowsSeguranca(unittest.TestCase):
             # rc=0 no bash com o gate vermelho).
             "builtin set +e antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "builtin set +e\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "grupo set +e antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "{ set +e; }\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "eval set +e antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "eval 'set +e'\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "eval função python antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "eval 'python() { return 0; }'\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "source stub antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     ". tools/stub.sh\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "PATH stub antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "PATH=/tmp/stub:$PATH\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "export PATH stub antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "export PATH=/tmp/stub:$PATH\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "hash -p stub antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "hash -p /bin/true python\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "exit indentado em if true antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "if true; then\n"
                     "            exit 0\n"
                     "          fi\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "command exec true antes do gate": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "command exec true\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "gate em for de lista vazia": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
                     "for i in; do\n"
-                    "            python -P -m unittest discover "
-                    '-s tests -p "test_*.py" -v\n'
+                    "            python -P tools/docs/rodar_unittest_conferido.py "
+                    '-s tests -p "test_*.py"\n'
                     "          done", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "gate em ramo de case": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
                     "case x in\n"
                     "            y)\n"
-                    "              python -P -m unittest discover "
-                    '-s tests -p "test_*.py" -v\n'
+                    "              python -P tools/docs/rodar_unittest_conferido.py "
+                    '-s tests -p "test_*.py"\n'
                     "              ;;\n"
                     "          esac", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
@@ -3458,23 +3514,23 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "cd /tmp antes do unittest": (
                 py.replace(
-                    "python -P -m unittest discover",
-                    "cd /tmp\n          python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
+                    "cd /tmp\n          python -P tools/docs/rodar_unittest_conferido.py",
                     1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "pushd antes do unittest": (
                 py.replace(
-                    "python -P -m unittest discover",
+                    "python -P tools/docs/rodar_unittest_conferido.py",
                     "pushd docs\n"
-                    "          python -P -m unittest discover", 1),
+                    "          python -P tools/docs/rodar_unittest_conferido.py", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "gate em função nunca chamada": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
                     "gate() {\n"
-                    "            python -P -m unittest discover "
-                    '-s tests -p "test_*.py" -v\n'
+                    "            python -P tools/docs/rodar_unittest_conferido.py "
+                    '-s tests -p "test_*.py"\n'
                     "          }", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "pipe sem pipefail engolindo o gate": (
@@ -3494,9 +3550,9 @@ class TestWorkflowsSeguranca(unittest.TestCase):
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "unittest virando --help": (
                 py.replace(
-                    'python -P -m unittest discover -s tests '
-                    '-p "test_*.py" -v',
-                    "python -P -m unittest discover --help", 1),
+                    'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                    '-p "test_*.py"',
+                    "python -P tools/docs/rodar_unittest_conferido.py --help", 1),
                 COMANDOS_DE_GATE["validate-python.yml"]),
             "package_world virando --help": (
                 pkg.replace(
@@ -3726,18 +3782,18 @@ class TestWorkflowsSeguranca(unittest.TestCase):
             DIRETORIOS_DECLARADOS["validate-runtime.yml"]))
         self.assertTrue(violacoes_gate_desligado(
             py.replace(
-                'python -P -m unittest discover -s tests '
-                '-p "test_*.py" -v',
+                'python -P tools/docs/rodar_unittest_conferido.py -s tests '
+                '-p "test_*.py"',
                 "gate() {\n"
-                "            python -P -m unittest discover "
-                '-s tests -p "test_*.py" -v\n'
+                "            python -P tools/docs/rodar_unittest_conferido.py "
+                '-s tests -p "test_*.py"\n'
                 "          }\n          gate", 1),
             COMANDOS_DE_GATE["validate-python.yml"]))
         self.assertEqual(violacoes_gate_desligado(
             py.replace(
-                "python -P -m unittest discover",
+                "python -P tools/docs/rodar_unittest_conferido.py",
                 "ajuda() { echo oi; }\n"
-                "          python -P -m unittest discover", 1),
+                "          python -P tools/docs/rodar_unittest_conferido.py", 1),
             COMANDOS_DE_GATE["validate-python.yml"]), [])
         # Filtro geo em texto: nome não-ASCII sai cotado do git e o
         # ^ não casa — job pulado com mudança geo no diff. Forma

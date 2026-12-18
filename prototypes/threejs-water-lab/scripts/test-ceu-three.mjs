@@ -303,6 +303,20 @@ test('IBL: nao regenera sem mudanca; clima regenera e descarta alvo velho', () =
   assert.equal(scene.environmentIntensity, ceu.estado().intensidadeIBL);
   ceu.atualizarIBL(); // manual forcado
   assert.equal(registro.capturas.length, 3);
+  // Booleano estrito nas opções do IBL: 'false' truthy forçava
+  // PMREM novo contra o pedido e adiarIBL 'false' deixava o
+  // PMREM do clima anterior com o estado já trocado.
+  assert.equal(ceu.atualizarIBL({ forcar: 'false' }), false);
+  assert.equal(registro.capturas.length, 3, "forcar 'false' não regenera");
+  ceu.aplicarEstado(ceu.estado(), { forcarIBL: 'false' });
+  assert.equal(registro.capturas.length, 3, "forcarIBL 'false' não regenera");
+  ceu.aplicarEstado(estadoCeu({ clima: 'dia' }), { adiarIBL: 'false' });
+  assert.equal(registro.capturas.length, 4, "adiarIBL 'false' não adia");
+  // Controles sãos: true de verdade força/adia como antes.
+  ceu.aplicarEstado(estadoCeu({ clima: 'chuva' }), { adiarIBL: true });
+  assert.equal(registro.capturas.length, 4, 'adiarIBL true adia');
+  assert.equal(ceu.atualizarIBL({ forcar: true }), true);
+  assert.equal(registro.capturas.length, 5, 'forcar true regenera');
 });
 
 test('IBL: mistura adia PMREM p/ o fim da transicao', () => {
@@ -373,6 +387,15 @@ test('IBL: falha do PMREM e declarada e nao escurece (fallback item 2)', () => {
   assert.equal(scene.environment, null);
   assert.equal(ceu.snapshot().ibl.ativo, false);
   assert.match(ceu.snapshot().ibl.erro, /sem contexto/);
+  // Mensagem gigante do PMREM trunca no teto de 160 do snapshot
+  // saneado (mesma régua do bus/chuva/água), sem inchar o diagnóstico.
+  const gigante = montar({
+    criarPMREM: () => ({
+      fromScene() { throw new Error('x'.repeat(100000)); }, dispose() {},
+    }),
+  });
+  assert.equal(gigante.ceu.snapshot().ibl.erro.length, 160);
+  gigante.ceu.dispose();
   assert.equal(luzHemisferio.intensity, ceu.estado().intensidadeHemi);
   assert.equal(renderer.toneMappingExposure, ceu.estado().exposicao);
 });
@@ -465,6 +488,49 @@ test('fog direcional: respeita fog=false e shader customizado; varre subarvore',
   assert.equal(typeof malformado.onBeforeCompile, 'function', 'remover restaura funcao');
   assert.equal(typeof malformado.customProgramCacheKey, 'function');
   assert.equal(malformado.customProgramCacheKey(), '');
+  // Retorno da chave anterior é fronteira (régua SSOT de espuma/
+  // caústicas): que lança/Symbol/sem-protótipo/toString hostil
+  // derrubava a consulta do cache no render pelo template cru, e
+  // chave gigante inchava o cache. Ilegível vale base vazia com o
+  // sufixo nosso; são segue exato e gigante vira hash curto sem
+  // colidir prefixo igual. Função revogada lançava já no bind do
+  // aplicar: cai no padrão inócuo, restaurado no remover.
+  for (const chaveQuebrada of [
+    () => { throw new Error('boom-chave'); },
+    () => Symbol('x'),
+    () => Object.create(null),
+    () => ({ toString() { throw new Error('boom-tostring'); } }),
+  ]) {
+    const mChave = new THREE.MeshStandardMaterial();
+    mChave.customProgramCacheKey = chaveQuebrada;
+    assert.equal(fog.aplicar(mChave), true, 'chave quebrada nao barra');
+    assert.equal(mChave.customProgramCacheKey(), '|boas-fog-direcional');
+    assert.equal(fog.remover(mChave), true);
+  }
+  const mSa = new THREE.MeshStandardMaterial();
+  mSa.customProgramCacheKey = () => 'minha-chave';
+  assert.equal(fog.aplicar(mSa), true);
+  assert.equal(mSa.customProgramCacheKey(), 'minha-chave|boas-fog-direcional');
+  assert.equal(fog.remover(mSa), true);
+  const giganteA = new THREE.MeshStandardMaterial();
+  giganteA.customProgramCacheKey = () => `${'x'.repeat(100000)}a`;
+  const giganteB = new THREE.MeshStandardMaterial();
+  giganteB.customProgramCacheKey = () => `${'x'.repeat(100000)}b`;
+  assert.equal(fog.aplicar(giganteA), true);
+  assert.equal(fog.aplicar(giganteB), true);
+  assert.ok(giganteA.customProgramCacheKey().length < 100, 'gigante vira hash');
+  assert.notEqual(giganteA.customProgramCacheKey(),
+    giganteB.customProgramCacheKey(), 'prefixo igual nao colide');
+  assert.equal(fog.remover(giganteA), true);
+  assert.equal(fog.remover(giganteB), true);
+  const revogada = Proxy.revocable(() => 'k', {});
+  revogada.revoke();
+  const mRevogada = new THREE.MeshStandardMaterial();
+  mRevogada.customProgramCacheKey = revogada.proxy;
+  assert.equal(fog.aplicar(mRevogada), true, 'revogada nao lanca no aplicar');
+  assert.equal(mRevogada.customProgramCacheKey(), '|boas-fog-direcional');
+  assert.equal(fog.remover(mRevogada), true);
+  assert.equal(mRevogada.customProgramCacheKey(), '', 'remover restaura padrao');
   // Atômico: material congelado não registra nem conta no aplicar;
   // congelado depois de aplicado, o remover recusa sem apagar o
   // registro (reaplicar envolveria o wrapper de novo).
@@ -554,6 +620,23 @@ test('nuvens=false nao injeta shader nem gera textura (zero custo)', () => {
   assert.equal(ceu.snapshot().nuvens.ativa, false);
   assert.equal(ceu.snapshot().nuvens.texturaRuido, 0);
   ceu.dispose();
+  // Sem gerar a textura, o tamanho declarado é o do tier
+  // canônico SSOT (media = 128), não o pedido cru: BigInt
+  // quebrava o JSON do snapshot e 1e308 declarava tamanho
+  // fingido. O pedido de criação só vale sem tier aplicado.
+  const quebrado = montar({
+    nuvens: false, tamanhoRuidoNuvem: 10n, tier: { nivel: 'media' },
+  });
+  assert.equal(quebrado.ceu.snapshot().tier.ruido.tamanho, 128);
+  assert.doesNotThrow(() => JSON.stringify(quebrado.ceu.snapshot()));
+  assert.equal(
+    quebrado.ceu.aplicarTierCeu({ nivel: 'alta' }).ruido.tamanho, 256);
+  quebrado.ceu.dispose();
+  const fracionario = montar({
+    nuvens: false, tamanhoRuidoNuvem: 100, tier: { nivel: 'media' },
+  });
+  assert.equal(fracionario.ceu.snapshot().tier.ruido.tamanho, 128);
+  fracionario.ceu.dispose();
 });
 
 test("fronteira booleana estrita: 'false' nao liga nuvem/IBL nem toca fog/exposicao", () => {

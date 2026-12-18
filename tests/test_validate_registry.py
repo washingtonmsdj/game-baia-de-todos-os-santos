@@ -361,7 +361,239 @@ class TestSourceRegistry(unittest.TestCase):
                         "Apenas para Windows",
                         "Uso exclusivo em PC",
                         "Somente para consoles",
-                        "Exclusivamente para Android"):
+                        "Exclusivamente para Android",
+                        # Travada em meio/modo incompatível
+                        # com jogo web em tempo real (sonda
+                        # 18/12): sem campo para declarar a
+                        # trava, ela sumia do gate.
+                        "Offline use only",
+                        "For offline use only",
+                        "Online use prohibited",
+                        "No online use",
+                        "Not for online distribution",
+                        "Print only",
+                        "For print media only",
+                        "Rendering only",
+                        "For rendering purposes only",
+                        "Arch-viz only",
+                        "For architectural visualization "
+                        "only",
+                        "Pre-rendered use only",
+                        "Real-time use prohibited",
+                        "Not for real-time use",
+                        "Uso offline apenas",
+                        "Uso online proibido",
+                        "Somente para impressão",
+                        "Somente para renderização",
+                        "Renderização apenas",
+                        "Uso em tempo real proibido",
+                        # Licença estendida/adicional/separada
+                        # exigida (sonda 18/12): a registrada
+                        # não cobre o jogo e a aquisição
+                        # pendente sumia do gate.
+                        "Extended license required for games",
+                        "Additional license required for "
+                        "interactive use",
+                        "Separate license required for "
+                        "commercial games",
+                        "Game license sold separately",
+                        "Interactive use requires extended "
+                        "license",
+                        "Licença estendida necessária para "
+                        "jogos",
+                        "Licença adicional exigida para uso "
+                        "interativo",
+                        "Licença para jogos vendida "
+                        "separadamente",
+                        "Uso em jogos requer licença "
+                        "separada",
+                        # Só incorporado ao produto final/
+                        # avulso ou extraível vedado (sonda
+                        # 18/12): sem campo para declarar a
+                        # incorporação, a trava sumia.
+                        "Not for standalone use",
+                        "Standalone use prohibited",
+                        "No standalone redistribution",
+                        "End product only",
+                        "For end products only",
+                        "Embedded use only",
+                        "Only as part of a final product",
+                        "Assets must not be extractable",
+                        "No asset extraction",
+                        "Cannot be included in asset packs",
+                        "No asset flipping",
+                        "Uso avulso proibido",
+                        "Distribuição avulsa proibida",
+                        "Somente produto final",
+                        "Uso incorporado apenas",
+                        "Ativos não podem ser extraídos",
+                        "Proibido extrair os ativos",
+                        "Não incluir em pacotes de ativos",
+                        # Restrita por elegibilidade do
+                        # licenciado (sonda 18/12): sem campo
+                        # para declarar quem pode licenciar,
+                        # a trava sumia do gate.
+                        "Students only", "For students only",
+                        "Student license",
+                        "Academic institutions only",
+                        "Indie developers only",
+                        "Small teams only",
+                        "For indie use only",
+                        "Hobbyists only",
+                        "Licensed only to indie developers",
+                        "Somente para estudantes",
+                        "Licença estudantil",
+                        "Apenas para desenvolvedores indie",
+                        "Somente para equipes pequenas",
+                        "Estudantes apenas",
+                        # Sem liberação de direitos de
+                        # terceiros (sonda 18/12).
+                        "Model release not obtained",
+                        "Property release required",
+                        "No model release",
+                        "Sample clearance required",
+                        "Contains uncleared samples",
+                        "Samples not cleared",
+                        "Personality rights not cleared",
+                        "Autorização de imagem não obtida",
+                        "Sem autorização de imagem",
+                        "Direitos de imagem não liberados",
+                        "Samples não liberados",
+                        # Ainda dependente de aprovação (sonda
+                        # 18/12): permissão ainda por obter com
+                        # outro nome sumia do gate.
+                        "Approval required before distribution",
+                        "Licensor approval required",
+                        "Prior written approval required",
+                        "Subject to licensor approval",
+                        "Final product approval required",
+                        "Quality-control approval required",
+                        "Approval must be obtained from the "
+                        "licensor",
+                        "Obtain licensor approval before release",
+                        "Aprovação do licenciante exigida",
+                        "Uso sujeito à aprovação",
+                        "Aprovação prévia necessária",
+                        "Aprovação final exigida",
+                        "Mediante aprovação prévia",
+                        "Solicitar aprovação ao autor",
+                        # Restrição de conteúdo incompatível
+                        # (sonda 18/12): jogo de ação/crime.
+                        "No use in violent games",
+                        "Violent content prohibited",
+                        "Not for use in gambling",
+                        "Gambling use prohibited",
+                        "No adult content",
+                        "Not for mature-rated games",
+                        "Military use prohibited",
+                        "Uso em jogos violentos proibido",
+                        "Proibido uso em apostas",
+                        "Sem uso militar",
+                        "Conteúdo adulto proibido",
+                        # Travada em outro campo de uso
+                        # (sonda 18/12).
+                        "For film and television only",
+                        "Film/TV only",
+                        "Advertising use only",
+                        "For social media use only",
+                        "Presentation use only",
+                        "Music video only",
+                        "YouTube videos only",
+                        "Only for advertising",
+                        "Apenas para cinema e televisão",
+                        "Somente para publicidade",
+                        "Apenas para redes sociais",
+                        "Somente para apresentações",
+                        "Uso publicitário apenas",
+                        # Veda código aberto / só projeto
+                        # fechado (sonda 18/12): repo público.
+                        "Not for use in open-source projects",
+                        "No open-source use",
+                        "Open source use prohibited",
+                        "Closed-source use only",
+                        "Only for closed-source projects",
+                        "Source code must not be published",
+                        "Do not publish the source code",
+                        "Uso em código aberto proibido",
+                        "Proibido uso em código aberto",
+                        "Somente para projeto fechado",
+                        "Código-fonte não pode ser publicado",
+                        # Sem direitos sync/master/execução
+                        # (sonda 18/12): o jogo exerce esses
+                        # direitos ao tocar o ativo.
+                        "Sync license required",
+                        "Synchronization license required",
+                        "Master rights not included",
+                        "Synchronization rights not included",
+                        "Public performance rights not granted",
+                        "Mechanical rights not included",
+                        "Sync rights excluded",
+                        "Does not include sync rights",
+                        "No master rights",
+                        "Direitos de sincronização não "
+                        "incluídos",
+                        "Licença de sincronização exigida",
+                        "Direitos de execução pública não "
+                        "incluídos",
+                        "Sem direitos de sincronização",
+                        # Licença genérica/termos externos
+                        # (sonda 18/12): campo não diz qual
+                        # licença vale.
+                        "Creative Commons license",
+                        "Licença Creative Commons",
+                        "Custom license",
+                        "Licença personalizada",
+                        "Subject to EULA", "EULA applies",
+                        "Sujeito ao EULA",
+                        "See license terms on our website",
+                        "License terms available on our "
+                        "website",
+                        "Licensed under our standard terms",
+                        "Terms and conditions apply",
+                        "Consulte os termos de uso no site",
+                        "Termos disponíveis no nosso site",
+                        "Sujeito aos termos do site",
+                        "Licença sob nossos termos",
+                        # Audiência só adulta (sonda 18/12):
+                        # jogo p/ todos os jogadores, sem
+                        # campo de classificação etária.
+                        "Adults only (18+)",
+                        "For adults only",
+                        "Only for adults",
+                        "Adult audiences only",
+                        "Mature audiences only", "18+ only",
+                        "Not for children",
+                        "Not suitable for minors",
+                        "Users must be 18 or older",
+                        "Somente para adultos",
+                        "Apenas maiores de 18 anos",
+                        "Proibido para menores de 18 anos",
+                        "Conteúdo adulto apenas",
+                        # Modelo de monetização travado
+                        # (sonda 18/12): sem campo para
+                        # declarar o modelo do jogo.
+                        "No microtransactions",
+                        "Microtransactions prohibited",
+                        "Microtransactions are not allowed",
+                        "Free-to-play games only",
+                        "Free to play only",
+                        "Only for free-to-play games",
+                        "Premium games only",
+                        "Paid games only",
+                        "Only for premium games",
+                        "No loot boxes",
+                        "Loot boxes prohibited",
+                        "Microtransações proibidas",
+                        "Proibidas microtransações",
+                        "Sem microtransações",
+                        "Somente para jogos gratuitos",
+                        "Apenas jogos free-to-play",
+                        "Jogos gratuitos apenas",
+                        "Somente para jogos premium",
+                        "Apenas jogos pagos",
+                        "Jogos pagos apenas",
+                        "Loot boxes proibidas",
+                        "Sem loot boxes"):
             data = registro_real()
             fonte(data, "osm-geofabrik")["license"] = licenca
             self.assertTrue(validar(data)[0], licenca)
@@ -417,7 +649,95 @@ class TestSourceRegistry(unittest.TestCase):
                         "and web supported)",
                         "CC0-1.0 (todas as plataformas)",
                         "CC0-1.0 (sem restrição de "
-                        "plataforma)"):
+                        "plataforma)",
+                        "MIT (online and offline use "
+                        "permitted)",
+                        "MIT (real-time use permitted)",
+                        "MIT (print and digital use "
+                        "permitted)",
+                        "CC0-1.0 (uso online e em tempo "
+                        "real permitido)",
+                        "MIT (no extended license required)",
+                        "MIT (additional license not "
+                        "required)",
+                        "CC0-1.0 (extended license included)",
+                        "CC0-1.0 (licença estendida "
+                        "incluída)",
+                        "MIT (licença adicional não "
+                        "exigida)",
+                        "MIT (standalone use permitted)",
+                        "MIT (no standalone restrictions)",
+                        "CC0-1.0 (embedded and standalone "
+                        "use permitted)",
+                        "CC0-1.0 (uso avulso e incorporado "
+                        "permitido)",
+                        "MIT (students and professionals)",
+                        "CC0-1.0 (indie and studio use "
+                        "permitted)",
+                        "MIT (para estudantes e "
+                        "profissionais)",
+                        "CC0-1.0 (equipes de qualquer "
+                        "tamanho)",
+                        "MIT (model and property releases "
+                        "obtained)",
+                        "CC0-1.0 (samples cleared)",
+                        "MIT (no model release required)",
+                        "CC0-1.0 (autorização de imagem "
+                        "obtida)",
+                        "MIT (no approval required)",
+                        "MIT (no licensor approval required)",
+                        "CC0-1.0 (approval not required)",
+                        "MIT (licensor approval obtained)",
+                        "CC0-1.0 (aprovação não exigida)",
+                        "CC0-1.0 (aprovação do licenciante "
+                        "obtida)",
+                        "MIT (violent games and gambling "
+                        "themes permitted)",
+                        "MIT (no violent content restrictions)",
+                        "MIT (military and adult themes "
+                        "permitted)",
+                        "CC0-1.0 (uso em jogos violentos "
+                        "permitido)",
+                        "MIT (film, advertising and games "
+                        "permitted)",
+                        "MIT (no field-of-use restrictions)",
+                        "CC0-1.0 (uso em publicidade, cinema "
+                        "e jogos permitido)",
+                        "CC0-1.0 (sem restrição de campo "
+                        "de uso)",
+                        "MIT (open-source use permitted)",
+                        "MIT (no open-source restrictions)",
+                        "CC0-1.0 (uso em código aberto "
+                        "permitido)",
+                        "MIT (sync and master rights "
+                        "included)",
+                        "MIT (no sync license required)",
+                        "MIT (public performance rights "
+                        "included)",
+                        "CC0-1.0 (direitos de "
+                        "sincronização incluídos)",
+                        "MIT License",
+                        "Creative Commons Attribution 4.0",
+                        "Creative Commons license "
+                        "(CC BY 4.0)",
+                        "MIT (licensed under the terms of "
+                        "the MIT license)",
+                        "MIT (no EULA required)",
+                        "CC0-1.0 (sem EULA, termos no "
+                        "registro)",
+                        "MIT (suitable for all ages)",
+                        "MIT (no age restriction)",
+                        "CC0-1.0 (para todas as idades)",
+                        "MIT (children and adults "
+                        "permitted)",
+                        "MIT (microtransactions permitted)",
+                        "MIT (no microtransaction "
+                        "restrictions)",
+                        "MIT (free-to-play and premium "
+                        "games permitted)",
+                        "CC0-1.0 (modelo de monetização "
+                        "livre)",
+                        "MIT (loot boxes permitted)"):
             data = registro_real()
             fonte(data, "osm-geofabrik")["license"] = licenca
             self.assertEqual(validar(data)[0], [], licenca)

@@ -32,7 +32,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configDoEnv, novoEstado, decidir, resumo } from './janela-adaptativa-core.mjs';
-import { urlCanonicaAutomacao, avaliarConfigEfetiva, duracoesBoot, validarArgsBenchCanonico, selecionarPaginaAttach, esperarHttpCanonico, buscarJsonComPrazo, conectarCdpCanonico } from './smoke-canonico-core.mjs';
+import { urlCanonicaAutomacao, avaliarConfigEfetiva, duracoesBoot, falhasDeclaradasBench, validarArgsBenchCanonico, selecionarPaginaAttach, esperarHttpCanonico, buscarJsonComPrazo, conectarCdpCanonico } from './smoke-canonico-core.mjs';
 import { ORCAMENTO_V1, avaliarOrcamento, agregarAmostras, percentil } from './orcamento-runtime-core.mjs';
 import { medirChunks } from './check-chunk-budget.mjs';
 
@@ -147,9 +147,17 @@ async function conectarCdp(webSocketUrl, rede, consoleErrors) {
       }
       if (message.method === 'Runtime.exceptionThrown')
         consoleErrors.push(message.params?.exceptionDetails?.exception?.description ?? 'exception');
+      // Mesma régua de console do smoke canônico: erro de Log
+      // (console.error de degradação declarada, recurso 404) também
+      // reprova — só exceptionThrown deixava o bench verde com o
+      // console vermelho que o smoke reprova (sonda 18/12).
+      if (message.method === 'Log.entryAdded' && message.params?.entry?.level === 'error') {
+        consoleErrors.push(message.params.entry.text);
+      }
     },
   });
   await sessao.send('Runtime.enable');
+  await sessao.send('Log.enable');
   await sessao.send('Page.enable');
   await sessao.send('Network.enable');
   return sessao;
@@ -400,7 +408,10 @@ async function main() {
   const medicao = {
     modo: MODO,
     buildCanonico: relatorio.configEfetiva?.buildCanonico ?? null,
-    approved: relatorio.approved,
+    // approved da medição é o do snapshot, não o false fixo do
+    // relatório do bench: snapshot aprovado sem gate reprova aqui e
+    // em violacoesConfig, nunca verde decorativo.
+    approved: relatorio.configEfetiva?.approved ?? null,
     contextLost: cenasMedidas.some((c) => c.contextLostAlgum),
     fallback: fallbacks,
     foco: focoDuranteCenas,
@@ -426,6 +437,14 @@ async function main() {
   }
   if (relatorio.erroSessao && relatorio.veredito) {
     relatorio.veredito.falhas.push(`sessão: ${relatorio.erroSessao}`);
+    relatorio.veredito.ok = false;
+  }
+  // Console e violação de configuração não-fallback também reprovam
+  // (régua do núcleo): coletar e só registrar era verde com exceção
+  // na cena/céu degradado/asset omitido. Fallback já contado acima.
+  const falhasDeclaradas = falhasDeclaradasBench(relatorio.violacoesConfig, relatorio.consoleErrors, fallbacks);
+  if (relatorio.veredito && falhasDeclaradas.length) {
+    relatorio.veredito.falhas.push(...falhasDeclaradas);
     relatorio.veredito.ok = false;
   }
   let exitCode = relatorio.infraErro ? 2 : (relatorio.veredito?.ok ? 0 : 1);

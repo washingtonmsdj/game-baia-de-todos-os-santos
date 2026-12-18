@@ -53,19 +53,46 @@ automation/blender/r30a13_extract_route_anchors.py
 docs/reports/blender/r30a13/
 
 # Segredos (nº 16): nunca versionar credencial/chave local.
-.env
-.env.*
+# Caixa insensível via classes: no Linux o padrão é case-sensitive
+# e `.ENV`/`chave.PEM`/`CREDENTIALS.json` escapavam do ignore
+# (sonda 18/12, git check-ignore) — segredo versionável por caixa.
+.[eE][nN][vV]
+.[eE][nN][vV].*
 !.env.example
-*.pem
-*.key
-*.p12
-*.pfx
-*.kdbx
-id_rsa*
-id_ed25519*
-id_ecdsa*
-credentials*
-*secret*
-.envrc
-.netrc
-.npmrc
+*.[pP][eE][mM]
+*.[kK][eE][yY]
+*.[pP]12
+*.[pP][fF][xX]
+*.[kK][dD][bB][xX]
+# Contêineres de chave privada fora da lista original (sonda 18/12,
+# git check-ignore): PuTTY, keystore Java, PKCS#8/Apple e a chave de
+# service account do GCP (private_key no JSON) eram versionáveis.
+*.[pP][pP][kK]
+*.[kK][eE][yY][sS][tT][oO][rR][eE]
+*.[jJ][kK][sS]
+*.[pP]8
+[sS][eE][rR][vV][iI][cC][eE][-_][aA][cC][cC][oO][uU][nN][tT]*.[jJ][sS][oO][nN]
+[iI][dD]_[rR][sS][aA]*
+[iI][dD]_[dD][sS][aA]*
+[iI][dD]_[eE][dD]25519*
+[iI][dD]_[eE][cC][dD][sS][aA]*
+[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*
+*[sS][eE][cC][rR][eE][tT]*
+.[eE][nN][vV][rR][cC]
+.[nN][eE][tT][rR][cC]
+.[nN][pP][mM][rR][cC]
+# Cofres de credencial de ferramenta fora da lista (sonda 18/12,
+# git check-ignore): store do Git em texto puro, senha do PyPI,
+# auth do Docker/Kubernetes, estado do Terraform (segredo em
+# claro no state), token do Vault e keytab Kerberos eram
+# versionáveis. `.der`/`auth.json`/`wallet.dat` ficam fora de
+# propósito (podem ser certificado público/config sem segredo).
+.[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]
+.[pP][yY][pP][iI][rR][cC]
+.[dD][oO][cC][kK][eE][rR][cC][fF][gG]
+**/.[dD][oO][cC][kK][eE][rR]/[cC][oO][nN][fF][iI][gG].[jJ][sS][oO][nN]
+[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG]*
+**/.[kK][uU][bB][eE]/[cC][oO][nN][fF][iI][gG]
+*.[tT][fF][sS][tT][aA][tT][eE]*
+.[vV][aA][uU][lL][tT]-[tT][oO][kK][eE][nN]
+*.[kK][eE][yY][tT][aA][bB]

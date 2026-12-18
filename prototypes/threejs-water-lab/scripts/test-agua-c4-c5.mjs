@@ -10,7 +10,7 @@ import {
   DEFAULT_OCEAN_BOUNDS, WATER_LEVEL,
   setWake, setHaloFoamYield, setCoastField,
   setCorrentesVisuais, setWaterPalette, setWaterSkyGradient, sampleWaterNormal,
-  setQualidadeEfeitosAgua,
+  setQualidadeEfeitosAgua, setUnderwaterBlend,
 } from '../src/water.js';
 
 let n = 0;
@@ -253,6 +253,50 @@ await ok('update após dispose é terminal e dt inválido não envenena o tempo'
   const chuva = estadoCeu({ clima: 'chuva', hora: 9 });
   assert.equal(rt.definirCeu(() => chuva).clima, 'chuva');
   assert.deepEqual(rt.ceu.direcaoSol, chuva.direcaoSol);
+  // Save com getter hostil: os núcleos já protegiam a fronteira
+  // deles, mas a casca lia contexto/posicao/índice crus antes e
+  // lançava o erro cru em vez do fallback a pé declarado.
+  const boomSave = () => { throw new Error('boom-save'); };
+  const semContexto = rt.restaurarContexto(
+    { get contexto() { boomSave(); } });
+  assert.equal(semContexto.ok, false);
+  assert.equal(semContexto.contexto, null);
+  assert.equal(semContexto.motivo, 'contexto-nao-aquatico');
+  const semPosicao = rt.restaurarContexto(
+    { contexto: 'agua', get posicao() { boomSave(); } });
+  assert.equal(semPosicao.ok, false);
+  assert.equal(semPosicao.motivo, 'destino-nao-provado');
+  const indiceHostil = rt.restaurarContexto({ contexto: 'agua',
+    posicao: Object.defineProperty([0, -1, 0], '0', { get: boomSave }) });
+  assert.equal(indiceHostil.ok, false);
+  assert.equal(indiceHostil.motivo, 'posicao-invalida');
+  assert.equal(rt.classificarDestinoRestore(
+    { get x() { boomSave(); } }, 'agua').motivo, 'posicao-invalida');
+  // Heading ilegível vale ausente (rumo 0 do plano), como no núcleo:
+  // restore de barco são segue posicionando.
+  const headingIlegivel = rt.restaurarContexto({ contexto: 'barco',
+    barcoPosicao: [0, 0.5, 0], get barcoHeadingRad() { boomSave(); } });
+  assert.equal(headingIlegivel.ok, true);
+  assert.equal(headingIlegivel.contexto, 'barco');
+  // Identidade do setor: id hostil derrubava o hook de streaming
+  // e id mutante registrava sob uma chave e desregistrava outra
+  // (caústicas/espuma vazando p/ sempre). Fotografia única: só
+  // texto são registra, e o registrado é o desregistrado.
+  assert.equal(rt.registerSector(
+    { get id() { throw new Error('boom-id'); } }, new THREE.Scene()), null);
+  assert.equal(rt.unregisterSector(
+    { get id() { throw new Error('boom-id'); } }), null);
+  assert.equal(rt.registerSector({ id: { x: 1 } }, new THREE.Scene()), null);
+  assert.equal(rt.registerSector(
+    { id: 'x'.repeat(1000) }, new THREE.Scene()), null);
+  let leiturasId = 0;
+  const setorMutante = { get id() { return `setor-${++leiturasId}`; },
+    role: 'ground-core' };
+  const registrado = rt.registerSector(setorMutante, new THREE.Scene());
+  assert.equal(registrado.sector, 'setor-1', 'id lido uma única vez');
+  assert.equal(rt.caustics.bottomSectors, 1);
+  assert.equal(rt.unregisterSector({ id: 'setor-1' }), registrado);
+  assert.equal(rt.caustics.bottomSectors, 0, 'desregistra a mesma chave');
   rt.dispose();
   const antes = translations;
   const tardio = rt.update(1 / 60);
@@ -266,6 +310,14 @@ await ok('update após dispose é terminal e dt inválido não envenena o tempo'
   assert.equal(restore.ok, false);
   assert.equal(restore.motivo, 'runtime-descartado');
   assert.equal(translations, antes, 'restore após dispose não translada');
+  // Após dispose idem: contexto hostil não lança e contexto fora
+  // do vocabulário/gigante não ecoa cru no retorno.
+  const tardioHostil = rt.restaurarContexto(
+    { get contexto() { throw new Error('boom-save'); } });
+  assert.equal(tardioHostil.motivo, 'runtime-descartado');
+  assert.equal(tardioHostil.contexto, null);
+  assert.equal(rt.restaurarContexto(
+    { contexto: 'x'.repeat(100000) }).contexto, null);
   assert.equal(rt.registerSector({ id: 'tardio' }, new THREE.Scene()), null);
   assert.equal(rt.caustics.bottomSectors, 0);
   assert.equal(rt.setTimeFrozen(true, 42).time, ultimo.time);
@@ -275,6 +327,89 @@ await ok('update após dispose é terminal e dt inválido não envenena o tempo'
   assert.equal(rt.setReflectionResolution(256), false);
   assert.equal(rt.setWaterPalette({ fresnelCap: 0.5 }), false);
   assert.equal(rt.definirPodeInteragir(() => true), false);
+});
+await ok('consulta da costa do barco: resolve/pointBlocked quebrados encostam sem lançar', async () => {
+  // Sonda: resolveBoat que lança/state ausente/getter hostil
+  // derrubava o update (frame inteiro) e state NaN/1e308 publicava
+  // barco impossível no snapshot; pointBlocked que lança idem no
+  // handler do F. Mesma régua do hullClear do spawn/restore: sem
+  // prova de casco livre, encosta na pose anterior (speed 0) e o
+  // desembarque segue a bordo com motivo declarado.
+  const ouvintes = {};
+  const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  globalThis.addEventListener = (tipo, fn) => { ouvintes[tipo] = fn; };
+  globalThis.removeEventListener = () => {};
+  try {
+    configureGroundSurface({ sample: () => -5, source: 'teste' });
+    configureWaterQuery(() => true);
+    const criarRt = async (boatCollision) => {
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.Fog(0x88aacc, 10, 500);
+      scene.background = new THREE.Color(0x88aacc);
+      const player = { feet: [0, -1, 0], velocityY: 0, mode: 'A PÉ',
+        supported: () => true,
+        physics: { body: {
+          setTranslation: () => {}, setNextKinematicTranslation: () => {},
+          nextTranslation: () => ({ x: 0, y: -1, z: 0 }),
+          translation: () => ({ x: 0, y: -1, z: 0 }),
+        } } };
+      return createWaterRuntime(scene, { player, world: {},
+        camera: new THREE.PerspectiveCamera(),
+        boatSpawn: { x: 0, z: 0, heading: 0 }, boatCollision,
+        fetchSinal: async () => ({ ok: false, status: 404,
+          json: async () => ({}) }),
+        podeInteragir: () => true });
+    };
+    const encostado = { x: 0, z: 0, heading: 0, speed: 0, y: 0.53,
+      pitch: 0, roll: 0 };
+    for (const resolveBoat of [
+      () => { throw new Error('costa quebrou'); },
+      () => null,
+      () => ({}),
+      () => ({ state: { x: NaN, z: 0, heading: 0, speed: 0, y: 0,
+        pitch: 0, roll: 0 } }),
+      () => ({ state: { x: 1e308, z: 0, heading: 1e308, speed: 1e308,
+        y: 1e308, pitch: NaN, roll: 0 } }),
+      () => Object.defineProperty({}, 'state',
+        { get() { throw new Error('boom'); } }),
+    ]) {
+      const rt = await criarRt({ hullClear: () => ({ ok: true }),
+        pointBlocked: () => false, resolveBoat });
+      assert.deepEqual(rt.update(1 / 60).boat, encostado);
+      rt.dispose();
+    }
+    // Caminho válido inalterado: state são entra fotografado (só os
+    // 7 campos do barco vivo, extra não se perpetua no estado).
+    const rtSao = await criarRt({ hullClear: () => ({ ok: true }),
+      pointBlocked: () => false,
+      resolveBoat: (prev, next) => ({ state: { ...next, x: next.x + 1,
+        extra: 'hostil' } }) });
+    const barcoSao = rtSao.update(1 / 60).boat;
+    assert.equal(barcoSao.x, 1, 'resolve são move o barco');
+    assert.equal('extra' in barcoSao, false);
+    rtSao.dispose();
+    // pointBlocked que lança: F embarca, F de novo não desembarca
+    // nem lança; consulta sã ao lado desembarca na água livre.
+    let pointBlocked = () => { throw new Error('costa quebrou'); };
+    const rt = await criarRt({ hullClear: () => ({ ok: true }),
+      pointBlocked: (x, z) => pointBlocked(x, z),
+      resolveBoat: (prev, next) => ({ state: next }) });
+    const baixo = ouvintes.keydown;
+    const corpo = { tagName: 'BODY' };
+    baixo({ code: 'KeyF', repeat: false, target: corpo });
+    assert.equal(rt.aboard, true, 'F embarca');
+    baixo({ code: 'KeyF', repeat: false, target: corpo });
+    assert.equal(rt.aboard, true, 'pointBlocked que lança não desembarca');
+    assert.equal(rt.embark.block, 'desembarque-sem-ponto-valido');
+    pointBlocked = () => false;
+    baixo({ code: 'KeyF', repeat: false, target: corpo });
+    assert.equal(rt.aboard, false, 'consulta sã desembarca');
+    rt.dispose();
+  } finally {
+    globalThis.addEventListener = addOriginal;
+    globalThis.removeEventListener = removeOriginal;
+  }
 });
 await ok('setters da água: snapshot/bounds/largura absurdos não envenenam uniforme', async () => {
   const vec = () => ({ value: { v: null, set(...a) { this.v = a; } } });
@@ -503,11 +638,11 @@ await ok('spawn do barco: fronteira fail-closed sem validar rumo trocado', async
   globalThis.removeEventListener ??= () => {};
   configureGroundSurface({ sample: () => -5, source: 'teste' });
   configureWaterQuery(() => true);
-  const tentar = (boatSpawn, hullClear) => {
+  const tentar = (boatSpawn, hullClear, world = {}) => {
     const scene = new THREE.Scene();
     scene.fog = new THREE.Fog(0x88aacc, 10, 500);
     scene.background = new THREE.Color(0x88aacc);
-    return createWaterRuntime(scene, { player: null, world: {},
+    return createWaterRuntime(scene, { player: null, world,
       camera: new THREE.PerspectiveCamera(), boatSpawn,
       boatCollision: { hullClear, pointBlocked: () => false,
         resolveBoat: (prev, next) => ({ state: next }) },
@@ -521,6 +656,13 @@ await ok('spawn do barco: fronteira fail-closed sem validar rumo trocado', async
   await assert.rejects(
     tentar({ x: 0, z: 0, heading: 0 }, () => { throw new Error('boom-costa'); }),
     /spawn do barco invalido: spawn colide \(sem colisao da costa\)/);
+  // Hit gigante ecoava inteiro no erro do boot; teto de 160 do
+  // diagnóstico, mesma régua do restore (casco-colide:<hit>).
+  await assert.rejects(
+    tentar({ x: 0, z: 0, heading: 0 },
+      () => ({ ok: false, hit: 'h'.repeat(100000) })),
+    (e) => /spawn colide \(h{160}\)/.test(e.message)
+      && e.message.length < 300);
   let chamadas = 0;
   for (const heading of ['1.5', NaN, Infinity]) {
     await assert.rejects(
@@ -548,6 +690,23 @@ await ok('spawn do barco: fronteira fail-closed sem validar rumo trocado', async
   const rtValido = await tentar({ x: 0, z: 0, heading: 0.5 }, () => ({ ok: true }));
   assert.equal(rtValido.boatSpawn.heading, 0.5);
   rtValido.dispose();
+  // Fronteira do world fotografada: getter hostil em campo do
+  // dado (ou chave desconhecida, que o spread p/ a malha copiava)
+  // derrubava a criação com o erro cru; campo ilegível vale
+  // ausente e o candidato/padrão declarado assume, são ao lado
+  // segue valendo (nível do dado exato).
+  const mundoHostil = { waterLevel: 0.5 };
+  for (const campo of ['shore_edge_url', 'water_currents',
+    'caustics_quality', 'reflection_quality', 'water_caustics',
+    'shore_foam', 'lixo']) {
+    Object.defineProperty(mundoHostil, campo,
+      { enumerable: true, get() { throw new Error('boom-' + campo); } });
+  }
+  const rtHostil = await tentar({ x: 0, z: 0, heading: 0 },
+    () => ({ ok: true }), mundoHostil);
+  assert.equal(rtHostil.mesh.userData.waterLevel, 0.5);
+  assert.ok(rtHostil.update(1 / 60));
+  rtHostil.dispose();
 });
 
 await ok('P0+P1 2026-12-18: corSol ao vivo + paleta entardecer', async () => {
@@ -654,6 +813,19 @@ await ok('fronteira da agua fotografada: hostil/mutante nao diverge', async () =
     { corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 },
     'corSol')), true);
   assert.equal(u.uSunColor.value.getHex(), solAntes);
+  // Schema válido com clima fora do vocabulário SSOT não prova
+  // fonte ceu-core nem ecoa texto gigante no snapshot; clima são
+  // segue exato.
+  assert.equal(setWaterSkyGradient(mesh,
+    { schema: 'boas/ceu-v1', clima: 'x'.repeat(100000),
+      corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 }),
+    true);
+  assert.equal(mesh.userData.ceuGradiente.fonte, 'ceu-core:ilegivel');
+  assert.equal(setWaterSkyGradient(mesh,
+    { schema: 'boas/ceu-v1', clima: 'chuva',
+      corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 }),
+    true);
+  assert.equal(mesh.userData.ceuGradiente.fonte, 'ceu-core:chuva');
   // Wake: ativo/barco mutantes lidos 1x, uniforme e snapshot
   // concordam; barco hostil reprova sem mexer.
   let leiturasAtivo = 0; let leiturasX = 0;
@@ -768,6 +940,15 @@ await ok('teclado da água segue a fronteira do jogador/veículo', async () => {
 await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async () => {
   const mesh = createWaterMesh({ waterLevel: 0.35 });
   const u = mesh.material.uniforms;
+  // Blend submerso infinito satura cheio (mesma régua do
+  // submerso-core); NaN não mexe no vigente.
+  assert.equal(setUnderwaterBlend(mesh, Infinity), true);
+  assert.equal(u.uUnderwaterBlend.value, 1);
+  assert.equal(mesh.userData.submerso.blend, 1);
+  assert.equal(setUnderwaterBlend(mesh, NaN), false);
+  assert.equal(u.uUnderwaterBlend.value, 1);
+  assert.equal(setUnderwaterBlend(mesh, -Infinity), true);
+  assert.equal(u.uUnderwaterBlend.value, 0);
   assert.equal(u.uEspumaBandas.value, 1);
   assert.equal(setQualidadeEfeitosAgua(mesh,
     { espumaBandas: 0.4, sssCrista: 0.6, dither: 1 }), true);
@@ -816,6 +997,27 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
     TypeError);
   assert.deepEqual(mesh.userData.qualidadeEfeitos,
     { espumaBandas: 0.4, sssCrista: 1, dither: 1, glitterSol: 0.6, espumaSuperficie: 0.4, approved: false });
+  // Escrita que pega torto (setter transforma 0,4 do tier em
+  // 0,99) reprova E desfaz a própria escrita: sem isso o shader
+  // ficava em 0,99 com snapshot do tier velho (1), divergindo.
+  let guardado = 1;
+  const torto = {};
+  Object.defineProperty(torto, 'value', {
+    get: () => guardado,
+    set: (v) => { guardado = v === 0.4 ? 0.99 : v; },
+  });
+  const meshTorto = { material: { uniforms: {
+    uEspumaBandas: torto, uSssCrista: { value: 1 },
+    uDitherForca: { value: 1 }, uGlitterSol: { value: 1 },
+    uEspumaSuperficie: { value: 1 },
+  } }, userData: { qualidadeEfeitos: Object.freeze({
+    espumaBandas: 1, sssCrista: 1, dither: 1, glitterSol: 1,
+    espumaSuperficie: 1, approved: false }) } };
+  assert.equal(setQualidadeEfeitosAgua(meshTorto,
+    { espumaBandas: 0.4, sssCrista: 0.6 }), false);
+  assert.equal(guardado, 1);
+  assert.equal(meshTorto.material.uniforms.uSssCrista.value, 1);
+  assert.equal(meshTorto.userData.qualidadeEfeitos.espumaBandas, 1);
   // Getter do runtime devolve fotografia: mutar o retorno não
   // toca o snapshot interno nem o uniforme do tier aplicado.
   globalThis.addEventListener ??= () => {};
@@ -843,7 +1045,108 @@ await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async ()
   assert.deepEqual(rt.qualidadeEfeitos,
     { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, glitterSol: 0.6, espumaSuperficie: 0.4, approved: false });
   assert.equal(rt.mesh.material.uniforms.uEspumaBandas.value, 0.4);
+  // Tier transacional: causticasRaso inválido/hostil recusa o
+  // tier inteiro sem aplicar a água nem lançar (antes retornava
+  // true com a caústica velha, ou lançava já com o uniforme novo).
+  assert.equal(rt.definirQualidadeEfeitos(
+    { espumaBandas: 0.9, causticasRaso: 2 }), false);
+  assert.equal(rt.definirQualidadeEfeitos({ espumaBandas: 0.9,
+    get causticasRaso() { throw new Error('boom-tier'); } }), false);
+  assert.equal(rt.mesh.material.uniforms.uEspumaBandas.value, 0.4);
+  assert.equal(rt.caustics.forcaTier, 0.45);
+  assert.equal(rt.definirQualidadeEfeitos(
+    { espumaBandas: 0.7, causticasRaso: 0.7 }), true);
+  assert.equal(rt.mesh.material.uniforms.uEspumaBandas.value, 0.7);
+  assert.equal(rt.caustics.forcaTier, 0.7);
   rt.dispose();
+});
+
+await ok('FPS adaptativo do reflexo: amostra inválida não publica nem conta', async () => {
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x88aacc, 10, 500);
+  scene.background = new THREE.Color(0x88aacc);
+  const rt = await createWaterRuntime(scene, { player: null, world: {},
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { getRenderTarget: () => null, setRenderTarget() {}, render() {} },
+    boatSpawn: { x: 0, z: 0, heading: 0 },
+    boatCollision: { hullClear: () => ({ ok: true }),
+      pointBlocked: () => false,
+      resolveBoat: (prev, next) => ({ state: next }) },
+    fetchSinal: async () => ({ ok: false, status: 404,
+      json: async () => ({}) }) });
+  assert.equal(rt.reflectionAdaptive.enabled, true);
+  const sao = rt.sampleReflectionFps(59.94);
+  assert.equal(sao.fpsJanela, 59.9);
+  assert.equal(sao.avaliacoes, 1);
+  // Fora do domínio do núcleo (teto SSOT 1000): 1e308 publicava
+  // fpsJanela Infinity (null no JSON), negativo/acima do teto
+  // saíam crus e a janela inválida contava como avaliação.
+  for (const invalido of [1e308, 2000, -5, 0, NaN, Infinity, '60', null]) {
+    const snap = rt.sampleReflectionFps(invalido);
+    assert.equal(snap.fpsJanela, null, String(invalido));
+    assert.equal(snap.avaliacoes, 1, String(invalido));
+    assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap);
+  }
+  const teto = rt.sampleReflectionFps(1000);
+  assert.equal(teto.fpsJanela, 1000);
+  assert.equal(teto.avaliacoes, 2);
+  rt.dispose();
+});
+
+await ok('FPS adaptativo do reflexo: buraco repetido é FPS baixo sustentado', async () => {
+  // Abaixo de 2 FPS todo gap entre rAF passa de 500 ms: descartar
+  // toda janela com buraco prendia o passe em base 384/15 Hz com
+  // 0 avaliações justamente no PC que não aguenta (sonda: 1 FPS
+  // por 30 s, nivel base). Buraco em janelas seguidas amostra;
+  // buraco isolado (volta de alt-tab) segue descartando.
+  configureGroundSurface({ sample: () => -5, source: 'teste' });
+  configureWaterQuery(() => true);
+  let tick = null;
+  globalThis.requestAnimationFrame = (cb) => { tick = cb; return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+  const criar = async () => {
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x88aacc, 10, 500);
+    scene.background = new THREE.Color(0x88aacc);
+    return createWaterRuntime(scene, { player: null, world: {},
+      camera: new THREE.PerspectiveCamera(),
+      renderer: { getRenderTarget: () => null, setRenderTarget() {}, render() {} },
+      boatSpawn: { x: 0, z: 0, heading: 0 },
+      boatCollision: { hullClear: () => ({ ok: true }),
+        pointBlocked: () => false,
+        resolveBoat: (prev, next) => ({ state: next }) },
+      fetchSinal: async () => ({ ok: false, status: 404,
+        json: async () => ({}) }) });
+  };
+  const dirigir = (de, ate, passo) => {
+    for (let t = de; t <= ate; t += passo) {
+      const cb = tick; tick = null; cb(t);
+    }
+  };
+  try {
+    const lento = await criar();
+    dirigir(0, 10000, 1000); // 1 FPS sustentado
+    assert.ok(lento.reflectionAdaptive.avaliacoes >= 2,
+      JSON.stringify(lento.reflectionAdaptive));
+    assert.equal(lento.reflectionAdaptive.nivel, 'baixo');
+    assert.ok(lento.reflectionAdaptive.fpsJanela < 24);
+    lento.dispose();
+    // Volta isolada de alt-tab: janela do buraco não amostra,
+    // a limpa seguinte volta a amostrar sem descer.
+    const volta = await criar();
+    dirigir(0, 7000, 33); // ~30 FPS: aquece e amostra
+    const antes = volta.reflectionAdaptive.avaliacoes;
+    assert.ok(antes >= 1, JSON.stringify(volta.reflectionAdaptive));
+    dirigir(17000, 17000, 1); // salto de 10 s: buraco isolado
+    assert.equal(volta.reflectionAdaptive.avaliacoes, antes);
+    dirigir(17033, 19200, 33);
+    assert.ok(volta.reflectionAdaptive.avaliacoes > antes);
+    assert.equal(volta.reflectionAdaptive.nivel, 'base');
+    volta.dispose();
+  } finally {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  }
 });
 
 console.log(`${n} testes C4/C5 OK`);

@@ -29,7 +29,13 @@ import {
   ATLAS_LUZ, avaliarSpike, custosDeclarados, gerarAtlasNuvem,
   parseCeuSpike, planoCsm2, planoHillaire,
 } from './ceu-spike-core.mjs';
-import { campoOpcoesCeu } from './ceu-core.mjs';
+import { INTENSIDADE_SOL_MAX, campoOpcoesCeu } from './ceu-core.mjs';
+
+// Cada descarte protegido (mesma régua dos raios de lente/sombra):
+// dispose é terminal, sem retry — um recurso que lança no descarte
+// (listener de dispose, scene.remove substituído) não vaza os
+// demais nem escapa p/ quem desmonta.
+const tentarSpike = (fn) => { try { fn(); } catch { /* segue */ } };
 
 const inativo = (extra = {}) => ({
   ativo: false,
@@ -56,18 +62,43 @@ function fotografarEstadoSpike(estado) {
   const finito = (valor) => (Number.isFinite(valor) ? valor : null);
   let direcaoSol = null;
   const bruta = campo('direcaoSol');
-  if (Array.isArray(bruta) && bruta.length === 3) {
-    try {
-      const componentes = [bruta[0], bruta[1], bruta[2]];
-      if (componentes.every(Number.isFinite)
-        && Math.hypot(...componentes) > 1e-9) direcaoSol = componentes;
-    } catch { direcaoSol = null; }
+  // Array.isArray/length crus lançavam em direção revogada ou com
+  // length hostil — no update do frame o erro cru derrubava quem
+  // chamou, e na criação o spike inteiro caía em "nao
+  // configuravel" perdendo os campos sãos ao lado. Mesma régua
+  // dos casters do plano CSM2: lista/length/componentes lidos
+  // uma única vez e protegidos; ilegível vale direção ausente.
+  let ehLista = false;
+  try { ehLista = Array.isArray(bruta); } catch { ehLista = false; }
+  if (ehLista && campoOpcoesCeu(bruta, 'length', null) === 3) {
+    const componentes = [0, 1, 2].map(
+      (i) => campoOpcoesCeu(bruta, i, null));
+    if (componentes.every(Number.isFinite)) {
+      // Magnitude também é domínio: hypot cru de [1.5e308,1.5e308,0]
+      // transborda p/ Infinity (passava no > 1e-9) e o normalize do
+      // CSM devolvia direção zero — cascatas sem direção de luz.
+      // Escala pelo maior componente e normaliza na fotografia
+      // (mesma régua do normalizar da sombra): direção sã unitária
+      // segue a mesma, gigante vira unitária de verdade.
+      const maior = Math.max(...componentes.map(Math.abs));
+      if (maior > 0) {
+        const escalados = componentes.map((v) => v / maior);
+        const magnitude = Math.hypot(...escalados);
+        if (maior * magnitude > 1e-9) {
+          direcaoSol = escalados.map((v) => v / magnitude);
+        }
+      }
+    }
   }
   return {
     direcaoSol,
     intensidadeSol: (() => {
+      // Teto do SSOT (validarEstadoCeu): intensidade 1e308 entrava
+      // crua nas luzes das cascatas; fora do domínio vale ausente
+      // e o CSM usa o padrão declarado.
       const valor = finito(campo('intensidadeSol'));
-      return valor != null && valor >= 0 ? valor : null;
+      return valor != null && valor >= 0
+        && valor <= INTENSIDADE_SOL_MAX ? valor : null;
     })(),
     corSol: cor(campo('corSol')),
     coberturaNuvem: finito(campo('coberturaNuvem')),
@@ -152,8 +183,8 @@ function criarCsm2({ scene, camera, estado: estadoBruto, opcoes }) {
     dispose() {
       if (descartado) return;
       descartado = true;
-      csm.remove();
-      csm.dispose?.();
+      tentarSpike(() => csm.remove());
+      tentarSpike(() => csm.dispose?.());
     },
     snapshot() {
       return {
@@ -264,12 +295,14 @@ function criarAtlas({ scene, camera, estado: estadoBruto, opcoes }) {
     scene.add(grupo);
   } catch (erro) {
     // Cena que recusa o canopy não deixa textura/materiais órfãos:
-    // descarta o parcial e a entrada declara o spike inativo.
+    // descarta o parcial (cada um protegido — descarte que lança
+    // não vaza o resto nem mascara o erro da cena) e a entrada
+    // declara o spike inativo.
     for (const filho of grupo.children) {
-      filho.geometry.dispose();
-      filho.material.dispose();
+      tentarSpike(() => filho.geometry.dispose());
+      tentarSpike(() => filho.material.dispose());
     }
-    textura.dispose();
+    tentarSpike(() => textura.dispose());
     throw erro;
   }
   let descartado = false;
@@ -302,20 +335,27 @@ function criarAtlas({ scene, camera, estado: estadoBruto, opcoes }) {
       if (p && typeof p === 'object') {
         const x = campoOpcoesCeu(p, 'x', null);
         const z = campoOpcoesCeu(p, 'z', null);
+        // Mesma régua do domo (ceu-three): coordenada finita absurda
+        // (1e308 de save/teleporte corrompido) mandava o canopy p/
+        // onde a GPU float32 não tem precisão — nuvem some sem
+        // declaração. Fora do teto da câmera (50 km) a coordenada
+        // mantém a anterior; a sã ao lado segue valendo.
+        const coordSa = (v, anterior) => (Number.isFinite(v)
+          && Math.abs(v) <= 50000 ? v : anterior);
         grupo.position.set(
-          Number.isFinite(x) ? x : 0, 0, Number.isFinite(z) ? z : 0);
+          coordSa(x, grupo.position.x), 0, coordSa(z, grupo.position.z));
       }
     },
     registrarMaterial() { return false; },
     dispose() {
       if (descartado) return;
       descartado = true;
-      scene.remove(grupo);
+      tentarSpike(() => scene.remove(grupo));
       for (const filho of grupo.children) {
-        filho.geometry.dispose();
-        filho.material.dispose();
+        tentarSpike(() => filho.geometry.dispose());
+        tentarSpike(() => filho.material.dispose());
       }
-      textura.dispose();
+      tentarSpike(() => textura.dispose());
     },
     snapshot() {
       return {

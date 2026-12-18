@@ -31,6 +31,23 @@ export function resolverClima(valor, padrao = CLIMA_PADRAO) {
 export const normalizarClima = (valor, padrao = CLIMA_PADRAO) =>
   resolverClima(valor, padrao).clima;
 
+// URLSearchParams de verdade, lido protegido (SSOT dos parsers de
+// flag do tema: clima/spike do céu/sombra): o `instanceof` cru
+// lança em proxy revogado ('getPrototypeOf') e o get de proxy
+// hostil sobre params real idem — flag ilegível vale ausente
+// declarado, nunca exceção na criação do menu/céu/sombra.
+export function paramsUrlReais(valor) {
+  try {
+    return valor instanceof URLSearchParams ? valor : null;
+  } catch { return null; }
+}
+export function lerParamUrl(params, chave) {
+  try {
+    const valor = params?.get(chave);
+    return typeof valor === 'string' ? valor : null;
+  } catch { return null; }
+}
+
 // Clima travado pela URL (?clima= ou ?crepusculo=1): fonte única da
 // regra que o main aplicava inline duas vezes. Retorna o clima ou
 // null (sem trava). Parâmetro inválido não trava nem inventa.
@@ -39,10 +56,11 @@ export function climaDaUrl(params) {
   // ({get: () => 'chuva'} de save/config) inventava trava que a URL
   // não declarou — e get que lança derrubava a criação do menu em
   // vez de sessão sem trava (mesma régua de paramsDaBuscaUrl).
-  if (!(params instanceof URLSearchParams)) return null;
-  const pedido = params.get('clima');
+  const reais = paramsUrlReais(params);
+  if (!reais) return null;
+  const pedido = lerParamUrl(reais, 'clima');
   if (climaValido(pedido)) return pedido;
-  return params.get('crepusculo') === '1' ? 'crepusculo' : null;
+  return lerParamUrl(reais, 'crepusculo') === '1' ? 'crepusculo' : null;
 }
 
 // ?luzvida=<n>: escala da luz extra da vida visual, clampada em

@@ -3,8 +3,8 @@
 // NPC anda sem teleporte, chega, fica na atividade (dwell) e segue para
 // a proxima parada — ciclo completo de pelo menos 2 paradas por NPC.
 import {readFileSync} from 'node:fs';
-import {GrafoNPC,NPCGrafo} from '../src/simulation/npcGrafo.js';
-import {criarRotinasNPC,RotinaNPC,resolverPoisRotina,poisRotinaDeMarcos} from '../src/simulation/npcRotinas.js';
+import {GrafoNPC,NPCGrafo,KINDS_ARESTA_NPC,ACCESS_ARESTA_NPC,validarGrafoNPC} from '../src/simulation/npcGrafo.js';
+import {criarRotinasNPC,RotinaNPC,resolverPoisRotina,poisRotinaDeMarcos,POIS_ROTINA} from '../src/simulation/npcRotinas.js';
 let ok=0,fail=0;const check=(nome,cond,extra='')=>{cond?ok++:fail++;console.log(cond?'ok':'FALHOU',nome,extra);};
 const doc=JSON.parse(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
 const graph=new GrafoNPC(doc);
@@ -94,6 +94,26 @@ check('POI/grafo/componente malformados rejeitam sem lancar',
     .rejeitados.every(r=>r.motivo==='componente-invalida')&&
   resolverPoisRotina(graph,undefined,40,{get componente(){throw new Error('boom');}})
     .pois.length===3);
+// Lista de marcos/POIs esparsa gigante iterava buraco a buraco
+// (pois 20M = 7 s, 20M de rejeitados); acima do teto SSOT vale
+// ilegivel inteira e reprova nomeado, revogada idem sem lancar.
+{
+  const gigante=[];gigante.length=2_000_000;
+  const rMarcos=poisRotinaDeMarcos({marcos:gigante});
+  check('marcos gigante esparso reprova nomeado sem iterar',
+    rMarcos.pois.length===0&&/marcosDoc invalido/.test(rMarcos.motivo??''));
+  const rPois=resolverPoisRotina(graph,gigante);
+  check('pois gigante esparso reprova nomeado sem iterar',
+    rPois.pois.length===0&&rPois.rejeitados.length===1
+    &&rPois.rejeitados[0].motivo==='pois-invalidos');
+  const revogada=Proxy.revocable([],{});revogada.revoke();
+  check('marcos/pois revogados reprovam nomeados sem lancar',
+    /marcosDoc invalido/.test(
+      poisRotinaDeMarcos({marcos:revogada.proxy}).motivo??'')
+    &&resolverPoisRotina(graph,revogada.proxy)
+      .rejeitados[0]?.motivo==='pois-invalidos'
+    &&poisRotinaDeMarcos({marcos:marcosValidos}).pois.length===3);
+}
 {
   let leituras=0;const pos=[0,0,0];
   Object.defineProperty(pos,'0',{get(){return leituras++===0?-110.74:1e308;}});
@@ -113,6 +133,28 @@ check('POI/grafo/componente malformados rejeitam sem lancar',
     {nodes:nodesFake,rota:()=>({nodes:['n0'],edges:[{kind:'sidewalk'}],cost_m:10})},1);
   check('rota malformada vira sem-rota nomeado, sem lancar',
     !rotaQuebrada.ok&&/sem-rota-entre-pois/.test(rotaQuebrada.motivo??''));
+}
+{
+  // Vocabulario/tabela SSOT exportados mutaveis envenenavam o gate:
+  // push('road') aprovava aresta de pista e roteava NPC por ela.
+  const grafoKind=(kind,access='candidate')=>({schema:'boas/pedestrian-runtime-v1',
+    coordinate_space:'X,Z,-Y',
+    nodes:[{id:'a',position:[0,0,0]},{id:'b',position:[10,0,0]}],
+    edges:[{id:'e1',from:'a',to:'b',kind,access,bidirectional:true}]});
+  let lancouMutacao=0;
+  for(const mutar of [()=>KINDS_ARESTA_NPC.push('road'),
+      ()=>ACCESS_ARESTA_NPC.push('no'),
+      ()=>{POIS_ROTINA[0].position[0]=999;},
+      ()=>{POIS_ROTINA[0].id='adulterado';}])
+    try{mutar();}catch{lancouMutacao++;}
+  check('vocabulario NPC e POIS_ROTINA congelados, gate nao envenena',
+    lancouMutacao===4&&Object.isFrozen(KINDS_ARESTA_NPC)
+    &&Object.isFrozen(ACCESS_ARESTA_NPC)&&Object.isFrozen(POIS_ROTINA)
+    &&POIS_ROTINA.every(p=>Object.isFrozen(p)&&Object.isFrozen(p.position))
+    &&POIS_ROTINA[0].id==='praca-cairu'&&POIS_ROTINA[0].position[0]===-110.74
+    &&!validarGrafoNPC(grafoKind('road')).ok
+    &&!validarGrafoNPC(grafoKind('sidewalk','no')).ok
+    &&validarGrafoNPC(grafoKind('sidewalk')).ok);
 }
 console.log(`\n${ok}/${ok+fail} checks`);
 process.exit(fail?1:0);

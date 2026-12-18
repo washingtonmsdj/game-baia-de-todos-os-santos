@@ -2,7 +2,8 @@ import assert from 'node:assert';
 import * as THREE from 'three';
 import { computeWindowPlacements, hash01, orientedFootprint, estimateEaveY,
   encodeSourceBoxes, decodeSourceBoxes, estadoLOD, transformacaoEmPe,
-  indicesVerticesReferenciados,
+  indicesVerticesReferenciados, nomeObjeto, NOME_OBJETO_MAX,
+  maiorVerticeSubmetido,
   amostrarComExtremosSuportados } from '../src/windowPlacements.mjs';
 import { collectBuildingBoxes, createFacadeWindows,
   boundsCaixasJanela, orientedBoxFromSamples } from '../src/facadeWindows.js';
@@ -40,6 +41,44 @@ check('janela fora da parede e dentro da altura', () => {
 check('hash estável em [0,1)', () => {
   assert.equal(hash01('abc'), hash01('abc'));
   assert.ok(hash01('abc') >= 0 && hash01('abc') < 1);
+  // Nome sem teto não é relido por candidata: o estado do prefixo
+  // é fotografado uma vez por caixa e a seed segue exata à chave
+  // inteira (nome de 100 mil custava ~60 ms relendo por candidata).
+  const nome = `predio-${'a'.repeat(100000)}`;
+  const p = computeWindowPlacements([{ name: nome,
+    min: { x: -7, y: 0, z: -5 }, max: { x: 7, y: 15, z: 5 },
+    center: { x: 0, z: 0 }, halfExtents: { x: 7, z: 5 },
+    yaw: 0, eaveY: 15, footprintRatio: 1 }]);
+  const frente = p.find((i) => i.rotationY === 0);
+  assert.ok(frente);
+  assert.equal(frente.seed,
+    hash01(`${nome}|z1|${Math.round(frente.x * 2)}|${Math.round(frente.y)}`));
+  // Nome de mesh/material tem teto na fronteira (nomeObjeto): sem
+  // ele, nome corrompido de 20 MB era relido inteiro em cada regex
+  // de fachada/SKIP da coleta/merge (~0,93 s em 4 regex, sonda).
+  // Token no prefixo segue provando, token além do teto não prova
+  // e nome são segue exato.
+  assert.equal(nomeObjeto({ name: 'predio comum' }), 'predio comum');
+  assert.equal(nomeObjeto({ name: `predio ${'x'.repeat(100000)}` }).length,
+    NOME_OBJETO_MAX);
+  assert.ok(!nomeObjeto({ name: `${'x'.repeat(100000)} predio` })
+    .includes('predio'));
+  assert.equal(nomeObjeto({ name: Symbol('n') }), '');
+  const cenaNome = (nomeMesh) => {
+    const geo = new THREE.BoxGeometry(14, 15, 10);
+    geo.translate(0, 7.5, 0);
+    const mesh = new THREE.Mesh(geo,
+      new THREE.MeshStandardMaterial({ name: 'concreto' }));
+    mesh.name = nomeMesh;
+    const root = new THREE.Group(); root.add(mesh);
+    return root;
+  };
+  const [caixaGigante] = collectBuildingBoxes(
+    cenaNome(`predio ${'x'.repeat(100000)}`));
+  assert.ok(caixaGigante);
+  assert.ok(caixaGigante.name.length <= NOME_OBJETO_MAX);
+  assert.equal(collectBuildingBoxes(
+    cenaNome(`${'x'.repeat(100000)} predio`)).length, 0);
 });
 
 // C2: prédio rotacionado 30° — janela a <=10 cm do plano da fachada real,
@@ -206,6 +245,19 @@ check('C5 codec sourceBoxes quebrado nao desloca identidade', () => {
   assert.ok(Number.isNaN(decodeSourceBoxes(
     ['-7', 0, -5, 7, 12, 5, 0, 0, 7, 5, 0, 12, 1], ['predio'])[0].min.x));
   assert.equal(encodeSourceBoxes('predio').length, 0);
+  // Nome de fonte acima do teto do produtor (NOME_OBJETO_MAX) é
+  // identidade quebrada: vale o inventado por índice, sem reter/
+  // hashar megabytes; nome no teto exato segue exato e a caixa
+  // segue gerando janela.
+  const nomeTeto = 'p'.repeat(NOME_OBJETO_MAX);
+  assert.equal(decodeSourceBoxes(encodeSourceBoxes([fonte]),
+    [nomeTeto])[0].name, nomeTeto);
+  const [caixaNomeGigante] = decodeSourceBoxes(
+    encodeSourceBoxes([fonte]), ['p'.repeat(100000)]);
+  assert.equal(caixaNomeGigante.name, 'fonte-0');
+  // Seed muda com o nome inventado (parede cega), contagem não é
+  // a mesma do são — o que vale é seguir gerando janela.
+  assert.ok(computeWindowPlacements([caixaNomeGigante]).length > 0);
 });
 // Revisão pós-ondas: mesmo volume coletado duas vezes (OSM + detalhe)
 // não duplica janela nem queima orçamento; razão NaN e teto inválido
@@ -950,6 +1002,65 @@ check('mesh que o renderer nao desenha nao ganha janela flutuando', () => {
     m.material = [m.material];
     m.geometry.groups = [{ start: 0, count: 36, materialIndex: 0 }];
   })).count, sao);
+  // Atributo que o programa usa truncado aquém do maior vértice
+  // submetido rejeita o draw inteiro igual à sequência: índice
+  // referenciando vértice além da posição, normal de 1 vértice
+  // com count são, uv truncado com map, color truncado com
+  // vertexColors e tangent truncado com normalMap geravam as
+  // janelas do são flutuando. Atributo fora do programa (normal
+  // no Basic/flatShading, uv sem map, color sem vertexColors,
+  // tangent sem normalMap), ausente (valor genérico) e count
+  // inflado com array são desenham e seguem coletando igual.
+  const truncar = (m, nome, itemSize) => m.geometry.setAttribute(nome,
+    new THREE.BufferAttribute(new Float32Array(itemSize), itemSize));
+  for (const montar of [
+    (m) => truncar(m, 'normal', 3),
+    (m) => { m.material.map = new THREE.Texture(); truncar(m, 'uv', 2); },
+    (m) => {
+      const textura = new THREE.Texture(); textura.channel = 1;
+      m.material.map = textura; truncar(m, 'uv1', 2);
+    },
+    (m) => { m.material.vertexColors = true; truncar(m, 'color', 3); },
+    (m) => {
+      m.material.normalMap = new THREE.Texture(); truncar(m, 'tangent', 4);
+    },
+    (m) => {
+      const indices = [...m.geometry.index.array]; indices[0] = 999;
+      m.geometry.setIndex(indices);
+    },
+    (m) => {
+      m.material = [m.material];
+      m.geometry.groups = [{ start: 0, count: 36, materialIndex: 0 }];
+      truncar(m, 'normal', 3);
+    },
+  ]) {
+    assert.equal(collectBuildingBoxes(cena(montar)).length, 0);
+    assert.equal(createFacadeWindows(cena(montar)).count, 0);
+  }
+  for (const montar of [
+    (m) => { m.geometry.attributes.normal.count = 360; },
+    (m) => m.geometry.deleteAttribute('normal'),
+    (m) => { m.material.flatShading = true; truncar(m, 'normal', 3); },
+    (m) => {
+      m.material = new THREE.MeshBasicMaterial({ name: 'reboco' });
+      truncar(m, 'normal', 3);
+    },
+    (m) => truncar(m, 'uv', 2),
+    (m) => {
+      m.material.map = new THREE.Texture();
+      m.geometry.deleteAttribute('uv');
+    },
+    (m) => truncar(m, 'color', 3),
+    (m) => truncar(m, 'tangent', 4),
+    (m) => {
+      const indices = [...m.geometry.index.array]; indices[35] = 999;
+      m.geometry.setIndex(indices);
+      m.geometry.setDrawRange(0, 33);
+    },
+  ]) {
+    assert.equal(collectBuildingBoxes(cena(montar)).length, 1);
+    assert.equal(createFacadeWindows(cena(montar)).count, sao);
+  }
   // Layers com máscara 0 (disableAll): nenhuma câmera desenha o
   // prédio, mas a coleta gerava 66 janelas flutuando. Só na layer 2
   // (exclusão do reflexo; a câmera principal habilita) segue
@@ -1096,6 +1207,16 @@ check('vértice só em triângulo degenerado/incompleto não derruba janela', ()
     arr.set(meio, (spike + 3) * 3);
     arr.set([meio[0], meio[1] + 0.01, meio[2]], (spike + 4) * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    // Normal/uv acompanham a posição estendida: truncados, o draw
+    // inteiro seria rejeitado e não sobraria fachada p/ coletar.
+    for (const nome of ['normal', 'uv']) {
+      const atributo = geo.attributes[nome];
+      const dados = new Float32Array(
+        (pos.count + 5) * atributo.itemSize);
+      dados.set(atributo.array);
+      geo.setAttribute(nome,
+        new THREE.BufferAttribute(dados, atributo.itemSize));
+    }
     geo.setIndex([...geo.index.array, ...extra(spike)]);
     const predio = new THREE.Mesh(geo,
       new THREE.MeshStandardMaterial({ name: 'reboco' }));
@@ -1893,6 +2014,19 @@ check('geometria/morph/userData hostil nao derruba o predio sao', () => {
     { length: 16, get 0() { throw new Error('boom'); } }), false);
   assert.equal(transformacaoEmPe(
     [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), true);
+  // Comprimento comparado cru: length Symbol lançava na conversão
+  // e derrubava a coleta inteira (prédio são ao lado incluso), e
+  // BigInt/texto/fracionário coagidos provavam em pé sem elements
+  // de verdade. Fora do inteiro seguro vale fora da régua; o
+  // mínimo são (11, até o índice 10) segue provando.
+  const elementosSao = { 0: 1, 1: 0, 2: 0, 4: 0, 5: 1, 6: 0,
+    8: 0, 9: 0, 10: 1 };
+  for (const length of [Symbol('x'), 16n, '16', 16.5, null]) {
+    assert.equal(transformacaoEmPe({ ...elementosSao, length }),
+      false, String(length));
+  }
+  assert.equal(transformacaoEmPe({ ...elementosSao, length: 11 }),
+    true);
   assert.deepEqual(estadoLOD({ parent: { isLOD: true,
     get levels() { throw new Error('boom'); } } }),
     { representante: false });
@@ -1981,4 +2115,18 @@ check('matriz fundida hostil nao derruba o predio sao seguinte', () => {
   assert.equal(boxes.length, 2);
   assert.equal(boxes[0].center.x, 0);
 });
-console.log(`${passed}/51`);
+check('maior vertice submetido sem indice nao estoura a pilha', () => {
+  // Trechos dentro dos tetos vigentes (lista/varredura até
+  // 1 milhão): 200 mil intervalos de 1 vértice estouravam a
+  // pilha no Math.max(...trechos) com RangeError, derrubando a
+  // coleta em vez de provar o maior vértice submetido.
+  const intervalos = Array.from({ length: 200000 },
+    (_, i) => [i, i + 1]);
+  assert.equal(maiorVerticeSubmetido({ index: null }, intervalos),
+    199999);
+  // São exato: maior fim dos trechos, menos 1.
+  assert.equal(maiorVerticeSubmetido({ index: null },
+    [[0, 3], [10, 12]]), 11);
+  assert.equal(maiorVerticeSubmetido({ index: null }, []), null);
+});
+console.log(`${passed}/52`);

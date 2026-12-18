@@ -32,6 +32,7 @@ import {
   esferaNaCaixaSombra,
 } from './sombra-core.mjs';
 import { campoOpcoesCeu } from './ceu-core.mjs';
+import { paramsUrlReais, lerParamUrl } from './clima.js';
 
 // C11: flag declarada da sombra real. Padrão DESLIGADO até medição
 // de casters no hardware-alvo dentro do teto; ?sombra=1 liga p/
@@ -42,9 +43,9 @@ export function resolverFlagSombra(busca) {
   // objeto com toString inventava ?sombra=1 que a URL não declarou
   // (opt-in de medição não nasce de save/config) — e objeto sem
   // protótipo lançava no String(...) em vez de desligado declarado.
-  const params = busca instanceof URLSearchParams
-    ? busca : new URLSearchParams(typeof busca === 'string' ? busca : '');
-  const valor = params.get('sombra');
+  const params = paramsUrlReais(busca)
+    ?? new URLSearchParams(typeof busca === 'string' ? busca : '');
+  const valor = lerParamUrl(params, 'sombra');
   if (valor === null || valor === '0' || valor === 'off') {
     return { optIn: false, erro: null };
   }
@@ -70,11 +71,22 @@ function escreverSombra(objeto, chave, valor) {
 function listaSombra(valor) {
   try { return Array.isArray(valor) ? valor : null; } catch { return null; }
 }
+// Teto de fotografia da lista (mesma régua do céu/reflexo):
+// children/groups/material esparso com length de dezenas de
+// milhões travava marcar/medir/recompilar por segundos
+// fotografando buraco (sonda: 50 milhões em ~9 s). Acima do teto
+// a lista inteira vale ilegível declarada — nunca truncar em
+// silêncio fingindo cobertura (a medição reprova inválida, a
+// marcação pula a subárvore). Setor real tem ordens de magnitude
+// menos filhos/grupos/materiais que isto, em qualquer tier —
+// GTX 750 é piso, não teto.
+const ITENS_SOMBRA_MAX = 1_000_000;
 function itensSombra(valor) {
   const lista = listaSombra(valor);
   if (!lista) return null;
   const tamanho = lerSombra(lista, 'length');
-  if (!Number.isInteger(tamanho) || tamanho < 0) return null;
+  if (!Number.isInteger(tamanho) || tamanho < 0
+    || tamanho > ITENS_SOMBRA_MAX) return null;
   const itens = [];
   for (let i = 0; i < tamanho; i++) itens.push(lerSombra(lista, i));
   return itens;
@@ -163,7 +175,7 @@ function instanciasDesenhadas(objeto) {
 // fragmento nenhum no passe de profundidade, mas bloqueava o mesh
 // misto como se projetasse sólido (idem transparente vazio virando
 // o mesh inteiro só-recebe). Mesma conta de índices da medição.
-// Material visible falsy declarado (0/null/'') idem: o
+// Material visible falsy declarado (0/null/''/undefined) idem: o
 // WebGLShadowMap testa material.visible por truthiness, mas o
 // filtro só barrava === false — mesh só com material assim era
 // marcado caster/receiver contado sem desenhar, e grupo shader/
@@ -190,9 +202,16 @@ export function marcarSombras(raiz) {
   // 2×: mesma régua de vistos do percorrerCeu — árvore válida
   // (pai único) não muda, revisita vale já marcada/contada.
   const vistos = new Set();
-  const visitar = (objeto, ancestralVisivel) => {
-    if (!objeto || (typeof objeto !== 'object' && typeof objeto !== 'function')) return;
-    if (vistos.has(objeto)) return;
+  // Pilha explícita, não recursão (mesma régua do percorrerCeu):
+  // cadeia de filhos profunda (hierarquia corrompida/hostil,
+  // sonda: 50 mil nós) estourava a pilha com RangeError escapando
+  // da marcação inteira — o ciclo já era barrado pelos vistos, a
+  // profundidade não. Pré-ordem preservada empilhando ao contrário.
+  const pilha = [[raiz, true]];
+  while (pilha.length > 0) {
+    const [objeto, ancestralVisivel] = pilha.pop();
+    if (!objeto || (typeof objeto !== 'object' && typeof objeto !== 'function')) continue;
+    if (vistos.has(objeto)) continue;
     vistos.add(objeto);
     const visible = lerSombra(objeto, 'visible');
     // visible ilegível é sem prova de desenho, como visible=false.
@@ -219,7 +238,11 @@ export function marcarSombras(raiz) {
         .filter((m) => {
           if (!m || m === ILEGIVEL_SOMBRA) return false;
           const visivelMaterial = lerSombra(m, 'visible');
-          return visivelMaterial === undefined || Boolean(visivelMaterial)
+          // undefined também é falsy p/ o WebGLShadowMap (material
+          // real sempre declara visible; deletado/ausente não
+          // desenha) — era o elo restante: marcar contava caster/
+          // receiver que medirCasters já excluía pelo mesmo teste.
+          return Boolean(visivelMaterial)
             && visivelMaterial !== ILEGIVEL_SOMBRA;
         });
       const elegivel = (m) => {
@@ -258,9 +281,11 @@ export function marcarSombras(raiz) {
         if ((!recebeu || !projetou) && !bloqueado) contagem.ignorados++;
       }
     }
-    for (const filho of filhosSombra(objeto) ?? []) visitar(filho, visivel);
-  };
-  visitar(raiz, true);
+    const filhos = filhosSombra(objeto) ?? [];
+    for (let i = filhos.length - 1; i >= 0; i--) {
+      pilha.push([filhos[i], visivel]);
+    }
+  }
   return contagem;
 }
 
@@ -312,8 +337,13 @@ function contagemDesenhada(geometria, grupo = null) {
   const grupoInicio = grupo ? lerSombra(grupo, 'start') : 0;
   const grupoCount = grupo ? lerSombra(grupo, 'count') : Infinity;
   // Campo ilegível propaga NaN (medição inválida), como drawRange
-  // malformado já fazia — nunca conta geometria fingida.
-  const numero = (v) => (v === ILEGIVEL_SOMBRA ? Number.NaN : v);
+  // malformado já fazia — nunca conta geometria fingida. Só número
+  // de verdade entra na conta: Symbol/BigInt/valueOf hostil em
+  // count/start lançavam o erro cru na aritmética e derrubavam
+  // marcarSombras/medirCasters inteiros (sonda), e texto/true
+  // coagiam p/ contagem que ninguém mediu. Infinity segue número
+  // (drawRange aberto padrão); NaN propaga como o ilegível.
+  const numero = (v) => (typeof v === 'number' ? v : Number.NaN);
   const inicio = Math.max(numero(faixaInicio), numero(grupoInicio), 0);
   const fim = Math.min(
     numero(faixaInicio) + numero(faixaCount),
@@ -499,6 +529,27 @@ export function criarSombraSol(opcoes = {}) {
   let framesReaproveitados = 0;
   let ultimaDecisao = null;
   let ultimaMedicao = null;
+  // Saída pública é fotografia, nunca o objeto vivo: o retorno de
+  // seguirJogador/medirCasters e o snapshot vazavam ultimaDecisao/
+  // ultimaMedicao por referência (motivos/orcamento/maiores
+  // inclusos) — mutar o retorno adulterava o veredito guardado
+  // ('ligar' virava o que o chamador escrevesse) e o snapshot
+  // seguinte mentia a medição do gate "medir antes de ligar".
+  // Mesma régua do estado/tier do céu: cópia rasa + vetores/listas.
+  const fotoDecisao = (decisao) => (decisao
+    ? { redesenhar: decisao.redesenhar, motivos: [...decisao.motivos] }
+    : decisao);
+  const fotoOrcamento = (orcamento) => (orcamento
+    ? { ...orcamento, excedeu: [...orcamento.excedeu],
+      teto: { ...orcamento.teto } }
+    : orcamento);
+  const fotoMedicao = (medicao) => (medicao
+    ? { ...medicao,
+      centroCaixa: [...medicao.centroCaixa],
+      direcaoSol: [...medicao.direcaoSol],
+      maiores: medicao.maiores.map((item) => ({ ...item })),
+      orcamento: fotoOrcamento(medicao.orcamento) }
+    : medicao);
   const shadowMapInicial = renderer ? lerSombra(renderer, 'shadowMap') : null;
   const shadowMapAnterior = shadowMapInicial
     && shadowMapInicial !== ILEGIVEL_SOMBRA
@@ -514,10 +565,14 @@ export function criarSombraSol(opcoes = {}) {
   function recompilarMateriais() {
     const vistos = new Set();
     const nosVistos = new Set(); // ciclo em children: idem marcarSombras
-    const visitar = (objeto) => {
+    // Pilha explícita idem: cadeia profunda estourava a recursão
+    // no meio da troca de shadowMap, com materiais meio-recompilados.
+    const pilha = [scene];
+    while (pilha.length > 0) {
+      const objeto = pilha.pop();
       if (!objeto || (typeof objeto !== 'object'
-        && typeof objeto !== 'function')) return;
-      if (nosVistos.has(objeto)) return;
+        && typeof objeto !== 'function')) continue;
+      if (nosVistos.has(objeto)) continue;
       nosVistos.add(objeto);
       const material = lerSombra(objeto, 'material');
       const materiais = listaSombra(material)
@@ -530,9 +585,9 @@ export function criarSombraSol(opcoes = {}) {
           escreverSombra(item, 'needsUpdate', true);
         }
       }
-      for (const filho of filhosSombra(objeto) ?? []) visitar(filho);
-    };
-    visitar(scene);
+      const filhos = filhosSombra(objeto) ?? [];
+      for (let i = filhos.length - 1; i >= 0; i--) pilha.push(filhos[i]);
+    }
     return vistos.size;
   }
 
@@ -653,7 +708,8 @@ export function criarSombraSol(opcoes = {}) {
     }
     if (!ancorouTarget || !ancorouLuz || !atualizouMatriz) {
       ultimaDecisao = { redesenhar: false, motivos: ['luz-ilegivel'] };
-      return { centro: [...centro], deslocamentoSnap, ...ultimaDecisao };
+      return { centro: [...centro], deslocamentoSnap,
+        ...fotoDecisao(ultimaDecisao) };
     }
     const atual = {
       centro, direcaoSol: direcao, chaveConfig: chaveConfigSombra(config),
@@ -672,7 +728,8 @@ export function criarSombraSol(opcoes = {}) {
     } else {
       framesReaproveitados++;
     }
-    return { centro: [...centro], deslocamentoSnap, ...ultimaDecisao };
+    return { centro: [...centro], deslocamentoSnap,
+      ...fotoDecisao(ultimaDecisao) };
   }
 
   // A medição que o item exige ANTES de ligar: quantos casters o
@@ -714,13 +771,18 @@ export function criarSombraSol(opcoes = {}) {
     // revisita é subárvore sem prova (o renderer também não desenha
     // ciclo) — medição inválida declarada, sem recursão infinita.
     const vistos = new Set();
-    const visitar = (objeto, ancestralVisivel) => {
+    // Pilha explícita idem marcarSombras: cadeia profunda sem
+    // ciclo estourava a recursão com RangeError escapando da
+    // medição, em vez de medir (ou reprovar) declarado.
+    const pilha = [[raiz, true]];
+    while (pilha.length > 0) {
+      const [objeto, ancestralVisivel] = pilha.pop();
       if (!objeto || (typeof objeto !== 'object'
         && typeof objeto !== 'function')) {
         travessiaIlegivel = true;
-        return;
+        continue;
       }
-      if (vistos.has(objeto)) { travessiaIlegivel = true; return; }
+      if (vistos.has(objeto)) { travessiaIlegivel = true; continue; }
       vistos.add(objeto);
       const visible = lerSombra(objeto, 'visible');
       if (visible === ILEGIVEL_SOMBRA) travessiaIlegivel = true;
@@ -740,8 +802,15 @@ export function criarSombraSol(opcoes = {}) {
         if (material === ILEGIVEL_SOMBRA
           || geometria === ILEGIVEL_SOMBRA) travessiaIlegivel = true;
         const materiaisLista = listaSombra(material);
-        const materiais = materiaisLista
-          ? itensSombra(material) ?? [] : [material];
+        const materiaisFoto = materiaisLista
+          ? itensSombra(material) : null;
+        // Lista de materiais ilegível (acima do teto/hostil) é
+        // subárvore sem prova: sem isto os grupos liam material
+        // ausente e a medição subcontava calada até recomendar
+        // ligar — mesmo fail-closed de groups/children.
+        if (materiaisLista && !materiaisFoto) travessiaIlegivel = true;
+        const materiais = materiaisFoto
+          ?? (materiaisLista ? [] : [material]);
         let grupos = 0;
         let triangulosBase = 0;
         const materiaisDesenhados = [];
@@ -801,7 +870,10 @@ export function criarSombraSol(opcoes = {}) {
             medicao.maiores.push({
               // Só texto vale nome: objeto circular/Symbol vazava
               // p/ a medição e quebrava a serialização do diagnóstico.
-              nome: typeof nome === 'string' && nome ? nome : '(sem nome)',
+              // Nome gigante idem: teto de 160, mesma régua dos ecos
+              // do diagnóstico (nome real de GLB tem dezenas).
+              nome: typeof nome === 'string' && nome
+                ? nome.slice(0, 160) : '(sem nome)',
               triangulos,
               instancias,
               instanciado: Boolean(lerSombra(objeto, 'isInstancedMesh')
@@ -821,11 +893,12 @@ export function criarSombraSol(opcoes = {}) {
         if (lerSombra(objeto, 'children') !== undefined) {
           travessiaIlegivel = true;
         }
-        return;
+        continue;
       }
-      for (const filho of filhos) visitar(filho, visivel);
-    };
-    visitar(raiz, true);
+      for (let i = filhos.length - 1; i >= 0; i--) {
+        pilha.push([filhos[i], visivel]);
+      }
+    }
     if (travessiaIlegivel) {
       medicao.drawCallsEstimadas = Number.NaN;
       medicao.triangulosEstimados = Number.NaN;
@@ -835,7 +908,7 @@ export function criarSombraSol(opcoes = {}) {
     medicao.msMedicao = performance.now() - inicio;
     medicao.orcamento = avaliarOrcamentoSombra(medicao, teto);
     ultimaMedicao = medicao;
-    return medicao;
+    return fotoMedicao(medicao);
   }
 
   // Booleano estrito, mesma régua de definirHabilitada: 'false'
@@ -912,7 +985,7 @@ export function criarSombraSol(opcoes = {}) {
       direcaoSol: direcaoAtual ? [...direcaoAtual] : null,
       redesenhos,
       framesReaproveitados,
-      ultimaDecisao,
+      ultimaDecisao: fotoDecisao(ultimaDecisao),
       // Sem medição, o veredito é explicitamente "não medido" —
       // nunca "pode ligar" por omissão.
       medicao: ultimaMedicao
@@ -924,7 +997,7 @@ export function criarSombraSol(opcoes = {}) {
           drawCallsEstimadas: ultimaMedicao.drawCallsEstimadas,
           triangulosEstimados: ultimaMedicao.triangulosEstimados,
           msMedicao: ultimaMedicao.msMedicao,
-          orcamento: ultimaMedicao.orcamento,
+          orcamento: fotoOrcamento(ultimaMedicao.orcamento),
         }
         : null,
       veredito: ultimaMedicao

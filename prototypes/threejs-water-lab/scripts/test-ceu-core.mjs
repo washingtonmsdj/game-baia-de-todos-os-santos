@@ -10,7 +10,8 @@ import {
   deltaExposicaoPorElevacao, estadoCeu, estadoCeuDoCiclo,
   exposicaoPorElevacao, faseDoDia, fbmTileavel, formatarHora,
   gerarRuidoNuvem, horariosSolares, mesclarEstadosCeu, misturarCorHex,
-  normalizarClima, normalizarCurvaToneMapping, posicaoSolar,
+  normalizarClima, normalizarCurvaToneMapping,
+  normalizarTamanhoRuidoNuvem, posicaoSolar,
   resumoCicloDia, ruidoValorTileavel, validarEstadoCeu,
 } from '../src/ceu-core.mjs';
 
@@ -271,6 +272,9 @@ test('mesclar estados: extremos exatos, meio coerente e válido', () => {
   assert.equal(mesclarEstadosCeu(dia, null, 0).clima, dia.clima);
   assert.equal(mesclarEstadosCeu(null, chuva, 1).clima, chuva.clima);
   assert.equal(validarEstadoCeu(mesclarEstadosCeu(dia, chuva, 0.5)).ok, true);
+  // t infinito satura no extremo (não volta p/ o estado A).
+  assert.equal(mesclarEstadosCeu(dia, chuva, Infinity).clima, 'chuva');
+  assert.equal(mesclarEstadosCeu(dia, chuva, -Infinity).clima, 'dia');
 });
 
 test('misturarCorHex: extremos e meio', () => {
@@ -283,6 +287,10 @@ test('misturarCorHex: extremos e meio', () => {
   assert.equal(misturarCorHex(Symbol('cor'), 0xffffff, 1), 0xffffff);
   assert.equal(misturarCorHex('16711680', 0x000000, 0), 0x000000);
   assert.equal(misturarCorHex(0x1ff0000, -1, 0), 0x000000);
+  // t infinito satura; texto segue sem coerção.
+  assert.equal(misturarCorHex(0x000000, 0xffffff, Infinity), 0xffffff);
+  assert.equal(misturarCorHex(0x000000, 0xffffff, -Infinity), 0x000000);
+  assert.equal(misturarCorHex(0x000000, 0xffffff, '1'), 0x000000);
 });
 
 test('IBL item 3: hemi residual cai, sol ganha contraste, exposicao desce', () => {
@@ -344,6 +352,10 @@ test('calibracaoIluminacao: sem IBL vale item 2, com IBL vale recalibracao', () 
     { iblAtivo: true });
   assert.deepEqual(iblQuebrado,
     { iblAtivo: true, intensidadeSol: 0, intensidadeHemi: 0, intensidadeIBL: 0, exposicao: 2 });
+  // Infinito satura na faixa, como o finito absurdo acima.
+  assert.deepEqual(calibracaoIluminacao(
+    { ...e, intensidadeSol: Infinity, intensidadeHemi: -Infinity, exposicao: Infinity }),
+    { iblAtivo: false, intensidadeSol: 2.8, intensidadeHemi: 0, intensidadeIBL: 0, exposicao: 2 });
   const getter = Object.defineProperty({}, 'intensidadeSol',
     { get() { throw new Error('hostil'); } });
   assert.equal(calibracaoIluminacao(getter).intensidadeSol, 0);
@@ -501,6 +513,11 @@ test('exposicao por elevacao (item 7): meio-dia=base, pico no crepusculo, sem sa
       - deltaExposicaoPorElevacao(el - 0.1)) < 0.005, `salto el=${el}`);
   }
   assert.equal(exposicaoPorElevacao(Number.NaN, 0.75), 0.75);
+  // Elevação/base infinitas saturam (não viram meio-dia/padrão).
+  perto(deltaExposicaoPorElevacao(-Infinity), 0.08, 1e-9, 'delta noite infinita');
+  assert.equal(deltaExposicaoPorElevacao(Infinity), 0);
+  assert.equal(exposicaoPorElevacao(60, Infinity), 2);
+  assert.equal(exposicaoPorElevacao(60, -Infinity), 0.2);
   // Entardecer do ciclo expoe mais que o meio-dia; noite entre os dois.
   const meioDia = estadoCeuDoCiclo(criarCicloDia({ horaInicial: 13.5 }));
   const entardecer = estadoCeuDoCiclo(criarCicloDia({ horaInicial: 17.9 }));
@@ -516,6 +533,9 @@ test('fase do dia vem da elevacao, nao do nome do clima', () => {
   assert.equal(faseDoDia(5, 6), 'amanhecer');
   assert.equal(faseDoDia(-3, 18.2), 'crepusculo');
   assert.equal(faseDoDia(-20, 0), 'noite');
+  assert.equal(faseDoDia(-Infinity, 0), 'noite');
+  assert.equal(faseDoDia(Infinity, 12), 'dia');
+  assert.equal(faseDoDia(Number.NaN, 12), 'dia');
   assert.equal(estadoCeu({ clima: 'dia', hora: 17.5 }).fase, 'entardecer');
   assert.equal(estadoCeu({ clima: 'chuva', hora: 0 }).fase, 'noite');
   // Mistura recalcula a fase da elevacao misturada.
@@ -567,6 +587,11 @@ test('ciclo do dia: relogio avanca, pausa, velocidade e virada de dia', () => {
     'crepusculo e fase, nao clima base do ciclo');
   assert.equal(criarCicloDia({ duracaoDiaSegundos: 1 }).duracaoDiaSegundos, 60);
   assert.equal(criarCicloDia({ velocidade: 999 }).velocidade, 64);
+  // Infinito satura nos tetos do ciclo, não volta ao padrão.
+  assert.equal(criarCicloDia({ velocidade: Infinity }).velocidade, 64);
+  assert.equal(criarCicloDia({ duracaoDiaSegundos: -Infinity }).duracaoDiaSegundos, 60);
+  assert.equal(criarCicloDia({ diaDoAno: Infinity }).diaDoAno, 365);
+  assert.equal(criarCicloDia({ diaDoAno: -Infinity }).diaDoAno, 1);
   // Ajuste inválido legível mantém o vigente (como a hora e o campo
   // ilegível): não reseta chuva p/ dia, não despausa, não volta
   // dia/duração ao padrão global. Válido ao lado segue aplicando.
@@ -730,6 +755,16 @@ test('oitavas coagidas caem no padrão (não inventam tier nem lançam)', () => 
     assert.deepEqual(gerado.dados, padrao.dados);
   }
   assert.equal(gerarRuidoNuvem({ tamanho: 32, oitavas: 2 }).oitavas, 2);
+  // Pedido finito abaixo do mínimo satura em 1 (mesma régua do
+  // fbmTileavel): 0/0,4 geravam 4 oitavas — o mais barato custando
+  // o cheio — enquanto -3 já saturava em 1.
+  for (const oitavas of [0, 0.4, -3, -Infinity]) {
+    assert.equal(gerarRuidoNuvem({ tamanho: 32, oitavas }).oitavas, 1);
+  }
+  assert.equal(gerarRuidoNuvem({ tamanho: 32, oitavas: Infinity }).oitavas, 5);
+  assert.equal(normalizarTamanhoRuidoNuvem(Infinity), 512);
+  assert.equal(normalizarTamanhoRuidoNuvem(-Infinity), 32);
+  assert.equal(normalizarTamanhoRuidoNuvem(Number.NaN), 256);
 });
 
 test('periodo coagido/hostil do fbm cai no padrão (não lança nem inventa)', () => {
@@ -748,6 +783,10 @@ test('periodo coagido/hostil do fbm cai no padrão (não lança nem inventa)', (
   // Absurdo satura no teto declarado, sem transbordar nas oitavas.
   assert.equal(fbmTileavel(0.25, 0.75, { periodo: 1e308 }),
     fbmTileavel(0.25, 0.75, { periodo: 4096 }));
+  assert.equal(fbmTileavel(0.25, 0.75, { periodo: Infinity }),
+    fbmTileavel(0.25, 0.75, { periodo: 4096 }));
+  assert.equal(fbmTileavel(0.25, 0.75, { oitavas: Infinity }),
+    fbmTileavel(0.25, 0.75, { oitavas: 8 }));
   assert.equal(fbmTileavel(0.25, 0.75, { periodo: 4096 }),
     fbmTileavel(4096.25, 4096.75, { periodo: 4096 }));
   // Oitavas dobram além do teto de entrada sem abrir costura.

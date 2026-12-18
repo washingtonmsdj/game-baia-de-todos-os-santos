@@ -147,7 +147,12 @@ export function ambientWaterMix(opcoes = {}) {
   // declarava 'in-water' e ligava casco/água aberta sem distância
   // nenhuma — ouvir a baía sem fato, o que o núcleo promete não
   // inventar. muted:'false' idem silenciava o não-mudo.
-  if (muted === true || !finite(volume) || volume <= 0) return { ...ZERO_MIX };
+  // Volume infinito é o limite da mesma curva do clamp01 (como o
+  // blend submerso e o olho alto): finite() o tratava como ilegível
+  // e silenciava o mix inteiro, enquanto 1e308 já saturava em 1.
+  // NaN/não-número/-Infinity seguem 0 declarado.
+  const volumeOk = clamp01(volume);
+  if (muted === true || volumeOk <= 0) return { ...ZERO_MIX };
   const embarcado = aboard === true;
 
   const inWater = embarcado || mode === 'BARCO' || mode === 'NADANDO' || mode === 'MERGULHO';
@@ -168,24 +173,32 @@ export function ambientWaterMix(opcoes = {}) {
         / (config.audibleDistanceM - config.fullDistanceM))
     : 0;
   // Olho alto ouve a baía de longe e fraco (escarpa/Cidade Alta).
-  const heightFactor = finite(eyeHeightAboveWaterM)
+  // Altura infinita é o limite da mesma curva (fator 0), não dado
+  // ausente: finite() a tratava como null e a margem soava cheia
+  // (shore 0,5), enquanto 1e308 já ouvia ~0. NaN/não-número segue
+  // ausente declarado (fator 1); -Infinity cai no max(...,0) = 1.
+  const heightFactor = typeof eyeHeightAboveWaterM === 'number'
+      && !Number.isNaN(eyeHeightAboveWaterM)
     ? 1 / (1 + Math.max(eyeHeightAboveWaterM, 0) / config.heightScaleM)
     : 1;
   const blend = clamp01(underwaterBlend);
   const surface = 1 - blend;
-  const master = clamp01(config.masterGain * clamp01(volume));
+  const master = clamp01(config.masterGain * volumeOk);
 
   const shore = config.shoreGain * proximity * heightFactor * surface;
   // Camada distante (high): eco largo da margem, só quando ela existe.
   const shoreFar = preset.layers.includes('shoreFar') ? shore * 0.45 : 0;
-  const currentBoost = finite(currentSpeedMps)
-    ? 1 + 0.35 * clamp01(Math.abs(currentSpeedMps) / 1.5) : 1;
+  // Velocidade infinita idem: limite da saturação, não dado ausente
+  // (finite() fazia corrente/barco infinitos valerem parados,
+  // enquanto 1e308 já saturava). NaN/não-número segue 0 declarado.
+  const saturacaoVelocidade = (v, escala) => (typeof v === 'number'
+    && !Number.isNaN(v) ? clamp01(Math.abs(v) / escala) : 0);
+  const currentBoost = 1 + 0.35 * saturacaoVelocidade(currentSpeedMps, 1.5);
   const openWater = preset.layers.includes('openWater')
     ? config.openWaterGain * (inWater || sobreAgua ? 1 : proximity * 0.55)
       * heightFactor * surface * currentBoost
     : 0;
-  const speed01 = finite(boatSpeedMps)
-    ? clamp01(Math.abs(boatSpeedMps) / config.boatFullSpeedMps) : 0;
+  const speed01 = saturacaoVelocidade(boatSpeedMps, config.boatFullSpeedMps);
   const boat = preset.layers.includes('boat') && embarcado
     ? config.boatGain * (0.18 + 0.82 * speed01) * surface
     : 0;

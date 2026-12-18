@@ -40,6 +40,15 @@ test('flag: desligado por padrão, modos válidos, inválido recusado declarado'
     { modo: null, recusado: null });
   assert.deepEqual(parseCeuSpike({ get: () => Object.create(null) }),
     { modo: null, recusado: null });
+  // Proxy revogado lançava no instanceof cru; params real atrás de
+  // proxy com get hostil idem. Ilegível desliga declarado.
+  const revogado = Proxy.revocable({}, {}); revogado.revoke();
+  assert.deepEqual(parseCeuSpike(revogado.proxy), { modo: null, recusado: null });
+  const hostil = new Proxy(new URLSearchParams('ceuSpike=csm2'), {
+    get() { throw new Error('boom'); },
+  });
+  assert.deepEqual(parseCeuSpike(hostil), { modo: null, recusado: null });
+  assert.equal(parseCeuSpike(new URLSearchParams('ceuSpike=csm2')).modo, 'csm2');
 });
 
 test('splits práticos: 2 cascatas crescentes terminando em 1', () => {
@@ -78,14 +87,21 @@ test('plano CSM2: memória declarada e draw calls só com casters medidos', () =
   for (const castersPorCascata of [
     [50], [100, ,], [, 260], [Infinity, 0], [1.5, 2], [-1, 2],
     ['120', 260], [10, 20, 999], [],
+    // Contagem absurda "inteira" somava Infinity no custo.
+    [1e308, 1e308], [1_000_001, 0], [0, 1_000_001],
   ]) {
     const plano = planoCsm2({ castersPorCascata });
     assert.equal(plano.drawCallsProfundidade, null,
       `casters ${JSON.stringify(castersPorCascata)} não inventam custo`);
     assert.equal(plano.castersPorCascata, null);
   }
-  // Caminho válido intacto, inclusive zero medido de verdade.
+  // Caminho válido intacto, inclusive zero medido de verdade e a
+  // fronteira exata do teto de contagem por cascata.
   assert.equal(planoCsm2({ castersPorCascata: [0, 0] }).drawCallsProfundidade, 0);
+  assert.equal(
+    planoCsm2({ castersPorCascata: [1_000_000, 1_000_000] })
+      .drawCallsProfundidade,
+    2_000_000);
   // Regressão: a lista era relida crua — mutante validava 120 e
   // publicava Infinity no custo, índice hostil/revogado lançava.
   let leituras = 0;
@@ -140,6 +156,25 @@ test('iluminação atlas: Beer cai com espessura, HG brilha p/ o sol', () => {
   const pTras = faseHenyeyGreenstein(-1, 0.65);
   assert.ok(pFrente > pTras * 3, 'silver lining olhando p/ o sol');
   perto(faseHenyeyGreenstein(0.3, 0), 1, 1e-9, 'g=0 é isotrópico');
+  // Infinito satura no limite da curva, como 1e308 já saturava —
+  // não cai no padrão (espessura fina/cos 0/isotrópico).
+  assert.deepEqual(iluminacaoAtlas({ espessura: Infinity, cosSol: 0 }),
+    iluminacaoAtlas({ espessura: 1, cosSol: 0 }), 'espessura infinita é nuvem cheia');
+  assert.deepEqual(iluminacaoAtlas({ espessura: -Infinity, cosSol: 0 }),
+    iluminacaoAtlas({ espessura: 0, cosSol: 0 }), 'espessura -infinita é nuvem fina');
+  assert.equal(iluminacaoAtlas({ espessura: Number.NaN }).beer, 1,
+    'espessura NaN segue o padrão declarado');
+  assert.equal(iluminacaoAtlas({ espessura: '1' }).beer, 1,
+    'espessura texto não coage');
+  assert.equal(faseHenyeyGreenstein(Infinity, 0.65), pFrente, 'cos infinito satura em 1');
+  assert.equal(faseHenyeyGreenstein(-Infinity, 0.65), pTras, 'cos -infinito satura em -1');
+  assert.equal(faseHenyeyGreenstein(1, Infinity), faseHenyeyGreenstein(1, 0.95),
+    'g infinito satura em 0,95');
+  assert.equal(faseHenyeyGreenstein(1, -Infinity), faseHenyeyGreenstein(1, -0.95),
+    'g -infinito satura em -0,95');
+  assert.equal(faseHenyeyGreenstein(Number.NaN, 0.65), faseHenyeyGreenstein(0, 0.65),
+    'cos NaN segue o padrão declarado');
+  assert.equal(faseHenyeyGreenstein(1, '0.65'), 1, 'g texto não coage');
 });
 
 test('Hillaire: plano com LUTs dimensionadas e bloqueios, não implementado', () => {
@@ -198,6 +233,10 @@ test('avaliarSpike fail-closed: sem medição no alvo não promove', () => {
     assert.doesNotThrow(() => JSON.stringify(v));
   }
   assert.equal(avaliarSpike('volumetrico', null).modo, 'volumetrico');
+  // Regressão: modo inválido gigante ecoava cru no veredito (o
+  // recusado do parseCeuSpike já tinha o teto de 160); texto curto
+  // segue exato, como o 'volumetrico' acima.
+  assert.equal(avaliarSpike('x'.repeat(100000), null).modo, 'x'.repeat(160));
 });
 
 test('adaptador sem flag: inativo, não toca a cena', () => {
@@ -225,6 +264,15 @@ test('adaptador atlas: 2 camadas, segue câmera, dispose limpa', () => {
   spike.update(estadoCeu({ clima: 'crepusculo' }), 12, camera.position);
   assert.equal(spike.grupo.position.x, 100, 'canopy segue a câmera em xz');
   assert.equal(spike.grupo.position.z, -50);
+  // Coordenada finita absurda (save/teleporte corrompido) não manda
+  // o canopy p/ 1e308 — mesma régua do domo: fora do teto de 50 km
+  // mantém a anterior, a sã ao lado segue valendo.
+  spike.update(null, 13, { x: 1e308, z: -60 });
+  assert.equal(spike.grupo.position.x, 100, 'x absurdo mantém o anterior');
+  assert.equal(spike.grupo.position.z, -60, 'z são ao lado vale');
+  spike.update(null, 14, { x: 60000, z: -60000 });
+  assert.equal(spike.grupo.position.x, 100);
+  assert.equal(spike.grupo.position.z, -60);
   spike.dispose();
   assert.equal(scene.children.length, 0);
   // Dispose terminal: snapshot/ativo declaram inativo, update
@@ -367,7 +415,42 @@ test('estado hostil/malformado não derruba o spike nem grava NaN', () => {
   assert.deepEqual(uniforms.uDirecaoSol.value.toArray(), [0, 1, 0]);
   assert.equal(uniforms.uTempo.value, 5);
   assert.equal(atlas.grupo.position.z, 7, 'z são ao lado do x hostil vale');
+  // Direção revogada/length hostil: Array.isArray/length crus
+  // lançavam no update do frame; ilegível mantém a direção e a
+  // cor sã ao lado segue aplicando.
+  const revogada = Proxy.revocable([1, 0, 0], {}); revogada.revoke();
+  atlas.update({ direcaoSol: revogada.proxy, corNuvemClara: 0x445566 }, 6);
+  const lengthHostil = new Proxy([1, 0, 0], {
+    get(alvo, chave) {
+      if (chave === 'length') throw new Error('boom');
+      return alvo[chave];
+    },
+  });
+  atlas.update({ direcaoSol: lengthHostil }, 7);
+  assert.deepEqual(uniforms.uDirecaoSol.value.toArray(), [0, 1, 0],
+    'direção ilegível mantém a anterior, sem lançar');
+  assert.equal(uniforms.uCorNuvem.value.getHex(), 0x445566,
+    'cor sã ao lado da direção revogada vale');
+  // Magnitude também é domínio: direção gigante transbordava o
+  // hypot p/ Infinity e entrava crua no uniforme (CSM normalizava
+  // p/ zero); fotografada já unitária, sem perder o rumo.
+  atlas.update({ direcaoSol: [1.5e308, 1.5e308, 0] }, 8);
+  perto(uniforms.uDirecaoSol.value.x, Math.SQRT1_2, 1e-12,
+    'direção gigante normalizada x');
+  perto(uniforms.uDirecaoSol.value.y, Math.SQRT1_2, 1e-12,
+    'direção gigante normalizada y');
+  assert.equal(uniforms.uDirecaoSol.value.z, 0);
   atlas.dispose();
+  // Na criação idem: direção revogada vale o padrão vertical e o
+  // spike nasce, em vez de cair em "nao configuravel".
+  const atlasRevogado = criarCeuSpike({
+    scene: new THREE.Scene(), camera, flag: 'atlas',
+    estado: { direcaoSol: revogada.proxy, corNuvemClara: 0x112233 },
+  });
+  assert.equal(atlasRevogado.ativo, true);
+  assert.deepEqual(atlasRevogado.grupo.children[0].material.uniforms
+    .uDirecaoSol.value.toArray(), [0, 1, 0]);
+  atlasRevogado.dispose();
   const csm = criarCeuSpike({
     scene: new THREE.Scene(), camera, flag: 'csm2',
     estado: hostil('direcaoSol', { intensidadeSol: 1.5 }),
@@ -375,6 +458,20 @@ test('estado hostil/malformado não derruba o spike nem grava NaN', () => {
   assert.equal(csm.ativo, true, 'direção ilegível vale o padrão vertical');
   csm.update(hostil('direcaoSol'));
   csm.dispose();
+  // Intensidade fora do teto SSOT não entra crua nas cascatas e a
+  // direção gigante não vira lightDirection zero.
+  const csmAbsurdo = criarCeuSpike({
+    scene: new THREE.Scene(), camera, flag: 'csm2',
+    estado: { direcaoSol: [1.5e308, 1.5e308, 0], intensidadeSol: 1e308 },
+  });
+  assert.equal(csmAbsurdo.ativo, true);
+  perto(Math.hypot(...csmAbsurdo.csm.lightDirection.toArray()), 1, 1e-12,
+    'lightDirection unitária, não zero');
+  for (const luz of csmAbsurdo.csm.lights) {
+    assert.ok(luz.intensity <= 2.8,
+      `intensidade da cascata no teto SSOT: ${luz.intensity}`);
+  }
+  csmAbsurdo.dispose();
 });
 
 test('scene/camera falsos ou hostis valem spike inativo declarado', () => {
@@ -405,6 +502,50 @@ test('scene/camera falsos ou hostis valem spike inativo declarado', () => {
   const sao = criarCeuSpike({ scene, camera, flag: 'atlas' });
   assert.equal(sao.ativo, true);
   sao.dispose();
+});
+
+test('dispose que lança não vaza os demais recursos (atlas e CSM)', () => {
+  // Regressão: dispose é terminal — geometria que lança escapava
+  // com o erro cru e vazava material/camada/textura p/ sempre;
+  // scene.remove/csm.remove que lança idem (nada descartava).
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1100);
+  const scene = new THREE.Scene();
+  const atlas = criarCeuSpike({ scene, camera, flag: 'atlas' });
+  const descartados = [];
+  atlas.grupo.children.forEach((filho, i) => {
+    filho.geometry.dispose = () => {
+      descartados.push(`geo${i}`);
+      if (i === 0) throw new Error('boom');
+    };
+    filho.material.dispose = () => descartados.push(`mat${i}`);
+  });
+  atlas.grupo.children[0].material.uniforms.uAtlas.value.dispose =
+    () => descartados.push('textura');
+  assert.doesNotThrow(() => atlas.dispose());
+  assert.deepEqual(descartados, ['geo0', 'mat0', 'geo1', 'mat1', 'textura']);
+  assert.equal(scene.children.length, 0);
+  assert.equal(atlas.ativo, false);
+  // scene.remove que lança não impede descartar geometria/material.
+  const scene2 = new THREE.Scene();
+  const atlas2 = criarCeuSpike({ scene: scene2, camera, flag: 'atlas' });
+  let descartou = 0;
+  for (const filho of atlas2.grupo.children) {
+    filho.geometry.dispose = () => { descartou++; };
+    filho.material.dispose = () => { descartou++; };
+  }
+  scene2.remove = () => { throw new Error('boom'); };
+  assert.doesNotThrow(() => atlas2.dispose());
+  assert.equal(descartou, 4);
+  // CSM: remove que lança não impede o dispose das cascatas.
+  const csm = criarCeuSpike({
+    scene: new THREE.Scene(), camera, flag: 'csm2',
+  });
+  let csmDescartado = false;
+  csm.csm.remove = () => { throw new Error('boom'); };
+  csm.csm.dispose = () => { csmDescartado = true; };
+  assert.doesNotThrow(() => csm.dispose());
+  assert.equal(csmDescartado, true);
+  assert.equal(csm.ativo, false);
 });
 
 console.log(`\n${passed} testes do spike céu item 9 OK`);

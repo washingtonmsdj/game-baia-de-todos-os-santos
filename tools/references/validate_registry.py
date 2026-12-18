@@ -185,6 +185,130 @@ def numero_ok(valor) -> bool:
 # declarar a trava no contrato. Todas as plataformas/
 # cross-platform segue valendo; web segue valendo, como
 # Three.js na trava de engine.
+# Idem a licença travada em meio/modo incompatível com jogo
+# web em tempo real ("Offline use only", "Online use
+# prohibited", "Print only", "Rendering only", "Arch-viz
+# only", "Real-time use prohibited", "uso offline apenas",
+# "somente para renderização"): aprovava produção e mídia
+# utilizável sem campo nenhum para declarar a trava — ativo
+# só de mídia impressa/render/archviz ou vedado online/tempo
+# real entraria no jogo distribuído a todos em silêncio
+# (sonda 18/12). É o elo da trava de plataforma/engine. Uso
+# deliberado exige declarar a trava no contrato. Online/
+# tempo real permitidos segue valendo.
+# Idem a licença que exige licença estendida/adicional/separada
+# para o uso pretendido ("Extended license required for games",
+# "Game license sold separately", "Interactive use requires
+# extended license", "licença adicional exigida para uso
+# interativo"): a licença registrada não cobre o jogo — falta
+# adquirir a outra — e aprovava produção e mídia utilizável
+# sem campo nenhum para declarar a aquisição pendente (sonda
+# 18/12). É o elo da permissão ainda por obter já fechada. Uso
+# deliberado exige declarar a licença adquirida no contrato.
+# Estendida incluída/sem licença adicional segue valendo.
+# Idem a licença que só autoriza o ativo incorporado ao produto
+# final e veda uso/distribuição avulsa ou extraível ("Not for
+# standalone use", "End product only", "Assets must not be
+# extractable", "uso avulso proibido", "somente produto
+# final"): aprovava produção e mídia utilizável sem campo
+# nenhum para declarar como o ativo fica incorporado/protegido
+# — no jogo web distribuído a todos os jogadores, arquivos do
+# pacote são acessíveis e a trava sumia do gate (sonda 18/12).
+# Uso deliberado exige declarar a incorporação no contrato.
+# Uso avulso permitido/sem restrição segue valendo.
+# Idem a licença restrita por elegibilidade do licenciado
+# ("Students only", "Indie developers only", "Small teams
+# only", "somente para estudantes", "licença estudantil"):
+# aprovava produção e mídia utilizável sem campo nenhum para
+# declarar quem pode licenciar — jogo para todos os
+# jogadores, com equipe/faturamento crescendo, pode sair da
+# elegibilidade e a trava sumia do gate (sonda 18/12). É o
+# elo do teto quantitativo/território já fechados. Uso
+# deliberado exige declarar a elegibilidade no contrato.
+# Estudantes e profissionais/qualquer tamanho segue valendo.
+# Idem o ativo sem liberação de direitos de terceiros
+# ("Model release not obtained", "Property release required",
+# "Sample clearance required", "uncleared samples",
+# "autorização de imagem não obtida"): a licença do arquivo
+# não cobre pessoa/propriedade/sample retratado, e aprovava
+# produção e mídia utilizável sem campo nenhum para declarar
+# a liberação (sonda 18/12). Uso deliberado exige declarar a
+# liberação obtida no contrato. Liberação obtida/samples
+# liberados segue valendo.
+# Idem a licença ainda dependente de aprovação ("Approval
+# required before distribution", "Licensor approval required",
+# "Subject to licensor approval", "aprovação do licenciante
+# exigida", "uso sujeito à aprovação"): aprovava produção e
+# mídia utilizável sem campo nenhum para declarar que a
+# aprovação foi obtida — é o elo restante da permissão ainda
+# por obter já fechada, e a trava sumia do gate (sonda
+# 18/12). Uso deliberado exige declarar a aprovação obtida
+# no contrato. Aprovação não exigida/obtida segue valendo.
+# Idem a licença com restrição de conteúdo incompatível
+# com o jogo ("No use in violent games", "Gambling use
+# prohibited", "uso em jogos violentos proibido"): aprovava
+# produção e mídia utilizável sem campo nenhum para declarar
+# a trava — jogo de ação/crime para todos os jogadores
+# (sonda 18/12). Uso deliberado exige declarar a trava no
+# contrato. Conteúdo violento/apostas permitidos segue valendo.
+# Idem a licença travada em outro campo de uso ("For film and
+# television only", "Advertising use only", "Social media
+# only", "somente para publicidade"): aprovava produção e
+# mídia utilizável sem campo nenhum para declarar a trava — o
+# jogo é web interativo para todos os jogadores, não filme/
+# publicidade/rede social/apresentação (sonda 18/12). É o elo
+# da trava de engine/plataforma/meio já fechada. Uso
+# deliberado exige declarar a trava no contrato. Cinema/
+# publicidade e jogos permitidos segue valendo.
+# Idem a licença que veda código aberto ou só autoriza
+# projeto fechado ("Not for use in open-source projects",
+# "Closed-source use only", "uso em código aberto
+# proibido", "somente para projeto fechado"): aprovava
+# produção e mídia utilizável sem campo nenhum para
+# declarar a trava — o repositório do jogo é público
+# (sonda 18/12). É o elo da trava de campo/meio já
+# fechada. Uso deliberado exige declarar a trava no
+# contrato. Código aberto permitido segue valendo.
+# Idem o ativo sem os direitos que o jogo exerce ("Sync
+# license required", "Master rights not included", "public
+# performance rights not granted", "direitos de
+# sincronização não incluídos"): música/áudio sem sync/
+# master/execução pública não pode tocar no jogo, e
+# aprovava produção e mídia utilizável sem campo nenhum
+# para declarar a falta (sonda 18/12). É o elo da
+# liberação de direitos de terceiros já fechada. Uso
+# deliberado exige declarar os direitos obtidos no
+# contrato. Direitos incluídos segue valendo.
+# Idem a licença genérica ou com termos externos ao
+# registro ("Creative Commons license" sem variante,
+# "Custom license", "Subject to EULA", "See license
+# terms on our website", "licença personalizada",
+# "consulte os termos no site"): o campo não diz qual
+# licença vale — variante CC muda tudo (BY/NC/ND/SA) e
+# termo de site/EULA pode mudar ou esconder trava — e
+# aprovava produção e mídia utilizável (sonda 18/12). É
+# o elo da licença ainda por especificar já fechada. Uso
+# deliberado exige nomear a licença/termos no contrato.
+# Variante nomeada (CC BY/CC0/Attribution) e licença
+# nomeada (MIT/Apache) segue valendo.
+# Idem a licença restrita a audiência adulta ("Adults
+# only (18+)", "Not suitable for minors", "somente para
+# adultos", "proibido para menores de 18 anos"): aprovava
+# produção e mídia utilizável sem campo nenhum para
+# declarar a classificação etária — o jogo é para todos
+# os jogadores, e ativo só para adultos entraria em
+# silêncio (sonda 18/12). Uso deliberado exige declarar
+# a restrição no contrato. Todas as idades/sem restrição
+# etária segue valendo.
+# Idem a licença travada num modelo de monetização ("No
+# microtransactions", "Free-to-play games only", "Premium
+# games only", "somente para jogos gratuitos", "apenas jogos
+# pagos"): aprovava produção e mídia utilizável sem campo
+# nenhum para declarar o modelo do jogo — vender, ser
+# gratuito ou ter microtransação/loot box pode violar a
+# trava em silêncio (sonda 18/12). Uso deliberado exige
+# declarar o modelo no contrato. Qualquer modelo/
+# microtransação permitida segue valendo.
 # Espelho de LICENCA_PLACEHOLDER em validar-licencas-build.mjs.
 LICENCA_PLACEHOLDER = re.compile(
     r"pendente|pending|desconhecid|unknown|tbd|\btba\b|a definir|"
@@ -223,6 +347,27 @@ LICENCA_PLACEHOLDER = re.compile(
     r"\ba negociar\b|"
     r"(?:pedir|solicitar) (?:autoriza[çc][ãa]o|permiss[ãa]o)|"
     r"mediante (?:autoriza[çc][ãa]o|permiss[ãa]o) pr[ée]via|"
+    r"(?<!\bno )(?<!\bnot )(?:licensor |author |"
+    r"final (?:product )?|quality[-\s]control |"
+    r"prior written )approval (?:is )?"
+    r"(?:required|necessary|needed)"
+    r"(?!\s*:\s*(?:no|false)\b)|"
+    r"(?<!\bno )(?<!\bnot )(?<!licensor )(?<!author )"
+    r"(?<!final )(?<!product )(?<!written )(?<!control )"
+    r"approval (?:is )?(?:required|necessary|needed)"
+    r"(?!\s*:\s*(?:no|false)\b)|"
+    r"approval must be (?:obtained|requested|sought)|"
+    r"(?:obtain|seek|request) (?:prior )?(?:written )?"
+    r"(?:licensor |author )?approval\b|"
+    r"(?<!not )subject to (?:licensor |author |final |"
+    r"quality[-\s]control )?approval\b|"
+    r"(?<!sem )(?<!não )(?<!nao )aprova[çc][ãa]o "
+    r"(?:pr[ée]via |final )?(?:do (?:licenciante|autor) )?"
+    r"(?:é )?(?:exigida|necess[áa]ria|requerida)|"
+    r"(?<!não )(?<!nao )sujeit[oa] (?:à|a) "
+    r"aprova[çc][ãa]o\b|"
+    r"mediante aprova[çc][ãa]o pr[ée]via|"
+    r"(?:obter|solicitar|pedir) aprova[çc][ãa]o\b|"
     r"\bCC[-\s]BY(?:[-\s]NC)?[-\s]ND(?:[-\s]|\b)|"
     r"Attribution(?:[-\s]NonCommercial)?[-\s]NoDerivatives|"
     r"no derivatives?\b(?!\s+required)|"
@@ -444,6 +589,260 @@ LICENCA_PLACEHOLDER = re.compile(
     r"uso exclusivo (?:em|no|na|para) (?:o |a )?"
     r"(?:celular|windows|android|ios|pc|desktop|consoles?)\b|"
     r"\b(?:celular|windows|android|ios|pc|consoles?) "
+    r"(?:apenas|somente)\b|"
+    r"\boffline(?: use)? only\b|"
+    r"online use (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"no online use\b(?!\s+restrictions?\b)|"
+    r"not for online (?:use|distribution)\b|"
+    r"online distribution (?:is )?(?:prohibited|forbidden)|"
+    r"\bprint(?: media| use)? only\b|"
+    r"for print (?:media|use) only\b|"
+    r"\brendering only\b|"
+    r"for rendering (?:purposes|use) only\b|"
+    r"\barch[-\s]?viz only\b|"
+    r"(?:for )?architectural visualization only\b|"
+    r"\bpre[-\s]?rendered(?: use)? only\b|"
+    r"real[-\s]?time use (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"not for real[-\s]?time use\b|"
+    r"no real[-\s]?time use\b(?!\s+restrictions?\b)|"
+    r"uso offline (?:apenas|somente)\b|"
+    r"(?:somente|apenas|s[óo]) (?:para )?uso offline\b|"
+    r"uso online (?:proibido|vedado)\b|"
+    r"proibid[ao] (?:o )?uso online\b|"
+    r"(?:somente|apenas|s[óo]) (?:para )?"
+    r"(?:impress[ãa]o|m[íi]dia impressa|"
+    r"renderiza[çc][ãa]o|"
+    r"visualiza[çc][ãa]o arquitet[ôo]nica)\b|"
+    r"(?:impress[ãa]o|renderiza[çc][ãa]o) "
+    r"(?:apenas|somente)\b|"
+    r"uso em tempo real (?:proibido|vedado)\b|"
+    r"proibid[ao] (?:o )?uso em tempo real\b|"
+    r"(?<!\bno )(?<!\bnot )(?:extended|additional|separate|game) "
+    r"licen[cs]e (?:is )?(?!not )(?:required|needed|necessary|"
+    r"must be purchased|sold separately|"
+    r"available separately)\b|"
+    r"(?<!not )(?<!never )requires? (?:an? )?"
+    r"(?:extended|additional|separate) licen[cs]e\b|"
+    r"licen[çc]a (?:estendida|adicional|separada|extra) "
+    r"(?:é )?(?!não )(?!nao )(?:necess[áa]ria|exigida|"
+    r"requerida|vendida separadamente)\b|"
+    r"licen[çc]a para jogos vendida separadamente\b|"
+    r"(?<!não )(?<!nao )(?:requer|exige|necessita de) "
+    r"licen[çc]a (?:estendida|adicional|separada|extra)\b|"
+    r"standalone (?:use|redistribution|distribution|assets?|files?) "
+    r"(?:is )?(?:prohibited|forbidden|not (?:allowed|permitted))|"
+    r"not for standalone (?:use|redistribution|distribution)\b|"
+    r"no standalone (?:use|redistribution|distribution|assets?)\b"
+    r"(?!\s+restrictions?\b)|"
+    r"do not (?:use|distribute|redistribute) "
+    r"(?:it |them |the (?:asset|assets|content) )?standalone\b|"
+    r"embedded use only|for embedded use only|"
+    r"only (?:as|in) (?:an? )?(?:embedded|integrated) "
+    r"(?:asset|component|part)\b|"
+    r"end[-\s]products? only|for end[-\s]products? only|"
+    r"only (?:in|as part of) (?:an? )?"
+    r"(?:end|finished|final) product\b|"
+    r"(?:assets?|files?|content) must not be "
+    r"(?:extractable|extracted|separately "
+    r"(?:accessible|downloadable))\b|"
+    r"not (?:extractable|separately "
+    r"(?:accessible|downloadable))\b|"
+    r"no (?:asset )?extraction\b(?!\s+restrictions?\b)|"
+    r"extraction (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"(?:cannot|may not|must not) be "
+    r"(?:included|distributed|redistributed|sold) (?:in|as) "
+    r"(?:an? )?(?:asset packs?|asset librar(?:y|ies)|templates?|"
+    r"stock (?:assets?|librar(?:y|ies))|bundles?)\b|"
+    r"no asset packs?\b(?!\s+restrictions?\b)|"
+    r"no asset[-\s]flipping\b|"
+    r"asset[-\s]flipping (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"uso avulso (?:proibido|vedado)|"
+    r"proibid[ao] (?:o )?uso avulso|"
+    r"distribui[çc][ãa]o avulsa (?:proibida|vedada)|"
+    r"n[ãa]o (?:usar|distribuir|redistribuir) "
+    r"(?:avulsamente|isoladamente)\b|"
+    r"(?:somente|apenas|s[óo]) (?:para )?"
+    r"(?:produto final|uso incorporado|uso embutido)\b|"
+    r"(?:produto final|uso incorporado|uso embutido) "
+    r"(?:apenas|somente)\b|"
+    r"ativos? n[ãa]o (?:podem|pode) ser extra[íi]d[oa]s?\b|"
+    r"extra[çc][ãa]o (?:de ativos )?(?:proibida|vedada)|"
+    r"proibid[ao] extrair (?:os )?ativos?\b|"
+    r"n[ãa]o (?:incluir|distribuir|vender) em "
+    r"(?:pacotes? de ativos|biblioteca de ativos|templates?)\b|"
+    r"pacotes? de ativos (?:proibidos|vedados)|"
+    r"\b(?:students?|indie(?: developers?| devs?| studios?| "
+    r"teams?)?|hobbyists?|small (?:teams?|studios?|"
+    r"developers?)|academic institutions?|educational "
+    r"institutions?|schools?|universities)(?: use)? only\b|"
+    r"\bonly (?:for )?(?:students?|indie(?: developers?)?|"
+    r"hobbyists?|small (?:teams?|studios?)|academic "
+    r"institutions?)\b|"
+    r"\bfor (?:student|indie|hobbyist) use only\b|"
+    r"\b(?:student|academic) licen[cs]e\b|"
+    r"\blicen[cs]ed (?:only )?to (?:students?|indie "
+    r"developers?|small teams?)\b|"
+    r"\b(?:somente|apenas|s[óo]|exclusivamente) (?:para )?"
+    r"(?:estudantes|alunos|desenvolvedores indie|equipes "
+    r"pequenas|hobbyistas|institui[çc][õo]es "
+    r"(?:acad[êe]micas|educacionais)|escolas|"
+    r"universidades)\b|"
+    r"licen[çc]a (?:estudantil|acad[êe]mica|para "
+    r"estudantes|indie)\b|"
+    r"\b(?:estudantes|desenvolvedores indie|equipes "
+    r"pequenas) (?:apenas|somente)\b|"
+    r"(?<!no )(?:model|"
+    r"property) release (?:is )?(?:not (?:obtained|"
+    r"included|available)|required|missing|unavailable)\b|"
+    r"no (?:model|property) release\b(?!\s+required\b)|"
+    r"sample clearance (?:is )?(?:required|not obtained|"
+    r"missing)\b|uncleared samples?\b|"
+    r"samples? (?:are )?not cleared\b|"
+    r"clearance (?:is )?not obtained\b|(?:personality|"
+    r"publicity|privacy) rights (?:are )?not (?:cleared|"
+    r"included)\b|"
+    r"autoriza[çc][ãa]o de imagem (?:n[ãa]o (?:obtida|"
+    r"inclu[íi]da)|exigida|necess[áa]ria)\b|"
+    r"sem autoriza[çc][ãa]o de imagem\b|"
+    r"direitos de imagem n[ãa]o (?:liberados|"
+    r"autorizados)\b|libera[çc][ãa]o de (?:imagem|"
+    r"samples?) (?:exigida|necess[áa]ria|n[ãa]o obtida)\b|"
+    r"samples? n[ãa]o (?:liberados|autorizados)\b|"
+    r"not for (?:use in )?(?:violent|adult|mature[-\s]rated|gambling|"
+    r"military)\b|no use in (?:violent|adult|mature[-\s]rated|"
+    r"gambling|military)\b|(?:violent|adult|mature|gambling|"
+    r"military)(?:[-\s]rated)? (?:content|use|games?|"
+    r"themes?) (?:is )?(?:prohibited|forbidden|not (?:allowed|permitted))|"
+    r"no (?:violent|adult|gambling|military) (?:content|use|games?|"
+    r"themes?)\b(?!\s+restrictions?\b)|use in (?:violent|adult|mature|"
+    r"gambling|military)[^.;]{0,20}(?:prohibited|forbidden)|"
+    r"uso em jogos? (?:violentos?|adultos?|de azar) (?:proibido|vedado)|"
+    r"proibid[ao] (?:o )?uso em (?:jogos? (?:violentos?|adultos?|de azar)|"
+    r"apostas|conte[úu]do (?:violento|adulto))|conte[úu]do (?:violento|"
+    r"adulto) (?:proibido|vedado)|uso militar (?:proibido|vedado)|"
+    r"sem uso militar\b|apostas (?:proibidas|vedadas)|"
+    r"(?:film(?: and television|/tv)?|television|tv|cinema|"
+    r"theatrical|advertising|social media|presentations?|"
+    r"music videos?|youtube(?: videos?)?)(?: use)? only\b|"
+    r"only for (?:film|television|cinema|advertising|"
+    r"social media|presentations?)\b|"
+    r"\b(?:somente|apenas|s[óo]|exclusivamente) (?:para )?"
+    r"(?:uso )?(?:em )?(?:cinema(?: e televis[ãa]o)?|"
+    r"televis[ãa]o|publicidade|uso publicit[áa]rio|"
+    r"redes sociais|apresenta[çc][õo]es|"
+    r"v[íi]deos do youtube)\b|"
+    r"(?:uso publicit[áa]rio|publicidade|cinema|"
+    r"redes sociais|apresenta[çc][õo]es) "
+    r"(?:apenas|somente)\b|"
+    r"not for (?:use in )?open[-\s]source\b|"
+    r"no open[-\s]source (?:use|distribution|projects?)\b"
+    r"(?!\s+restrictions?\b)|"
+    r"open[-\s]source (?:use|distribution|projects?) "
+    r"(?:is )?(?:prohibited|forbidden|not (?:allowed|permitted))|"
+    r"closed[-\s]source (?:use |projects? )?only\b|"
+    r"only for closed[-\s]source\b|"
+    r"source code must not be (?:published|disclosed|released)|"
+    r"do not publish (?:the )?source code|"
+    r"source code (?:publication|disclosure) "
+    r"(?:is )?(?:prohibited|forbidden)|"
+    r"uso em c[óo]digo aberto (?:proibido|vedado)|"
+    r"proibid[ao] (?:o )?uso em c[óo]digo aberto|"
+    r"c[óo]digo aberto (?:proibido|vedado)|"
+    r"\b(?:somente|apenas|s[óo]|exclusivamente) (?:para )?"
+    r"(?:projeto|uso|c[óo]digo) fechado\b|"
+    r"projeto fechado (?:apenas|somente)\b|"
+    r"c[óo]digo-fonte n[ãa]o pode ser (?:publicado|divulgado)|"
+    r"n[ãa]o publicar o c[óo]digo-fonte|"
+    r"publica[çc][ãa]o do c[óo]digo-fonte (?:proibida|vedada)|"
+    r"(?:sync(?:hronization)?|master(?:[- ]use)?|"
+    r"public performance|mechanical) "
+    r"(?:rights?|licen[cs]e) (?:are |is )?"
+    r"(?:not (?:included|granted)|excluded)|"
+    r"(?<!\bno )(?<!\bnot )"
+    r"(?:sync(?:hronization)?|master(?:[- ]use)?) "
+    r"licen[cs]e (?:is )?(?:required|needed|necessary)|"
+    r"does not include (?:sync(?:hronization)?|master|"
+    r"public performance|mechanical) rights?|"
+    r"no (?:sync(?:hronization)?|master) rights?\b"
+    r"(?!\s+restrictions?\b)|"
+    r"direitos de (?:sincroniza[çc][ãa]o|"
+    r"execu[çc][ãa]o p[úu]blica|master) "
+    r"n[ãa]o inclu[íi]dos|"
+    r"direitos mec[âa]nicos n[ãa]o inclu[íi]dos|"
+    r"licen[çc]a de sincroniza[çc][ãa]o (?:é )?"
+    r"(?:exigida|necess[áa]ria|requerida)|"
+    r"sem direitos de (?:sincroniza[çc][ãa]o|"
+    r"execu[çc][ãa]o p[úu]blica)|"
+    r"creative commons (?:license|licence)\b"
+    r"(?![^.;]{0,40}\b(?:cc[-\s]?by|cc0|attribution|zero)\b)|"
+    r"licen[çc]a creative commons\b"
+    r"(?![^.;]{0,40}\b(?:cc[-\s]?by|cc0|atribui))|"
+    r"\b(?:custom|bespoke) licen[cs]e\b|"
+    r"licen[çc]a (?:personalizada|customizada|pr[óo]pria)\b|"
+    r"(?:subject to|governed by|under|see|per) "
+    r"(?:the |our |an? )?"
+    r"(?:end[-\s]user licen[cs]e agreement|eula)\b|"
+    r"\b(?:eula|end[-\s]user licen[cs]e agreement) "
+    r"(?:applies|terms)\b|"
+    r"(?:sujeit[oa] (?:ao|a)|termos do) "
+    r"(?:eula|contrato de licen[çc]a de usu[áa]rio final)\b|"
+    r"(?:see|refer to|check) (?:the )?(?:licen[cs]e )?"
+    r"(?:terms|conditions)\b[^.;]{0,40}\b(?:website|site|online)\b|"
+    r"(?:licen[cs]e )?(?:terms|conditions) (?:are )?"
+    r"(?:available )?(?:on|at) (?:our |the )?(?:website|site)\b|"
+    r"(?:subject to|governed by|licensed under|under) "
+    r"(?:our |the )?(?:standard )?"
+    r"(?:terms(?: and conditions)?|terms of (?:use|service))\b"
+    r"(?![^.;]{0,40}\b(?:mit|apache|bsd|cc0|cc[-\s]?by|gpl|odbl)\b)|"
+    r"terms and conditions apply\b|standard terms apply\b|"
+    r"(?:consulte|veja|verifique) (?:os )?"
+    r"(?:termos|condi[çc][õo]es)\b[^.;]{0,40}\b(?:site|website|online)\b|"
+    r"termos (?:de uso )?(?:dispon[íi]veis )?"
+    r"(?:no|em nosso|no nosso) (?:site|website)\b|"
+    r"sujeit[oa] aos termos\b|"
+    r"termos e condi[çc][õo]es (?:aplic[áa]veis|se aplicam)\b|"
+    r"licen[çc]a sob (?:nossos|os) termos\b|"
+    r"adults? only\b|only for adults\b|(?:adult|"
+    r"mature) audiences? only\b|only (?:adult|"
+    r"mature) audiences?\b|18\+ only\b|only 18\+\b|"
+    r"(?:users?|"
+    r"players?) must be (?:at least )?18(?: years? old)?(?: or older)?\b|"
+    r"must be 18 or older\b|not (?:for|suitable for|"
+    r"intended for) (?:children|minors)\b|(?:children|"
+    r"minors) (?:are )?(?:not (?:allowed|permitted)|"
+    r"prohibited|forbidden)\b|"
+    r"age[-\s]restricted to adults\b|(?:somente|apenas|"
+    r"s[óo]|exclusivamente) (?:para )?(?:adultos|"
+    r"p[úu]blico adulto|maiores de 18(?: anos)?)\b|"
+    r"(?:adultos|p[úu]blico adulto|"
+    r"maiores de 18(?: anos)?) (?:apenas|somente)\b|"
+    r"conte[úu]do adulto (?:apenas|somente)\b|"
+    r"(?:proibid[ao]|"
+    r"vedad[ao]) para menores(?: de 18(?: anos)?)?\b|"
+    r"menores de 18(?: anos)? (?:proibidos|vedados)\b|"
+    r"no microtransactions?\b(?!\s+restrictions?\b)|"
+    r"microtransactions? (?:are )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"no loot[-\s]?box(?:es)?\b(?!\s+restrictions?\b)|"
+    r"loot[-\s]?box(?:es)? (?:are )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"free[-\s]to[-\s]play(?: games?| titles?)? only\b|"
+    r"only for free[-\s]to[-\s]play\b|"
+    r"for free[-\s]to[-\s]play(?: games?)? only\b|"
+    r"(?:premium|paid)(?: games?| titles?)? only\b|"
+    r"only for (?:premium|paid)(?: games?)?\b|"
+    r"for (?:premium|paid)(?: games?)? only\b|"
+    r"microtransa[çc][õo]es (?:proibidas|vedadas)|"
+    r"(?:proibidas|vedadas) (?:as )?microtransa[çc][õo]es|"
+    r"sem microtransa[çc][õo]es\b|"
+    r"loot boxes (?:proibidas|vedadas)|sem loot boxes\b|"
+    r"(?:somente|apenas|s[óo]|exclusivamente) (?:para )?"
+    r"(?:jogos )?(?:gratuitos|free-to-play|premium|pagos)\b|"
+    r"(?:jogos (?:gratuitos|premium|pagos)|free-to-play) "
     r"(?:apenas|somente)\b|"
     r"^\s*(?:none|n/?a)\s*$", re.IGNORECASE)
 

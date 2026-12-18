@@ -38,4 +38,26 @@ assert.match(view2.carAsset.reason,/rede caiu/);
 assert.equal(view2.carAsset.dimensions_m,null,'sem JSON nao inventa dimensao');
 assert.equal(view2.batches.length,0,'sem dimensao nao ha caixa honesta');
 
-console.log('test-carro-fallback: 6/6 ok (classify x4, ponteiro LFS, fetch quebrado)');
+// dimensions_m fora do dominio do SSOT (mm como m, absurdo, buraco
+// esparso, texto coagido) reprova nomeado e NAO monta caixa nem
+// publica a dimensao invalida como se fosse do asset.
+for(const dimsInvalidas of [[1800,1500,4800],[1e308,1.5,5],[2,,5],['2',1.5,5]]){
+  globalThis.fetch=async(url)=>url===CAR_METADATA_URL
+    ?{ok:true,json:async()=>({dimensions_m:dimsInvalidas})}
+    :{ok:true,arrayBuffer:async()=>enc(pointer).buffer};
+  const viewInvalida=await createUrbanView({add(){},traverse(){}},simulation,{});
+  assert.equal(viewInvalida.carAsset.fallback,true);
+  assert.match(viewInvalida.carAsset.reason,/dimensions_m invalido/);
+  assert.equal(viewInvalida.carAsset.dimensions_m,null,'dimensao invalida nao publica');
+  assert.equal(viewInvalida.carAsset.dimensoesFonte,null);
+  assert.equal(viewInvalida.batches.length,0,'dimensao invalida nao monta caixa');
+}
+// Fronteira do teto SSOT (30 m, onibus articulado) segue valida.
+globalThis.fetch=async(url)=>url===CAR_METADATA_URL
+  ?{ok:true,json:async()=>({dimensions_m:[30,30,30]})}
+  :{ok:true,arrayBuffer:async()=>enc(pointer).buffer};
+const viewTeto=await createUrbanView({add(){},traverse(){}},simulation,{});
+assert.deepEqual(viewTeto.carAsset.dimensions_m,[30,30,30]);
+assert.equal(viewTeto.batches.length,3,'teto exato segue montando fallback declarado');
+
+console.log('test-carro-fallback: 8/8 ok (classify x4, ponteiro LFS, fetch quebrado, dimensions_m invalido, teto)');

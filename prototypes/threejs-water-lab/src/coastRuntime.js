@@ -14,11 +14,12 @@
 //     bordas reais (coast/shore-edge.json) — interface de dado, sem tocar o
 //     shader.
 import { createCoast, COAST_MESH_KINDS, fotoOceanBoundsCosta } from './coastCore.mjs';
-import { criarControladorSetores, STREAMING_PADRAO, SETOR_COORD_MAX_M, idSetorValido, setoresStreamingValidos } from './runtime/sectorStreamingCore.mjs';
+import { criarControladorSetores, STREAMING_PADRAO, fotografarBoundsSetor, idSetorValido, setoresStreamingValidos } from './runtime/sectorStreamingCore.mjs';
 import { arquivoRelativoPacoteValido } from './runtime/assetsCore.mjs';
-import { mensagemDeErro } from './erroCore.mjs';
+import { mensagemDeErro, rotuloValorSeguro } from './erroCore.mjs';
 import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
 import { fotografarConfigColisao } from './geometriaQuadCore.mjs';
+import { nomeObjeto } from './windowPlacements.mjs';
 
 // Bounds de setor da costa: metadados do global quando existirem
 // (build_coast.py passa a emitir bounds_xz/bytes/sha256); senão derivados
@@ -32,12 +33,13 @@ import { fotografarConfigColisao } from './geometriaQuadCore.mjs';
 export const COSTA_GRADE = Object.freeze({
   origemXz: Object.freeze([-512, -768]), tamanhoM: 256,
 });
-// Mesmo teto do controlador de setores (SSOT): bounds finitos absurdos
-// (±1e308) passavam aqui e o controlador lançava na montagem do visual,
-// em vez do fallback declarado p/ merge global.
-const boundsValidos = b => Array.isArray(b) && b.length === 4 &&
-  b.every(v => Number.isFinite(v) && Math.abs(v) <= SETOR_COORD_MAX_M) &&
-  b[0] <= b[2] && b[1] <= b[3];
+// Bounds pela fotografia SSOT do controlador de setores
+// (fotografarBoundsSetor): mesmo teto de coordenada, comprimento
+// conferido antes de copiar e ilegível vale null. A cópia local
+// anterior espalhava a lista crua antes da checagem — bounds_xz
+// esparso gigante materializava buraco a buraco — e o Array.isArray
+// cru lançava com bounds revogado, derrubando o fallback declarado
+// p/ merge global em vez do null.
 // Campo lido uma única vez, protegido (mesma régua do controlador de
 // setores): getter que lança derrubava o fallback declarado p/ merge
 // global, e getter mutante de bounds_xz validava são e a cópia devolvia
@@ -46,6 +48,16 @@ const ILEGIVEL = Symbol('campo-ilegivel');
 const lerCampo = (obj, campo) => {
   try { return obj?.[campo]; } catch { return ILEGIVEL; }
 };
+// Status HTTP ecoado pela régua SSOT dos loaders irmãos
+// (rotuloValorSeguro, teto de 160): status sem-protótipo/hostil
+// lançava dentro do template e o catch declarava o erro trocado,
+// e status texto de 1 MB ecoava inteiro no erro do snapshot.
+const rotuloHttp = (resp) => {
+  const status = lerCampo(resp, 'status');
+  if (status === ILEGIVEL) return 'status-ilegivel';
+  if (status === null || status === undefined) return 'sem-resposta';
+  return rotuloValorSeguro(status).slice(0, 160);
+};
 
 export function boundsSetorCosta(entrada, glob = {}) {
   // Bounds declarados malformados (NaN/invertidos/ilegíveis) não viram
@@ -53,16 +65,14 @@ export function boundsSetorCosta(entrada, glob = {}) {
   // cai p/ merge global. Cópia fotografada antes de validar: o valor
   // conferido é o valor devolvido.
   const declarados = lerCampo(entrada, 'bounds_xz');
-  if (declarados !== undefined) {
-    if (!Array.isArray(declarados)) return {bounds_xz: null, derivado: false};
-    let copia;
-    try { copia = [...declarados]; } catch { return {bounds_xz: null, derivado: false}; }
-    return boundsValidos(copia)
-      ? {bounds_xz: copia, derivado: false}
-      : {bounds_xz: null, derivado: false};
-  }
+  if (declarados !== undefined)
+    return {bounds_xz: fotografarBoundsSetor(declarados), derivado: false};
   const id = lerCampo(entrada, 'id');
-  const m = /^(-?\d+)_(-?\d+)$/.exec(String(id === ILEGIVEL ? '' : id ?? ''));
+  // Só texto curto casa a grade: String(id) cru lançava com id
+  // sem-protótipo/toString hostil em vez do null declarado (fallback
+  // p/ merge global), e id gigante era varrido inteiro pelo regex.
+  const m = typeof id === 'string' && id.length <= 64
+    ? /^(-?\d+)_(-?\d+)$/.exec(id) : null;
   if (!m) return {bounds_xz: null, derivado: false};
   // Global não-objeto (null) cai na grade declarada, sem lançar;
   // campo do global ilegível vale null, nunca grade fingida.
@@ -95,9 +105,9 @@ export function boundsSetorCosta(entrada, glob = {}) {
   const i = Number(m[1]), j = Number(m[2]);
   // Origem/tamanho/id absurdos geravam bounds ±1e308/Infinity derivados:
   // derivado só vale se passar na mesma régua do declarado.
-  const derivados = [origemX + i * tamanho, origemZ + j * tamanho,
-    origemX + (i + 1) * tamanho, origemZ + (j + 1) * tamanho];
-  return boundsValidos(derivados)
+  const derivados = fotografarBoundsSetor([origemX + i * tamanho, origemZ + j * tamanho,
+    origemX + (i + 1) * tamanho, origemZ + (j + 1) * tamanho]);
+  return derivados
     ? {bounds_xz: derivados, derivado: true}
     : {bounds_xz: null, derivado: false};
 }
@@ -115,7 +125,11 @@ export function boundsSetorCosta(entrada, glob = {}) {
 export async function carregarCostaSetores(fetchFn, base = '/data/coast/setores/', opcoes = {}) {
   try {
     const r = await fetchFn(base + 'global.json');
-    if (r?.ok !== true || !(r.headers.get('content-type') || '').includes('json')) return { costa: null, erro: `HTTP ${r?.status}` };
+    let tipoConteudo = null;
+    try { tipoConteudo = r?.headers?.get?.('content-type'); } catch { /* ilegível vale ausente */ }
+    if (lerCampo(r, 'ok') !== true || typeof tipoConteudo !== 'string' ||
+        !tipoConteudo.includes('json'))
+      return { costa: null, erro: `HTTP ${rotuloHttp(r)}` };
     const bufGlobal = await r.arrayBuffer();
     const glob = parseJsonEstrito(new TextDecoder().decode(bufGlobal)); // duplicada lava approved/setores
     const manifestoBytes = bufGlobal.byteLength;
@@ -127,15 +141,17 @@ export async function carregarCostaSetores(fetchFn, base = '/data/coast/setores/
     const idsManifestos = new Set();
     for (const e of glob.setores) {
       if (!idSetorValido(e?.id) || idsManifestos.has(e.id) || !arquivoRelativoPacoteValido(e.file))
-        throw new Error('global.json: setor inválido/duplicado: ' + (e?.id ?? null));
+        throw new Error('global.json: setor inválido/duplicado: ' +
+          rotuloValorSeguro(e?.id).slice(0, 160));
       idsManifestos.add(e.id);
     }
     const hashVerificado = Boolean(globalThis.crypto?.subtle);
-    const setores = await Promise.all(glob.setores.map(async (e) => {
+    const resultadosSetores = await Promise.all(glob.setores.map(async (e) => {
       if (!Number.isInteger(e.bytes) || e.bytes < 0 || !/^[0-9a-f]{64}$/.test(e.sha256 || ''))
         throw new Error(`${e.file}: manifesto sem bytes/sha256 (regenerar build_coast.py)`);
       const rs = await fetchFn(base + e.file);
-      if (rs?.ok !== true) throw new Error(`${e.file}: HTTP ${rs?.status}`);
+      if (lerCampo(rs, 'ok') !== true)
+        throw new Error(`${e.file}: HTTP ${rotuloHttp(rs)}`);
       const buf = await rs.arrayBuffer();
       if (buf.byteLength !== e.bytes)
         throw new Error(`${e.file}: tamanho divergente (${buf.byteLength} != ${e.bytes})`);
@@ -150,17 +166,26 @@ export async function carregarCostaSetores(fetchFn, base = '/data/coast/setores/
       // sem visual/colisão nenhum (outro setor supria o doc.meshes) —
       // mesma régua do manifesto das ruas autorais.
       if (s?.id !== e.id || !Array.isArray(s.meshes) || !s.meshes.length)
-        throw new Error(`${e.file}: setor divergente/sem malhas (${s?.id ?? null}, esperado ${e.id})`);
+        throw new Error(`${e.file}: setor divergente/sem malhas (${rotuloValorSeguro(s?.id).slice(0, 160)}, esperado ${rotuloValorSeguro(e.id).slice(0, 160)})`);
       // bounds do arquivo do setor (quando presentes e válidos) vencem
       // a derivação; malformados viram null declarado, nunca bounds NaN.
       // Régua única boundsSetorCosta (s.id já conferido = e.id, então a
       // derivação sem bounds declarados é a mesma).
       const bounds = boundsSetorCosta(s, glob);
-      for (const m of s.meshes) meshes.push({ ...m, setor: s.id });
-      return {id: s.id, bounds_xz: bounds.bounds_xz, boundsDerivado: bounds.derivado,
-        bytes: e.bytes, sha256: e.sha256, hashVerificado,
-        triangulos: e.triangulos ?? null, draw_calls_mesclado: e.draw_calls_mesclado ?? null};
+      return {
+        info: {id: s.id, bounds_xz: bounds.bounds_xz, boundsDerivado: bounds.derivado,
+          bytes: e.bytes, sha256: e.sha256, hashVerificado,
+          triangulos: e.triangulos ?? null, draw_calls_mesclado: e.draw_calls_mesclado ?? null},
+        meshes: s.meshes.map((m) => ({ ...m, setor: s.id })),
+      };
     }));
+    const setores = resultadosSetores.map((r) => r.info);
+    // Promise.all preserva a ordem do manifesto nos resultados, mas
+    // empurrar malhas num array comum dentro de cada download fazia
+    // colisão/visual dependerem de qual setor respondesse primeiro.
+    // Achatar só depois, na ordem declarada, mantém o pacote
+    // determinístico em qualquer rede/tier (GTX 750 é piso, não teto).
+    for (const r of resultadosSetores) meshes.push(...r.meshes);
     const coast = createCoast({ ...glob, meshes });
     if (!coast.ok) return { costa: null, erro: coast.problems.join('; ') };
     coast.setoresInfo = setores;
@@ -390,16 +415,28 @@ const TERRENO = /terreno corrigido|terrain proxy/i;
 const SUBSTITUIDOS = /CAIS \| contenção costeira|R30A8 \| FOAM/;
 // GLTFLoader troca espaço por '_' e o nome do nó fica no grupo pai quando a
 // malha tem várias primitivas: compara o nome normalizado do objeto e pais.
-const nomeDe = (o) => { let n = '', p = o; for (let i = 0; i < 3 && p; i++, p = p.parent) n += ' ' + (p.name || ''); return n.replace(/_/g, ' '); };
+// Nome pela régua SSOT nomeObjeto (protegido, teto de prefixo): nome
+// Symbol/hostil lançava na concatenação e derrubava o recorte inteiro
+// (malha sã ao lado inclusa), e nome gigante era varrido inteiro pelos
+// regex e ecoado inteiro em escondidos. Pai ilegível encerra a subida.
+const nomeDe = (o) => {
+  let n = '', p = o;
+  for (let i = 0; i < 3 && p; i++) {
+    n += ' ' + nomeObjeto(p);
+    const pai = lerCampo(p, 'parent');
+    p = pai === ILEGIVEL ? null : pai;
+  }
+  return n.replace(/_/g, ' ');
+};
 
 // Recorta o terreno visual de uma cena/setor e esconde o que a costa substitui.
 export function recortarCenaPelaCosta(root, coast, THREE) {
   const rel = { malhas: 0, removidos: 0, cortados: 0, escondidos: [] };
   root.updateMatrixWorld?.(true);
   root.traverse((o) => {
-    if (!o.isMesh) return;
+    if (lerCampo(o, 'isMesh') !== true) return;
     const nome = nomeDe(o);
-    if (SUBSTITUIDOS.test(nome)) { o.visible = false; rel.escondidos.push(o.name); return; }
+    if (SUBSTITUIDOS.test(nome)) { o.visible = false; rel.escondidos.push(nomeObjeto(o)); return; }
     if (!TERRENO.test(nome) || o.userData.__costaRecortado) return;
     const g = o.geometry;
     if (!g?.attributes?.position) return;
@@ -430,13 +467,24 @@ export function recortarCenaPelaCosta(root, coast, THREE) {
 
 // Chão para o modo água/nado: sobre o mar só vale o chão da costa (fundo,
 // decks, passarela, saídas); em terra, o chão oficial de sempre.
+// Superfície fotografada pela régua SSOT do config (campo ilegível vale
+// ausente): spread cru lançava em getter hostil/revogado — inclusive
+// chave desconhecida — derrubando a composição no boot, e source
+// Symbol lançava na concatenação enquanto source gigante ecoava
+// inteiro no snapshot. Source só vale texto até o teto de identidade
+// dos ecos irmãos (160); fora da régua vale o 'chao' declarado, nunca
+// truncado fingindo a fonte do prefixo.
 export function comporChaoComCosta(groundSurface, coast) {
+  const foto = fotografarConfigColisao(groundSurface).foto;
+  const source = typeof foto.source === 'string' && foto.source &&
+    foto.source.length <= 160 ? foto.source : 'chao';
   return {
-    ...groundSurface,
-    source: `${groundSurface?.source ?? 'chao'}+costa`,
+    ...foto,
+    source: `${source}+costa`,
     sample(x, z, ceiling = Infinity, roadOnly = false) {
       if (coast.isWater(x, z)) return roadOnly ? null : coast.sample(x, z, ceiling);
-      return groundSurface?.sample?.(x, z, ceiling, roadOnly) ?? null;
+      return typeof foto.sample === 'function'
+        ? foto.sample(x, z, ceiling, roadOnly) ?? null : null;
     },
   };
 }
@@ -448,10 +496,13 @@ export function comporChaoComCosta(groundSurface, coast) {
 // valem os do mundo (fallback declarado, como o null do dado).
 export function mundoAguaComCosta(world, coast) {
   const b = fotoOceanBoundsCosta(lerCampo(coast, 'oceanBoundsCosta'));
-  const doMundo = lerCampo(world, 'oceanBounds');
+  // Mundo fotografado pela mesma régua: spread cru lançava em getter
+  // hostil/revogado de qualquer campo, mesmo com os bounds já
+  // protegidos — campo ilegível vale ausente e o resto do mundo segue.
+  const foto = fotografarConfigColisao(world).foto;
   return {
-    ...world,
-    oceanBounds: b ?? (doMundo === ILEGIVEL ? undefined : doMundo),
+    ...foto,
+    oceanBounds: b ?? foto.oceanBounds,
     shore_edge_url: '/data/coast/shore-edge.json',
     ocean_reaches_coast: true,
   };

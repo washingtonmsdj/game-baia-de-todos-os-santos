@@ -54,7 +54,14 @@ export const REFLECTION_QUALITY = Object.freeze({
   high:   Object.freeze({ planar: true,  resolution: 1024, updateEvery: 1, updateHz: 30 }),
 });
 
-const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+// Número não-NaN satura na curva (mesma régua do submerso):
+// Infinity é o limite, não ausência — blend submerso infinito
+// valia superfície e ligava o passe planar caro debaixo d'água,
+// viewCos infinito valia sem dado (fator 1) e f0/cos infinitos
+// zeravam o Fresnel, enquanto 1e308 já saturava nos três.
+const clamp01 = (v) => (typeof v === 'number' && !Number.isNaN(v)
+  ? Math.min(1, Math.max(0, v)) : 0);
+const numero = (v) => typeof v === 'number' && !Number.isNaN(v);
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 // Por índice: every() pula buraco de array esparso e cor/direção
@@ -138,6 +145,16 @@ export function fotografarConfigReflexo(doc) {
   };
 }
 
+// Fotografia validada p/ os consumidores do núcleo: validar e
+// usar leem o MESMO fato. Reler a config crua após o gate deixava
+// getter mutante trocar distortion/strength/cores entre validar
+// e usar (distortion 1e308 publicado nos pesos, fora do domínio
+// (0,0.25] que o gate acabou de aprovar).
+const configFotoValida = (config) => {
+  const foto = fotografarConfigReflexo(config);
+  return foto && validateWaterReflection(foto).ok ? foto : null;
+};
+
 export function validateWaterReflection(doc) {
   const errors = [];
   const foto = fotografarConfigReflexo(doc);
@@ -186,9 +203,14 @@ export function qualityPreset(quality = 'medium') {
 // Fresnel de Schlick: de cima quase nada reflete (vê o fundo), no
 // rasante vira espelho. cosTheta = N·V.
 export function fresnelSchlick(cosTheta, f0 = CANDIDATE_WATER_REFLECTION.f0) {
-  if (!finite(cosTheta) || !finite(f0)) return 0;
+  if (!numero(cosTheta) || !numero(f0)) return 0;
   const c = clamp01(cosTheta);
-  return clamp01(f0 + (1 - f0) * Math.pow(1 - c, 5));
+  // f0 satura no domínio físico [0,1] antes da fórmula: sem isso,
+  // f0 gigante invertia a curva (rasante 0, de cima 1) em vez de
+  // saturar como espelho; f0 negativo idem ao contrário. O gate da
+  // config já limita 0..0,2 — isto protege o chamador direto.
+  const f = clamp01(f0);
+  return clamp01(f + (1 - f) * Math.pow(1 - c, 5));
 }
 
 // Céu analítico na direção refletida: horizonte claro -> zênite, com
@@ -197,10 +219,11 @@ export function fresnelSchlick(cosTheta, f0 = CANDIDATE_WATER_REFLECTION.f0) {
 export function skyReflectionColor(reflectDir, opcoes) {
   const sunDirection = campo(opcoes, 'sunDirection', [0.35, 0.84, 0.42]);
   const sunElevationDeg = campo(opcoes, 'sunElevationDeg', 57);
-  const config = campo(opcoes, 'config', CANDIDATE_WATER_REFLECTION);
+  const config = configFotoValida(
+    campo(opcoes, 'config', CANDIDATE_WATER_REFLECTION));
   const cores = campo(opcoes, 'cores', null);
   const dirFoto = vec3Foto(reflectDir);
-  if (!dirFoto || !validateWaterReflection(config).ok) return [0, 0, 0];
+  if (!dirFoto || !config) return [0, 0, 0];
   const r = normalize(dirFoto);
   const sunFoto = vec3Foto(sunDirection);
   const sun = sunFoto ? normalize(sunFoto) : null;
@@ -212,15 +235,15 @@ export function skyReflectionColor(reflectDir, opcoes) {
   // em [r,g,b] 0..1 (quem chama converte do estadoCeu); sem cores,
   // o par do config com quente = horizonte (gradiente de 2 cores).
   const corOk = (v, padrao) => { const f = vec3Foto(v); return f ? f.map(clamp01) : padrao; };
-  const zenite = corOk(campo(cores, 'zenite'), vec3Foto(campo(config, 'skyZenith')));
-  const horizonte = corOk(campo(cores, 'horizonte'), vec3Foto(campo(config, 'skyHorizon')));
+  const zenite = corOk(campo(cores, 'zenite'), config.skyZenith);
+  const horizonte = corOk(campo(cores, 'horizonte'), config.skyHorizon);
   const quente = corOk(campo(cores, 'quente'), horizonte);
-  const sunColor = vec3Foto(campo(config, 'sunColor'));
+  const sunColor = config.sunColor;
   if (!zenite || !horizonte || !sunColor) return [0, 0, 0];
   const h = r[1];
   const tTopo = smoothstep(0.02, 0.55, h);
   const tQuente = smoothstep(-0.08, 0.16, h);
-  const daylight = smooth(((finite(sunElevationDeg) ? sunElevationDeg : 57) + 4) / 34); // noite apaga
+  const daylight = smooth(((numero(sunElevationDeg) ? sunElevationDeg : 57) + 4) / 34); // noite apaga
   const halo = sun ? Math.pow(Math.max(dot(r, sun), 0), 24) * 0.55 : 0;
   return [0, 1, 2].map((i) => clamp01(
     ((quente[i] + ((horizonte[i] + (zenite[i] - horizonte[i]) * tTopo) - quente[i]) * tQuente)
@@ -263,22 +286,22 @@ export function reflectionWeights(entrada) {
   const sunElevationDeg = campo(entrada, 'sunElevationDeg', 57);
   const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
   const quality = campo(entrada, 'quality', 'medium');
-  const config = campo(entrada, 'config', CANDIDATE_WATER_REFLECTION);
+  const config = configFotoValida(
+    campo(entrada, 'config', CANDIDATE_WATER_REFLECTION));
   const zero = { fresnel: 0, planarWeight: 0, skyWeight: 0, distortion: 0 };
   const preset = qualityPreset(quality);
-  if (!preset || !validateWaterReflection(config).ok) return zero;
+  if (!preset || !config) return zero;
   const nFoto = vec3Foto(campo(entrada, 'normal', [0, 1, 0]));
   const vFoto = vec3Foto(campo(entrada, 'viewDir', [0, 1, 0]));
   if (!nFoto || !vFoto) return zero;
   const n = normalize(nFoto); const v = normalize(vFoto);
   if (!n || !v) return zero;
-  if (!finite(underwaterBlend) || !finite(sunElevationDeg)) return zero;
+  if (!numero(underwaterBlend) || !numero(sunElevationDeg)) return zero;
   const view = 1 - clamp01(underwaterBlend);
   if (view <= 0) return zero;
-  const cfgF0 = campo(config, 'f0'); const cfgStrength = campo(config, 'strength');
-  const cfgDistortion = campo(config, 'distortion');
-  const cfgFadeStart = campo(config, 'fadeStartM'); const cfgFadeEnd = campo(config, 'fadeEndM');
-  if (![cfgF0, cfgStrength, cfgDistortion, cfgFadeStart, cfgFadeEnd].every(finite)) return zero;
+  const cfgF0 = config.f0; const cfgStrength = config.strength;
+  const cfgDistortion = config.distortion;
+  const cfgFadeStart = config.fadeStartM; const cfgFadeEnd = config.fadeEndM;
   const fresnel = fresnelSchlick(dot(n, v), cfgF0);
   const daylight = 0.15 + 0.85 * smooth((sunElevationDeg + 4) / 34);
   const distFade = finite(distanceM)
@@ -329,7 +352,7 @@ export function distortReflectionUv(uv, slopeXZ = [0, 0], distortion = 0, distan
 // alternar de modo com a tecla C.
 export const REFLECTION_VIEW_FADE = Object.freeze({ full: 0.60, off: 0.80 });
 export function reflectionViewFactor(viewCos) {
-  if (!finite(viewCos)) return 1;
+  if (!numero(viewCos)) return 1;
   const c = clamp01(Math.abs(viewCos));
   const { full, off } = REFLECTION_VIEW_FADE;
   if (c <= full) return 1;
@@ -375,7 +398,9 @@ export function stepReflectionTimeGate(accS, dtS, quality = 'medium') {
   // sem gate provado: Infinity/'15'/1e308 davam intervalo 0 e due a
   // cada substep (passe planar sem teto, o custo que o gate existe
   // p/ cortar) com acumulador NaN. Fail-closed = não renderiza.
-  if (!preset?.planar || !finite(preset.updateHz)
+  // planar só boolean true: 'false'/1 coagidos truthy ligavam o
+  // passe mais caro sem preset declarado (preset real é boolean).
+  if (preset?.planar !== true || !finite(preset.updateHz)
       || preset.updateHz < 1 || preset.updateHz > 60) {
     return { accS: 0, due: false, intervalS: Infinity };
   }
@@ -406,10 +431,11 @@ export function sampleAnalyticReflection(entrada) {
   const sunElevationDeg = campo(entrada, 'sunElevationDeg', 57);
   const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
   const quality = campo(entrada, 'quality', 'medium');
-  const config = campo(entrada, 'config', CANDIDATE_WATER_REFLECTION);
+  const config = configFotoValida(
+    campo(entrada, 'config', CANDIDATE_WATER_REFLECTION));
   const nFoto = vec3Foto(campo(entrada, 'normal', [0, 1, 0]));
   const vFoto = vec3Foto(campo(entrada, 'viewDir', [0, 1, 0]));
-  if (!nFoto || !vFoto || !validateWaterReflection(config).ok) return [0, 0, 0];
+  if (!nFoto || !vFoto || !config) return [0, 0, 0];
   const n = normalize(nFoto); const v = normalize(vFoto);
   if (!n || !v) return [0, 0, 0];
   const d = dot(n, v);
@@ -418,8 +444,8 @@ export function sampleAnalyticReflection(entrada) {
     normal: n, viewDir: v, sunElevationDeg, underwaterBlend, quality, config,
   });
   const sky = skyReflectionColor(reflectDir, { sunDirection, sunElevationDeg, config });
-  const glitter = sunGlitter({ normal: n, viewDir: v, sunDirection, roughness: campo(config, 'roughness') });
-  const sunColor = vec3Foto(campo(config, 'sunColor'));
+  const glitter = sunGlitter({ normal: n, viewDir: v, sunDirection, roughness: config.roughness });
+  const sunColor = config.sunColor;
   if (!sunColor) return [0, 0, 0];
   const w = weights.planarWeight + weights.skyWeight;
   return [0, 1, 2].map((i) => clamp01(sky[i] * w + sunColor[i] * glitter * w));

@@ -14,13 +14,12 @@
 // motivo declarado no snapshot. ?menu=1 forca o menu mesmo em
 // automacao (smoke/screenshot desta tela).
 import { lerSaveMissaoDetalhado, limparSaveMissao, resumoSaveMissao } from './saveMissao.js';
-import { loadSettings, normalizeSettings, numeroValido, paramsDaBuscaUrl, QUALIDADES, travaClimaVidaDaUrl, SETTINGS_KEY, storagePodeGravar } from './pauseMenu.js';
+import { loadSettings, normalizeSettings, numeroValido, paramsDaBuscaUrl, QUALIDADES, LIMITES_FPS, travaClimaVidaDaUrl, SETTINGS_KEY, storagePodeGravar } from './pauseMenu.js';
 import { climaValido } from './clima.js';
 import { CAMERA_KEY, MODOS, ROTULOS_MODO_CAMERA, modoPorNome } from './cameraVocabulario.js';
 import { creditosHtml } from './creditosCore.mjs';
-import { prenderTabDialogo, ligarOuvinte, desligarOuvinte, definirAtributo, mexerClasse, objetoOpcoes, listaOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, impedirEvento, consultarElemento, escreverCampo, documentoElemento, elementoAtivo, focarElemento, gravarStorageConferido } from './dialogoFoco.js';
-import { criarRelogioSeguro, mensagemDeErro } from './bootScreen.js';
-import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
+import { prenderTabDialogo, ligarOuvinte, desligarOuvinte, definirAtributo, mexerClasse, objetoOpcoes, listaOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, impedirEvento, consultarElemento, escreverCampo, documentoElemento, elementoAtivo, focarElemento, gravarStorageConferido, parseJsonStorage } from './dialogoFoco.js';
+import { criarRelogioSeguro, mensagemDeErro, DETALHE_BOOT_MAX, MENSAGEM_ERRO_BOOT_MAX } from './bootScreen.js';
 import { lerResumoMissao, RESUMO_KEY, tetoPontosRecorde } from './objetivoTutorial.js';
 
 // Congeladas (mesma regua dos vocabularios clima/camera):
@@ -98,7 +97,11 @@ function normalizarBootSnap(bruto) {
   const campo = (objeto, chave) => {
     try { return objeto[chave]; } catch { return undefined; }
   };
-  const texto = (valor) => (typeof valor === 'string' && valor ? valor : null);
+  // Texto com o teto do produtor (SSOT bootScreen): snapshot de
+  // boot antigo/quebrado com rotulo/detalhe/mensagem de megabytes
+  // era escrito cru no painel a cada tick do polling.
+  const texto = (valor, teto = DETALHE_BOOT_MAX) => (typeof valor === 'string' && valor
+    ? valor.slice(0, teto) : null);
   const status = campo(bruto, 'status');
   const progresso = campo(bruto, 'progresso');
   const erroBruto = campo(bruto, 'erro');
@@ -106,7 +109,7 @@ function normalizarBootSnap(bruto) {
     ? {
       titulo: texto(campo(erroBruto, 'titulo')),
       dica: texto(campo(erroBruto, 'dica')),
-      mensagem: texto(campo(erroBruto, 'mensagem')),
+      mensagem: texto(campo(erroBruto, 'mensagem'), MENSAGEM_ERRO_BOOT_MAX),
     }
     : null;
   return {
@@ -336,7 +339,7 @@ function normalizarResumoMenu(rBruto) {
 }
 export function lerRecordeMenu(storage) {
   try {
-    return normalizarRecordeMenu(parseJsonEstrito(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null'));
+    return normalizarRecordeMenu(parseJsonStorage(storage?.getItem?.(RECORDE_KEY_MENU)));
   } catch { return null; }
 }
 
@@ -352,7 +355,7 @@ const alturaTopDownValidaMenu = (v) => (Number.isFinite(v)
 
 export function lerCameraSalvaMenu(storage) {
   try {
-    const c = parseJsonEstrito(storage?.getItem?.(CAMERA_KEY) ?? 'null');
+    const c = parseJsonStorage(storage?.getItem?.(CAMERA_KEY));
     if (!c || typeof c !== 'object' || Array.isArray(c) || !MODOS.includes(c.modo)) return null;
     return { modo: c.modo, alturaTopDown: alturaTopDownValidaMenu(c.alturaTopDown) };
   } catch { return null; }
@@ -383,20 +386,47 @@ const CAMPOS_OPCOES_MENU = ['qualidade', 'clima', 'fov', ...OPCOES_CAMERA_MENU];
 const camposOpcoesMenu = (settings) => Object.fromEntries(
   CAMPOS_OPCOES_MENU.map((chave) => [chave, settings[chave]]));
 function salvarOpcoesMenu(storage, settings, chavesAlteradas) {
-  if (!storagePodeGravar(storage)) return false;
+  if (!storagePodeGravar(storage)) return { persistidas: false, settings };
   let texto;
-  try { texto = storage.getItem?.(SETTINGS_KEY) ?? 'null'; }
-  catch { return false; } // ilegivel: nao sobrescreve o que nao leu
+  try { texto = storage.getItem?.(SETTINGS_KEY) ?? null; }
+  catch { return { persistidas: false, settings }; } // ilegivel: nao sobrescreve o que nao leu
   let bruto = null;
-  try { bruto = parseJsonEstrito(texto); } catch { bruto = null; }
+  try { bruto = parseJsonStorage(texto); } catch { bruto = null; }
   const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
   const gravadas = {};
-  for (const chave of ['maxFps', 'sensibilidade', 'mudo', 'mostrarHud']) {
-    if (Object.hasOwn(atual, chave)) gravadas[chave] = atual[chave];
-  }
+  // Campo da pausa ja salvo so acompanha se valido no dominio do
+  // produtor (mesma regua da chave de camera abaixo): valor
+  // corrompido/gigante (maxFps objeto, sensibilidade/mudo texto de
+  // megabytes) era copiado cru e reescrito a cada mexida no menu
+  // p/ sempre, ate a quota recusar e a opcao nunca salvar. Fora da
+  // regua vale ausente: a pausa le o default dela, sem o menu
+  // congelar default nenhum no lugar.
+  if (LIMITES_FPS.includes(atual.maxFps)) gravadas.maxFps = atual.maxFps;
+  if (Number.isFinite(atual.sensibilidade)
+    && atual.sensibilidade >= 0.3 && atual.sensibilidade <= 2)
+    gravadas.sensibilidade = atual.sensibilidade;
+  if (typeof atual.mudo === 'boolean') gravadas.mudo = atual.mudo;
+  if (typeof atual.mostrarHud === 'boolean') gravadas.mostrarHud = atual.mostrarHud;
   const alteradas = new Set(chavesAlteradas);
+  // Outra aba gravando depois da criacao deste menu nao e
+  // revertida pela mexida daqui (mesma fusao da pausa): o
+  // vigente e foto da criacao, entao campo do menu ja salvo
+  // voltava ao valor velho desta aba no disco e no aviso.
+  // Campo presente no disco, valido exato no schema e nao
+  // alterado nesta mexida e preservado do disco e adotado no
+  // vigente devolvido; alterado aqui vence, como o clique mais
+  // recente. Presente invalido segue a limpeza de antes (vale
+  // o vigente limpo), sem adotar corrupcao.
+  const doDisco = normalizeSettings(atual, settings);
+  const vigentes = { ...settings };
   for (const chave of CAMPOS_OPCOES_MENU) {
-    if (alteradas.has(chave) || Object.hasOwn(atual, chave)) {
+    if (alteradas.has(chave)) {
+      gravadas[chave] = settings[chave];
+    } else if (Object.hasOwn(atual, chave)
+      && Object.is(doDisco[chave], atual[chave])) {
+      gravadas[chave] = atual[chave];
+      vigentes[chave] = atual[chave];
+    } else if (Object.hasOwn(atual, chave)) {
       gravadas[chave] = settings[chave];
     }
   }
@@ -405,30 +435,48 @@ function salvarOpcoesMenu(storage, settings, chavesAlteradas) {
   // quota reescrevia o identico, falhava de novo e a nota declarava
   // a opcao nao salva com ela no disco.
   if (Object.keys(gravadas).every((chave) => Object.hasOwn(atual, chave)
-    && Object.is(atual[chave], gravadas[chave]))) return true;
-  return gravarStorageConferido(storage, SETTINGS_KEY, JSON.stringify(gravadas));
+    && Object.is(atual[chave], gravadas[chave])))
+    return { persistidas: true, settings: vigentes };
+  return { persistidas: gravarStorageConferido(storage, SETTINGS_KEY,
+    JSON.stringify(gravadas)), settings: vigentes };
 }
 
 export function salvarCameraModoMenu(storage, modo) {
   if (!MODOS.includes(modo) || !storagePodeGravar(storage)) return false;
   let texto;
-  try { texto = storage.getItem?.(CAMERA_KEY) ?? 'null'; }
+  try { texto = storage.getItem?.(CAMERA_KEY) ?? null; }
   catch { return false; } // ilegivel: nao sobrescreve o que nao leu
   let bruto = null;
   // JSON corrompido na chave nao pode travar o salvar p/ sempre: o
   // leitor ja o trata como ausente, entao a base e vazia e o modo
   // novo sobrescreve a corrupcao (como array/primitivo abaixo).
-  try { bruto = parseJsonEstrito(texto); } catch { bruto = null; }
+  try { bruto = parseJsonStorage(texto); } catch { bruto = null; }
   // So objeto plano preserva altura/distancia/lado; primitivo ou
   // array corrompido nao vira spread de indices na chave nova.
+  // Preserva so os campos conhecidos e validos, nao o objeto
+  // inteiro: campo desconhecido gigante/corrompido na chave era
+  // reescrito a cada troca de modo p/ sempre (sonda: 100 KB de
+  // lixo sobreviviam ao salvar), ate a quota recusar a escrita e
+  // o modo nunca salvar. Altura na faixa do produtor (mesma
+  // regua do leitor, valor exato), distancia no dominio do
+  // parametro da camera (0..100 m) e lado so +-1.
   const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
+  const preservado = {};
+  if (Number.isFinite(atual.alturaTopDown)
+    && atual.alturaTopDown >= 24 && atual.alturaTopDown <= 150)
+    preservado.alturaTopDown = atual.alturaTopDown;
+  if (Number.isFinite(atual.distanciaTp)
+    && atual.distanciaTp >= 0 && atual.distanciaTp <= 100)
+    preservado.distanciaTp = atual.distanciaTp;
+  if (atual.ladoOmbro === 1 || atual.ladoOmbro === -1)
+    preservado.ladoOmbro = atual.ladoOmbro;
   // Modo ja salvo nao reescreve (mesma regua sem-mudanca das
   // settings): reescrever o mesmo valor com o storage cheio
   // devolvia false e a nota declarava a camera nao salva com ela
   // ja no disco (ex.: adocao da fila pre-menu com o modo vigente).
   if (atual.modo === modo) return true;
   return gravarStorageConferido(storage, CAMERA_KEY,
-    JSON.stringify({ ...atual, modo }));
+    JSON.stringify({ ...preservado, modo }));
 }
 
 export function formatarTempoMs(ms) {
@@ -588,6 +636,17 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     search: searchSessao,
     webdriver: campo('webdriver') ?? Boolean(globalThis.navigator?.webdriver),
   });
+  // T0 do shim inline e entrada nao confiavel como o registro
+  // pre-menu (watchdog/emMs ja passam pela regua de finito): o
+  // valor cru entrava no estado e o snapshot subtraia dele —
+  // Object.create(null) lancava TypeError no snapshot() e string
+  // publicava tempoVisivelAteInterativoMs NaN. So performance.now
+  // de verdade (finito, >= 0) vale; resto e sem T0 declarado.
+  let menuVisivelEmMs = null;
+  try {
+    const t0Menu = globalThis.__ALL_SAINTS_MENU_T0__;
+    menuVisivelEmMs = Number.isFinite(t0Menu) && t0Menu >= 0 ? t0Menu : null;
+  } catch { menuVisivelEmMs = null; }
   const estado = {
     estado: decisao.autostart ? 'jogando' : 'menu-carregando',
     autostart: decisao.autostart,
@@ -599,7 +658,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     progresso: 0,
     iniciadoEm: agora(),
     entrouEm: null,
-    menuVisivelEmMs: globalThis.__ALL_SAINTS_MENU_T0__ ?? null,
+    menuVisivelEmMs,
     // Rodada 6: visivel != interativo. O markup inline pinta cedo
     // (menuVisivelEmMs, performance.now do index), mas os botoes so
     // respondem quando este modulo liga os listeners — sob saturacao
@@ -630,13 +689,16 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   let saveMissao = leituraSave.save;
   // Save presente mas ilegivel: declara no cartao e limpa a chave
   // (nunca em autostart: automacao nao muta o perfil) (C5).
-  const saveDescartado = leituraSave.descartado
+  let saveDescartado = leituraSave.descartado
     ? { motivo: leituraSave.motivo,
         chaveLimpa: !decisao.autostart && limparSaveMissao(storage) }
     : null;
   let missaoCompleta = null;
   let pontosSaveMenu = null;
   let recomecarFalhou = false;
+  // Recomecar explicito nesta aba vence a releitura do disco no
+  // entrar: outra aba gravando depois nao desfaz o clique daqui.
+  let recomecouNestaAba = false;
   // Rodada 5: opções vigentes lidas do mesmo storage da pausa/câmera.
   let opcoesMenu = loadSettings(storage);
   let cameraModoMenu = lerCameraSalvaMenu(storage)?.modo ?? 'top-down';
@@ -906,8 +968,10 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       // congela default nenhum no disco.
       if (opcoesMenu[chave] !== anterior) {
         chavesOpcoesNaoSalvas.add(chave);
-        settingsPersistidas = salvarOpcoesMenu(
+        const salva = salvarOpcoesMenu(
           storage, opcoesMenu, chavesOpcoesNaoSalvas);
+        settingsPersistidas = salva.persistidas;
+        opcoesMenu = salva.settings;
         if (settingsPersistidas) chavesOpcoesNaoSalvas.clear();
       }
     }
@@ -996,7 +1060,13 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
           marcos: [...estado.anuncios.ids] } },
       fonteProgresso: estado.fonteProgresso,
       disposed,
-      eta: estado.eta,
+      // Snapshot e fotografia (mesma regua do boot): eta/save/
+      // saveDescartado crus eram os objetos vivos do menu — quem
+      // consome o snapshot (smoke/diagnostico) mutando o recebido
+      // envenenava o snapshot seguinte e o cartao (motivo de
+      // descarte mutado sumia da nota no proximo montarResumoMenu).
+      // Os tres sao planos (primitivos), copia rasa basta.
+      eta: estado.eta ? { ...estado.eta } : null,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
       opcoes: {
         painelAberto: opcoesAbertas,
@@ -1010,8 +1080,8 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
         missaoCompleta,
         continuar: missao.continuar,
         modoEntrada: estado.modoEntrada,
-        save: missao.save,
-        saveDescartado,
+        save: missao.save ? { ...missao.save } : null,
+        saveDescartado: saveDescartado ? { ...saveDescartado } : null,
         recomecarFalhou,
         recordeTexto: missao.recordeTexto,
         cameraTexto: missao.cameraTexto,
@@ -1057,7 +1127,10 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   }
 
   function reverterEntrada(error) {
-    estado.erroEntrada = mensagemDeErro(error);
+    // Mesmo teto da mensagem de erro do boot (SSOT bootScreen):
+    // erro de entrada com payload gigante ecoava inteiro no
+    // snapshot, no cartao e no anuncio ao leitor de tela.
+    estado.erroEntrada = mensagemDeErro(error).slice(0, MENSAGEM_ERRO_BOOT_MAX);
     if (disposed) return;
     // O clique que falhou nao vale p/ sempre: com clicouJogar ainda
     // true, o proximo atualizar() (tick do polling fallback ou evento
@@ -1097,6 +1170,31 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
 
   function entrar() {
     if (estado.estado === 'jogando' && estado.entrouEm != null) return snapshot();
+    // O save lido na criacao envelhece com o menu aberto: outra
+    // aba/sessao avancando (ou recomecando e limpando a chave)
+    // depois era ignorada e o Continuar restaurava a foto velha —
+    // o autosave seguinte apagava o progresso dela, ou ressuscitava
+    // save ja apagado. Rele o disco no clique (mesma fusao da
+    // pausa/recorde): fresco valido adota, ausente provado vale
+    // novo, presente-invalido descarta declarado como na criacao.
+    // Storage ilegivel nao prova ausencia: vale a foto ja lida.
+    // Autostart nao entra por aqui nem muta o perfil; recomecar
+    // explicito nesta aba nao e desfeito pela releitura.
+    if (!estado.autostart && !recomecouNestaAba) {
+      const leitura = lerSaveMissaoDetalhado(storage);
+      if (leitura.motivo !== 'storage-ilegivel'
+        && JSON.stringify(leitura.save) !== JSON.stringify(saveMissao)) {
+        saveMissao = leitura.save;
+        estado.modoEntrada = saveMissao ? 'continuar' : 'novo';
+        // Pontos recalculados eram do save velho: sem recalculo
+        // novo, o cartao nao promete numero do progresso trocado.
+        pontosSaveMenu = null;
+        saveDescartado = leitura.descartado
+          ? { motivo: leitura.motivo, chaveLimpa: limparSaveMissao(storage) }
+          : null;
+        missao = montarResumoMenu();
+      }
+    }
     estado.estado = 'jogando';
     estado.entrouEm = agora();
     estado.erroEntrada = null;
@@ -1314,6 +1412,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       return;
     }
     recomecarFalhou = false;
+    recomecouNestaAba = true;
     saveMissao = null;
     estado.modoEntrada = 'novo';
     missao = montarResumoMenu();
@@ -1434,8 +1533,15 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       : tecla === 'ArrowUp' || tecla === 'ArrowLeft' ? -1 : 0;
     const home = tecla === 'Home'; const end = tecla === 'End';
     if (!passo && !home && !end) return;
+    // Retry so entra em erro: ele mora no painel [hidden] do erro e
+    // o hidden proprio segue false fora dele — incluir sempre
+    // focava acao invisivel no ciclo normal. Fora da lista, a seta
+    // no retry (foco inicial do erro, unica acao primaria com o
+    // Jogar desabilitado) era morta e o ciclo/End pulavam ele.
+    // Shim pre-interativo do index.html idem (painel de erro visivel).
     const acoes = [[el.jogar, 'jogar'], [el.recomecar, 'recomecar'],
-      [el.controles, 'controles'], [el.opcoes, 'opcoes'], [el.creditos, 'creditos']]
+      [el.controles, 'controles'], [el.opcoes, 'opcoes'], [el.creditos, 'creditos'],
+      ...(estado.estado === 'erro' ? [[el.retry, 'retry']] : [])]
       .filter(([b]) => b && campoEvento(b, 'hidden') !== true && campoEvento(b, 'disabled') !== true);
     const documento = campoEvento(elemento, 'ownerDocument');
     const ativo = documento === CAMPO_ILEGIVEL ? null

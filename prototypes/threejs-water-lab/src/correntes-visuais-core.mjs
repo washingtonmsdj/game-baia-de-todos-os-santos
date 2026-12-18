@@ -120,16 +120,26 @@ function zonasDe(doc) {
 // Vetor base p/ assar: sampleCurrent com a maré removida das zonas
 // (fator 1). O shader multiplica pelo fator de maré do frame — uma
 // textura estática serve enchente e vazante (reversão incluída).
-export function vetorBaseCorrente(doc, x, z) {
+// O bake do campo-costa chama o amostrador por texel (até 512²):
+// refotografar as zonas a cada texel custava ~4x o sampleCurrent
+// direto (sonda: 262k texels/1 zona 3,0 s × 0,78 s; 256 zonas
+// 4,8 s × 1,0 s por 2k chamadas) — a fábrica fotografa uma vez e o
+// bake só amostra. É fotografia do bake: mutar o doc depois de
+// criar o amostrador não muda o vetor assado (o runtime cria o
+// amostrador do mesmo doc já validado no boot).
+export function criarAmostradorVetorBase(doc) {
   // Mesma defesa do sampleCurrent/estadoMare: zones não-array ou zona
   // nula/primitiva no dado não lança nem derruba o bake do campo-costa
   // (o correnteAt que lança é desligado na 1ª texel e a corrente
   // visual some inteira, divergindo do gameplay que ignora a zona
   // quebrada e soma as válidas).
   const zonas = zonasDe(doc);
-  if (!zonas.length) return { vx: 0, vz: 0, speed: 0 };
+  if (!zonas.length) return () => ({ vx: 0, vz: 0, speed: 0 });
   const semMare = { zones: zonas.map(({ tide, ...zona }) => zona) };
-  return sampleCurrent(semMare, x, z, 0);
+  return (x, z) => sampleCurrent(semMare, x, z, 0);
+}
+export function vetorBaseCorrente(doc, x, z) {
+  return criarAmostradorVetorBase(doc)(x, z);
 }
 
 // Estado visual da maré no instante t: fator (multiplica o vetor
@@ -163,9 +173,14 @@ export function estadoMare(doc, t_s = 0, config = CANDIDATE_CORRENTES_VISUAIS) {
     return { fator: 1, nivelM: 0, zonaId: null, approved: false };
   }
   // Identidade aparada, mesma régua do validateCurrents: id só de
-  // espaços não identifica a zona dominante no snapshot.
-  const zonaId = typeof zona.id === 'string' && zona.id.trim()
-    ? zona.id.trim() : null;
+  // espaços não identifica a zona dominante no snapshot. Acima do
+  // teto de texto do diagnóstico (160) idem: id gigante ecoava
+  // inteiro no snapshot por frame, e truncar fingiria a identidade
+  // de outra zona com o mesmo prefixo — não identifica, mas o
+  // fator/nível da dominante seguem exatos.
+  const idAparado = typeof zona.id === 'string' ? zona.id.trim() : '';
+  const zonaId = idAparado
+    && idAparado.length <= CORRENTE_LIMITES.idZonaMax ? idAparado : null;
   // Maré malformada = fator 0 (mesma semântica de tideFactor no
   // gameplay) e nível neutro 0: clamp de NaN daria nivelM NaN no
   // uniforme do shader, e período <= 0 inventaria nível extremo.

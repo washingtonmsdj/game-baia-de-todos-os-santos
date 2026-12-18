@@ -129,16 +129,89 @@ def _glb_stats(payload):
         buffer_index = view.get('buffer')
         byte_length = view.get('byteLength')
         byte_offset = view.get('byteOffset', 0)
+        byte_stride = view.get('byteStride')
         if not _is_int(buffer_index) \
                 or not 0 <= buffer_index < len(buffers) \
                 or not _is_int(byte_length) or byte_length < 0 \
                 or not _is_int(byte_offset) or byte_offset < 0 \
                 or byte_offset + byte_length \
-                > buffers[buffer_index]['byteLength']:
+                > buffers[buffer_index]['byteLength'] \
+                or (byte_stride is not None
+                    and (not _is_int(byte_stride)
+                         or not 4 <= byte_stride <= 252
+                         or byte_stride % 4)):
             return None
     meshes, accessors = doc.get('meshes', []), doc.get('accessors', [])
     if not isinstance(meshes, list) or not isinstance(accessors, list):
         return None
+    # Accessor também é conferido contra a bufferView: buffers/views
+    # sãos com accessor apontando p/ view inexistente, byteOffset além
+    # da view, count estourando o dado ou componentType/type inventados
+    # media triângulos no JSON e passava como GLB são — o loader é que
+    # quebrava no runtime (sonda 18/12). Sem bufferView é accessor
+    # zerado/sparse válido do glTF e segue; com bufferView, o intervalo
+    # [byteOffset, byteOffset+(count-1)*stride+elemento] tem de caber.
+    component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4,
+                       5126: 4}
+    type_components = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4,
+                       'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
+
+    def _intervalo_cabe(view_index, offset, count, element, stride=None):
+        if not _is_int(view_index) \
+                or not 0 <= view_index < len(buffer_views) \
+                or not _is_int(offset) or offset < 0:
+            return False
+        if count == 0:
+            return offset <= buffer_views[view_index]['byteLength']
+        passo = element if stride is None else stride
+        return offset + (count - 1) * passo + element \
+            <= buffer_views[view_index]['byteLength']
+
+    for accessor in accessors:
+        if not isinstance(accessor, dict):
+            return None
+        count = accessor.get('count')
+        component = component_bytes.get(accessor.get('componentType')) \
+            if _is_int(accessor.get('componentType')) else None
+        components = type_components.get(accessor.get('type')) \
+            if isinstance(accessor.get('type'), str) else None
+        if not _is_int(count) or count < 0 \
+                or component is None or components is None:
+            return None
+        element = component * components
+        if 'bufferView' in accessor:
+            view_index = accessor['bufferView']
+            stride = buffer_views[view_index].get('byteStride') \
+                if _is_int(view_index) \
+                and 0 <= view_index < len(buffer_views) else None
+            if stride is not None and stride < element:
+                return None
+            if not _intervalo_cabe(view_index,
+                                   accessor.get('byteOffset', 0),
+                                   count, element, stride):
+                return None
+        elif accessor.get('byteOffset', 0) != 0:
+            return None  # byteOffset sem bufferView não endereça nada
+        sparse = accessor.get('sparse')
+        if sparse is not None:
+            if not isinstance(sparse, dict):
+                return None
+            sparse_count = sparse.get('count')
+            indices = _obj(sparse.get('indices'))
+            values = _obj(sparse.get('values'))
+            index_bytes = {5121: 1, 5123: 2, 5125: 4}.get(
+                indices.get('componentType')) \
+                if _is_int(indices.get('componentType')) else None
+            if not _is_int(sparse_count) \
+                    or not 0 <= sparse_count <= count \
+                    or index_bytes is None \
+                    or not _intervalo_cabe(indices.get('bufferView'),
+                                           indices.get('byteOffset', 0),
+                                           sparse_count, index_bytes) \
+                    or not _intervalo_cabe(values.get('bufferView'),
+                                           values.get('byteOffset', 0),
+                                           sparse_count, element):
+                return None
     triangles = draw_calls = 0
     for mesh in meshes:
         primitives = mesh.get('primitives') if isinstance(mesh, dict) else None

@@ -95,6 +95,35 @@ for (const docQuebrado of [
 }
 assert.equal(authoredSidewalkPlacements({ meshes: 'lixo' }), null,
   'meshes não-lista = sem calcada declarada');
+// Proxy revogado/getter hostil na fronteira do doc lançava na
+// checagem de tipo crua (Array.isArray/doc.meshes) em vez de a
+// fonte quebrada valer ausente: sem calcada provada = null, e
+// campo quebrado ao lado da rede sã não muda placement nenhum.
+const revogado = (v) => { const r = Proxy.revocable(v, {}); r.revoke();
+  return r.proxy; };
+assert.equal(authoredSidewalkPlacements({ meshes: revogado([]) }), null,
+  'meshes revogado nao e calcada');
+assert.equal(authoredSidewalkPlacements(revogado({ meshes: [] })), null,
+  'doc revogado nao e calcada');
+assert.equal(authoredSidewalkPlacements(
+  Object.defineProperty({}, 'meshes', { get() { throw new Error('boom'); } })),
+  null, 'getter hostil em meshes nao e calcada');
+for (const docQuebrado of [
+  { ...doc, meshes: [revogado({}),
+    { layer: 'visual', role: 'sidewalk', positions: revogado([]),
+      indices: [] }, ...doc.meshes] },
+  { ...doc, building_collision: { obstacles: revogado([]) },
+    decals: revogado({}), navigation: revogado({}),
+    streaming: revogado({}) },
+]) {
+  const r = authoredSidewalkPlacements(docQuebrado);
+  assert.ok(r.stats.aceitos >= 3,
+    'campo revogado derrubou os placements sãos');
+}
+assert.deepEqual(authoredSidewalkPlacements(
+  { ...doc, decals: revogado({}), navigation: revogado({}) },
+  { focoPontos: revogado([]) }).placements, r1.placements,
+  'decals/navigation/foco revogados mudaram os placements sãos');
 for (const spacing of [0, -15, Number.NaN, '15']) {
   assert.deepEqual(
     authoredSidewalkPlacements(doc, { spacing }).placements, r1.placements,
@@ -299,6 +328,18 @@ assert.ok(!rUmLado.placements.bollards.some((b) => b.bocaZebra));
 const rSemEixo = authoredSidewalkPlacements({ ...docZebra, navigation: undefined });
 assert.equal(rSemEixo.stats.balizadoresBocaZebra, 0);
 assert.equal(rSemEixo.stats.bocasZebraSemPar, 2);
+// Zebra com pontos demais no mesmo crossing (listra duplicada/
+// corrompida, dentro do teto de contagem das listas): o
+// Math.max(...proj) estourava a pilha com RangeError e derrubava
+// a vida visual inteira. Min/max por laço: mesmo par confirmado.
+const cantosZebra = docZebra.decals.items[0].quad;
+const rZebraGrande = authoredSidewalkPlacements({ ...docZebra,
+  decals: { items: [{ kind: 'zebra', crossing: 'zebra-teste',
+    quad: Array.from({ length: 132000 },
+      (_, i) => cantosZebra[i % cantosZebra.length]) }] } });
+assert.equal(rZebraGrande.stats.bocasZebraConfirmadas, 2,
+  `confirmadas=${rZebraGrande.stats.bocasZebraConfirmadas}`);
+assert.equal(rZebraGrande.stats.balizadoresBocaZebra, 4);
 // Rua atual na bussola: mesmo nome do minimapa (corredor compartilhado)
 // no snapshot/dataset/aria; sem nome, motivo declarado.
 const elBussolaRua = elFalso();
@@ -439,6 +480,15 @@ assert.equal(rTeto.stats.bocasSemZebraDistFocoMax, null);
 const pertoDoFoco = (lista) => lista.filter((b) => b.x < -200).length;
 assert.ok(pertoDoFoco(bocaFoco) > pertoDoFoco(bocaStride),
   `foco nao priorizou: ${pertoDoFoco(bocaFoco)} vs stride ${pertoDoFoco(bocaStride)}`);
+// Foco do corredor com pontos demais (rota longa/duplicada): o
+// Math.min(...foco) estourava a pilha igual ao da zebra acima.
+// Distância por laço: mesma priorização do foco de 1 ponto.
+const rFocoGrande = authoredSidewalkPlacements(docTeto,
+  { focoPontos: Array.from({ length: 132000 }, () => [-400, 50, 0]) });
+assert.equal(rFocoGrande.stats.focoCorredorPontos, 132000);
+assert.equal(rFocoGrande.stats.bocasSemZebraPertoCorredor, 12);
+assert.equal(rFocoGrande.stats.bocasSemZebraDistFocoMax,
+  rFoco.stats.bocasSemZebraDistFocoMax);
 // Clima opt-in declarado (rodada 9): padrao dia, sem fingir hora/clima
 // real; crepusculo/nevoa/chuva so por opcao/URL, setClima ao vivo.
 assert.match(fonteVida, /CLIMAS_VIDA = CLIMAS; \/\/ reexport do SSOT/);
@@ -464,6 +514,16 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
     'trecho nao compartilha familia de copa');
   assert.ok(familiaCopaArvore(a).tons.includes(corCopaArvore(a)));
   assert.equal(corCopaArvore(a), corCopaArvore({ ...a }), 'copa nao deterministica');
+  // Tabela SSOT congelada: mutar o retorno de familiaCopaArvore
+  // envenenava nome/tons de todo o trecho (tons esvaziado =>
+  // corCopaArvore undefined), como MOLHADO_CLIMA antes do freeze.
+  const familiaA = familiaCopaArvore(a);
+  assert.ok(Object.isFrozen(familiaA) && Object.isFrozen(familiaA.tons),
+    'familia de copa mutavel');
+  assert.throws(() => { familiaA.nome = 'envenenada'; }, TypeError);
+  assert.throws(() => { familiaA.tons.length = 0; }, TypeError);
+  assert.ok(familiaCopaArvore(a).tons.includes(corCopaArvore(a)),
+    'mutacao do retorno envenenou a copa do trecho');
   // Rede larga usa mais de uma familia (variacao real, nao monocultura).
   const familias = new Set();
   for (let x = -400; x <= 500; x += 37) for (let z = -600; z <= 300; z += 41)
@@ -574,6 +634,27 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
     assert.equal(origCor.color, null, 'cor quebrada virou original');
     assert.equal(mCor.color.getHex(), 0xffffff, 'cor quebrada envenenou o material');
   }
+  // Componente finito absurdo satura em [0,1] como o roughness:
+  // 1e308/negativo era capturado cru, a chuva gravava 8e307 e o
+  // dia restaurava o absurdo p/ sempre.
+  for (const [corAbsurda, saturada] of [
+    [{ r: 1e308, g: 0.5, b: -50 }, [1, 0.5, 0]],
+    [{ r: 2, g: -1, b: 0.25 }, [1, 0, 0.25]],
+  ]) {
+    const mCorAbsurda = new THREE.MeshStandardMaterial(
+      { color: 0xffffff, roughness: 0.9 });
+    const origCorAbsurda = aplicarMolhadoMaterial(mCorAbsurda, 'chuva',
+      { roughness: 0.9, color: corAbsurda });
+    assert.deepEqual(
+      [origCorAbsurda.color.r, origCorAbsurda.color.g, origCorAbsurda.color.b],
+      saturada, 'componente absurdo nao saturou em [0,1]');
+    assert.ok([mCorAbsurda.color.r, mCorAbsurda.color.g, mCorAbsurda.color.b]
+      .every((v) => v >= 0 && v <= 1), 'chuva gravou cor fora do dominio');
+    aplicarMolhadoMaterial(mCorAbsurda, 'dia', origCorAbsurda);
+    assert.deepEqual(
+      [mCorAbsurda.color.r, mCorAbsurda.color.g, mCorAbsurda.color.b],
+      saturada, 'dia nao restaurou a cor saturada');
+  }
   // Material congelado não derruba o setClima dos demais registros.
   const mCongelado = Object.freeze(
     new THREE.MeshStandardMaterial({ color: 0x5b5752, roughness: 0.92 }));
@@ -674,6 +755,21 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   listaRevogada.revoke();
   assert.equal(sombrasPredioContato(docObstaculos(listaRevogada.proxy)).total, 0,
     'obstacles revogado nao valeu ausente');
+  // Lista esparsa gigante sem teto fotografava buraco por ~19 s
+  // (obstacles) na criação da vida visual: acima do teto do tema
+  // vale ilegível — obstacles ausente, vertices no retângulo dos
+  // bounds sãos (área 280), sem travar nem inventar pegada.
+  const obstaclesGigante = new Array(50_000_000);
+  obstaclesGigante[0] = saoPredio;
+  assert.equal(sombrasPredioContato(docObstaculos(obstaclesGigante)).total, 0,
+    'obstacles gigante nao valeu ilegivel');
+  const rVerticesGigante = sombrasPredioContato(docObstaculos([
+    { bounds: [[0, 50, 0], [20, 74, 14]],
+      vertices: new Array(50_000_000) }]));
+  assert.equal(rVerticesGigante.total, 1,
+    'vertices gigante derrubou a sombra dos bounds');
+  assert.equal(rVerticesGigante.lista[0].area, 280,
+    'vertices gigante nao caiu no retangulo dos bounds');
   let leiturasBounds = 0;
   const minMutante = [0, 50, 0];
   Object.defineProperty(minMutante, '0',
@@ -754,6 +850,22 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
     get trees() { throw new Error('boom'); },
     lamps: [{ x: 0, y: 50, z: 0 }],
   }).length, 1, 'lista hostil derrubou as demais categorias');
+  // Lista revogada/índice hostil: Array.isArray/.map crus lançavam
+  // e perdiam a categoria sã ao lado; ilegível vale ausente.
+  const revogada = Proxy.revocable([], {}); revogada.revoke();
+  assert.equal(sombrasContatoProps({ trees: revogada.proxy,
+    lamps: [{ x: 0, y: 50, z: 0 }] }).length, 1,
+  'lista revogada derrubou a sombra da categoria sa');
+  const indiceHostil = [{ x: 0, y: 50, z: 0 }];
+  Object.defineProperty(indiceHostil, '1',
+    { get() { throw new Error('boom-idx'); } });
+  indiceHostil.length = 2;
+  assert.equal(sombrasContatoProps({ trees: indiceHostil }).length, 1,
+    'indice hostil derrubou o prop sao ao lado');
+  assert.equal(pocasChuvaProps({ planters: revogada.proxy }).length, 0);
+  assert.equal(reflexosMolhadosProps({ lamps: indiceHostil,
+    bollards: [{ x: 0, y: 50, z: 0, travessia: true }] }).length, 1,
+  'indice hostil derrubou o reflexo sao ao lado');
   let leiturasX = 0;
   const mutante = { get x() { leiturasX++; return leiturasX === 1 ? 0 : 1000; },
     y: 50, z: 0, scale: 1 };
@@ -788,6 +900,20 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   }
   assert.deepEqual(Object.keys(REFLEXO_MOLHADO_OPACIDADE).sort(),
     ['chuva', 'crepusculo', 'dia', 'nevoa']);
+  // Tabela SSOT exportada é congelada (régua TIERS_CEU): mutação
+  // de importador não envenena opacidade/molhado dos próximos
+  // setClima — roughness NaN/escurecer absurdo iam crus ao material.
+  const { MOLHADO_CLIMA, molhadoPorClima } =
+    await import('../src/visualLife.js');
+  assert.ok(Object.isFrozen(REFLEXO_MOLHADO_OPACIDADE)
+    && Object.isFrozen(MOLHADO_CLIMA)
+    && Object.values(MOLHADO_CLIMA).every((v) => Object.isFrozen(v)),
+  'tabela de clima molhado mutável');
+  assert.throws(() => { REFLEXO_MOLHADO_OPACIDADE.chuva = 1e308; });
+  assert.throws(() => { MOLHADO_CLIMA.chuva.roughness = NaN; });
+  assert.equal(reflexoMolhadoOpacidade('chuva'), 0.24);
+  assert.deepEqual(molhadoPorClima('chuva'),
+    { roughness: 0.42, escurecer: 0.2 });
   // Fonte: setClima troca opacidade+visibilidade, snapshot declara.
   assert.match(fonteVida, /reflexosMolhados\.material\.opacity = reflexoMolhadoOpacidade\(climaAtual\)/);
   assert.match(fonteVida, /reflexosMolhadosOpacidade/);
@@ -880,4 +1006,147 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.equal(scene3.background, fundoCeu, 'dispose atropelou fundo de outro dono');
   assert.equal(scene3.fog, fogCeu3, 'dispose atropelou fog de outro dono');
   console.log('onda12 vida-visual OK dt/ceu-foco/dispose');
+}
+
+// Config/rede candidatos hostis nao desligam a vida visual inteira:
+// rota/ponto revogado, getter hostil e coordenada Symbol valem
+// ausentes e a rota sa ao lado segue gerando props (routePoints).
+{
+  const THREE = await import('three');
+  const { createVisualLife } = await import('../src/visualLife.js');
+  const revogado = (v) => {
+    const r = Proxy.revocable(v, {}); r.revoke(); return r.proxy;
+  };
+  const a = [0, 10, 0], b = [100, 10, 0];
+  const propsDe = (opcoes) => {
+    const vl = createVisualLife(new THREE.Scene(), opcoes);
+    const s = vl.snapshot();
+    vl.dispose();
+    return s.trees + s.lamps + s.planters;
+  };
+  const sao = propsDe({ config: { routes: [{ points: [a, b] }] } });
+  assert.ok(sao > 0, 'rota sa nao gerou props');
+  assert.equal(propsDe({ config: {
+    get routes() { throw new Error('boom-routes'); },
+    spawn: a, junction: b,
+  } }), sao, 'getter hostil em routes derrubou a vida visual');
+  assert.equal(propsDe({ config: { routes: [
+    revogado({ points: [a, b] }), { points: [a, b] },
+  ] } }), sao, 'rota revogada derrubou a rota sa ao lado');
+  assert.equal(propsDe({ config: { routes: [
+    { points: revogado([a]), path: [a, b] },
+  ] } }), sao, 'points revogado nao caiu no path sao');
+  assert.equal(propsDe({ config: { routes: [
+    { points: [revogado(a), [Symbol('x'), 10, 0], a, b] },
+  ] } }), sao, 'ponto revogado/coordenada Symbol derrubou os props');
+  assert.equal(propsDe({ config: { routes: [] }, roadNetwork: {
+    edges: revogado([]), arestas: [{ points: [a, b] }],
+  } }), sao, 'edges revogado nao caiu nas arestas sas');
+  assert.equal(propsDe({ config: {
+    routes: [{ points: [a, b] }],
+    get spawn() { throw new Error('boom-spawn'); },
+    crossing: { get points() { throw new Error('boom-crossing'); } },
+  } }), sao, 'spawn/crossing hostis derrubaram a vida visual');
+  const esparsa = []; esparsa.length = 50_000_000;
+  esparsa[0] = { points: [a, b] };
+  assert.equal(propsDe({ config: { routes: esparsa, spawn: a, junction: b } }),
+    sao, 'routes esparsa gigante travou/derrubou a criacao');
+  // sampleGround do chamador que lança (ou não-função) vale sem
+  // chão provado: cai no y da âncora e os props sãos seguem, em
+  // vez de a criação inteira lançar e desligar a vida visual.
+  const rotaSa = { routes: [{ points: [a, b] }] };
+  assert.equal(propsDe({ config: rotaSa, sampleGround: () => 10 }), sao,
+    'sampleGround sao mudou os props');
+  assert.equal(propsDe({ config: rotaSa,
+    sampleGround: () => { throw new Error('boom-chao'); } }), sao,
+    'sampleGround que lanca derrubou a vida visual');
+  assert.equal(propsDe({ config: rotaSa, sampleGround: 'chao' }), sao,
+    'sampleGround nao-funcao derrubou a vida visual');
+  let amostras = 0;
+  assert.equal(propsDe({ config: rotaSa, sampleGround: () => {
+    if (++amostras > 2) throw new Error('boom-tarde');
+    return 10;
+  } }), sao, 'sampleGround que lanca no meio derrubou os props');
+  console.log('vida-visual OK config/rede hostis nao desligam props');
+}
+
+// Sombra de prédio: a leitura das malhas de chão do doc candidato
+// era o elo cru restante — meshes com getter hostil, lista
+// revogada ou malha null/layer hostil lançava na criação e
+// derrubava a vida visual inteira, inclusive com a malha sã ao
+// lado. Ilegível vale ausente só naquela malha (sombra usa a
+// baseY declarada) e a sã segue amostrando.
+{
+  const THREE = await import('three');
+  const { createVisualLife } = await import('../src/visualLife.js');
+  const obstaculo = { bounds: [[0, 10, 0], [20, 30, 20]] };
+  const chaoSao = { layer: 'visual', role: 'sidewalk',
+    positions: [0, 10, 0, 30, 10, 0, 30, 10, 30, 0, 10, 30],
+    indices: [0, 1, 2, 0, 2, 3] };
+  const sombraDe = (authoredDoc) => {
+    const vida = createVisualLife(new THREE.Scene(), { authoredDoc });
+    const snap = vida.snapshot();
+    const mesh = vida.object.children
+      .find((c) => c.name === 'sombras-contato-predios');
+    vida.dispose();
+    return { total: snap.sombrasPredio, mesh: Boolean(mesh) };
+  };
+  const sao = sombraDe({ meshes: [chaoSao],
+    building_collision: { obstacles: [obstaculo] } });
+  assert.deepEqual(sao, { total: 1, mesh: true },
+    'doc sao nao gerou a sombra de predio');
+  assert.deepEqual(sombraDe({ meshes: [null, chaoSao],
+    building_collision: { obstacles: [obstaculo] } }), sao,
+    'malha null ao lado da sa derrubou a vida visual');
+  assert.deepEqual(sombraDe({ meshes: [
+    { get layer() { throw new Error('boom-layer'); } }, chaoSao],
+    building_collision: { obstacles: [obstaculo] } }), sao,
+    'layer hostil ao lado da sa derrubou a vida visual');
+  assert.deepEqual(sombraDe({
+    get meshes() { throw new Error('boom-meshes'); },
+    building_collision: { obstacles: [obstaculo] } }), sao,
+    'meshes hostil derrubou a vida visual');
+  const revogada = Proxy.revocable([chaoSao], {});
+  revogada.revoke();
+  assert.deepEqual(sombraDe({ meshes: revogada.proxy,
+    building_collision: { obstacles: [obstaculo] } }), sao,
+    'meshes revogada derrubou a vida visual');
+  console.log('vida-visual OK meshes hostis nao desligam sombra de predio');
+}
+
+// Snapshot é fotografia: copasFamilias/propsStats/motivos saíam
+// crus e mutar o snapshot recebido envenenava o seguinte.
+{
+  const THREE = await import('three');
+  const { createVisualLife } = await import('../src/visualLife.js');
+  const segmentosLongos = [];
+  for (let x = -600; x < 600; x += 10) {
+    segmentosLongos.push({ layer: 'visual', role: 'sidewalk',
+      ...quad(x, x + 10, 10, 16, 50) });
+  }
+  const vida = createVisualLife(new THREE.Scene(), { authoredDoc: {
+    meshes: [...segmentosLongos,
+      { layer: 'visual', role: 'carriageway', ...quad(-600, 600, -6, 8, 49.85) }],
+    building_collision: { obstacles: [] } } });
+  const foto = vida.snapshot();
+  assert.ok(foto.trees > 0 && foto.propsStats.aceitos >= 20,
+    'fixture autoral nao gerou props p/ o snapshot');
+  const copasSas = { ...foto.copasFamilias };
+  const aceitosSao = foto.propsStats.aceitos;
+  foto.copasFamilias.inventada = 999;
+  foto.propsStats.aceitos = 999999;
+  foto.propsStats.bounds.minX = 999999;
+  foto.propsStats.bocasZebraMotivos.semCalcada = 999999;
+  foto.bocasZebraMotivos.semCalcada = 888;
+  const depois = vida.snapshot();
+  assert.deepEqual(depois.copasFamilias, copasSas,
+    'mutar copasFamilias do snapshot envenenou o seguinte');
+  assert.equal(depois.propsStats.aceitos, aceitosSao,
+    'mutar propsStats do snapshot envenenou o seguinte');
+  assert.equal(depois.propsStats.bounds.minX, -600,
+    'mutar bounds aninhado do snapshot envenenou o seguinte');
+  assert.equal(depois.bocasZebraMotivos.semCalcada, 0,
+    'mutar motivos do snapshot envenenou o seguinte');
+  vida.dispose();
+  console.log('vida-visual OK snapshot e fotografia (copas/propsStats/motivos)');
 }

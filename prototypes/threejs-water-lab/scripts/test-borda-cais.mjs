@@ -348,4 +348,21 @@ ok('declared publicado é fotografado e serializável', () => {
   });
 });
 
+ok('retorno/snapshot da margem combinada são cópias', () => {
+  // Regressão espelhada: distanceAt devolvia o próprio `last` e o
+  // snapshot expunha o mesmo nearest — mutar o retorno fazia o
+  // snapshot declarar margem/fonte inventadas.
+  const m = createShoreMargin({
+    coastlineDoc: [[[0, 0], [0, 100]]], shoreEdgeDoc: null,
+  });
+  const d = m.distanceAt(30, 10);
+  d.distanceM = 777; d.nearest.x = 777; d.source = 'inventada';
+  assert.equal(m.snapshot.distanceM, 30);
+  assert.equal(m.snapshot.nearest.x, 0);
+  assert.equal(m.snapshot.source, 'coastline');
+  m.snapshot.nearest.x = 666;
+  assert.equal(m.snapshot.nearest.x, 0);
+  assert.equal(m.distanceAt(30, 10).distanceM, 30);
+});
+
 console.log(`\n${n}/${n} verdes`);

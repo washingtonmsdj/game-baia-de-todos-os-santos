@@ -11,7 +11,7 @@
 // (isso enterraria/flutuaria as pontas): a rampa sai íngreme e o
 // relatório marca `climbable:false` para correção autoral (patamar,
 // switchback ou rampa de verdade), nunca snap fictício.
-import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, LISTA_GEOMETRIA_MAX } from './geometriaQuadCore.mjs';
 
 // Vocabulário público congelado + Set privado decidindo (mesma régua
 // de lateralCollision/streamingGate): Set exportado mutável deixava
@@ -43,7 +43,14 @@ function fotografarArray(v, aceitaView = true) {
   } catch { ehLista = false; }
   if (!ehLista) return null;
   const n = ler(v, 'length');
-  if (!Number.isInteger(n) || n < 0) return null;
+  // Teto de contagem SSOT (LISTA_GEOMETRIA_MAX, mesma régua das
+  // listas irmãs): surfaces/positions/indices esparsos com length
+  // de dezenas de milhões travavam a conversão fotografando buraco
+  // a buraco, mesmo com a escada sã no índice 0. Acima do teto vale
+  // ilegível inteiro (sem rampa/superfície fingida), nunca truncar
+  // em silêncio. Sanidade do dado, não qualidade: GTX 750 é piso.
+  if (!Number.isInteger(n) || n < 0 || n > LISTA_GEOMETRIA_MAX)
+    return null;
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     const item = ler(v, i);

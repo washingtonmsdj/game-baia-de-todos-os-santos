@@ -104,6 +104,16 @@ class TestCheckTamanhoRepo(unittest.TestCase):
             subprocess.run(["git", "add", "rastreado.bin"], cwd=raiz, check=True)
             grande(rastreado)
             self.assertEqual(main(raiz), 0)
+            # Ponteiro malformado só no worktree sobre ponteiro válido
+            # staged é o próximo commit: a isenção do índice não cobre
+            # o disco (sonda 18/12: saía 0; o controle com arquivo
+            # comum staged já reprovava).
+            rastreado.write_text(
+                "version https://git-lfs.github.com/spec/v1\nsize 10\n",
+                encoding="utf-8")
+            self.assertEqual(main(raiz), 1)
+            grande(rastreado)  # materializado de novo: volta a passar
+            self.assertEqual(main(raiz), 0)
 
 
 if __name__ == "__main__":

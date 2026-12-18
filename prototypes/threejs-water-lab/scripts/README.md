@@ -1,6 +1,6 @@
 # scripts/ do lab Three.js
 
-Catálogo regenerado em 17/12/2026 (onda 5, reposição; anterior: onda 4) a partir dos arquivos reais da pasta: **200 scripts `.mjs`** além deste README e de `manifesto-smokes.json` (131 testes unitários JS; 28 smokes vivos; 11 provas/auditorias; 3 passes visuais vivos; 2 smokes de runtime nomeados; 6 gates/núcleos puros; 19 outros). O catálogo anterior já estava atrasado
+Catálogo regenerado em 17/12/2026 (onda 5, reposição; anterior: onda 4) a partir dos arquivos reais da pasta: **201 scripts `.mjs`** além deste README e de `manifesto-smokes.json` (131 testes unitários JS; 28 smokes vivos; 11 provas/auditorias; 3 passes visuais vivos; 2 smokes de runtime nomeados; 7 gates/núcleos puros; 19 outros). O catálogo anterior já estava atrasado
 pelos scripts das ondas 4–5 (testes novos sem registro); este substitui a lista, preservando as
 ressalvas úteis dele. Regenerar o catálogo antes de usar a lista para
 apagar, mover ou declarar órfão qualquer script. Teste/smoke/prova são
@@ -341,10 +341,11 @@ registrar aqui data/máquina/total continua pendente declarado.
 - `runtime-smoke-gates-de.mjs`
 - `runtime-smoke.mjs`
 
-### Gates e núcleos puros (sufixo `-core`) (6)
+### Gates e núcleos puros (sufixo `-core`) (7)
 - `gates-coast.mjs`
 - `gates-de-core.mjs`
 - `janela-adaptativa-core.mjs`
+- `lfs-pointer-core.mjs`
 - `orcamento-runtime-core.mjs`
 - `run-tests-core.mjs`
 - `smoke-canonico-core.mjs`

@@ -207,6 +207,39 @@ check('getter hostil/mutante na partição degrada nomeado, são ao lado segue',
     get source() { throw new Error('boom'); } });
   assert.equal(docHostil.ok, false);
   assert.match(docHostil.errors.join(' '), /proveniência/);
+  // Lista revogada: o próprio Array.isArray lança nela — surfaces/
+  // positions/meshes revogadas derrubavam a partição inteira com o
+  // erro cru, inclusive a camada sã ao lado. Vale ilegível nomeado.
+  const revogada = () => {
+    const r = Proxy.revocable([], {}); r.revoke(); return r.proxy;
+  };
+  const partRev = partitionCollision({ surfaces: revogada(),
+    lateralCollision: [quad('lateral_collision', 20, 0, 'parede')] });
+  assert.equal(partRev.stats.lateralMeshes, 1);
+  assert.equal(partRev.stats.rejected, 1);
+  assert.match(partRev.reports[0].errors.join(' '), /surfaces deve ser lista/);
+  const posRev = partitionCollision({ surfaces: [
+    { ...quad('walkable'), positions: revogada() }, quad('walkable', 20, 0)] });
+  assert.equal(posRev.stats.groundMeshes, 1);
+  assert.equal(posRev.stats.rejected, 1);
+  assert.equal(meshBounds({ positions: revogada() }), null);
+  const docRev = validateLateralDocument({ ...docBase, meshes: revogada() });
+  assert.equal(docRev.ok, false);
+  assert.match(docRev.errors.join(' '), /meshes vazio/);
+  // Identidade gigante não ecoa no relatório (teto 160 dos ecos
+  // irmãos): vale sem-id, mesh sã segue chão; id no teto exato vale.
+  const idGigante = partitionCollision({ surfaces: [
+    quad('walkable', 0, 0, 'x'.repeat(100_000))] });
+  assert.equal(idGigante.stats.groundMeshes, 1);
+  assert.equal(idGigante.reports[0].id, 'walkable');
+  assert.ok(JSON.stringify(idGigante.reports).length < 1000);
+  const idTeto = partitionCollision({ surfaces: [
+    quad('walkable', 0, 0, 'y'.repeat(160))] });
+  assert.equal(idTeto.reports[0].id.length, 160);
+  const roleGigante = partitionCollision({ surfaces: [
+    quad('x'.repeat(100_000), 0, 0, 'sem-role')] });
+  assert.equal(roleGigante.reports[0].role, null);
+  assert.ok(JSON.stringify(roleGigante.reports).length < 1000);
 });
 check('limiteQueda: hostil/revogado degrada, chão são ao lado manda', () => {
   const config = { spawn: [0, 68, 0] };
@@ -248,5 +281,55 @@ check('limiteQueda: hostil/revogado degrada, chão são ao lado manda', () => {
     [{ role: 'walkable', positions: new Float32Array([0, 7, 0]) }]), 2);
   assert.equal(limiteQueda(config,
     [{ role: 'walkable', positions: 'abc' }]), 48);
+  // Contagem sem teto travava criacao/reset fotografando buraco:
+  // lista esparsa gigante vale malformada (fallback spawn-20, sem
+  // truncar e perder o chao mais baixo) e positions esparsa
+  // gigante vale item sem chao provado, com o sao ao lado mandando.
+  assert.equal(limiteQueda(config, new Array(50_000_000)), 48);
+  const posGigante = new Array(50_000_000); posGigante[1] = -90;
+  assert.equal(limiteQueda(config,
+    [{ role: 'walkable', positions: posGigante }, chao]), 2);
+  // No teto exato segue valendo: positions de 999.999 com Y sao.
+  const posTeto = new Array(999_999); posTeto[1] = 7;
+  assert.equal(limiteQueda(config,
+    [{ role: 'walkable', positions: posTeto }]), 2);
+});
+check('contagem sem teto na partição rejeita nomeada, sem travar nem truncar', () => {
+  // Lista de meshes esparsa gigante: malformada inteira (nunca
+  // truncar e aprovar pela metade), rejeitada nomeada.
+  const surfaces = [quad('walkable')]; surfaces.length = 50_000_000;
+  const partLista = partitionCollision({ surfaces });
+  assert.equal(partLista.stats.groundMeshes, 0);
+  assert.equal(partLista.stats.rejected, 1);
+  assert.match(partLista.reports[0].errors.join(' '), /deve ser lista de meshes/);
+  // Camada lateral gigante não derruba o chão são ao lado.
+  const lateral = [quad('lateral_collision')]; lateral.length = 50_000_000;
+  const partLat = partitionCollision(
+    { surfaces: [quad('walkable')], lateralCollision: lateral });
+  assert.equal(partLat.stats.groundMeshes, 1);
+  assert.equal(partLat.stats.lateralMeshes, 0);
+  assert.equal(partLat.stats.lateralDeclared, true);
+  assert.equal(partLat.stats.rejected, 1);
+  // positions/indices esparsos gigantes: mesh rejeitada nomeada,
+  // chão são ao lado segue suportando.
+  for (const campo of ['positions', 'indices']) {
+    const gigante = quad('walkable', 20, 0, 'gigante');
+    gigante[campo] = [...gigante[campo]]; gigante[campo].length = 50_000_001;
+    const part = partitionCollision({ surfaces: [quad('walkable'), gigante] });
+    assert.equal(part.stats.groundMeshes, 1, campo);
+    assert.equal(part.stats.rejected, 1, campo);
+    assert.equal(supportOf({ surfaces: [quad('walkable'), gigante] })
+      .supported(0, 0), true, campo);
+  }
+  // Bounds/documento na mesma régua; no teto exato segue valendo.
+  const posGigante = [0, 0, 0]; posGigante.length = 50_000_001;
+  assert.equal(meshBounds({ positions: posGigante }), null);
+  assert.deepEqual(meshBounds({ positions: new Array(999_999).fill(0) }),
+    { lo: [0, 0, 0], hi: [0, 0, 0] });
+  const docBase = { schema: 'boas/lateral-collision-v1',
+    source: { file: 'f', revision: 'r', sha256: 's' }, approved: false,
+    meshes: [quad('lateral_collision')] };
+  docBase.meshes.length = 50_000_000;
+  assert.equal(validateLateralDocument(docBase).ok, false);
 });
 console.log(`${n}/${n} verdes`);

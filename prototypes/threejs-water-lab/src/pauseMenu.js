@@ -16,9 +16,8 @@ export const SETTINGS_KEY = 'boas-settings-v1';
 // inventados fora do schema declarado.
 export const QUALIDADES = Object.freeze(['automatica', 'baixa', 'media', 'alta']);
 import { CLIMAS, ROTULOS_CLIMA, climaValido, climaDaUrl } from './clima.js';
-import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
 import { escaparHtml as escapar } from './erroCore.mjs';
-import { abrirDialogoFoco, fecharDialogoFoco, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, escreverCampo, consultarElemento, elementoAtivo, focarElemento, gravarStorageConferido } from './dialogoFoco.js';
+import { abrirDialogoFoco, fecharDialogoFoco, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, ligarFecharCliqueFundo, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, atalhosTecla, escreverCampo, consultarElemento, elementoAtivo, focarElemento, gravarStorageConferido, parseJsonStorage } from './dialogoFoco.js';
 
 // pt-BR: decimal com virgula no rotulo (1,0x), nao o ponto do toFixed.
 // Mesma regua numeroValido das settings: Number(null/' '/false/[])
@@ -141,7 +140,7 @@ export function normalizeSettings(raw, defaults = defaultSettings()) {
 export function loadSettings(storage, defaults = defaultSettings()) {
   try {
     const texto = storage?.getItem?.(SETTINGS_KEY);
-    return normalizeSettings(texto ? parseJsonEstrito(texto) : null, defaults);
+    return normalizeSettings(parseJsonStorage(texto), defaults);
   } catch {
     return normalizeSettings(null, defaults);
   }
@@ -335,7 +334,7 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   // Reset explicito segue gravando os padroes inteiros.
   let chavesPersistidas = (() => {
     try {
-      const bruto = parseJsonEstrito(storage?.getItem?.(SETTINGS_KEY) ?? 'null');
+      const bruto = parseJsonStorage(storage?.getItem?.(SETTINGS_KEY));
       if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return new Set();
       return new Set(Object.keys(settings).filter((chave) => Object.hasOwn(bruto, chave)));
     } catch { return new Set(); }
@@ -344,7 +343,41 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
     if (!tudo && !alteradas.length) return persisted;
     const conjunto = tudo ? new Set(Object.keys(settings))
       : new Set([...chavesPersistidas, ...alteradas]);
+    // Outra aba/sessao gravando depois da criacao desta pausa nao
+    // pode ser apagada/revertida pela mexida daqui: o conjunto e os
+    // valores vigentes sao foto da criacao, entao campo que a
+    // outra aba salvou sumia do disco (sonda: mudo=true la, fov
+    // aqui -> disco so com fov) e campo ja salvo nas duas voltava
+    // ao valor velho desta aba. Campo presente no disco, valido
+    // exato no schema e nao alterado nesta mexida e preservado do
+    // disco e adotado no vigente (snapshot/render/onSettings
+    // concordam com o disco); alterado aqui vence, como o clique
+    // mais recente. Reset explicito (tudo) segue sobrescrevendo.
+    // Presente invalido nao acompanha nem congela default: a
+    // escrita grava a forma limpa, como ja valia p/ o lixo.
+    let atual = null;
+    try {
+      const bruto = parseJsonStorage(storage?.getItem?.(SETTINGS_KEY));
+      if (bruto && typeof bruto === 'object' && !Array.isArray(bruto)) atual = bruto;
+    } catch { /* ilegivel: sem fusao, segue p/ a tentativa abaixo */ }
+    const gravadas = {};
+    if (!tudo && atual) {
+      const doDisco = normalizeSettings(atual, settings);
+      for (const chave of Object.keys(settings)) {
+        if (!Object.hasOwn(atual, chave)
+          || !Object.is(doDisco[chave], atual[chave])) continue;
+        conjunto.add(chave);
+        if (alteradas.includes(chave)) continue;
+        gravadas[chave] = atual[chave];
+        if (!Object.is(settings[chave], atual[chave])) {
+          settings = { ...settings, [chave]: atual[chave] };
+        }
+      }
+    }
     const chaves = Object.keys(settings).filter((chave) => conjunto.has(chave));
+    for (const chave of chaves) {
+      if (!Object.hasOwn(gravadas, chave)) gravadas[chave] = settings[chave];
+    }
     chavesPersistidas = new Set(chaves);
     if (!storagePodeGravar(storage)) return false;
     // Ja salvo nao reescreve (mesma regua do menu inicial/camera):
@@ -352,14 +385,10 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
     // falhou por quota reescrevia o identico, falhava de novo e o
     // rodape declarava nao salvo com o valor no disco. Leitura
     // ilegivel nao prova nada: segue p/ a tentativa de escrita.
-    try {
-      const bruto = parseJsonEstrito(storage.getItem?.(SETTINGS_KEY) ?? 'null');
-      if (bruto && typeof bruto === 'object' && !Array.isArray(bruto)
-        && chaves.every((chave) => Object.hasOwn(bruto, chave)
-          && Object.is(bruto[chave], settings[chave]))) return true;
-    } catch { /* sem prova de ja salvo: tenta gravar */ }
-    return gravarStorageConferido(storage, SETTINGS_KEY, JSON.stringify(
-      Object.fromEntries(chaves.map((chave) => [chave, settings[chave]]))));
+    if (atual && chaves.every((chave) => Object.hasOwn(atual, chave)
+      && Object.is(atual[chave], gravadas[chave]))) return true;
+    return gravarStorageConferido(storage, SETTINGS_KEY,
+      JSON.stringify(gravadas));
   }
 
   function render() {
@@ -476,6 +505,7 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
       if (disposed) return api.snapshot();
       disposed = true;
       desligarOuvinte(el, 'click', aoClicar);
+      desligarCliqueFundo();
       desligarOuvinte(el, 'change', aoMudar);
       desligarOuvinte(el, 'input', aoInput);
       desligarOuvinte(button, 'click', aoBotao);
@@ -510,7 +540,6 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   const aoClicar = (event) => {
     if (disposed) return;
     const alvo = alvoEvento(event);
-    if (alvo === el) { api.close(); return; }
     const action = lerDataset(alvo, 'pauseAction');
     if (action === 'continuar') api.close();
     else if (action === 'reiniciar') { api.close(); if (onRestart) onRestart(); }
@@ -518,6 +547,12 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
     else if (action === 'padroes') api.resetSettings();
   };
   ligarOuvinte(el, 'click', aoClicar);
+  // Fundo so fecha com o gesto inteiro nele (dialogoFoco.js):
+  // arrastar selecao/scrollbar/slider do cartao e soltar fora
+  // nao fecha a pausa no meio do ajuste.
+  const desligarCliqueFundo = ligarFecharCliqueFundo(el, () => {
+    if (!disposed) api.close();
+  });
   const aoMudar = (event) => {
     if (disposed) return;
     const alvo = alvoEvento(event);
@@ -571,11 +606,14 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
       // ('false' truthy) engolia o Esc que fecha a pausa.
       if (campoAlvo(event, 'repeat') === true || campoAlvo(event, 'ctrlKey') === true
         || campoAlvo(event, 'metaKey') === true || campoAlvo(event, 'altKey') === true) return;
-      const codigo = campoAlvo(event, 'code');
+      // Atalho pela letra ou pela posicao (atalhosTecla, SSOT
+      // das telas): so-code ignorava teclado virtual/layout onde
+      // o P mora noutra posicao.
+      const atalho = atalhosTecla(event);
       // P digitado num controle do menu e do controle, nao alterna a
       // pausa (Esc segue fechando: e o contrato declarado do menu).
       const alvo = alvoEvento(event);
-      if (codigo === 'KeyP' && (campoAlvo(alvo, 'isContentEditable') === true
+      if (atalho.p && (campoAlvo(alvo, 'isContentEditable') === true
         || ['INPUT', 'SELECT', 'TEXTAREA'].includes(campoAlvo(alvo, 'tagName')))) return;
       // Com a ajuda aberta por cima (H com a pausa aberta empilha os
       // dois modais), quem prende o Tab e fecha no Esc e a ajuda: a
@@ -583,7 +621,7 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
       // atras do overlay nem alternar no mesmo toque.
       if (isBlocked?.()) return;
       if (open && prenderTabDialogo(el, event)) return;
-      if (codigo === 'Escape' || codigo === 'KeyP') api.toggle();
+      if (atalho.escape || atalho.p) api.toggle();
     };
     addEventListener('keydown', aoTecla);
   }

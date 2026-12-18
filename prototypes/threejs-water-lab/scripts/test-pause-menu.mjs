@@ -92,6 +92,19 @@ check('persistência: salva, recarrega e storage quebrado não derruba', () => {
     [SETTINGS_KEY]: '{"qualidade":"baixa","qualidade":"alta","mudo":true}' }));
   assert.equal(dupSettings.qualidade, 'automatica', 'duplicada nao vence');
   assert.equal(dupSettings.mudo, false, 'base corrompida nao preserva campo');
+  // Texto gigante na chave (campo desconhecido perpetuado) nao e
+  // parseado inteiro a cada boot: acima do teto do storage vale
+  // o padrao declarado, e a primeira mudanca grava a forma limpa.
+  const gigante = fakeStorage({ [SETTINGS_KEY]: JSON.stringify(
+    { qualidade: 'alta', fov: 80, lixo: 'x'.repeat(300000) }) });
+  assert.equal(loadSettings(gigante).qualidade, 'automatica',
+    'settings gigante nao congela o boot nem vale como preferencia');
+  const pausaGigante = createPauseMenu(fakeEl(), { storage: gigante });
+  pausaGigante.setSettings({ fov: 80 });
+  assert.equal(pausaGigante.snapshot().persisted, true);
+  assert.ok(gigante.map.get(SETTINGS_KEY).length < 1000,
+    'escrita limpa a chave gigante sem parsear o lixo');
+  pausaGigante.dispose();
   // Somente-leitura (autostart C4): sem setItem, false honesto e
   // snapshot nao nasce prometendo persistencia; aplica em memoria.
   const leitura = { getItem: () => null };
@@ -252,6 +265,37 @@ check('ações continuar/reiniciar/ajuda e clique no fundo fecham', () => {
   assert.equal(menu.isOpen(), false);
 });
 
+check('arrastar do cartao e soltar fora nao fecha; gesto inteiro no fundo fecha', () => {
+  // O click do navegador cai no ancestral comum de pressionar/
+  // soltar: arrastar selecao/scrollbar/slider do cartao e soltar
+  // fora gerava click no fundo e fechava a pausa no meio do ajuste.
+  const el = fakeEl();
+  const menu = createPauseMenu(el, { storage: fakeStorage() });
+  const cartao = { dataset: {} };
+  menu.open();
+  el.emit('pointerdown', { target: cartao, button: 0 });
+  el.emit('pointerup', { target: el, button: 0 });
+  el.emit('click', { target: el, button: 0 });
+  assert.equal(menu.isOpen(), true, 'arrastar p/ fora mantem aberta');
+  el.emit('pointerdown', { target: el, button: 0 });
+  el.emit('pointerup', { target: cartao, button: 0 });
+  el.emit('click', { target: el, button: 0 });
+  assert.equal(menu.isOpen(), true, 'soltar no cartao mantem aberta');
+  el.emit('pointerdown', { target: el, button: 0 });
+  el.emit('pointerup', { target: el, button: 0 });
+  el.emit('click', { target: el, button: 0 });
+  assert.equal(menu.isOpen(), false, 'gesto inteiro no fundo fecha');
+  menu.open();
+  el.emit('click', { target: el }); // sintetico, sem gesto: fecha
+  assert.equal(menu.isOpen(), false);
+  menu.open();
+  menu.dispose();
+  el.emit('pointerdown', { target: el, button: 0 });
+  el.emit('pointerup', { target: el, button: 0 });
+  el.emit('click', { target: el, button: 0 });
+  assert.equal(menu.isOpen(), true, 'dispose terminal p/ gesto enfileirado');
+});
+
 check('bloqueio (ajuda aberta) impede abrir pelo botão/API', () => {
   const el = fakeEl(); let bloqueado = true;
   const menu = createPauseMenu(el, { storage: fakeStorage(), isBlocked: () => bloqueado });
@@ -337,7 +381,8 @@ check('dispose desarma listeners e foco sobrevive ao render', () => {
     ['[data-pause-action="continuar"]', undefined]]);
   menu.dispose();
   menu.dispose(); // idempotente
-  assert.deepEqual(removidos.sort(), ['change', 'click', 'input']);
+  assert.deepEqual(removidos.sort(),
+    ['change', 'click', 'click', 'input', 'pointercancel', 'pointerdown', 'pointerup']);
   assert.equal(menu.snapshot().disposed, true);
   menu.open();
   assert.equal(menu.isOpen(), true, 'dispose nao fecha nem reabre: estado congelado');
@@ -480,6 +525,25 @@ check('setSettings parcial nao congela default de campo nao mexido', () => {
   assert.deepEqual(JSON.parse(storageSalvo.map.get(SETTINGS_KEY)),
     { clima: 'chuva', maxFps: 60, fov: 80 });
   menuSalvo.dispose();
+  // Outra aba gravando depois da criacao nao e apagada nem
+  // revertida pela mexida daqui: campo novo la sumia do disco e
+  // campo ja salvo nas duas voltava ao valor velho desta aba.
+  const storageAbas = fakeStorage();
+  const abaA = createPauseMenu(fakeEl(), { storage: storageAbas });
+  const abaB = createPauseMenu(fakeEl(), { storage: storageAbas });
+  abaA.setSettings({ mudo: true });
+  abaB.setSettings({ fov: 80 });
+  assert.deepEqual(JSON.parse(storageAbas.map.get(SETTINGS_KEY)),
+    { fov: 80, mudo: true }, 'campo da outra aba sobrevive a mexida daqui');
+  assert.equal(abaB.settings().mudo, true,
+    'vigente adota o campo preservado do disco');
+  abaA.setSettings({ qualidade: 'alta', mudo: false });
+  abaB.setSettings({ sensibilidade: 1.5 });
+  assert.deepEqual(JSON.parse(storageAbas.map.get(SETTINGS_KEY)),
+    { qualidade: 'alta', fov: 80, sensibilidade: 1.5, mudo: false },
+    'campo ja salvo nao reverte ao valor velho desta aba');
+  assert.equal(abaB.settings().qualidade, 'alta');
+  abaA.dispose(); abaB.dispose();
 });
 
 check('sensibilidade invalida nao vira NaN no rotulo', () => {
@@ -721,6 +785,18 @@ check('entrada da pausa fotografada: getter hostil nao derruba nem apaga o sao',
     assert.equal(menu.isOpen(), true, 'repeat coagido nao engole o Esc');
     tecla(hostil('target', { code: 'KeyP' }));
     assert.equal(menu.isOpen(), false, 'target ilegivel nao derruba o KeyP');
+    // Atalho so pela letra (teclado virtual/layout onde o P mora
+    // noutra posicao): so-code ignorava key sem code.
+    tecla({ key: 'p', target: { tagName: 'BODY' } });
+    assert.equal(menu.isOpen(), true, 'key p sem code abre a pausa');
+    tecla({ key: 'Escape', target: { tagName: 'BODY' } });
+    assert.equal(menu.isOpen(), false, 'key Escape sem code fecha a pausa');
+    tecla({ key: 'P', target: { tagName: 'INPUT' } });
+    assert.equal(menu.isOpen(), false, 'P digitado em campo nao alterna');
+    tecla({ key: 'P', target: { tagName: 'BODY' } });
+    assert.equal(menu.isOpen(), true, 'P maiusculo sem code abre a pausa');
+    tecla({ key: 'Escape', target: { tagName: 'BODY' } });
+    assert.equal(menu.isOpen(), false);
     menu.dispose();
   } finally {
     globalThis.addEventListener = addOriginal;

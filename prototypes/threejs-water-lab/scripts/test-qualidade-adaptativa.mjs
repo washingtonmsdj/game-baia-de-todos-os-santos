@@ -89,6 +89,25 @@ check('hitch isolado e frame de pausa nao derrubam', () => {
   assert.equal(q.snapshot().escala, 1);
 });
 
+check('alvo baixo de PC fraco: FPS real metade do alvo desce', () => {
+  // Cap fixo de 100 ms criava piso de 10 FPS na janela: alvo 10
+  // (manifesto de PC fraco) com 5 FPS reais nunca descia — preso
+  // em alta/tier do céu cheio justamente no PC que não aguenta.
+  const [q, relogio] = nova({ targetFps: 10 });
+  alimentar(q, relogio, 10, 3.1); // passa o aquecimento no alvo
+  alimentar(q, relogio, 5, 6); // metade do alvo sustentado
+  assert.equal(q.snapshot().escala, 0.7);
+  assert.equal(q.snapshot().nivel, 'media');
+  assert.ok(q.snapshot().fpsJanela <= 5.5, `fpsJanela ${q.snapshot().fpsJanela}`);
+  // Hitch isolado em alvo baixo segue sem derrubar sozinho.
+  const [q2, r2] = nova({ targetFps: 10 });
+  alimentar(q2, r2, 10, 3.1);
+  r2.now += 1000;
+  q2.push(1000, r2.now);
+  alimentar(q2, r2, 10, 4);
+  assert.equal(q2.snapshot().escala, 1);
+});
+
 check('piso minimo 0.7 declarado, nao desce alem', () => {
   const [q, relogio] = nova();
   alimentar(q, relogio, 30, 3.1);
@@ -268,6 +287,18 @@ check('perf tracker: totalSamples monotônico além do cap, reset zera', () => {
   assert.equal(p.snapshot().totalSamples, 1000);
   p.push(NaN, 1); // intervalo inválido não conta no denominador
   assert.equal(p.snapshot().totalSamples, 1000);
+  // Intervalo abaixo de 1 ms (FPS > teto de sanidade) idem:
+  // não publica p95 ~0 nem dilui o % de long frames; no piso
+  // exato (1 ms = 1000 FPS) a amostra segue valendo.
+  const pMin = createPerfTracker();
+  for (let i = 0; i < 240; i += 1) pMin.push(1e-9, 0.5);
+  assert.equal(pMin.snapshot().samples, 0);
+  assert.equal(pMin.snapshot().totalSamples, 0);
+  assert.equal(pMin.snapshot().frameMsP95, null);
+  assert.ok(pMin.snapshot().cpuMsAvg > 0); // CPU < 1 ms é legítima
+  pMin.push(1, 0.5);
+  assert.equal(pMin.snapshot().totalSamples, 1);
+  assert.equal(pMin.snapshot().frameMsP95, 1);
   p.reset();
   assert.equal(p.snapshot().totalSamples, 0);
 });

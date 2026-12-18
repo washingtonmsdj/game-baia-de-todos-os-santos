@@ -369,6 +369,39 @@ check('opcoes com getter hostil valem o padrao do campo, sao ao lado fica', () =
   assert.equal(cache.size, 1);
 });
 
+check('poda: registro quebrado nao derruba a poda do sao ao lado', () => {
+  // O tint já tolera registro quebrado no cache, mas a poda do
+  // mesmo cache lançava (sem owners, owners não-Set, getter
+  // hostil em owners/parent) e o registro são ao lado nunca
+  // podava — cache vazando a cada unload. Sem dono provado o
+  // registro sai; dono vivo/permanente segue exato.
+  const hostil = (objeto, chave) => Object.defineProperty(objeto, chave,
+    { get() { throw new Error('boom'); } });
+  const pai = new THREE.Group();
+  const vivo = new THREE.Group();
+  pai.add(vivo);
+  const morto = new THREE.Group();
+  const cache = new Map([
+    ['sem-owners', { clone: {} }],
+    ['owners-array', { owners: [morto] }],
+    ['owners-hostil', hostil({}, 'owners')],
+    ['parent-hostil', { owners: new Set([hostil({}, 'parent')]) }],
+    ['misto', { owners: new Set([hostil({}, 'parent'), vivo]) }],
+    ['morto', { owners: new Set([morto]) }],
+    ['vivo', { owners: new Set([vivo]) }],
+  ]);
+  assert.equal(podarRegistrosPorDono(cache), 5);
+  assert.deepEqual([...cache.keys()], ['misto', 'vivo']);
+  assert.equal(cache.get('misto').owners.size, 1,
+    'parent ilegivel sai, dono vivo fica');
+  assert.equal(podarRegistrosPorDono(null), 0);
+  assert.equal(podarRegistrosPorDono('cache'), 0);
+  const permanente = new Map([['a', { owners: new Set([morto]) }]]);
+  assert.equal(podarRegistrosPorDono(permanente,
+    { permanente: morto }), 0);
+  assert.equal(permanente.size, 1, 'permanente nao poda');
+});
+
 
 check('tint/molhavel: nome Symbol/hostil nao derruba o setor, sao ao lado segue', () => {
   // Nome Symbol lançava na interpolação e getter hostil em
@@ -401,6 +434,77 @@ check('tint/molhavel: nome Symbol/hostil nao derruba o setor, sao ao lado segue'
   assert.equal(superficieMolhavel(hostil(
     { isMesh: true, material: { name: 'asfalto' } }, 'name')), true,
     'nome hostil nao derruba o molhavel');
+  // Nome gigante (megabytes) era concatenado/varrido pelas regex
+  // e pelo hash a cada mesh: acima do teto vale identidade
+  // quebrada — não tinge nem molha — e o são ao lado segue exato.
+  const gigante = 'x'.repeat(100_000);
+  const rootGigante = new THREE.Group();
+  const matGigante = new THREE.MeshStandardMaterial(
+    { name: `reboco ${gigante}`, color: 0xcccccc });
+  const meshGigante = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6),
+    matGigante);
+  meshGigante.name = 'predio gigante';
+  const sao2 = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), material());
+  sao2.name = 'predio sao 2';
+  rootGigante.add(meshGigante, sao2);
+  assert.equal(tintFacadeMaterials(rootGigante, new Map()), 1,
+    'nome gigante nao tinge, sao ao lado tinge');
+  assert.equal(meshGigante.material, matGigante, 'gigante intacto');
+  assert.equal(superficieMolhavel(
+    { isMesh: true, name: 'pista', material: { name: `asfalto ${gigante}` } }),
+  false, 'material gigante nao molha');
+  assert.equal(superficieMolhavel(
+    { isMesh: true, name: `pista ${gigante}`, material: { name: 'asfalto' } }),
+  false, 'objeto gigante nao molha');
+  assert.equal(superficieMolhavel(
+    { isMesh: true, name: 'pista', material: { name: 'asfalto' },
+      userData: { boasRuntimeMerged: true,
+        sourceNames: [`calcada ${gigante}`] } }),
+  false, 'fonte gigante nao molha');
+  // No teto exato o nome segue valendo (reboco + 1017 = 1024).
+  const noTeto = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6),
+    new THREE.MeshStandardMaterial(
+      { name: `reboco ${'y'.repeat(1017)}`, color: 0xcccccc }));
+  noTeto.name = 'predio teto';
+  const rootTeto = new THREE.Group();
+  rootTeto.add(noTeto);
+  assert.equal(tintFacadeMaterials(rootTeto, new Map()), 1,
+    'nome no teto exato segue tingindo');
+  // Cor fora do domínio: NaN/infinito/texto virava NaN no lerp e
+  // o clone quebrado entrava no cache compartilhado; finito
+  // absurdo (1e308/-50) e roughness negativo seguiam crus após a
+  // mistura. Ilegível não tinge, finito satura em [0,1]/[0,0,92]
+  // e o são ao lado segue exato.
+  const rootCor = new THREE.Group();
+  const quebrados = [Number.NaN, Infinity, '0.5'].map((v, i) => {
+    const m = new THREE.MeshStandardMaterial(
+      { name: 'reboco', color: 0xcccccc });
+    m.color.r = v;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), m);
+    mesh.name = `predio cor quebrada ${i}`;
+    return mesh;
+  });
+  const absurdo = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6),
+    new THREE.MeshStandardMaterial(
+      { name: 'reboco', color: 0xffffff, roughness: -50 }));
+  absurdo.material.color.setRGB(1e308, -50, 0.5);
+  absurdo.name = 'predio cor absurda';
+  const saoCor = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), material());
+  saoCor.name = 'predio cor sa';
+  rootCor.add(...quebrados, absurdo, saoCor);
+  const cacheCor = new Map();
+  assert.equal(tintFacadeMaterials(rootCor, cacheCor), 2,
+    'cor ilegivel nao tinge, absurda e sa tingem');
+  for (const mesh of quebrados) {
+    assert.equal(cacheCor.has(mesh.material.uuid), false,
+      'clone de cor quebrada nao entra no cache');
+  }
+  assert.ok(absurdo.material.color.toArray()
+    .every((v) => Number.isFinite(v) && v >= 0 && v <= 1),
+  `cor absurda nao saturou: ${absurdo.material.color.toArray()}`);
+  assert.equal(absurdo.material.roughness, 0,
+    'roughness negativo nao saturou no piso');
+  assert.notEqual(saoCor.material.color.getHex(), 0xcccccc, 'sao tingido');
 });
 
-console.log(`${passed}/12`);
+console.log(`${passed}/13`);

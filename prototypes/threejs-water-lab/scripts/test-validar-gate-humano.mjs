@@ -4,12 +4,12 @@
 // validador e que o template em branco reprova (fail-closed).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PONTOS, PRECONDICOES, URL_CANONICA_HUMANA, validarFicha,
+  ARQUIVOS_GATE_HUMANO, PONTOS, PRECONDICOES, URL_CANONICA_HUMANA, validarFicha,
 } from './validar-gate-humano.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -18,8 +18,8 @@ let n = 0;
 const ok = (nome, fn) => { fn(); n++; console.log('ok', nome); };
 const hash = 'a'.repeat(64);
 const REFS = {
-  'manifesto.json': { approved: false, setores: [{ approved: false }] },
-  'coast.json': { approved: false },
+  [ARQUIVOS_GATE_HUMANO[0]]: { approved: false, setores: [{ approved: false }] },
+  [ARQUIVOS_GATE_HUMANO[1]]: { approved: false },
 };
 
 function fichaValida() {
@@ -97,9 +97,41 @@ ok('pré-condição falsa sem ABORTADA reprova; ABORTADA com causa passa', () =>
   assert.deepEqual(abortada, []);
 });
 ok('approved=true em arquivo referenciado reprova', () => {
-  const refs = { ...REFS, 'coast.json': { setores: [{ approved: true }] } };
+  const refs = { ...REFS, [ARQUIVOS_GATE_HUMANO[1]]: { setores: [{ approved: true }] } };
   const v = variante(() => {}, refs);
-  assert.ok(tem(v, 'coast.json contém approved=true'), v.join('; '));
+  assert.ok(tem(v, `${ARQUIVOS_GATE_HUMANO[1]} contém approved=true`), v.join('; '));
+});
+ok('referenciado fora do gate não substitui manifesto/coast obrigatórios', () => {
+  // Sonda 18/12: só package.json limpo, caminho absoluto, ../ ou só
+  // um dos dois arquivos do gate aprovavam a ficha APROVAR sem
+  // conferir o approved=false das candidatas.
+  for (const refs of [
+    ['package.json'],
+    ['/tmp/fora.json'],
+    ['../fora.json'],
+    [ARQUIVOS_GATE_HUMANO[0]],
+    [...ARQUIVOS_GATE_HUMANO, ARQUIVOS_GATE_HUMANO[0]],
+  ]) {
+    const mapa = Object.fromEntries(refs.map((r) => [r, { approved: false }]));
+    const v = variante((f) => { f.identidade.arquivosReferenciados = refs; }, mapa);
+    assert.ok(v.length > 0, `${refs} não pode aprovar`);
+    assert.ok(
+      tem(v, 'arquivo obrigatório do gate') || tem(v, 'fora do repo')
+        || tem(v, 'não conferido') || tem(v, 'duplicado'),
+      v.join('; '),
+    );
+  }
+  // 'constructor' herdado do protótipo não conta como conferido.
+  const semConferir = variante(
+    (f) => { f.identidade.arquivosReferenciados = [...ARQUIVOS_GATE_HUMANO, 'constructor']; },
+    REFS,
+  );
+  assert.ok(tem(semConferir, 'não conferido: constructor'), semConferir.join('; '));
+  // Extra dentro do repo conferido segue válido como evidência.
+  const comExtra = [...ARQUIVOS_GATE_HUMANO, 'docs/BUILD_CANONICO.md.json'];
+  const mapa = Object.fromEntries(comExtra.map((r) => [r, { approved: false }]));
+  assert.deepEqual(
+    variante((f) => { f.identidade.arquivosReferenciados = comExtra; }, mapa), []);
 });
 ok('fallback de corredor / fonte errada reprova', () => {
   const v = variante((f) => {
@@ -121,6 +153,7 @@ ok('templates têm os 21 pontos do validador e o em branco reprova', () => {
     resolve(raizRepo, 'docs/reports/human-gate/template-ficha.json'), 'utf8',
   ));
   assert.deepEqual(template.pontos.map((p) => p.id), PONTOS.map((p) => p.id));
+  assert.deepEqual(template.identidade.arquivosReferenciados, [...ARQUIVOS_GATE_HUMANO]);
   assert.equal(template.pontos.filter((p) => p.videoObrigatorio).length, 9);
   const md = readFileSync(resolve(raizRepo, 'docs/reports/human-gate/TEMPLATE-ficha.md'), 'utf8');
   for (const p of PONTOS) assert.ok(md.includes(`| ${p.id} |`), `TEMPLATE-ficha.md sem ${p.id}`);
@@ -136,8 +169,10 @@ ok('CLI: chave duplicada na ficha/referenciado não lava decisão nem approved',
   const rodar = () => spawnSync(
     process.execPath, [cli, join(dir, 'ficha.json'), '--repo', dir], { encoding: 'utf8' },
   );
-  writeFileSync(join(dir, 'manifesto.json'), '{"approved":false}');
-  writeFileSync(join(dir, 'coast.json'), '{"approved":false}');
+  for (const caminho of ARQUIVOS_GATE_HUMANO) {
+    mkdirSync(dirname(join(dir, caminho)), { recursive: true });
+    writeFileSync(join(dir, caminho), '{"approved":false}');
+  }
   writeFileSync(join(dir, 'ficha.json'), JSON.stringify(fichaValida()));
   assert.equal(rodar().status, 0, 'ficha válida exata segue rc 0');
   // "REPROVAR" antes de "APROVAR": a última vencia no JSON.parse cru.
@@ -148,10 +183,10 @@ ok('CLI: chave duplicada na ficha/referenciado não lava decisão nem approved',
   assert.match(dupFicha.stderr, /chave JSON duplicada: "valor"/);
   // "approved":true antes de false no referenciado idem: ilegível, rc 1.
   writeFileSync(join(dir, 'ficha.json'), JSON.stringify(fichaValida()));
-  writeFileSync(join(dir, 'manifesto.json'), '{"approved":true,"approved":false}');
+  writeFileSync(join(dir, ARQUIVOS_GATE_HUMANO[0]), '{"approved":true,"approved":false}');
   const dupRef = rodar();
   assert.equal(dupRef.status, 1, dupRef.stderr);
-  assert.match(dupRef.stderr, /manifesto\.json/);
+  assert.match(dupRef.stderr, /manifest\.json/);
 });
 
 console.log(`test-validar-gate-humano: ${n} testes ok`);

@@ -170,6 +170,23 @@ function fotografarListaCosta(node, orcamento) {
 function collectPolylines(node, out, closedHint = false, depth = 0,
   orcamento = { restante: COLLECT_ITEMS_MAX }) {
   if (!node || depth > COLLECT_MAX_DEPTH || orcamento.restante <= 0) return;
+  // Orçamento também por nó, não só por item de lista, e mesmo nó
+  // só coleta uma vez por closedHint: objeto cíclico/ramificado
+  // sem lista (points/coordinates apontando p/ si mesmo ou p/ o
+  // mesmo filho) não consumia nada e a recursão explodia
+  // exponencial apesar do teto de profundidade (sonda: >3 s sem
+  // retornar; DAG com margem válida duplicava 222 mil segmentos).
+  // Mesmo nó referenciado de novo é o mesmo dado, não outra
+  // margem — documento JSON (árvore) não muda; closedHint entra
+  // na chave p/ o mesmo anel aberto/fechado seguir distinto.
+  orcamento.restante -= 1;
+  if (typeof node === 'object') {
+    orcamento.visitados ??= new WeakMap();
+    let vistos = orcamento.visitados.get(node);
+    if (!vistos) { vistos = new Set(); orcamento.visitados.set(node, vistos); }
+    if (vistos.has(closedHint)) return;
+    vistos.add(closedHint);
+  }
   if (ehListaCosta(node)) {
     const itens = fotografarListaCosta(node, orcamento);
     if (!itens) return;
@@ -384,8 +401,16 @@ export function createCoastlineDistance(doc, opcoes) {
   const { segments, source, coordinateSpace: space, skipped, polylines } =
     extractCoastlineSegments(doc, { coordinateSpace });
   const root = buildBvh(segments);
+  // Segmentos/bounds publicados congelados: eram as referências
+  // internas que distanceAt lê via BVH — mutar coordenada movia a
+  // margem sem dado novo (30 -> 9970 m) e truncar a lista derrubava
+  // distanceAt no update do som. Consumidor só lê (spread/campo).
+  for (const s of segments) Object.freeze(s);
+  Object.freeze(segments);
   const bounds = root
-    ? { minX: root.minX, maxX: root.maxX, minZ: root.minZ, maxZ: root.maxZ }
+    ? Object.freeze({
+      minX: root.minX, maxX: root.maxX, minZ: root.minZ, maxZ: root.maxZ,
+    })
     : null;
   let last = null;
 

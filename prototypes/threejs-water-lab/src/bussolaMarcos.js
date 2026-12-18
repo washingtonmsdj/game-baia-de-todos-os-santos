@@ -143,7 +143,12 @@ export function estadoBussola(corredor,opcoes={}){
       borda:naVista?null:{lado:relativoGraus>0?'direita':'esquerda',
         xRelativo:relativoGraus>0?1:-1}};
   }
-  const enabled=Boolean(p&&rumo!==null&&marcos.length);
+  // Objetivo valido habilita a faixa mesmo sem marco no dado:
+  // exigir marcos escondia o waypoint da missao (losango/seta de
+  // borda ja calculados) justamente quando o dado de marcos
+  // falhava, e o jogador perdia a direcao do objetivo. Sem
+  // marcos e sem objetivo segue desabilitada declarada.
+  const enabled=Boolean(p&&rumo!==null&&(marcos.length||objetivoEstado));
   // Metadado na regua unica do minimapa (textoMetadado/
   // escopoDoCorredor): objeto/Symbol nao vai cru p/ o snapshot.
   return {enabled,visible:visivel===true,
@@ -154,9 +159,10 @@ export function estadoBussola(corredor,opcoes={}){
     meiaJanelaGraus:janela,marcos,
     naVista:marcos.filter(m=>m.naVista).map(m=>m.id),
     foraDaVista:marcos.filter(m=>!m.naVista).map(m=>m.id),
-    maisProximo:enabled?marcos[0].id:null,
-    motivo:enabled?null:(!marcos.length?'sem marcos no dado'
-      :!p?'sem posição do jogador':'sem rumo da câmera')};
+    maisProximo:enabled&&marcos.length?marcos[0].id:null,
+    motivo:enabled?null:(!p?'sem posição do jogador'
+      :rumo===null?'sem rumo da câmera'
+      :'sem marcos no dado')};
 }
 
 // Metodos que o desenho da bussola pode chamar (regua unica
@@ -234,7 +240,14 @@ export function desenharBussola(ctx,estado,largura,altura){
   const marcoDesenho=m=>{
     if(!m||typeof m!=='object')return null;
     const borda=campoDadoPainel(m,'borda');
-    return {id:campoDadoPainel(m,'id'),label:campoDadoPainel(m,'label'),
+    // Id so vale texto (mesma regua do estado): id sem-prototipo ou
+    // com toString hostil lancava no String(m.id).startsWith('sinal-')
+    // da cor e derrubava o desenho inteiro, apagando o marco sao ao
+    // lado. Fora da regua vale null: desenha na cor comum, sem fingir
+    // sinal nem mais proximo.
+    const idBruto=campoDadoPainel(m,'id');
+    return {id:typeof idBruto==='string'?idBruto:null,
+      label:campoDadoPainel(m,'label'),
       tipo:campoDadoPainel(m,'tipo'),naVista:campoDadoPainel(m,'naVista'),
       distanciaM:campoDadoPainel(m,'distanciaM'),
       relativoGraus:campoDadoPainel(m,'relativoGraus'),
@@ -278,7 +291,7 @@ export function desenharBussola(ctx,estado,largura,altura){
     ctx.fillStyle=m.tipo==='objetivo'?'#ffd166'
       :m.id===maisProximo?'#e4572e'
       :m.tipo==='distante'?'#b388eb'
-      :String(m.id).startsWith('sinal-')?'#e5be57':'#e8f2f5';
+      :m.id?.startsWith('sinal-')?'#e5be57':'#e8f2f5';
     ctx.fillRect(-4,-4,8,8);ctx.restore();
     const nomeMarco=textoPainel(m.label)??'Marco';
     const rotulo=m.tipo==='objetivo'?`Objetivo · ${Math.round(m.distanciaM)} m`
@@ -342,10 +355,30 @@ export function criarBussolaMarcos(el,opcoes={}){
   // marcos; sem nome no dado a linha some e o motivo fica no
   // dataset/aria.
   const linhaRua=linhaRuaDoPainel(el,'data-bussola-rua',rotulo);
+  // Estado publicado e fotografia (mesma regua do objetivo):
+  // update/snapshot devolviam o objeto guardado cru e mutar o
+  // retorno (visible/maisProximo/marco/naVista) adulterava o
+  // snapshot seguinte sem update nenhum no meio.
+  const fotoUltimo=()=>({...ultimo,
+    ruaAtual:ultimo.ruaAtual?{...ultimo.ruaAtual}:null,
+    objetivo:ultimo.objetivo?{...ultimo.objetivo,
+      borda:ultimo.objetivo.borda?{...ultimo.objetivo.borda}:null}:null,
+    marcos:ultimo.marcos.map(m=>({...m})),
+    naVista:[...ultimo.naVista],foraDaVista:[...ultimo.foraDaVista]});
   function update(entrada={}){
-    const jogador=campoOpcoesPainel(entrada,'jogador');
+    // Entrada guardada fotografada (mesma regua do objetivo):
+    // jogador e a referencia viva player.feet e objetivo a etapa
+    // viva — guardar crus fazia toggle/setVisible reaplicar
+    // posicao/waypoint de outro instante sem update novo.
+    const jogadorXz=xz(campoOpcoesPainel(entrada,'jogador'));
+    const jogador=jogadorXz?[jogadorXz[0],0,jogadorXz[1]]:null;
     const headingRad=campoOpcoesPainel(entrada,'headingRad');
-    const objetivo=campoOpcoesPainel(entrada,'objetivo',undefined);
+    const objetivoBruto=campoOpcoesPainel(entrada,'objetivo',undefined);
+    const objetivo=objetivoBruto===undefined?undefined
+      :objetivoBruto==null?null
+      :{id:campoDadoPainel(objetivoBruto,'id'),
+        x:campoDadoPainel(objetivoBruto,'x'),
+        z:campoDadoPainel(objetivoBruto,'z')};
     if(objetivo!==undefined)ultimaEntrada={jogador,headingRad,objetivo};
     else ultimaEntrada={jogador,headingRad,objetivo:ultimaEntrada.objetivo??null};
     ultimo=estadoBussola(dados,{jogador,headingRad,visivel,objetivo:ultimaEntrada.objetivo});
@@ -377,7 +410,7 @@ export function criarBussolaMarcos(el,opcoes={}){
         :(ultimo.ruaAtual?` · sem nome de rua (${ultimo.ruaAtual.motivo})`:'');
       const texto=ultimo.enabled
         ?`Bússola${ultimo.escopo==='rede-inteira'?' da rede inteira':''} · rumo ${Math.round(ultimo.rumoGraus)}° ${ultimo.cardeal} · `
-          +`${perto.label} a ${Math.round(perto.distanciaM)} m ${perto.direcao}`
+          +(perto?`${perto.label} a ${Math.round(perto.distanciaM)} m ${perto.direcao}`:'sem marcos no dado')
           +(ultimo.objetivo?` · Objetivo a ${Math.round(ultimo.objetivo.distanciaM)} m ${ultimo.objetivo.direcao}`:'')
           +(ultimo.foraDaVista.length?` · ${ultimo.foraDaVista.length} marco(s) fora da vista`:'')
           +ruaTxt
@@ -390,11 +423,11 @@ export function criarBussolaMarcos(el,opcoes={}){
       if(preparado)desenharBussola(preparado.ctx,ultimo,
         preparado.largura,preparado.altura);
     }
-    return ultimo;
+    return fotoUltimo();
   }
   return {corredor:dados,update,
     setVisible(v){visivel=v===true;return update(ultimaEntrada);},
     // Sem depender de `this`: toggle desestruturado tambem funciona.
     toggle(){visivel=!visivel;return update(ultimaEntrada);},
-    snapshot:()=>ultimo};
+    snapshot:fotoUltimo};
 }

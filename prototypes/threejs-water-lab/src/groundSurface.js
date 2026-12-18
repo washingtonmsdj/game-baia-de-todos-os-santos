@@ -1,5 +1,5 @@
 import { loadRuntimeManifest, loadJsonAsset } from './runtime/assets.js';
-import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, LISTA_GEOMETRIA_MAX } from './geometriaQuadCore.mjs';
 
 // Índice espacial das superfícies jogáveis da cena oficial.
 // A arte é carregada exclusivamente do GLB; este módulo não cria cenário.
@@ -37,7 +37,12 @@ const lista = (v) => {
 function fotografarLista(v) {
   if (!lista(v)) return null;
   const total = ler(v, 'length');
-  if (!Number.isInteger(total) || total < 0) return null;
+  // Teto de contagem SSOT (LISTA_GEOMETRIA_MAX): positions/indices
+  // esparsos com length de dezenas de milhões travavam o boot
+  // copiando buraco a buraco. Acima do teto vale ilegível e a
+  // fotografia reprova nomeado, nunca truncando em silêncio.
+  if (!Number.isInteger(total) || total < 0 ||
+      total > LISTA_GEOMETRIA_MAX) return null;
   const copia = new Array(total);
   for (let k = 0; k < total; k++) copia[k] = ler(v, k);
   return copia;
@@ -71,6 +76,8 @@ export function criarAmostradorChao(meshes) {
     ? ler(meshes, 'length') : 0;
   if (!Number.isInteger(totalMeshes) || totalMeshes <= 0)
     throw new Error('superfícies oficiais: meshes ausente/vazio');
+  if (totalMeshes > LISTA_GEOMETRIA_MAX)
+    throw new Error('superfícies oficiais: meshes acima do teto de contagem');
   const cells = new Map();
   const grandes = [];
   let triangulos = 0;

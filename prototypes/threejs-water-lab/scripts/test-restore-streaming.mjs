@@ -48,6 +48,41 @@ const contrato2 = criarContratoRestore([
 r = await contrato2.preparar([0, 0, 0]);
 ok(!r.ok && r.motivo === 'setor-nao-pronto' && r.falhas[0].nome === 'ruas', 'fail-closed');
 
+// Resolver declarando nao-pronto (false/veredito sem true de
+// verdade) tambem reprova nomeado: contava como pronto e o
+// restore teleportava p/ setor frio. Void/Set de ids (retorno
+// real) e {ok:true} seguem prontos.
+for (const [retorno, erro] of [
+  [false, 'ensureReadyAt-declarou-nao-pronto'],
+  [{ ok: false, motivo: 'setor-frio' }, 'setor-frio'],
+  [{ ok: 'false' }, 'ensureReadyAt-declarou-nao-pronto'],
+  [{ ready: false }, 'ensureReadyAt-declarou-nao-pronto'],
+]) {
+  r = await criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () => retorno },
+    { nome: 'costa', ensureReadyAt: async () => new Set(['2_3']) },
+  ]).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.motivo === 'setor-nao-pronto'
+    && r.falhas.length === 1 && r.falhas[0].nome === 'ruas'
+    && r.falhas[0].erro === erro && r.prontos.join() === 'costa',
+    'ensureReadyAt declarando nao-pronto reprova nomeado');
+}
+r = await criarContratoRestore([
+  { nome: 'ruas', ensureReadyAt: async () => ({ ok: true }) },
+]).preparar({ x: 0, z: 0 });
+ok(r.ok && r.prontos.join() === 'ruas', 'veredito ok:true segue pronto');
+// Ponta a ponta: destino declarando nao-pronto cai no fallback.
+{
+  let tentativas = 0;
+  r = await criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () =>
+      (++tentativas === 1 ? false : undefined) },
+  ]).prepararComFallback({ x: 9, z: 9 }, { x: 0, z: 0 });
+  ok(r.ok && r.usouFallback && r.posicao.x === 0
+    && r.destinoFalhou.motivo === 'setor-nao-pronto',
+    'fallback apos destino declarar nao-pronto');
+}
+
 // Fallback: destino falha, spawn pronto -> usa fallback declarado.
 let tentativas = 0;
 const contrato3 = criarContratoRestore([
@@ -262,6 +297,101 @@ for (const lancado of [Object.create(null),
   ok(r.ok && leiturasPos === 1 && r.posicao.x === 10 &&
      r.posicao.y === 5 && r.posicao.z === 20,
      'posição devolvida é a fotografada provada, lida 1x');
+}
+
+// Eco cru: contexto/timeout ilegível lançava no String(...) em vez
+// do fail-closed nomeado, e contexto/timeout/motivo/nome gigantes
+// ecoavam inteiros no resultado serializado.
+{
+  const mk = () => criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () => {} },
+  ]);
+  for (const contexto of [Object.create(null), Symbol('ceu'),
+      { toString() { throw new Error('boom-ctx'); } }]) {
+    r = await mk().preparar({ x: 0, z: 0 }, { contexto });
+    ok(!r.ok && r.motivo === 'contexto-invalido' &&
+       r.falhas[0].erro.length <= 160 && r.contexto.length <= 160,
+       'contexto ilegível reprova nomeado sem lançar: ' + r.falhas[0].erro);
+  }
+  r = await mk().preparar({ x: 0, z: 0 },
+    { contexto: 'x'.repeat(100_000) });
+  ok(!r.ok && r.motivo === 'contexto-invalido' &&
+     r.falhas[0].erro.length === 160 && r.contexto.length === 160,
+     'contexto gigante trunca no eco');
+  r = await mk().preparar({ x: 0, z: 0 },
+    { timeoutMs: Object.create(null) });
+  ok(!r.ok && r.motivo === 'timeout-invalido' &&
+     r.falhas[0].erro === 'object',
+     'timeout ilegível reprova nomeado sem lançar');
+  r = await mk().preparar({ x: 0, z: 0 },
+    { timeoutMs: '9'.repeat(100_000) });
+  ok(!r.ok && r.motivo === 'timeout-invalido' &&
+     r.falhas[0].erro.length === 160, 'timeout gigante trunca no eco');
+  r = await criarContratoRestore([
+    { nome: 'cidade', dispensavelEm: ['agua'],
+      ensureReadyAt: async () => {} },
+    { nome: 'ruas', ensureReadyAt: async () => {} },
+  ], { classificarDestino: async () => ({
+    ok: true, tipo: 'agua', motivo: 'm'.repeat(100_000),
+  }) }).preparar({ x: -300, z: -300 }, { contexto: 'agua' });
+  ok(r.ok && r.destinoProvado.motivo.length === 160 &&
+     r.optOutsCondicionais[0].motivo.length === 160,
+     'motivo gigante da prova publica truncado sem invalidar');
+  // Evidências cruas por referência: lixo gigante/hostil dentro
+  // delas inchava/derrubava o JSON do resultado e mutação
+  // posterior adulterava o diagnóstico. Só o contrato do
+  // produtor atravessa, fotografado.
+  const evidencias = { profundidadeM: 6, waterLevel: 1.5,
+    destino: { x: -300, z: -300 }, lixo: 'x'.repeat(100_000),
+    get boom() { throw new Error('boom-evidencias'); } };
+  r = await criarContratoRestore([
+    { nome: 'cidade', dispensavelEm: ['agua'],
+      ensureReadyAt: async () => {} },
+    { nome: 'ruas', ensureReadyAt: async () => {} },
+  ], { classificarDestino: async () => ({
+    ok: true, tipo: 'agua', motivo: 'agua-ok', evidencias,
+  }) }).preparar({ x: -300, z: -300 }, { contexto: 'agua' });
+  evidencias.profundidadeM = 999;
+  evidencias.destino.x = 999;
+  ok(r.ok && r.destinoProvado.evidencias.profundidadeM === 6 &&
+     r.destinoProvado.evidencias.waterLevel === 1.5 &&
+     r.destinoProvado.evidencias.destino.x === -300 &&
+     !('lixo' in r.destinoProvado.evidencias) &&
+     JSON.stringify(r).length < 1000,
+     'evidências fotografadas no contrato, sem lixo/hostil/mutação');
+  r = await criarContratoRestore([
+    { nome: 'n'.repeat(100_000), ensureReadyAt: async () => {} },
+  ]).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.ausentes.includes('controlador-0') && !r.prontos.length,
+     'nome gigante não registra nem entra em prontos');
+}
+
+// contextoFallback ilegível (getter hostil) não é declaração
+// explícita: o spawn vale terra declarada, como o ausente, e o
+// fallback são prepara. Declaração explícita inválida segue
+// fail-closed nomeada, sem herdar o padrão em silêncio.
+{
+  let chamadasFallback = 0;
+  const mkFallback = () => {
+    chamadasFallback = 0;
+    return criarContratoRestore([
+      { nome: 'cidade',
+        ensureReadyAt: async () => { chamadasFallback++; return chamadasFallback > 1; } },
+    ]);
+  };
+  const optsHostil = {};
+  Object.defineProperty(optsHostil, 'contextoFallback',
+    { get() { throw new Error('boom-contexto-fallback'); } });
+  r = await mkFallback().prepararComFallback(
+    { x: 9, z: 9 }, { x: 0, z: 0 }, optsHostil);
+  ok(r.ok && r.usouFallback && r.contexto === 'terra'
+    && r.posicao.x === 0,
+    'contextoFallback ilegível vale terra declarada no spawn');
+  r = await mkFallback().prepararComFallback(
+    { x: 9, z: 9 }, { x: 0, z: 0 }, { contextoFallback: 'lixo' });
+  ok(!r.ok && r.motivo === 'destino-e-fallback-nao-prontos'
+    && r.fallbackFalhou.motivo === 'contexto-invalido',
+    'contextoFallback explícito inválido segue fail-closed nomeado');
 }
 
 console.log(`test-restore-streaming: ${n} OK`);

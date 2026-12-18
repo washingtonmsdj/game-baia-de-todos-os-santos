@@ -3,11 +3,12 @@ import { createFacadeWindows, collectBuildingBoxes,
   boundsCaixasJanela } from './facadeWindows.js';
 import { ORCAMENTO_JANELAS, tetoJanelasPorDistancia, distanciaBoundsXZ,
   ordenarPorDistancia, deveTrocarOrcamento,
-  comprimentoLista } from './janelasOrcamentoCore.mjs';
+  listaLegivel, comprimentoLista } from './janelasOrcamentoCore.mjs';
 import { amostradorMalhas, amostradorPista, streamingAtivoDoc } from './authoredStreets.js';
 import { CLIMAS, climaValido, resolverClima, escalaLuzVida } from './clima.js';
 import { campoOpcoesCeu } from './ceu-core.mjs';
-import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, CAMPO_ILEGIVEL, lerCampo, ehLista, itensLista }
+  from './geometriaQuadCore.mjs';
 
 // Passe de vida visual barato (padrão ligado, ?vida=0 desliga): céu em
 // gradiente + sol + nuvens instanciadas, névoa quente, mar visível a oeste,
@@ -46,7 +47,20 @@ const ILEGIVEL_VIDA = Symbol('ilegivel-vida');
 function lerVida(objeto, chave) {
   try { return objeto?.[chave]; } catch { return ILEGIVEL_VIDA; }
 }
-const nomeVida = (valor) => (typeof valor === 'string' ? valor : '');
+// Nome sem teto de texto: material/objeto/fonte com nome corrompido
+// de megabytes era concatenado e varrido pelas regex de fachada/
+// protegido/molhável (e pelo hashText da paleta) a cada mesh do
+// setor — 20 MB custava ~880 ms num mesh só e ~690 ms em 20 meshes
+// com o mesmo material de 5 MB, travando a entrada do setor. Nome
+// real de GLB tem dezenas de caracteres; acima do teto (mesma régua
+// do nome de objeto da espuma) vale identidade quebrada (null):
+// não tinge nem molha, sem truncar fingindo que o token protegido
+// além do prefixo não existe. Teto é de sanidade do dado, não de
+// qualidade — cidade maior escala por mais setores em qualquer
+// tier (GTX 750 é piso, não teto).
+const NOME_VIDA_MAX = 1024;
+const nomeVida = (valor) => (typeof valor !== 'string' ? ''
+  : valor.length > NOME_VIDA_MAX ? null : valor);
 function listaVida(valor) {
   try { return Array.isArray(valor) ? valor : null; } catch { return null; }
 }
@@ -81,7 +95,11 @@ function fontesDoFundido(object) {
   const fontes = itensVida(fontesBrutas);
   if (!fontes || !fontes.length) return null;
   for (const fonte of fontes) {
-    if (typeof fonte !== 'string') return false;
+    // Fonte acima do teto de nome idem: identidade quebrada, sem
+    // concatenar/varrer megabytes por fonte no tint/molhável.
+    if (typeof fonte !== 'string' || fonte.length > NOME_VIDA_MAX) {
+      return false;
+    }
   }
   return fontes;
 }
@@ -155,6 +173,9 @@ export function tintFacadeMaterials(root, cache = new Map()) {
         }
         const nomeMaterial = nomeVida(lerVida(material, 'name'));
         const nomeObjeto = nomeVida(lerVida(object, 'name'));
+        // Nome acima do teto: identidade quebrada, não tinge (o
+        // vizinho são segue na travessia).
+        if (nomeMaterial === null || nomeObjeto === null) return material;
         const name = `${nomeMaterial} ${nomeObjeto}`;
         // Elegibilidade antes do cache: material neutro compartilhado
         // (concreto do prédio e da escada/terreno) tingia o mesh não-
@@ -200,13 +221,31 @@ export function tintFacadeMaterials(root, cache = new Map()) {
         if (!clone || typeof clone !== 'object'
           || !corClone || corClone === ILEGIVEL_VIDA
           || typeof misturar !== 'function') return material;
+        // Cor fora do domínio era o elo restante da régua já
+        // fechada no aplicarMolhadoMaterial: componente NaN/
+        // infinito/texto virava NaN (ou texto) no lerp e o clone
+        // quebrado entrava no cache compartilhado p/ todo prédio
+        // do mesmo reboco; finito absurdo (1e308/-50) seguia
+        // estourado após a mistura. Finito satura em [0,1] (o
+        // domínio da cor difusa do GLB) antes do lerp; ilegível
+        // não tinge nem registra clone, o são ao lado segue.
+        const componentes = ['r', 'g', 'b'].map(
+          (canal) => lerVida(corClone, canal));
+        if (!componentes.every((v) => Number.isFinite(v))) return material;
         const palette = new THREE.Color(FACADE_PALETTE[Math.floor(hashText(name) * FACADE_PALETTE.length)]);
         // Mistura com a cor autoral: ganha vida sem apagar o material do Blender.
-        try { misturar.call(corClone, palette, 0.55); } catch { return material; }
+        try {
+          corClone.r = Math.min(1, Math.max(0, componentes[0]));
+          corClone.g = Math.min(1, Math.max(0, componentes[1]));
+          corClone.b = Math.min(1, Math.max(0, componentes[2]));
+          misturar.call(corClone, palette, 0.55);
+        } catch { return material; }
         const roughness = lerVida(clone, 'roughness');
         try {
-          clone.roughness = Math.min(0.92,
-            Number.isFinite(roughness) ? roughness : 0.85);
+          // Piso 0 idem: roughness negativo finito passava cru
+          // pelo teto 0,92 e ficava fora do domínio p/ sempre.
+          clone.roughness = Math.max(0, Math.min(0.92,
+            Number.isFinite(roughness) ? roughness : 0.85));
         } catch { /* clone congelado: cor já misturada segue */ }
         const userDataClone = lerVida(clone, 'userData');
         try {
@@ -246,38 +285,150 @@ export function podarRegistrosPorDono(registros, opcoes = {}) {
   // padrão dele e o são ao lado segue valendo.
   const dono = campoOpcoesCeu(opcoes, 'dono', null);
   const permanente = campoOpcoesCeu(opcoes, 'permanente', null);
+  // Registro quebrado no mesmo cache que o tint já tolera (sem
+  // owners Set, getter hostil em owners/parent) lançava aqui e
+  // derrubava a poda inteira: o registro são ao lado nunca podava
+  // e o cache vazava a cada unload. Sem dono provado o registro
+  // sai (clone no mesh re-registra no replay, como no tint);
+  // parent ilegível vale sem pai provado. Registros fora do
+  // contrato (sem iterador/delete legível) valem poda vazia.
+  const apagarRegistro = lerVida(registros, 'delete');
+  const iterador = lerVida(registros, Symbol.iterator);
+  if (typeof apagarRegistro !== 'function'
+      || typeof iterador !== 'function') return 0;
   let removidos = 0;
-  for (const [chave, registro] of registros) {
-    for (const owner of [...registro.owners]) {
-      if (owner === permanente) continue;
-      if (dono ? owner === dono : !owner?.parent) registro.owners.delete(owner);
+  let entradas;
+  try { entradas = iterador.call(registros); } catch { return 0; }
+  for (;;) {
+    let passo;
+    try { passo = entradas.next(); } catch { break; }
+    if (!passo || typeof passo !== 'object'
+        || lerVida(passo, 'done')) break;
+    const entrada = lerVida(passo, 'value');
+    let chave; let registro;
+    try {
+      if (!Array.isArray(entrada)) continue;
+      [chave, registro] = entrada;
+    } catch { continue; }
+    const ownersBrutos = lerVida(registro, 'owners');
+    let owners = null;
+    try {
+      if (ownersBrutos instanceof Set) owners = ownersBrutos;
+    } catch { owners = null; }
+    let algumVivo = false;
+    if (owners) {
+      // Fotografia com teto: owners real é setor (dezenas); acima
+      // do teto de contagem do tema vale identidade quebrada, sem
+      // espalhar conjunto gigante a cada unload.
+      const foto = [];
+      let quebrado = false;
+      try {
+        for (const owner of owners) {
+          if (foto.length >= 1_000_000) { quebrado = true; break; }
+          foto.push(owner);
+        }
+      } catch { quebrado = true; }
+      if (!quebrado) {
+        for (const owner of foto) {
+          if (owner === permanente) { algumVivo = true; continue; }
+          const pai = dono ? null : lerVida(owner, 'parent');
+          const sai = dono ? owner === dono
+            : !pai || pai === ILEGIVEL_VIDA;
+          if (!sai) { algumVivo = true; continue; }
+          try { owners.delete(owner); } catch { /* dono morto segue fora da conta */ }
+        }
+      }
     }
-    if (!registro.owners.size) { registros.delete(chave); removidos++; }
+    if (!algumVivo) {
+      try {
+        if (apagarRegistro.call(registros, chave) !== false) removidos++;
+      } catch { /* sem poda declarada neste registro */ }
+    }
   }
   return removidos;
 }
 
 function routePoints(config, roadNetwork) {
+  // Fronteira do config/rede candidatos: era o elo restante cru do
+  // arquivo — routes/edges/ponto revogado, getter hostil em
+  // routes/points/spawn/crossing e coordenada Symbol/BigInt
+  // lançavam aqui e desligavam a vida visual inteira na criação
+  // (o main captura e a sessão perde céu/props/janelas), inclusive
+  // com a rota sã ao lado; lista esparsa gigante idem no for-of.
+  // Fotografia única pelas réguas SSOT do tema (lerCampo/ehLista/
+  // itensLista, com o teto de contagem dela): campo ilegível vale
+  // ausente (o próximo nome do mesmo dado segue valendo), lista
+  // acima do teto vale ilegível inteira e coordenada só vale
+  // número finito no teto SSOT — texto coagido/Symbol não vira
+  // âncora. Teto é de sanidade do dado, não de qualidade: cidade
+  // maior escala por mais setores em qualquer tier (GTX 750 é
+  // piso, não teto).
   const points = [];
-  const routes = config?.routes || [];
-  for (const route of routes) {
-    const pts = route.points || route.path || route.waypoints || [];
+  const lista = (v) => {
+    const itens = ehLista(v) ? itensLista(v) : [];
+    return ehLista(itens) ? itens : [];
+  };
+  // Primeira lista legível entre os nomes do mesmo dado: getter
+  // hostil, lista revogada ou acima do teto vale ausente e o nome
+  // irmão são (path/arestas) segue valendo; lista vazia legível é
+  // escolha declarada e não cai no irmão, como antes.
+  const primeiraLista = (obj, chaves) => {
+    for (const chave of chaves) {
+      const valor = lerCampo(obj, chave);
+      if (!valor || valor === CAMPO_ILEGIVEL || !ehLista(valor)) continue;
+      const itens = itensLista(valor);
+      if (ehLista(itens)) return itens;
+    }
+    return [];
+  };
+  const coordOk = (v) => Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M;
+  const fotoPonto = (point, aceita2 = false, aceitaObjeto = false) => {
+    if (ehLista(point)) {
+      const itens = itensLista(point);
+      if (!ehLista(itens)) return null;
+      if (itens.length >= 3 && coordOk(itens[0]) && coordOk(itens[2])) {
+        return [itens[0], Number.isFinite(itens[1]) ? itens[1] : 0, itens[2]];
+      }
+      if (aceita2 && itens.length === 2
+        && coordOk(itens[0]) && coordOk(itens[1])) {
+        return [itens[0], 0, itens[1]];
+      }
+      return null;
+    }
+    if (aceitaObjeto && point && typeof point === 'object') {
+      const x = lerCampo(point, 'x');
+      const z = lerCampo(point, 'z');
+      if (coordOk(x) && coordOk(z)) {
+        const y = lerCampo(point, 'y') || 0;
+        return [x, Number.isFinite(y) ? y : 0, z];
+      }
+    }
+    return null;
+  };
+  for (const route of lista(lerCampo(config, 'routes'))) {
+    const pts = primeiraLista(route, ['points', 'path', 'waypoints']);
     for (const point of pts) {
-      if (Array.isArray(point) && point.length >= 3) points.push(point);
-      else if (point && Number.isFinite(point.x)) points.push([point.x, point.y || 0, point.z]);
+      const foto = fotoPonto(point, false, true);
+      if (foto) points.push(foto);
     }
   }
-  const edges = roadNetwork?.edges || roadNetwork?.arestas || [];
+  const edges = primeiraLista(roadNetwork, ['edges', 'arestas']);
   for (const edge of edges) {
-    const pts = edge.points || edge.geometry || edge.path || [];
+    const pts = primeiraLista(edge, ['points', 'geometry', 'path']);
     for (const point of pts) {
-      if (Array.isArray(point) && point.length >= 3) points.push(point);
-      else if (Array.isArray(point) && point.length === 2) points.push([point[0], 0, point[1]]);
+      const foto = fotoPonto(point, true);
+      if (foto) points.push(foto);
     }
   }
-  if (config?.spawn) points.push(config.spawn);
-  if (config?.junction) points.push(config.junction);
-  if (config?.crossing?.points) points.push(...config.crossing.points);
+  for (const chave of ['spawn', 'junction']) {
+    const foto = fotoPonto(lerCampo(config, chave));
+    if (foto) points.push(foto);
+  }
+  const crossing = lerCampo(config, 'crossing');
+  for (const point of lista(lerCampo(crossing, 'points'))) {
+    const foto = fotoPonto(point);
+    if (foto) points.push(foto);
+  }
   return points;
 }
 
@@ -305,7 +456,15 @@ function propPlacements(config, roadNetwork, sampleGround) {
       const key = `${Math.round(x / 7)},${Math.round(z / 7)}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const ground = sampleGround ? sampleGround(x, z) : a[1];
+      // Callback do chamador que lança (ou não-função) vale sem
+      // chão provado, mesma régua do grounding do veículo: cai no
+      // y da âncora declarado abaixo, sem desligar a vida visual
+      // inteira (céu/props/janelas) por uma amostra quebrada.
+      let ground = null;
+      try {
+        ground = typeof sampleGround === 'function'
+          ? sampleGround(x, z) : null;
+      } catch { ground = null; }
       const y = Number.isFinite(ground) ? ground : a[1];
       if (!Number.isFinite(y) || y < 2 || y > 95) continue;
       const item = { x, y, z, scale: 0.85 + random() * 0.45, rotation: random() * Math.PI * 2 };
@@ -341,17 +500,37 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
   // colapsava todos os candidatos numa célula só).
   const spacing = Number.isFinite(spacingBruto) && spacingBruto > 0
     ? spacingBruto : 15;
-  const lista = (v) => (Array.isArray(v) ? v : []);
-  const ehListaNumerica = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
-  const meshes = lista(doc?.meshes).filter((m) => m
-    && typeof m === 'object'
-    && ehListaNumerica(m.positions) && ehListaNumerica(m.indices));
+  // A checagem de tipo crua também lançava: doc/meshes/malha/
+  // positions revogados (ou getter hostil) derrubavam a função
+  // antes de a fonte quebrada virar "sem calcada" — inclusive a
+  // malha sã ao lado. Fotografia única pela régua SSOT da
+  // geometria (lerCampo/ehLista/itensLista, com o teto de
+  // contagem dela): campo ilegível vale ausente, lista acima do
+  // teto vale ilegível inteira (nunca truncar fingindo rede
+  // completa) e o restante da função só lê a fotografia.
+  const lista = (v) => {
+    const itens = ehLista(v) ? itensLista(v) : [];
+    return ehLista(itens) ? itens : [];
+  };
+  const listaNumericaFoto = (v) => {
+    if (ArrayBuffer.isView(v)) return v;
+    const itens = ehLista(v) ? itensLista(v) : null;
+    return ehLista(itens) ? itens : null;
+  };
+  const meshes = lista(lerCampo(doc, 'meshes')).map((m) => {
+    if (!m || typeof m !== 'object') return null;
+    const positions = listaNumericaFoto(lerCampo(m, 'positions'));
+    const indices = listaNumericaFoto(lerCampo(m, 'indices'));
+    if (!positions || !indices) return null;
+    return { layer: lerCampo(m, 'layer'), role: lerCampo(m, 'role'),
+      positions, indices };
+  }).filter(Boolean);
   const calcadas = meshes.filter((m) => m.layer === 'visual' && m.role === 'sidewalk');
   if (!calcadas.length) return null;
   const rampas = meshes.filter((m) => m.layer === 'visual' && m.role === 'ramp');
   const amostraCalcada = amostradorMalhas(calcadas);
   const amostraRampa = rampas.length ? amostradorMalhas(rampas) : () => null;
-  const amostraPista = amostradorPista({ ...doc, meshes });
+  const amostraPista = amostradorPista({ meshes });
   // Triângulo só vale com índice inteiro dentro da malha e
   // coordenada no teto SSOT (mesma régua do amostrador): índice
   // quebrado/absurdo gerava centroide NaN e borda inventada.
@@ -376,13 +555,20 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
   // calcadas (+ margem das sondas de borda): o teste ponto-dentro
   // segue usando os bounds inteiros, entao pegada enorme legitima
   // continua rejeitando prop sem custar a area dela em celulas.
-  const boundsObstaculoValidos = (b) => Array.isArray(b)
-    && Array.isArray(b[0]) && Array.isArray(b[1])
+  const boundsObstaculoValidos = (b) => ehLista(b)
+    && ehLista(b[0]) && ehLista(b[1])
     && [0, 1, 2].every((i) => Number.isFinite(b[0][i])
       && Number.isFinite(b[1][i]) && b[0][i] <= b[1][i]);
-  const obstaculos = (Array.isArray(doc.building_collision?.obstacles)
-    ? doc.building_collision.obstacles : [])
-    .filter((o) => boundsObstaculoValidos(o?.bounds));
+  const obstaculos = lista(lerCampo(
+    lerCampo(doc, 'building_collision'), 'obstacles'))
+    .map((o) => {
+      if (!o || typeof o !== 'object') return null;
+      const boundsBrutos = lista(lerCampo(o, 'bounds'));
+      const vertices = lista(lerCampo(o, 'vertices'));
+      return { bounds: [lista(boundsBrutos[0]), lista(boundsBrutos[1])],
+        vertices: vertices.length ? vertices : undefined };
+    })
+    .filter((o) => o && boundsObstaculoValidos(o.bounds));
   const gradeObs = new Map(); const csObs = 32;
   const gxMinArea = Math.floor((minX - 2) / csObs);
   const gxMaxArea = Math.floor((maxX + 2) / csObs);
@@ -430,11 +616,15 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
   // authoredStreets: ativo cru ('false' truthy, true declarado no
   // dado sem controlador) declarava parcial e stats() ausente/que
   // lança derrubava a vida visual inteira na criação.
-  const parcialStreaming = streamingAtivoDoc(doc);
+  const streaming = lerCampo(doc, 'streaming');
+  const parcialStreaming = streamingAtivoDoc({ streaming });
   let setoresResidentes = null;
   if (parcialStreaming) {
     try {
-      const residentes = doc.streaming.stats()?.residentes;
+      const statsFn = lerCampo(streaming, 'stats');
+      const residentes = lerCampo(
+        typeof statsFn === 'function' ? statsFn.call(streaming) : null,
+        'residentes');
       setoresResidentes = Number.isInteger(residentes) && residentes >= 0
         ? residentes : null;
     } catch { setoresResidentes = null; }
@@ -570,10 +760,13 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
     const k=Math.round(x/14)+','+Math.round(z/14);
     if(celTravessia.has(k))return;
     celTravessia.add(k);pontosTravessia.push([x,z]);fontesTravessia[fonte]++;};
-  const itensDecal=lista(doc.decals?.items)
-    .filter((item)=>item&&typeof item==='object');
-  const pontosQuad=(item)=>lista(item.quad)
-    .filter((p)=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[2]));
+  const itensDecal=lista(lerCampo(lerCampo(doc,'decals'),'items'))
+    .filter((item)=>item&&typeof item==='object')
+    .map((item)=>({kind:lerCampo(item,'kind'),
+      crossing:lerCampo(item,'crossing'),
+      quad:lista(lerCampo(item,'quad')).map((p)=>lista(p))}));
+  const pontosQuad=(item)=>item.quad
+    .filter((p)=>Number.isFinite(p[0])&&Number.isFinite(p[2]));
   for(const item of itensDecal){
     if(item.kind!=='zebra')continue;
     const pts=pontosQuad(item);
@@ -585,12 +778,17 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
       if(!trianguloValido(p,idx,i))continue;
       const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
       addTravessia((p[a]+p[b]+p[c])/3,(p[a+2]+p[b+2]+p[c+2])/3,'rampas');}}
-  const nosNav=new Map(lista(doc.navigation?.nodes)
-    .filter((n)=>n&&typeof n==='object'&&Array.isArray(n.position)
-      &&Number.isFinite(n.position[0])&&Number.isFinite(n.position[2]))
-    .map(n=>[n.id,n.position]));
-  const arestasNav=lista(doc.navigation?.edges)
-    .filter((e)=>e&&typeof e==='object'&&typeof e.kind==='string');
+  const navegacao=lerCampo(doc,'navigation');
+  const nosNav=new Map(lista(lerCampo(navegacao,'nodes'))
+    .filter((n)=>n&&typeof n==='object')
+    .map((n)=>[lerCampo(n,'id'),lista(lerCampo(n,'position'))])
+    .filter(([,posicao])=>Number.isFinite(posicao[0])
+      &&Number.isFinite(posicao[2])));
+  const arestasNav=lista(lerCampo(navegacao,'edges'))
+    .filter((e)=>e&&typeof e==='object')
+    .map((e)=>({kind:lerCampo(e,'kind'),from:lerCampo(e,'from'),
+      to:lerCampo(e,'to'),crossing:lerCampo(e,'crossing')}))
+    .filter((e)=>typeof e.kind==='string');
   for(const e of arestasNav){
     if(!/cross|travess/i.test(e.kind))continue;
     const a=nosNav.get(e.from),b=nosNav.get(e.to);
@@ -654,8 +852,20 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
     const comp=Math.hypot(dx,dz);
     if(comp<1)continue;
     const ux=dx/comp,uz=dz/comp,px=-uz,pz=ux;
-    const proj=pts.map(p=>(p[0]-cx)*px+(p[2]-cz)*pz);
-    const meiaLargura=(Math.max(...proj)-Math.min(...proj))/2;
+    // Min/max por laço, sem spread: listras duplicadas/corrompidas
+    // do mesmo crossing (40 mil decals = 160 mil pontos, dentro do
+    // teto de contagem das listas) estouravam a pilha no
+    // Math.max(...proj) com RangeError e derrubavam a criação da
+    // vida visual inteira, inclusive a zebra sã. Cidade maior
+    // escala por mais setores/crossings em qualquer tier; o laço
+    // é O(pontos) como o map já era (GTX 750 é piso, não teto).
+    let projMin=Infinity,projMax=-Infinity;
+    for(const p of pts){
+      const proj=(p[0]-cx)*px+(p[2]-cz)*pz;
+      if(proj<projMin)projMin=proj;
+      if(proj>projMax)projMax=proj;
+    }
+    const meiaLargura=(projMax-projMin)/2;
     for(const boca of [eixo.a,eixo.b]){
       stats.bocasZebra++;
       const fora=Math.sign((boca[0]-cx)*ux+(boca[2]-cz)*uz)||1;
@@ -772,16 +982,26 @@ export function authoredSidewalkPlacements(doc, opcoes = {}) {
     }
   }
   stats.bocasSemZebraCandidatas=paresSemZebra.length;
-  const foco=(Array.isArray(focoPontos)?focoPontos:[])
-    .filter(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[2]));
+  const foco=lista(focoPontos)
+    .map(q=>[lerCampo(q,0),lerCampo(q,1),lerCampo(q,2)])
+    .filter(q=>Number.isFinite(q[0])&&Number.isFinite(q[2]));
   stats.focoCorredorPontos=foco.length;
   stats.bocasSemZebraPertoCorredor=0;
   stats.bocasSemZebraDistFocoMax=null;
   let paresSemZebraSel;
   if(paresSemZebra.length<=TETO_BOCAS_SEM_ZEBRA)paresSemZebraSel=paresSemZebra;
   else if(foco.length){
-    for(const par of paresSemZebra)par.distFoco=Math.min(
-      ...foco.map(q=>Math.hypot(par.boca[0]-q[0],par.boca[1]-q[2])));
+    // Idem sem spread: foco do corredor com pontos demais (rota
+    // longa/duplicada, dentro do teto de contagem) estourava a
+    // pilha no Math.min(...foco) e derrubava a vida visual.
+    for(const par of paresSemZebra){
+      let distFoco=Infinity;
+      for(const q of foco){
+        const d=Math.hypot(par.boca[0]-q[0],par.boca[1]-q[2]);
+        if(d<distFoco)distFoco=d;
+      }
+      par.distFoco=distFoco;
+    }
     const metadePerto=Math.ceil(TETO_BOCAS_SEM_ZEBRA/2);
     const perto=[...paresSemZebra].sort((a,b)=>a.distFoco-b.distFoco)
       .slice(0,metadePerto);
@@ -849,13 +1069,20 @@ function instanced(geometry, material, items, place) {
 // como plantio de rua, e o tom varia por arvore. Familia florida
 // (ipe) e rara de proposito. Deterministico, sem inventar especie
 // por rua nomeada que o dado nao traz no placement.
-const FAMILIAS_COPA = [
+// Congelada como MOLHADO_CLIMA/REFLEXO_MOLHADO_OPACIDADE:
+// familiaCopaArvore devolve a entrada da tabela, e mutar o
+// retorno (nome/tons) envenenava a copa de todo o trecho —
+// tons esvaziado fazia corCopaArvore devolver undefined p/
+// a cor da instância, sem restauração.
+const FAMILIAS_COPA = Object.freeze([
   { nome: 'verde-vivo', tons: [0x2e7d32, 0x43a047, 0x388e3c] },
   { nome: 'verde-escuro', tons: [0x1b5e20, 0x2e7d32, 0x33691e] },
   { nome: 'verde-claro', tons: [0x66bb6a, 0x81c784, 0x558b2f] },
   { nome: 'amarelado', tons: [0x9e9d24, 0xafb42b, 0x827717] },
   { nome: 'florido', tons: [0xec7fa5, 0xf2c230, 0xe58bb1] },
-];
+].map((familia) => Object.freeze({
+  nome: familia.nome, tons: Object.freeze(familia.tons),
+})));
 // Fotografia protegida do placement, campo a campo e uma vez só:
 // getter hostil em x/z derrubava copa/sombra/poça/reflexo inteiros
 // (inclusive o prop são ao lado) e getter mutante validava uma
@@ -908,8 +1135,19 @@ const listaProps = (placements, chave) => {
   // Mesmo teto de contagem: lista esparsa gigante travava o
   // for-of de sombra/poça/reflexo fotografando buraco; produtor
   // real gera centenas de props por categoria em qualquer tier.
-  return Array.isArray(lista) && comprimentoLista(lista) !== null
-    ? lista.map(fotografarProp) : [];
+  // A checagem de tipo e a leitura de cada índice também são
+  // protegidas (listaLegivel, régua única do tema): lista
+  // revogada lançava no Array.isArray cru e índice hostil no
+  // .map, derrubando sombra/poça/reflexo inteiros — inclusive a
+  // categoria sã ao lado. Ilegível vale ausente, item são fica.
+  const total = listaLegivel(lista) === true
+    ? comprimentoLista(lista) : null;
+  if (total === null) return [];
+  const fotos = [];
+  for (let i = 0; i < total; i++) {
+    fotos.push(fotografarProp(lerCampoProp(lista, i)));
+  }
+  return fotos;
 };
 const propValido = (item) => item != null
   && Number.isFinite(item.x) && Math.abs(item.x) <= COORD_MAX_M
@@ -975,9 +1213,13 @@ export function pocasChuvaProps(placements) {
 // opt-in ainda mais fraca (0,06 = metade do crepusculo, quarto da
 // chuva) — umidade no chao sem fingir chuva; +1 draw call declarado
 // so na nevoa, intensidade final e do playtest do dono.
-export const REFLEXO_MOLHADO_OPACIDADE = {
+// Congelada como TIERS_CEU/ORCAMENTO_JANELAS: tabela SSOT
+// exportada mutável dessincronizava o clima em silêncio —
+// opacidade 1e308/NaN gravada por qualquer importador ia crua
+// ao material aditivo em todo setClima seguinte, em qualquer tier.
+export const REFLEXO_MOLHADO_OPACIDADE = Object.freeze({
   dia: 0, crepusculo: 0.12, nevoa: 0.06, chuva: 0.24,
-};
+});
 export function reflexoMolhadoOpacidade(clima) {
   // climaValido (SSOT clima.js), nao acesso cru a tabela: chave
   // herdada do prototipo ('constructor'/'__proto__'/'toString')
@@ -1014,12 +1256,16 @@ export function reflexosMolhadosProps(placements) {
 // novo alem do clone de registro, nenhum draw call novo; voltar ao
 // dia restaura roughness/cor originais exatos. Nevoa/crepusculo
 // molham de leve (umidade declarada), nada finge clima real.
-export const MOLHADO_CLIMA = {
-  dia: { roughness: 1, escurecer: 0 },
-  crepusculo: { roughness: 0.94, escurecer: 0.02 },
-  nevoa: { roughness: 0.82, escurecer: 0.05 },
-  chuva: { roughness: 0.42, escurecer: 0.2 },
-};
+// Idem REFLEXO_MOLHADO_OPACIDADE, inclusive aninhada:
+// roughness NaN/escurecer 1e308 gravados na entrada da chuva
+// envenenavam todo material molhável (roughness NaN e cor
+// estourada p/ sempre, sem o dia restaurar).
+export const MOLHADO_CLIMA = Object.freeze({
+  dia: Object.freeze({ roughness: 1, escurecer: 0 }),
+  crepusculo: Object.freeze({ roughness: 0.94, escurecer: 0.02 }),
+  nevoa: Object.freeze({ roughness: 0.82, escurecer: 0.05 }),
+  chuva: Object.freeze({ roughness: 0.42, escurecer: 0.2 }),
+});
 export function molhadoPorClima(clima) {
   // Idem reflexoMolhadoOpacidade: 'constructor' herdado nao tem
   // roughness/escurecer e aplicarMolhadoMaterial gravava NaN nos
@@ -1038,8 +1284,11 @@ export function superficieMolhavel(object) {
   if (ROLE_MOLHAVEL.has(lerVida(lerVida(object, 'userData'), 'role'))) return true;
   const materialBruto = lerVida(object, 'material');
   const mats = itensVida(materialBruto) ?? [materialBruto];
-  const nomesMateriais = mats
-    .map((m) => nomeVida(lerVida(m, 'name'))).join(' ');
+  const nomesLista = mats.map((m) => nomeVida(lerVida(m, 'name')));
+  // Nome acima do teto: identidade quebrada, não molha (mesma
+  // régua do tint; role autoral acima segue decidindo sozinho).
+  if (nomesLista.includes(null)) return false;
+  const nomesMateriais = nomesLista.join(' ');
   // Fundido do merge de cidade tem nome sintético ("merged runtime
   // ... <material>"): quem decide é o nome de cada fonte
   // (sourceNames), como no tint/janelas — calçada em material neutro
@@ -1051,7 +1300,9 @@ export function superficieMolhavel(object) {
   if (Array.isArray(fontes) && fontes.length) {
     return fontes.every((fonte) => nomeMolhavel(fonte, nomesMateriais));
   }
-  return nomeMolhavel(nomeVida(lerVida(object, 'name')), nomesMateriais);
+  const nomeObjeto = nomeVida(lerVida(object, 'name'));
+  if (nomeObjeto === null) return false;
+  return nomeMolhavel(nomeObjeto, nomesMateriais);
 }
 export function aplicarMolhadoMaterial(material, clima, original = null) {
   if (!material || typeof material !== 'object') return original;
@@ -1060,9 +1311,12 @@ export function aplicarMolhadoMaterial(material, clima, original = null) {
   // restaurava (comparação/clamp com NaN segue NaN); cor original
   // não-cor ('red' de userData/registro velho) ia ao copy() e a cor
   // do material virava NaN p/ sempre. Finito satura em [0,1] (o
-  // domínio do roughness), ilegível cai no padrão declarado 0,9 e
-  // cor sem componentes finitos vale ausente (não escurece, em vez
-  // de envenenar). Válido segue exato: dia restaura o original.
+  // domínio do roughness e da cor difusa do GLB/clone tintado),
+  // ilegível cai no padrão declarado 0,9 e cor sem componentes
+  // finitos vale ausente (não escurece, em vez de envenenar).
+  // Componente finito absurdo (1e308/negativo) idem: era capturado
+  // cru, a chuva gravava 8e307 e o dia "restaurava" o absurdo p/
+  // sempre. Válido segue exato: dia restaura o original.
   const ler = (objeto, campo) => {
     try { return objeto?.[campo]; } catch { return undefined; }
   };
@@ -1075,7 +1329,8 @@ export function aplicarMolhadoMaterial(material, clima, original = null) {
     roughness: Number.isFinite(roughnessBruta)
       ? Math.min(1, Math.max(0, roughnessBruta)) : 0.9,
     color: componentes.every((v) => Number.isFinite(v))
-      ? new THREE.Color(componentes[0], componentes[1], componentes[2]) : null,
+      ? new THREE.Color(...componentes.map(
+        (v) => Math.min(1, Math.max(0, v)))) : null,
   };
   const m = molhadoPorClima(clima);
   // Material congelado/setter que lança não derruba o setClima
@@ -1116,14 +1371,21 @@ export function sombrasPredioContato(doc, opcoes = {}) {
   // hostil vale ausente e mutante é lido 1× (o conferido é o usado
   // na pegada, sem validar um bounds e deslocar outro).
   const fotoLista = (valor) => {
-    try {
-      if (!Array.isArray(valor)) return null;
-      const n = lerCampoProp(valor, 'length');
-      if (!Number.isInteger(n) || n < 0) return null;
-      const foto = new Array(n);
-      for (let i = 0; i < n; i++) foto[i] = lerCampoProp(valor, i);
-      return foto;
-    } catch { return null; }
+    // Mesmo teto de contagem da régua de listas do tema
+    // (comprimentoLista): obstacles/vertices esparso com length
+    // de 50 milhões fotografava buraco por ~19 s na criação da
+    // vida visual, mesmo com o prédio são no índice 0 — era o elo
+    // restante já fechado em itensVida/listaProps. Acima do teto
+    // vale ilegível (null): obstacles vira ausente e vertices cai
+    // no retângulo dos bounds, como o dado malformado. Teto é de
+    // sanidade do dado, não de qualidade: cidade maior escala por
+    // mais setores em qualquer tier (GTX 750 é piso, não teto).
+    if (listaLegivel(valor) !== true) return null;
+    const n = comprimentoLista(valor);
+    if (n === null) return null;
+    const foto = new Array(n);
+    for (let i = 0; i < n; i++) foto[i] = lerCampoProp(valor, i);
+    return foto;
   };
   // obstacles não-lista lançava no for-of e derrubava a vida visual
   // inteira por um dado candidato quebrado (mesma régua do
@@ -1435,9 +1697,27 @@ export function createVisualLife(scene, opcoes = {}) {
     ? sombrasPredioContato(authoredDoc) : { lista: [], total: 0, teto: 400 };
   let sombrasPredio = null;
   if (sombrasPredioInfo.lista.length) {
-    const amostraChaoAutoral = amostradorMalhas((authoredDoc.meshes ?? [])
-      .filter((m) => m.layer === 'visual'
-        && ['carriageway', 'intersection', 'gutter', 'sidewalk', 'ramp', 'transition'].includes(m.role)));
+    // Fronteira do doc candidato, mesma régua já aplicada em
+    // authoredSidewalkPlacements/sombrasPredioContato: meshes
+    // crua (getter hostil, lista revogada/acima do teto, malha
+    // null ou layer/role hostil) lançava aqui e derrubava a
+    // criação inteira da vida visual, inclusive com a malha de
+    // chão sã ao lado. Fotografia única pelas réguas SSOT do
+    // tema (lerCampo/ehLista/itensLista, com o teto de contagem
+    // dela): ilegível vale ausente só naquela malha — sem chão
+    // provado a sombra usa a baseY declarada, como já fazia sem
+    // amostra — e a sã segue amostrando. Teto é de sanidade do
+    // dado, não de qualidade: cidade maior escala por mais
+    // setores em qualquer tier (GTX 750 é piso, não teto).
+    const meshesBrutas = lerCampo(authoredDoc, 'meshes');
+    const meshesFoto = ehLista(meshesBrutas)
+      ? itensLista(meshesBrutas) : null;
+    const amostraChaoAutoral = amostradorMalhas(
+      (ehLista(meshesFoto) ? meshesFoto : [])
+        .filter((m) => m && typeof m === 'object'
+          && lerCampo(m, 'layer') === 'visual'
+          && ['carriageway', 'intersection', 'gutter', 'sidewalk',
+            'ramp', 'transition'].includes(lerCampo(m, 'role'))));
     const posicoes = [], indices = [];
     for (const sombra of sombrasPredioInfo.lista) {
       const contorno = sombra.pontos.map(([x, z]) => new THREE.Vector2(x, z));
@@ -1765,6 +2045,22 @@ export function createVisualLife(scene, opcoes = {}) {
     podarRegistrosPorDono(tintCache, { dono });
     pruneMolhaveis(dono);
   };
+  // Snapshot é fotografia: copasFamilias/propsStats/motivos saíam
+  // crus (objetos vivos da criação) e quem consumia o snapshot
+  // (smoke/diagnóstico) mutando o recebido envenenava o snapshot
+  // seguinte — contagem de copa/aceitos/motivo inventada sem
+  // restauração. Cópia plana dos objetos e dos aninhados do stats
+  // (bounds/fontes/motivos); escalar segue exato.
+  const copiaPlana = (valor) => (valor && typeof valor === 'object'
+    ? { ...valor } : valor ?? null);
+  const copiaPropsStats = () => {
+    if (!usaAutoral) return null;
+    const s = autoral.stats;
+    return { ...s, bounds: copiaPlana(s.bounds),
+      fontesTravessia: copiaPlana(s.fontesTravessia),
+      bocasZebraMotivos: copiaPlana(s.bocasZebraMotivos),
+      bocasSemZebraMotivos: copiaPlana(s.bocasSemZebraMotivos) };
+  };
   let elapsed = 0, pruneTimer = 0, disposed = false;
   const CHUVA_LARGURA = 560, CHUVA_PROFUNDIDADE = 660;
   const envolver = (valor, centro, tamanho) =>
@@ -1902,7 +2198,7 @@ export function createVisualLife(scene, opcoes = {}) {
     },
     snapshot: () => ({ enabled: !disposed, disposed, clima: climaAtual, climaFallback, focoClima: { ...focoClima }, crepusculo: climaAtual === 'crepusculo', chuvaPontos: !disposed && chuva.visible ? CHUVA_PONTOS : 0,
       sombrasContato: sombrasLista.length, sombraOpacidade: paleta().sombraI,
-      copasFamilias, pocasChuva: pocasLista.length,
+      copasFamilias: { ...copasFamilias }, pocasChuva: pocasLista.length,
       sombrasPredio: sombrasPredioInfo.lista.length,
       sombrasPredioTotal: sombrasPredioInfo.total,
       sombraPredioOpacidade: paleta().sombraPredioI,
@@ -1919,7 +2215,7 @@ export function createVisualLife(scene, opcoes = {}) {
       reflexosMolhadosVisiveis: reflexosMolhados?.visible ? reflexosLista.length : 0,
       reflexosMolhadosOpacidade: reflexosMolhados?.material.opacity ?? reflexoMolhadoOpacidade(climaAtual),
       tintedMaterials, propsSource,
-      propsStats: usaAutoral ? autoral.stats : null,
+      propsStats: copiaPropsStats(),
       lightScale: escalaLuz, luzDuplicada: escalaLuz > 0,
       trees: placements.trees.length, lamps: placements.lamps.length,
       lampsComBraco: lampsComBraco.length,
@@ -1928,14 +2224,14 @@ export function createVisualLife(scene, opcoes = {}) {
       bollardsBocaZebra: usaAutoral ? (autoral.stats.balizadoresBocaZebra ?? 0) : 0,
       bocasZebraConfirmadas: usaAutoral ? (autoral.stats.bocasZebraConfirmadas ?? 0) : 0,
       bocasZebraSemPar: usaAutoral ? (autoral.stats.bocasZebraSemPar ?? 0) : 0,
-      bocasZebraMotivos: usaAutoral ? (autoral.stats.bocasZebraMotivos ?? null) : null,
+      bocasZebraMotivos: usaAutoral ? copiaPlana(autoral.stats.bocasZebraMotivos) : null,
       bollardsBocaSemZebra: usaAutoral ? (autoral.stats.balizadoresBocaSemZebra ?? 0) : 0,
       bocasSemZebra: usaAutoral ? (autoral.stats.bocasSemZebra ?? 0) : 0,
       bocasSemZebraCandidatas: usaAutoral ? (autoral.stats.bocasSemZebraCandidatas ?? 0) : 0,
       bocasSemZebraConfirmadas: usaAutoral ? (autoral.stats.bocasSemZebraConfirmadas ?? 0) : 0,
       bocasSemZebraSemPar: usaAutoral ? (autoral.stats.bocasSemZebraSemPar ?? 0) : 0,
       bocasSemZebraForaDoTeto: usaAutoral ? (autoral.stats.bocasSemZebraForaDoTeto ?? 0) : 0,
-      bocasSemZebraMotivos: usaAutoral ? (autoral.stats.bocasSemZebraMotivos ?? null) : null,
+      bocasSemZebraMotivos: usaAutoral ? copiaPlana(autoral.stats.bocasSemZebraMotivos) : null,
       bocasSemZebraPertoCorredor: usaAutoral ? (autoral.stats.bocasSemZebraPertoCorredor ?? 0) : 0,
       bocasSemZebraDistFocoMax: usaAutoral ? (autoral.stats.bocasSemZebraDistFocoMax ?? null) : null,
       focoCorredorPontos: usaAutoral ? (autoral.stats.focoCorredorPontos ?? 0) : 0,
