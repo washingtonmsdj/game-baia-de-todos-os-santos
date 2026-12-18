@@ -5,6 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.runtime.crossing_control import (  # noqa: E402
     decide_crossing_control,
+    timing_travessia,
+    validate_crossing_collection,
     validate_crossing_control,
 )
 
@@ -98,6 +100,111 @@ class CrossingControlTest(unittest.TestCase):
             self.assertIs(
                 decide_crossing_control(classification, group)["approved"],
                 False)
+
+    def test_authored_arm_mouth_is_candidate_with_honest_provenance(self):
+        c = crossing("AUTHORED_ARM_MOUTH", None)
+        self.assertEqual(c["control"]["control_type"],
+                         "unsignalized_candidate")
+        self.assertEqual(c["control"]["npc_rule"], "gap_acceptance")
+        self.assertEqual(c["control"]["vehicle_rule"],
+                         "yield_to_pedestrian_in_crossing")
+        self.assertFalse(c["control"]["location_verified"])
+        self.assertFalse(c["control"]["fidelity_claim"])
+        self.assertIn("geometria", c["control"]["reason"])
+        self.assertEqual(validate_crossing_control(c), [])
+        # boca de braço com grupo sem evidência: fail-closed
+        c2 = crossing("AUTHORED_ARM_MOUTH", "ped", ped_phase_min_s=None)
+        self.assertEqual(c2["control"]["control_type"],
+                         "unknown_fail_closed")
+
+    def test_timing_travessia_dono_unico(self):
+        # Chile: comprimento canônico declarado 10,0 m -> mínimo
+        # contínuo 10,33 s, fase mínima 11 s (fase vigente 12 s passa)
+        t = timing_travessia(10.0, sinalizada=True)
+        self.assertEqual(t["ped_phase_min_s"], 11)
+        self.assertEqual(t["crossing_time_min_s"], 11)
+        self.assertAlmostEqual(t["ped_minimum_s"], 10.333, places=3)
+        self.assertIsNone(t["espera_observacao_s"])
+        # brecha calibrada 15/12 mantida: ceil(8/2,7)+2 = 5
+        g = timing_travessia(8.0, sinalizada=False)
+        self.assertEqual(g["crossing_time_min_s"], 5)
+        self.assertIsNone(g["ped_phase_min_s"])
+        self.assertEqual(g["espera_observacao_s"], 1)
+        for ruim in (0, -1, None, float("inf")):
+            with self.assertRaises(ValueError):
+                timing_travessia(ruim, sinalizada=True)
+
+    def test_validator_rejects_timing_adulterado_e_dimensao_ruim(self):
+        c = crossing("ADAPT_LOCAL", "ped")
+        c["length_m"] = 9.2
+        c["timing_length_m"] = 10.0
+        c["crossing_time_min_s"] = 11
+        c["ped_phase_min_s"] = 11
+        self.assertEqual(validate_crossing_control(c), [])
+        c["ped_phase_min_s"] = 13  # fórmula antiga 1,0 m/s
+        erros = validate_crossing_control(c)
+        self.assertTrue(any("ped_phase_min_s" in e for e in erros), erros)
+        c["ped_phase_min_s"] = 11
+        c["width_m"] = 0
+        erros = validate_crossing_control(c)
+        self.assertTrue(any("width_m" in e for e in erros), erros)
+
+    def test_coagido_nao_fabrica_verificado(self):
+        # Regressão 18/12: location_verified="false"/1 (truthy)
+        # promovia a signalized_verified com fidelity_claim; grupo
+        # não-texto era gravado como verificado e classificação
+        # não-texto lançava AttributeError em vez de fail-closed.
+        for coagido in ("false", 1, [], {}):
+            d = decide_crossing_control(
+                None, "ped", location_verified=coagido)
+            self.assertEqual(d["control_type"], "unknown_fail_closed", coagido)
+            self.assertFalse(d["location_verified"])
+            self.assertFalse(d["fidelity_claim"])
+        adapt = decide_crossing_control(
+            "ADAPT_LOCAL", "ped", location_verified="false")
+        self.assertEqual(adapt["control_type"],
+                         "signalized_adaptation_candidate")
+        self.assertFalse(adapt["fidelity_claim"])
+        for grupo in (123, ["ped"], True, ""):
+            d = decide_crossing_control("OSM_TRAFFIC_SIGNALS", grupo)
+            self.assertEqual(d["control_type"], "unknown_fail_closed", grupo)
+            self.assertIsNone(d["signal_group"])
+        for cls in (123, ["ADAPT_LOCAL"], True):
+            d = decide_crossing_control(cls, "ped")
+            self.assertEqual(d["control_type"], "unknown_fail_closed", cls)
+        # Caminho válido intacto: True de verdade verifica.
+        ok = decide_crossing_control(None, "ped", location_verified=True)
+        self.assertEqual(ok["control_type"], "signalized_verified")
+        self.assertTrue(ok["fidelity_claim"])
+        # Validador: 0/"false" no dado reprova nomeado, não passa
+        # como false do contrato; grupo numérico idem.
+        c = crossing("CANDIDATE_JUNCTION_ARM", None)
+        c["control"]["fidelity_claim"] = 0
+        c["control"]["location_verified"] = "false"
+        erros = validate_crossing_control(c)
+        self.assertTrue(any("fidelity_claim deve ser booleano" in e
+                            for e in erros), erros)
+        self.assertTrue(any("location_verified deve ser booleano" in e
+                            for e in erros), erros)
+        c2 = crossing("OSM_TRAFFIC_SIGNALS", "ped")
+        c2["signal_group"] = c2["control"]["signal_group"] = 123
+        erros = validate_crossing_control(c2)
+        self.assertTrue(any("signal_group inválido" in e for e in erros), erros)
+        # Timing: sinalizada coagida não gera fase; length bool reprova.
+        self.assertIsNone(
+            timing_travessia(10.0, sinalizada="false")["ped_phase_min_s"])
+        with self.assertRaises(ValueError):
+            timing_travessia(True, sinalizada=True)
+
+    def test_collection_rejects_duplicate_id_and_missing_control(self):
+        a = crossing("AUTHORED_ARM_MOUTH", None)
+        b = crossing("AUTHORED_ARM_MOUTH", None)
+        erros = validate_crossing_collection([a, b])
+        self.assertTrue(any("duplicado" in e for e in erros), erros)
+        sem = {"id": "sem-regra", "signal_group": None}
+        erros = validate_crossing_collection([sem])
+        self.assertTrue(any("sem-regra" in e for e in erros), erros)
+        self.assertTrue(validate_crossing_collection([]))
 
 
 if __name__ == "__main__":

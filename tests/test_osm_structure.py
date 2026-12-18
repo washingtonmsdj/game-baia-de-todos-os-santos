@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +93,63 @@ class OSMStructureTests(unittest.TestCase):
         )
         self.assertEqual(feature["node_refs"], [1, 2])
         self.assertEqual(feature["missing_node_ref_count"], 1)
+
+    def test_entrada_quebrada_reprova_nomeada_sem_ultima_vencer(self):
+        quebrados = [
+            "<osm><node id='1' lat='nan' lon='-38.5'/></osm>",
+            "<osm><node id='1' lat='-12.97' lon='inf'/></osm>",
+            "<osm><node id='1' lat='999' lon='-38.5'/></osm>",
+            "<osm><node id='1' lat='-12.97' lon='-38.5'/><node id='1' lat='-12.98' lon='-38.51'/></osm>",
+            "<osm><node id='1_0' lat='-12.97' lon='-38.5'/></osm>",
+            "<osm><way id='10'><tag k='highway' v='residential'/><tag k='highway' v='steps'/></way></osm>",
+            "<osm><way id='10'/><way id='10'/></osm>",
+            "<osm><relation id='10'><tag k='type' v='multipolygon'/><member type='way' ref='x' role='outer'/></relation></osm>",
+            "<osm><node id='1'",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "map.osm"
+            for texto in quebrados:
+                path.write_text(texto, encoding="utf-8")
+                with self.assertRaises(ValueError, msg=texto):
+                    MODULE.parse_osm(path)
+
+    def test_largura_e_faixas_absurdas_viram_desconhecido_declarado(self):
+        for tags in (
+            {"highway": "residential", "width": "nan", "lanes": "-3"},
+            {"highway": "residential", "width": "1e999", "lanes": "2_0"},
+            {"highway": "residential", "width": "-7.5", "lanes": "0"},
+        ):
+            feature = MODULE.build_way_feature(
+                {"id": 202, "refs": ["1", "2"], "tags": tags},
+                {"1": (-12.97, -38.51), "2": (-12.97, -38.5099)},
+            )
+            self.assertIsNone(feature["metrics"]["width_m_tagged"], tags)
+            self.assertIsNone(feature["metrics"]["lanes_tagged"], tags)
+
+    def test_cli_valido_sem_caminho_absoluto_e_quebrado_nao_escreve(self):
+        script = ROOT / "tools/world/extract_osm_structure.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            osm = Path(tmp) / "map.osm"
+            saida = Path(tmp) / "osm_structure.json"
+            osm.write_text(OSM_FIXTURE, encoding="utf-8")
+            ok = subprocess.run(
+                [sys.executable, str(script), "--osm", str(osm), "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            payload = json.loads(saida.read_text(encoding="utf-8"))
+            self.assertEqual(payload["source"]["osm_path"], "map.osm")
+            self.assertNotIn(tmp, saida.read_text(encoding="utf-8"))
+
+            saida.write_text("sentinela", encoding="utf-8")
+            osm.write_text("<osm><node id='1' lat='nan' lon='-38.5'/></osm>", encoding="utf-8")
+            quebrado = subprocess.run(
+                [sys.executable, str(script), "--osm", str(osm), "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(quebrado.returncode, 0)
+            self.assertIn("lat do node 1", quebrado.stderr)
+            self.assertEqual(saida.read_text(encoding="utf-8"), "sentinela")
 
 
 if __name__ == "__main__":

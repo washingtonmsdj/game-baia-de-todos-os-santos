@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -79,6 +83,57 @@ class DEMOSMCoverageTests(unittest.TestCase):
     def test_extract_source_summary_bounds(self):
         parsed = MODULE.extract_wgs84_bounds({"geografia": {"bounds": [-12.977, -38.5155, -12.969, -38.508]}})
         self.assertEqual(parsed["source_kind"], "aleph_source_summary")
+
+    def test_cli_entrada_quebrada_e_limiar_absurdo_reprovam_sem_escrever(self):
+        # schema duplicado aprovava o não suportado, bounds NaN e
+        # --minimum-margin-m inf/nan gravavam NaN/Infinity literal no
+        # relatório e raiz lista lançava AttributeError (sonda 18/12).
+        dem_ok = json.dumps(dem((0, 0, 1000, 1000)))
+        osm_ok = json.dumps(osm((100, 100, 900, 900)))
+        casos = {
+            "duplicada": (dem_ok.replace(
+                '"schema": "bay-of-all-saints/dem-audit-v2"',
+                '"schema": "x", "schema": "bay-of-all-saints/dem-audit-v2"'),
+                osm_ok, []),
+            "nan": (dem_ok.replace('"left": 0', '"left": NaN'), osm_ok, []),
+            "raiz-lista": ("[]", osm_ok, []),
+            "bounds-bool": (dem_ok.replace('"left": 0', '"left": true'),
+                            osm_ok, []),
+            "margem-inf": (dem_ok, osm_ok, ["--minimum-margin-m", "inf"]),
+            "margem-nan": (dem_ok, osm_ok, ["--minimum-margin-m", "nan"]),
+        }
+        script = ROOT / "tools/terrain/compare_dem_osm_coverage.py"
+        for nome, (dem_txt, osm_txt, extra_args) in casos.items():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / "dem.json").write_text(dem_txt, encoding="utf-8")
+                (root / "osm.json").write_text(osm_txt, encoding="utf-8")
+                (root / "out.json").write_text("sentinela", encoding="utf-8")
+                p = subprocess.run(
+                    [sys.executable, str(script),
+                     "--dem-audit", str(root / "dem.json"),
+                     "--structure", str(root / "osm.json"),
+                     "--output", str(root / "out.json"), *extra_args],
+                    capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(p.returncode, 0, nome)
+                self.assertNotIn("Traceback", p.stderr, nome)
+                self.assertEqual(
+                    (root / "out.json").read_text(encoding="utf-8"),
+                    "sentinela", nome)
+        # Válido segue gerando coberto com margem.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "dem.json").write_text(dem_ok, encoding="utf-8")
+            (root / "osm.json").write_text(osm_ok, encoding="utf-8")
+            p = subprocess.run(
+                [sys.executable, str(script),
+                 "--dem-audit", str(root / "dem.json"),
+                 "--structure", str(root / "osm.json"),
+                 "--output", str(root / "out.json")],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            doc = json.loads((root / "out.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["status"], "covered_with_margin")
 
 
 if __name__ == "__main__":

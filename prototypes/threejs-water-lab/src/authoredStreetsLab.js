@@ -16,7 +16,8 @@ import {
 const params = new URLSearchParams(location.search);
 const mode = params.get('mode') === 'before' ? 'before' : 'after';
 const hud = document.querySelector('#hud');
-const CAR_DIMS = [2.05, 1.514, 5.125];
+// SSOT (V8): dimensoes do asset, nao copia a mao.
+const CAR_DIMS = (await (await fetch('/assets/vehicles/car-v14.json')).json()).dimensions_m;
 
 const slice = await (await fetch('/data/urban_slice.json')).json();
 const authored = await carregarAuthoredStreets(fetch.bind(window));

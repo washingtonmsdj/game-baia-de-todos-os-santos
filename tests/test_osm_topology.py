@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -57,6 +61,55 @@ class OSMTopologyTests(unittest.TestCase):
         self.assertEqual(2, len(components))
         parts = sorted(component[0]["relation_part_index"] for component in components)
         self.assertEqual([0, 1], parts)
+
+    def test_entrada_invalida_e_limiar_absurdo_reprovam_sem_escrever(self):
+        # Sonda 18/12: "features" duplicado escondia prédio aberto com
+        # rc 0, NaN crashava opaco, raiz lista lançava AttributeError e
+        # limiar inf/nan gravava Infinity/NaN literal no relatório.
+        bounds = '"bounds_epsg3857":{"min_x":0,"min_y":0,"max_x":100,"max_y":100}'
+        schema = '"schema":"bay-of-all-saints/osm-structure-v2"'
+        valido = (
+            "{" + schema + "," + bounds + ',"features":['
+            '{"osm_type":"way","osm_id":1,"layer":"buildings","closed":false}]}'
+        )
+        casos = [
+            ("{" + schema + "," + bounds + ',"features":['
+             '{"osm_type":"way","osm_id":1,"layer":"buildings","closed":false}],'
+             '"features":[]}', []),
+            ("{" + schema + "," + bounds + ',"features":['
+             '{"osm_type":"way","osm_id":1,"layer":"roads","node_refs":[1,2],'
+             '"epsg3857":[[NaN,50],[50,50]]}]}', []),
+            ("[]", []),
+            (valido, ["--near-miss-m", "inf"]),
+            (valido, ["--near-miss-m", "nan"]),
+            (valido, ["--boundary-margin-m", "-5"]),
+        ]
+        script = ROOT / "tools/world/audit_osm_topology.py"
+        for texto, extra in casos:
+            with tempfile.TemporaryDirectory() as tmp:
+                entrada = Path(tmp) / "osm_structure.json"
+                saida = Path(tmp) / "audit.json"
+                entrada.write_text(texto, encoding="utf-8")
+                saida.write_text("sentinela", encoding="utf-8")
+                resultado = subprocess.run(
+                    [sys.executable, str(script), "--structure", str(entrada),
+                     "--output", str(saida), *extra],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(resultado.returncode, 0, (texto, extra))
+                self.assertEqual(saida.read_text(encoding="utf-8"), "sentinela")
+        with tempfile.TemporaryDirectory() as tmp:
+            entrada = Path(tmp) / "osm_structure.json"
+            saida = Path(tmp) / "audit.json"
+            entrada.write_text(valido, encoding="utf-8")
+            resultado = subprocess.run(
+                [sys.executable, str(script), "--structure", str(entrada),
+                 "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(resultado.returncode, 0, resultado.stderr)
+            relatorio = json.loads(saida.read_text(encoding="utf-8"))
+            self.assertEqual(relatorio["summary"]["unclosed_buildings"], 1)
 
 
 if __name__ == "__main__":

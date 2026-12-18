@@ -12,7 +12,9 @@
 // resultado/snapshot. Sem borda no dado, cai p/ coastline como antes;
 // sem nenhuma das duas, null e o silêncio honesto continua — nenhuma
 // margem é inventada nem o alcance audível é inflacionado p/ fingir.
-import { createCoastlineDistance } from './distancia-coastline-core.mjs';
+import {
+  createCoastlineDistance, espacoCoordenadaDeclarado, extractCoastlineSegments,
+} from './distancia-coastline-core.mjs';
 
 export const SHORE_EDGE_SCHEMA = 'boas/shore-edge-v1';
 
@@ -36,13 +38,20 @@ export function validateShoreEdge(doc) {
   if (doc.approved !== undefined && typeof doc.approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
+  // Tetos de sanidade (mesma régua da espuma): sem eles, dado absurdo
+  // passava no gate — preferShoreEdgeWithinM gigante fazia a borda a
+  // quilômetros vencer a coastline a 1 m (silêncio encostado na água)
+  // e audibleDistanceM gigante declarava audível a margem inalcançável.
+  // Preferência é desempate prático (candidato 2 m), não alcance.
   if (doc.audibleDistanceM !== undefined
-    && (!finite(doc.audibleDistanceM) || doc.audibleDistanceM <= 0)) {
-    errors.push('audibleDistanceM deve ser > 0');
+    && (!finite(doc.audibleDistanceM) || doc.audibleDistanceM <= 0
+      || doc.audibleDistanceM > 500)) {
+    errors.push('audibleDistanceM deve ser (0, 500]');
   }
   if (doc.preferShoreEdgeWithinM !== undefined
-    && (!finite(doc.preferShoreEdgeWithinM) || doc.preferShoreEdgeWithinM < 0)) {
-    errors.push('preferShoreEdgeWithinM deve ser >= 0');
+    && (!finite(doc.preferShoreEdgeWithinM) || doc.preferShoreEdgeWithinM < 0
+      || doc.preferShoreEdgeWithinM > 10)) {
+    errors.push('preferShoreEdgeWithinM deve ser 0..10');
   }
   return { ok: errors.length === 0, errors };
 }
@@ -61,28 +70,55 @@ const SHORE_SOURCES = [
 // (boas/shore-edge-v1) declara coordinate_space:'runtime_xz'; fundação
 // blender_world_meters converte (x,-y). Devolve também a proveniência
 // declarada (source/approved do documento) p/ o snapshot não fingir.
+//
+// Fonte preferida só vence se gerar segmento: nó presente mas vazio/
+// inválido ({}, 'lixo', array de pontos ilegíveis/absurdos) sombreava
+// a fonte complementar válida seguinte e a margem sumia (silêncio
+// encostado no cais) mesmo com dado bom no mesmo documento — mesma
+// régua do extractCoastlineSegments. Nó objeto com polylines/lines/
+// segments (documento gerado aninhado em shore_edge) é desembrulhado,
+// com espaço/proveniência dele quando declarados.
+// Mesma régua única da coastline: substring solta espelhava borda
+// runtime que menciona Blender no texto e String(null-proto) lançava.
+const espacoDeclarado = (node) => espacoCoordenadaDeclarado(node);
+
+function candidatoBorda(node) {
+  if (Array.isArray(node)) return { input: node, meta: null };
+  if (!node || typeof node !== 'object') return null;
+  for (const key of ['polylines', 'lines', 'segments']) {
+    if (Array.isArray(node[key])) return { input: node[key], meta: node };
+  }
+  // {points|coordinates|...}/GeoJSON: o coletor da coastline lê.
+  return { input: [node], meta: node };
+}
+
 export function extractShoreEdge(doc) {
   if (!doc || typeof doc !== 'object') {
     return { polylines: null, source: null, coordinateSpace: 'runtime', declared: null };
   }
-  const declaredSpace = String(
-    doc.coordinate_space ?? doc.coordinateSpace ?? '',
-  ).toLowerCase();
-  const coordinateSpace = declaredSpace.includes('blender') ? 'blender' : 'runtime';
+  const coordinateSpace = espacoDeclarado(doc) ?? 'runtime';
   for (const [name, pick] of SHORE_SOURCES) {
     const node = pick(doc);
-    if (node && (Array.isArray(node) ? node.length : true)) {
-      return {
-        polylines: node,
-        source: name,
-        coordinateSpace,
-        declared: {
-          schema: doc.schema ?? null,
-          approved: doc.approved ?? null,
-          provenance: doc.source ?? doc.provenance ?? null,
-        },
-      };
-    }
+    if (!node) continue;
+    const candidato = candidatoBorda(node);
+    if (!candidato) continue;
+    const space = espacoDeclarado(candidato.meta) ?? coordinateSpace;
+    const { segments } = extractCoastlineSegments(candidato.input, {
+      coordinateSpace: space,
+    });
+    if (!segments.length) continue;
+    const meta = candidato.meta;
+    return {
+      polylines: candidato.input,
+      source: name,
+      coordinateSpace: space,
+      declared: {
+        schema: meta?.schema ?? doc.schema ?? null,
+        approved: meta?.approved ?? doc.approved ?? null,
+        provenance: meta?.source ?? meta?.provenance
+          ?? doc.source ?? doc.provenance ?? null,
+      },
+    };
   }
   return { polylines: null, source: null, coordinateSpace, declared: null };
 }
@@ -91,13 +127,25 @@ export function extractShoreEdge(doc) {
 // contrato que updateAudio já consome {distanceM,bearingRad} + source
 // ('shore-edge'|'coastline'), as duas distâncias medidas e nearest.
 // Injetado continua vencendo no runtime; aqui só dado real decide.
-export function createShoreMargin({
-  coastlineDoc = null,
-  shoreEdgeDoc = null,
-  config = CANDIDATE_SHORE_EDGE,
-} = {}) {
+export function createShoreMargin(entrada) {
+  const {
+    coastlineDoc = null,
+    shoreEdgeDoc = null,
+    config = CANDIDATE_SHORE_EDGE,
+  } = entrada ?? {};
+  // Config parcial: campo undefined é ausente p/ o validador, mas o
+  // spread cru o gravava por cima do candidato — preferShoreEdgeWithinM
+  // undefined fazia coast+undefined=NaN e a borda a 1 m perdia p/ a
+  // coastline a 9 m (distância/pan da margem errados). Só campo
+  // definido sobrescreve o padrão declarado.
   const cfg = validateShoreEdge(config).ok
-    ? { ...CANDIDATE_SHORE_EDGE, ...config }
+    ? {
+      ...CANDIDATE_SHORE_EDGE,
+      ...(config.audibleDistanceM !== undefined
+        ? { audibleDistanceM: config.audibleDistanceM } : null),
+      ...(config.preferShoreEdgeWithinM !== undefined
+        ? { preferShoreEdgeWithinM: config.preferShoreEdgeWithinM } : null),
+    }
     : CANDIDATE_SHORE_EDGE;
   const fieldConfig = {
     schema: 'boas/coastline-distance-v1',
@@ -114,7 +162,8 @@ export function createShoreMargin({
     : createCoastlineDistance(null, { config: fieldConfig });
   let last = null;
 
-  function distanceAt(x, z, { cameraForward = null } = {}) {
+  function distanceAt(x, z, opcoes) {
+    const { cameraForward = null } = opcoes ?? {};
     const shore = shoreEdge.ok ? shoreEdge.distanceAt(x, z, { cameraForward }) : null;
     const coast = coastline.ok ? coastline.distanceAt(x, z, { cameraForward }) : null;
     if (!shore && !coast) { last = null; return null; }

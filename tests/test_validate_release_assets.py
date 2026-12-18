@@ -121,6 +121,54 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(report['files_checked'], 7)
         self.assertTrue(any('terrain_review' in w for w in report['warnings']))
 
+    def test_gates_passed_truthy_nao_booleano_reprova(self):
+        # "false"/1/lista são truthy: só true booleano aprova o gate
+        # (mesma régua do runtime JS, gates.passed !== true).
+        path = self.fx.dir / 'authored_streets.json'
+        doc = json.loads(path.read_bytes())
+        for valor in ('false', 'no', 1, ['x']):
+            doc['gates']['passed'] = valor
+            payload = json.dumps(doc).encode()
+            path.write_bytes(payload)
+            sha = hashlib.sha256(payload).hexdigest()
+            asset = self.manifest['assets']['authored_streets']
+            asset['sha256'] = sha
+            asset['bytes'] = len(payload)
+            asset['source']['sha256'] = sha
+            self.manifest['inventory']['authored_streets']['source_sha256'] = sha
+            (self.fx.dir / 'manifest.json').write_text(
+                json.dumps(self.manifest), encoding='utf-8')
+            report = self.validate()
+            self.assertFalse(report['ok'], valor)
+            self.assertTrue(any('gates do gerador' in e
+                                for e in report['errors']), valor)
+
+    def test_budget_ok_e_inventario_coagidos_reprovam(self):
+        # "false"/1 são truthy e True == 1: sem régua de tipo, o gate
+        # aprovava budget.ok fingido e contagem booleana no inventário.
+        import copy
+        mutacoes = [
+            lambda m: m['sectors'][0]['stats']['budget'].update(ok='false'),
+            lambda m: m['sectors'][0]['stats']['budget'].update(ok=1),
+            lambda m: m['assets']['authored_streets']['sectors'][0]
+            ['stats']['budget'].update(ok='false'),
+            lambda m: m['inventory'].update(sector_count=True),
+            lambda m: m['inventory'].update(sector_draw_calls=True),
+            lambda m: m['inventory']['authored_streets'].update(
+                sector_count=True),
+        ]
+        for mutacao in mutacoes:
+            manifest = copy.deepcopy(self.manifest)
+            mutacao(manifest)
+            (self.fx.dir / 'manifest.json').write_text(
+                json.dumps(manifest), encoding='utf-8')
+            report = validate_release(manifest, self.fx.public)
+            self.assertFalse(report['ok'], report)
+        # Caminho válido inalterado.
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        self.assertTrue(self.validate()['ok'])
+
     def test_sha_divergente_reprova(self):
         self.manifest['assets']['roads']['sha256'] = 'c' * 64
         report = self.validate()
@@ -259,6 +307,45 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
         report = self.validate()
         self.assertFalse(report['ok'])
         self.assertTrue(any('acima do teto' in e for e in report['errors']))
+
+    def test_extensao_trocada_nao_pula_conferencia_do_dado(self):
+        # surfaces com coordenadas erradas renomeado .JSON/.bin passava
+        # ok: a conferencia era pela extensao, sensivel a caixa.
+        for filename in ('surfaces.JSON', 'surfaces.bin'):
+            with self.subTest(filename=filename):
+                payload = json.dumps({'coordinates': 'ERRADO'}).encode()
+                (self.fx.dir / filename).write_bytes(payload)
+                entry = self.manifest['assets']['surfaces']
+                entry['url'] = f'/world/releases/{RELEASE}/{filename}'
+                entry['sha256'] = hashlib.sha256(payload).hexdigest()
+                entry['bytes'] = len(payload)
+                (self.fx.dir / 'manifest.json').write_text(
+                    json.dumps(self.manifest), encoding='utf-8')
+                report = self.validate()
+                self.assertFalse(report['ok'])
+                self.assertTrue(any('surfaces' in e
+                                    for e in report['errors']))
+
+    def test_estrutura_aninhada_malformada_reprova_sem_levantar(self):
+        # Contrato da funcao: nunca levanta por dado invalido.
+        mutacoes = [
+            lambda m: m.update(source='x'),
+            lambda m: m.update(limitations=123),
+            lambda m: m.update(inventory='sector_count'),
+            lambda m: m['assets'].update(surfaces='x'),
+            lambda m: m['sectors'][0].update(stats='x'),
+            lambda m: m['sectors'][0].update(bytes='x'),
+            lambda m: m['sectors'][0]['stats']['budget'].update(over=123),
+            lambda m: m['assets']['authored_streets'].update(source='x'),
+            lambda m: m['assets']['authored_streets']['stats'].update(
+                visual_triangles='x'),
+        ]
+        import copy
+        for mutacao in mutacoes:
+            manifest = copy.deepcopy(self.manifest)
+            mutacao(manifest)
+            report = validate_release(manifest, self.fx.public)
+            self.assertFalse(report['ok'], report)
 
     def test_staging_urban_slice_exige_asset(self):
         del self.manifest['assets']['urban_slice']

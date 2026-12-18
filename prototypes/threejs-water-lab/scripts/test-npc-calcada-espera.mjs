@@ -2,8 +2,8 @@
 // Sinalizada (Chile): verde ped. Candidata sem sinal: observação no
 // meio-fio + tráfego livre. Nada aprovado por inércia.
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
-import {NPCGrafo,travessiaLivreDeCarros} from '../src/simulation/npcGrafo.js';
+import {readFileSync} from 'node:fs';
+import {NPCGrafo,GrafoNPC,travessiaLivreDeCarros} from '../src/simulation/npcGrafo.js';
 import {validarRedeCalcada,grafoNPCDaCalcada,prepararFonteCalcada,
   carregarRedeCalcada,ESPERA_OBSERVACAO_S} from '../src/simulation/sidewalkSource.js';
 
@@ -85,6 +85,11 @@ await ok('fallback declarado sem doc/inválido',()=>{
   assert.equal(prepararFonteCalcada({doc:null,config}).fonte,'slice-urbano');
   const f=prepararFonteCalcada({doc:{schema:'x'},config});
   assert.equal(f.fonte,'slice-urbano');assert.match(f.motivo,/inválida/);
+  // Id numerico reprova nomeado e cai no fallback, sem lancar no GrafoNPC.
+  const numerica=redeSintetica();
+  numerica.nodes[0]={...numerica.nodes[0],id:1};
+  assert.equal(validarRedeCalcada(numerica).ok,false);
+  assert.equal(prepararFonteCalcada({doc:numerica,config}).fonte,'slice-urbano');
 });
 
 await ok('travessia livre: movimento bloqueia, parado cede, rápido aproxima bloqueia',()=>{
@@ -148,11 +153,23 @@ await ok('loader: ok e HTTP erro viram resumo honesto',async()=>{
   assert.equal(bom.resumo.loaded,true);assert.equal(bom.resumo.crossings,2);
   const ruim=await carregarRedeCalcada(async()=>({ok:false,status:404}));
   assert.equal(ruim.doc,null);assert.match(ruim.resumo.error,/404/);
+  // ok coagido ('false'/1/[], truthy) nao carrega rede de HTTP de erro.
+  for(const okCoagido of ['false',1,[]]){
+    const r=await carregarRedeCalcada(async()=>({ok:okCoagido,status:404,json:async()=>doc}));
+    assert.equal(r.doc,null);assert.equal(r.resumo.loaded,false);assert.match(r.resumo.error,/404/);
+  }
+  // Valor lancado ilegiveis nao quebra o catch (loader nunca lanca).
+  for(const valor of [Object.create(null),{get message(){throw new Error('getter')}}]){
+    const r=await carregarRedeCalcada(async()=>{throw valor});
+    assert.equal(r.doc,null);assert.match(r.resumo.error,/ileg/);
+  }
+  const real=await carregarRedeCalcada(async()=>{throw new Error('rede caiu')});
+  assert.equal(real.resumo.error,'rede caiu');
 });
 
-// Rede real do pipeline, quando o teste roda dentro do repo.
+// Rede real versionada: ausência reprova (fail-closed).
 const realUrl=new URL('../public/data/sidewalk-network.json',import.meta.url);
-if(existsSync(realUrl)){
+{
   const doc=JSON.parse(readFileSync(realUrl,'utf8'));
   const v=validarRedeCalcada(doc);
   assert.equal(v.ok,true,v.erros.join(';'));
@@ -185,7 +202,54 @@ if(existsSync(realUrl)){
   console.log('esperas reais',JSON.stringify({sinal_s:Math.round(esperaSinal),
     observacao_s:Math.round(esperaObs),maxPasso_m:Math.round(maxPasso*1000)/1000}));
   n++;console.log('ok',n,'rede real: NPCs parada->parada chegam esperando nas travessias');
-}else{
-  console.log('rede real ausente neste checkout (teste sintético apenas)');
 }
+
+await ok('validador calcada: entradas nulas/length invalido reprovam sem lancar',()=>{
+  const base=()=>({schema:'boas/sidewalk-network-v1',coordinate_space:'X,Z,-Y',
+    nodes:[{id:'a',position:[0,0,0]},{id:'b',position:[10,0,0]}],
+    edges:[{id:'e1',from:'a',to:'b',kind:'sidewalk',length_m:10}],
+    stops:[{stop_id:'s1',pedestrian_node_id:'a'}]});
+  assert.equal(validarRedeCalcada(base()).ok,true);
+  for(const mut of [d=>d.nodes.push(null),d=>d.edges.push(null),d=>d.stops.push(null),
+    d=>{d.edges[0].length_m=NaN;},d=>{d.edges[0].length_m=-5;},d=>{d.edges[0].width_m=NaN;},
+    // Kind fora do vocabulario do gerador virava sidewalk andavel
+    // (pista sem controle de travessia): reprova nomeado.
+    d=>{d.edges[0].kind='road';},d=>{d.edges[0].kind='crossing_unmarked';},
+    d=>{d.edges[0].kind=null;},
+    d=>{d.nodes='ab';}]){
+    const d=base();mut(d);assert.equal(validarRedeCalcada(d).ok,false);}
+  const pista=base();pista.edges[0].kind='road';
+  assert.match(validarRedeCalcada(pista).erros.join(';'),/kind invalido: e1:road/);
+  assert.equal(prepararFonteCalcada({doc:pista,config}).fonte,'slice-urbano');
+  // length_m mentiroso virava cost_m: 0,01/20000 numa aresta real
+  // de 10 m passavam na faixa e a rota nascia com custo ficticio.
+  for(const mentiroso of [0.01,20000]){
+    const d=base();d.edges[0].length_m=mentiroso;
+    assert.equal(validarRedeCalcada(d).ok,false);
+    assert.match(validarRedeCalcada(d).erros.join(';'),
+      new RegExp(`length_m ${mentiroso} != distancia entre nos 10: e1`));
+    assert.equal(prepararFonteCalcada({doc:d,config}).fonte,'slice-urbano');
+  }
+  const folga=base();folga.edges[0].length_m=11; // dentro de max(1,20%)
+  assert.equal(validarRedeCalcada(folga).ok,true);
+  // Mao unica declarada nao pode sumir na conversao: sem o campo o
+  // GrafoNPC roteava b->a numa aresta so a->b; 'false' nao e false.
+  const maoUnica=base();maoUnica.edges[0].bidirectional=false;
+  assert.equal(validarRedeCalcada(maoUnica).ok,true);
+  const grafoMaoUnica=new GrafoNPC(grafoNPCDaCalcada(maoUnica));
+  assert.ok(grafoMaoUnica.rota('a','b'));
+  assert.equal(grafoMaoUnica.rota('b','a'),null);
+  const coagido=base();coagido.edges[0].bidirectional='false';
+  assert.equal(validarRedeCalcada(coagido).ok,false);
+  assert.match(validarRedeCalcada(coagido).erros.join(';'),
+    /bidirectional invalido: e1:false/);
+  assert.equal(prepararFonteCalcada({doc:coagido,config}).fonte,'slice-urbano');
+  const f=prepararFonteCalcada({doc:base(),config,quantidade:NaN});
+  assert.equal(f.fonte,'slice-urbano');assert.equal(f.pares.length,6);
+  assert.match(f.motivo,/quantidade-calcada-invalida/);
+});
+await ok('opções null = padrão: erro nomeado do slice, sem TypeError opaco',async()=>{
+  assert.throws(()=>prepararFonteCalcada(null),/config\.crossing\.points inválido/);
+  assert.equal(prepararFonteCalcada({doc:null,config}).fonte,'slice-urbano');
+});
 console.log(`${n}/${n} verdes`);

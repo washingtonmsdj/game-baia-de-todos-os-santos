@@ -3,18 +3,47 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 SCHEMA = "bay-of-all-saints/pedestrian-graph-v1"
 LAYERS = {"pedestrian", "steps"}
 
 
+def _numero_finito(valor: object, nome: str) -> float:
+    # bool/string coagidos e NaN/Inf não são medida: float() cru aceitava
+    # scale=True/"2"/NaN e gerava grafo colapsado ou JSON inválido.
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) \
+            or not math.isfinite(valor):
+        raise ValueError(f"{nome} inválido: {valor!r}")
+    return float(valor)
+
+
+def _par_finito(valor: object, nome: str) -> list[float]:
+    if not isinstance(valor, (list, tuple)) or len(valor) != 2:
+        raise ValueError(f"{nome} inválido: {valor!r}")
+    return [_numero_finito(valor[0], nome), _numero_finito(valor[1], nome)]
+
+
 def transform_point(point: list[float], fit: dict) -> list[float]:
-    x, y = float(point[0]), float(point[1])
-    scale = float(fit["scale_blender_units_per_meter"])
-    theta = math.radians(float(fit["rotation_epsg3857_to_blender_deg"]))
-    tx, ty = [float(value) for value in fit["translation_blender"]]
+    x, y = _par_finito(point, "ponto EPSG:3857")
+    scale = _numero_finito(
+        fit["scale_blender_units_per_meter"], "scale_blender_units_per_meter")
+    if scale <= 0:
+        raise ValueError(f"scale_blender_units_per_meter inválido: {scale!r}")
+    theta = math.radians(_numero_finito(
+        fit["rotation_epsg3857_to_blender_deg"],
+        "rotation_epsg3857_to_blender_deg"))
+    tx, ty = _par_finito(fit["translation_blender"], "translation_blender")
     c, s = math.cos(theta), math.sin(theta)
     return [
         scale * (c * x - s * y) + tx,
@@ -63,14 +92,20 @@ def build_graph(structure: dict, fit_report: dict) -> dict:
         access = access_for(tags)
         way_points: list[list[float]] = []
         for ref, point in zip(refs, coords):
-            xy = transform_point(point, robust)
+            epsg = _par_finito(point, "ponto EPSG:3857")
+            xy = transform_point(epsg, robust)
             way_points.append(xy)
             node_way_ids[ref].add(osm_id)
-            nodes.setdefault(ref, {
-                "id": ref,
-                "epsg3857": [float(point[0]), float(point[1])],
-                "blender_xy": xy,
-            })
+            existente = nodes.get(ref)
+            if existente is None:
+                nodes[ref] = {"id": ref, "epsg3857": epsg, "blender_xy": xy}
+            elif existente["epsg3857"] != epsg:
+                # Mesmo nó OSM com duas posições: setdefault mantinha a
+                # primeira no nó e a segunda na via — junção-teleporte
+                # entre consumidores de nodes e de ways.
+                raise ValueError(
+                    f"nó OSM {ref} com coordenadas divergentes: "
+                    f"{existente['epsg3857']} != {epsg}")
         for index in range(len(refs) - 1):
             a, b = refs[index], refs[index + 1]
             adjacency[a].add(b)
@@ -250,6 +285,31 @@ def inspect_candidate_route(graph: dict, start_xy, target_xy, *,
     }
 
 
+def _ler_doc_objeto(path: Path) -> dict:
+    # Parser estrito SSOT: fit duplicado (scale 0 depois 1) fazia a
+    # última vencer no json.loads cru e gerava o grafo com fit que a
+    # primeira declaração reprovava; NaN atravessava e raiz lista
+    # lançava AttributeError opaco (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
+
+
+def _fonte_relativa(path: Path) -> str:
+    # Caminho absoluto da máquina de autoria não entra em artefato
+    # versionado (anti-gambiarra do AGENTS.md): dentro do repo vai o
+    # caminho relativo; fora, só o nome.
+    try:
+        return path.resolve().relative_to(
+            Path(__file__).resolve().parents[2]).as_posix()
+    except ValueError:
+        return path.name
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Constrói grafo pedonal a partir do OSM estrutural."
@@ -259,19 +319,20 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
-    structure_path = Path(args.structure).resolve()
-    fit_path = Path(args.fit).resolve()
-    output_path = Path(args.output).resolve()
-    structure = json.loads(structure_path.read_text(encoding="utf-8"))
-    fit_report = json.loads(fit_path.read_text(encoding="utf-8"))
+    structure_path = Path(args.structure)
+    fit_path = Path(args.fit)
+    output_path = Path(args.output)
+    structure = _ler_doc_objeto(structure_path)
+    fit_report = _ler_doc_objeto(fit_path)
     graph = build_graph(structure, fit_report)
     graph["sources"] = {
-        "structure": str(structure_path),
-        "fit": str(fit_path),
+        "structure": _fonte_relativa(structure_path),
+        "fit": _fonte_relativa(fit_path),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
-        json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(graph, ensure_ascii=False, indent=2, allow_nan=False),
+        encoding="utf-8"
     )
     print(json.dumps(graph["stats"], ensure_ascii=False, indent=2))
 

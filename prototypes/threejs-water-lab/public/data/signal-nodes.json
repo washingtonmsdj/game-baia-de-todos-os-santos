@@ -140,8 +140,10 @@
     "source_pedestrian_way_id": 1321755864,
     "classification": "ADAPT_LOCAL",
     "signal_group": "ped",
-    "crossing_time_min_s": 12,
-    "ped_phase_min_s": 12,
+    "timing_length_m": 10.0,
+    "crossing_time_min_s": 11,
+    "ped_phase_min_s": 11,
+    "espera_observacao_s": null,
     "control": {
       "schema": "boas/crossing-control-decision-v1",
       "control_type": "signalized_adaptation_candidate",
@@ -159,7 +161,7 @@
     "ped_phase_s": 12,
     "ped_minimum_s": 10.33,
     "ped_speed_mps": 1.2,
-    "ped_clearance_s": 2,
+    "ped_clearance_s": 2.0,
     "ped_phase_ok": true,
     "purpose": "gameplay_adaptation_candidate",
     "fidelity_claim": false

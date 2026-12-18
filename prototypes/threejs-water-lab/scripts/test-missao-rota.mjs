@@ -1,0 +1,319 @@
+// Contrato da rota candidata da missao (onda 2, tarefa 7): schema,
+// approved=false, trechos, espacamento sem salto pela escarpa,
+// encaixe nos marcos/spawn, --check deterministico e etapas reais
+// montadas com marcos+rota do dado versionado.
+// Uso: node scripts/test-missao-rota.mjs
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {validarRotaMissao,extrairEtapas,proximaMissaoDe,prazoEntregaMs,
+  carregarRotaMissao}
+  from '../src/objetivoTutorial.js';
+import {validarMarcos} from '../src/marcosReais.js';
+import {extrairCorredor} from '../src/minimapaCorredor.js';
+import {montarRotaMissao} from './gerar-rota-missao.mjs';
+
+let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',nome);};
+const ler=rel=>JSON.parse(readFileSync(new URL(rel,import.meta.url),'utf8'));
+const rotaDoc=ler('../public/data/missao-corredor-rota.json');
+const marcosDoc=ler('../public/data/marcos.json');
+const slice=ler('../public/data/urban_slice.json');
+const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+
+ok('rota valida no schema e segue candidata approved=false',()=>{
+  const v=validarRotaMissao(rotaDoc);
+  assert.equal(v.loaded,true);assert.equal(v.approved,false);
+  assert.equal(rotaDoc.status,'candidate');assert.equal(rotaDoc.approved,false);
+  assert.deepEqual(Object.keys(v.trechos),['lacerda','mercado','retorno']);
+  assert.equal(validarRotaMissao({...rotaDoc,schema:'outro'}).loaded,false);
+  assert.equal(validarRotaMissao(null).loaded,false);
+  // Schema nao-texto/ilegivel reprova nomeado, sem lancar na
+  // interpolacao do motivo (null-proto/Symbol/toString/getter).
+  const getter={};Object.defineProperty(getter,'schema',
+    {get(){throw new Error('getter');}});
+  for(const docRuim of [{schema:Object.create(null)},{schema:Symbol('x')},
+    {schema:{toString(){throw new Error('boom');}}},{schema:{x:1}},getter]){
+    const r=validarRotaMissao(docRuim);
+    assert.equal(r.loaded,false);assert.equal(r.trechos,null);
+    assert.match(r.motivo,/^schema inesperado: /);
+    assert.doesNotMatch(r.motivo,/object Object/);
+  }
+  assert.equal(validarRotaMissao({schema:'outro'}).motivo,
+    'schema inesperado: outro');
+  assert.equal(validarRotaMissao({}).motivo,'schema inesperado: sem schema');
+  // Getter hostil fora do schema (trechos/trecho/waypoints) reprova
+  // nomeado sem lancar — derrubava validarRotaMissao e, via
+  // extrairEtapas, a criacao do objetivo inteiro. Metadado
+  // ilegivel (status/de) vira null e a rota valida segue carregando.
+  const boom=()=>{throw new Error('boom');};
+  const trechoOk=rotaDoc.trechos.lacerda;
+  for(const docRuim of [
+    {schema:rotaDoc.schema,get trechos(){boom();}},
+    {schema:rotaDoc.schema,trechos:{get lacerda(){boom();}}},
+    {schema:rotaDoc.schema,trechos:{lacerda:
+      {...trechoOk,get waypoints(){boom();}}}}]){
+    const r=validarRotaMissao(docRuim);
+    assert.equal(r.loaded,false);assert.equal(r.trechos,null);
+    assert.match(r.motivo,/trecho lacerda invalido/);
+  }
+  const semMeta=validarRotaMissao({...rotaDoc,get status(){boom();},
+    trechos:{...rotaDoc.trechos,
+      lacerda:{...trechoOk,get de(){boom();}}}});
+  assert.equal(semMeta.loaded,true);
+  assert.equal(semMeta.status,null);
+  assert.equal(semMeta.trechos.lacerda.de,null);
+  assert.equal(semMeta.trechos.lacerda.para,trechoOk.para);
+  // Extracao com rota ilegivel cai no tutorial curto, sem lancar.
+  const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
+  const etapas=extrairEtapas(corredor,
+    {schema:rotaDoc.schema,get trechos(){boom();}});
+  assert.equal(etapas.completa,false);
+  assert.ok(etapas.etapas.length>0);
+  assert.match(etapas.omitidasMotivos.lacerda,/trecho lacerda invalido/);
+});
+
+ok('waypoints finitos, espacamento <=90 m (sem salto pela escarpa)',()=>{
+  for(const [nome,t] of Object.entries(rotaDoc.trechos)){
+    assert.ok(t.waypoints.length>=2,nome);
+    assert.ok(t.distanciaM>0,nome);
+    for(let i=0;i+1<t.waypoints.length;i++){
+      const d=distXZ(t.waypoints[i],t.waypoints[i+1]);
+      assert.ok(d<=90,`${nome} salto de ${d.toFixed(1)} m entre waypoints`);
+    }
+  }
+});
+
+ok('primeiro/ultimo waypoint a <=40 m dos marcos/spawn do trecho',()=>{
+  const marco=id=>marcosDoc.marcos.find(m=>m.id===id).position;
+  const sinal=[...slice.signals].sort((a,b)=>
+    distXZ(a.position,slice.junction)-distXZ(b.position,slice.junction))[0];
+  const extremos={
+    lacerda:[sinal.position,marco('elevador-lacerda')],
+    mercado:[marco('elevador-lacerda'),marco('mercado-modelo')],
+    retorno:[marco('mercado-modelo'),slice.spawn],
+  };
+  for(const [nome,[de,para]] of Object.entries(extremos)){
+    const w=rotaDoc.trechos[nome].waypoints;
+    assert.ok(distXZ(w[0],de)<=40,`${nome} inicio longe do marco`);
+    assert.ok(distXZ(w[w.length-1],para)<=40,`${nome} fim longe do marco`);
+  }
+});
+
+ok('gerador --check deterministico (fontes nao mudaram)',()=>{
+  const saida=execFileSync(process.execPath,
+    ['scripts/gerar-rota-missao.mjs','--check'],{encoding:'utf8'});
+  assert.match(saida,/--check ok/);
+});
+
+ok('gerador reprova fonte quebrada sem inventar rota',()=>{
+  // Sonda 18/12: no gerador cru, no duplicado teleportava o
+  // waypoint a 10 km, marco [x,y] gerava encaixe NaN->null e chave
+  // JSON duplicada fazia a ultima vencer — tudo gravado com rc 0.
+  const hashes={rede:'a'.repeat(64),marcos:'b'.repeat(64),slice:'c'.repeat(64)};
+  const rede=()=>({navigation:{
+    nodes:[['a',0],['b',100],['c',200],['d',300]]
+      .map(([id,x])=>({id,position:[x,0,0]})),
+    edges:[['a','b'],['b','c'],['c','d']].map(([from,to])=>({from,to}))}});
+  const marcos=()=>({marcos:[
+    {id:'elevador-lacerda',position:[100,0,0]},
+    {id:'mercado-modelo',position:[200,0,0]}]});
+  const sliceDoc=()=>({spawn:[300,0,0],junction:[0,0,0],
+    signals:[{group:'main',position:[0,0,0]}]});
+  const valida=montarRotaMissao(rede(),marcos(),sliceDoc(),hashes);
+  assert.equal(valida.approved,false);
+  assert.equal(valida.trechos.mercado.distanciaM,100);
+  assert.deepEqual(valida.trechos.retorno.waypoints.at(-1),[300,0,0]);
+  const quebradas=[
+    [/id duplicado/,()=>{const r=rede();
+      r.navigation.nodes.push({id:'b',position:[10000,0,0]});
+      return [r,marcos(),sliceDoc()];}],
+    [/id deve ser texto/,()=>{const r=rede();
+      r.navigation.nodes[1].id=1;return [r,marcos(),sliceDoc()];}],
+    [/referencia nó inexistente/,()=>{const r=rede();
+      r.navigation.edges[0].to='fantasma';return [r,marcos(),sliceDoc()];}],
+    [/3 coordenadas finitas/,()=>{const m=marcos();
+      m.marcos[1].position=[200,0];return [rede(),m,sliceDoc()];}],
+    [/3 coordenadas finitas/,()=>{const r=rede();
+      r.navigation.nodes[1].position=[1e308,0,0];
+      return [r,marcos(),sliceDoc()];}],
+    [/id duplicado/,()=>{const m=marcos();
+      m.marcos.push({id:'mercado-modelo',position:[9999,0,9999]});
+      return [rede(),m,sliceDoc()];}],
+    [/marco mercado-modelo ausente/,()=>{
+      const m=marcos();m.marcos.pop();return [rede(),m,sliceDoc()];}],
+    [/urban_slice\.spawn deve ter 3/,()=>{const s=sliceDoc();
+      s.spawn=[300,0];return [rede(),marcos(),s];}],
+    [/signals\[0\]\.group deve ser texto/,()=>{const s=sliceDoc();
+      s.signals[0].group={x:1};return [rede(),marcos(),s];}],
+  ];
+  for(const [padrao,montar] of quebradas)
+    assert.throws(()=>montarRotaMissao(...montar(),hashes),padrao);
+  assert.throws(()=>montarRotaMissao(rede(),marcos(),sliceDoc(),
+    {...hashes,rede:'lixo'}),/hashes\.rede deve ser sha256/);
+});
+
+ok('etapas reais completas + extra; proxima missao e o Palacio',()=>{
+  const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
+  const {etapas,omitidas,completa,rota}=extrairEtapas(corredor,rotaDoc);
+  assert.equal(completa,true);assert.deepEqual(omitidas,[]);
+  assert.deepEqual(etapas.map(e=>e.id),
+    ['olhar','juncao','sinal','lacerda','mercado','retorno','extra-palacio']);
+  assert.ok(etapas.find(e=>e.id==='lacerda').waypoints.length>5);
+  assert.equal(etapas.find(e=>e.id==='mercado').chegada,'bbox');
+  assert.ok(etapas.find(e=>e.id==='mercado').bbox);
+  assert.equal(rota.approved,false);
+  const pm=proximaMissaoDe(corredor);
+  assert.equal(pm.marcoId,'palacio-rio-branco');
+  // Prazo calibrado pela distancia real de ida (prep §9.4).
+  const ida=rotaDoc.trechos.lacerda.distanciaM+rotaDoc.trechos.mercado.distanciaM;
+  assert.equal(prazoEntregaMs(ida),
+    Math.round(2.5+(ida/3.5*1.4)/60)*60000);
+  console.log(`  ida real ${ida.toFixed(1)} m · prazo suave ${prazoEntregaMs(ida)/60000} min`);
+});
+
+ok('sem rota ou sem marcos distantes: tutorial com omitidas e motivo',()=>{
+  const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
+  const semRota=extrairEtapas(corredor,null);
+  assert.equal(semRota.completa,false);
+  assert.deepEqual(semRota.etapas.map(e=>e.id),
+    ['olhar','juncao','sinal','retorno']);
+  assert.ok(semRota.omitidas.includes('lacerda'));
+  assert.match(semRota.omitidasMotivos.lacerda,/rota/);
+  const semMarcos=extrairEtapas(extrairCorredor(slice,null,null),rotaDoc);
+  assert.equal(semMarcos.completa,false);
+  assert.match(semMarcos.omitidasMotivos.mercado,/marcos distantes/);
+});
+
+ok('rota deslocada dos marcos nao monta missao completa',()=>{
+  const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
+  // Coerencia interna intacta (saltos/emendas/distancias), mas os
+  // extremos ficam a ~700 m dos marcos/spawn: guiava a descida e a
+  // entrega p/ o lugar errado e o fim da rota concluia as etapas la.
+  const deslocada=structuredClone(rotaDoc);
+  for(const t of Object.values(deslocada.trechos))
+    t.waypoints=t.waypoints.map(([x,y,z])=>[x+500,y,z+500]);
+  assert.equal(validarRotaMissao(deslocada).loaded,true,
+    'documento segue internamente valido');
+  const r=extrairEtapas(corredor,deslocada);
+  assert.equal(r.completa,false);
+  assert.deepEqual(r.etapas.map(e=>e.id),
+    ['olhar','juncao','sinal','retorno']);
+  assert.match(r.omitidasMotivos.lacerda,/desconectada dos marcos/);
+  assert.match(r.omitidasMotivos.mercado,/desconectada dos marcos/);
+  // Rota real ancorada segue montando a completa.
+  assert.equal(extrairEtapas(corredor,rotaDoc).completa,true);
+});
+
+ok('loaded declarado nao-true nao monta missao completa',()=>{
+  const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
+  // 'false' truthy/0/null caiam na revalidacao dos trechos e a
+  // missao completa montava com rota declarada nao carregada.
+  for(const loaded of ['false',0,null,1]){
+    const r=extrairEtapas(corredor,
+      {loaded,trechos:rotaDoc.trechos,motivo:'rota nao carregada (sonda)'});
+    assert.equal(r.completa,false,String(loaded));
+    assert.equal(r.rota.loaded,false,String(loaded));
+    assert.equal(r.rota.motivo,'rota nao carregada (sonda)');
+    assert.deepEqual(r.etapas.map(e=>e.id),
+      ['olhar','juncao','sinal','retorno']);
+  }
+  // loaded:true de verdade e documento cru seguem completando.
+  assert.equal(extrairEtapas(corredor,
+    {loaded:true,trechos:rotaDoc.trechos}).completa,true);
+  assert.equal(extrairEtapas(corredor,rotaDoc).completa,true);
+});
+
+ok('rota absurda reprova nomeada: distancia x polilinha, salto, emenda',()=>{
+  const trecho=(d,wps)=>({distanciaM:d,waypoints:wps});
+  const base={schema:'boas/missao-rota-v1',trechos:{
+    lacerda:trecho(70,[[30,0,0],[60,0,0],[100,0,0]]),
+    mercado:trecho(100,[[100,0,0],[150,0,0],[200,0,0]]),
+    retorno:trecho(200,[[200,0,0],[150,0,0],[100,0,0],[50,0,0],[0,0,0]])}};
+  assert.equal(validarRotaMissao(base).loaded,true);
+  const curta=structuredClone(base);curta.trechos.lacerda.distanciaM=1;
+  const vc=validarRotaMissao(curta);
+  assert.equal(vc.loaded,false);assert.match(vc.motivo,/incompativel/);
+  const longa=structuredClone(base);longa.trechos.mercado.distanciaM=100000;
+  assert.equal(validarRotaMissao(longa).loaded,false);
+  const salto=structuredClone(base);
+  salto.trechos.lacerda.waypoints=[[0,0,0],[100,0,0]];
+  salto.trechos.lacerda.distanciaM=100;
+  const vs=validarRotaMissao(salto);
+  assert.equal(vs.loaded,false);assert.match(vs.motivo,/salto de waypoint/);
+  const solta=structuredClone(base);
+  solta.trechos.mercado.waypoints=[[5000,0,5000],[5050,0,5000],[5100,0,5000]];
+  const ve=validarRotaMissao(solta);
+  assert.equal(ve.loaded,false);assert.match(ve.motivo,/desconectados/);
+  // Coordenada absurda com saltos pequenos/emendas exatas: passava
+  // e o objetivo apontava waypoint que minimapa/bussola rejeitam.
+  const longe=structuredClone(base);
+  for(const t of Object.values(longe.trechos))
+    t.waypoints=t.waypoints.map(([x,y,z])=>[x+1e15,y,z]);
+  const vl=validarRotaMissao(longe);
+  assert.equal(vl.loaded,false);assert.match(vl.motivo,/coordenada fora do teto/);
+  const alto=structuredClone(base);
+  for(const t of Object.values(alto.trechos))
+    t.waypoints=t.waypoints.map(([x,y,z])=>[x,y+1e15,z]);
+  assert.equal(validarRotaMissao(alto).loaded,false,'y absurdo tambem reprova');
+  // Array esparso: every() pulava o buraco — [0,,0] aprovava com y
+  // undefined e buraco na lista lancava TypeError em vez de reprovar.
+  const esparso=structuredClone(base);
+  esparso.trechos.lacerda.waypoints=[[30,,0],[60,0,0],[100,0,0]];
+  const vEsp=validarRotaMissao(esparso);
+  assert.equal(vEsp.loaded,false);assert.match(vEsp.motivo,/invalido/);
+  const buraco=structuredClone(base);
+  buraco.trechos.lacerda.waypoints=[[30,0,0],,[100,0,0]];
+  assert.equal(validarRotaMissao(buraco).loaded,false,
+    'buraco na lista reprova nomeado, sem lancar');
+});
+
+// resp.ok coagido nao carrega rota de resposta de erro: 'false'/1/[]
+// truthy com HTTP 404 e JSON valido montava a missao completa sobre
+// dado declarado nao carregado (mesma regua dos marcos reais).
+for(const okResp of ['false',1,[]]){
+  const r=await carregarRotaMissao(async()=>(
+    {ok:okResp,status:404,json:async()=>rotaDoc}));
+  assert.equal(r.loaded,false,String(okResp));
+  assert.match(r.motivo,/HTTP 404/);
+}
+assert.equal((await carregarRotaMissao(async()=>(
+  {ok:true,status:200,json:async()=>rotaDoc}))).loaded,true,
+  'ok:true de verdade segue carregando');
+// Valor lancado ilegivel nao rejeita o loader: fallback declarado
+// (tutorial curto) com motivo generico, mesma regua do boot.
+{
+  const getter={};Object.defineProperty(getter,'message',
+    {get(){throw new Error('getter');}});
+  for(const lancado of [Object.create(null),getter]){
+    const r=await carregarRotaMissao(async()=>{throw lancado;});
+    assert.equal(r.loaded,false);assert.equal(r.trechos,null);
+    assert.match(r.motivo,/falha ao carregar .*erro sem mensagem/);
+  }
+}
+// URL malformada nao rejeita o loader nem busca recurso errado:
+// Symbol/null-proto/toString que lanca lancava na interpolacao do
+// motivo; vazia/numero/null idem fora da regua de texto. Invalida
+// nem chama o fetch e cai no tutorial curto declarado.
+for(const urlRuim of [Symbol('u'),Object.create(null),
+  {toString(){throw new Error('boom');}},'', '   ',123,null]){
+  let chamou=false;
+  const r=await carregarRotaMissao(async()=>{chamou=true;
+    return {ok:true,status:200,json:async()=>rotaDoc};},urlRuim);
+  assert.equal(chamou,false);
+  assert.equal(r.loaded,false);assert.equal(r.trechos,null);
+  assert.equal(r.url,null);
+  assert.match(r.motivo,/^URL da rota invalida: /);
+}
+// URL valida com espacos nas pontas segue exata aparada.
+{
+  let urlBuscada=null;
+  const r=await carregarRotaMissao(async(url)=>{urlBuscada=url;
+    return {ok:true,status:200,json:async()=>rotaDoc};},
+    ' /data/missao-corredor-rota.json ');
+  assert.equal(urlBuscada,'/data/missao-corredor-rota.json');
+  assert.equal(r.loaded,true);
+  assert.equal(r.url,'/data/missao-corredor-rota.json');
+}
+n++;console.log('ok resp.ok coagido nao carrega rota de HTTP de erro');
+
+console.log(`test-missao-rota ${n}/${n}`);

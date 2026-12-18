@@ -47,6 +47,24 @@ teste('erro de setor e contexto perdido = erro', () => {
   assert.match(hud.linhas.join('\n'), /contexto WebGL perdido/);
 });
 
+teste('erro de hook aparece e buraco esparso nao inventa erro de setor', () => {
+  // Sonda: hookErrors de getStats nao era lido (hook quebrado com
+  // painel 'ok'); errors esparso/null contava pelo length e punha
+  // 'erro' sem setor falhado. Hook nao derruba carga: atencao.
+  const hook = formatarHudRuntime({...base, streaming: {...base.streaming,
+    hookErrors: [{id: 'city-cell-0-0', fase: 'onLoaded', erro: 'caustica quebrou'}]}});
+  assert.equal(hook.nivel, 'atencao');
+  assert.match(hook.linhas.join('\n'), /ERROS de hook de setor: 1/);
+  const esparso = formatarHudRuntime({...base, streaming: {...base.streaming,
+    errors: new Array(3), hookErrors: [null, , {fase: 'onLoaded'}]}});
+  assert.equal(esparso.nivel, 'ok');
+  assert.doesNotMatch(esparso.linhas.join('\n'), /ERROS/);
+  const real = formatarHudRuntime({...base, streaming: {...base.streaming,
+    errors: [null, ['city-cell-0-0', '404']]}});
+  assert.equal(real.nivel, 'erro');
+  assert.match(real.linhas.join('\n'), /ERROS de setor: 1/);
+});
+
 teste('chão não pronto = atenção, sem fingir pronto', () => {
   const hud = formatarHudRuntime({...base, streaming: {...base.streaming, groundReady: false, ready: false}});
   assert.equal(hud.nivel, 'atencao');
@@ -111,4 +129,149 @@ teste('escala adaptativa aparece no HUD quando presente', () => {
   assert.doesNotMatch(formatarHudRuntime(base).linhas.join('\n'), /escala/);
 });
 
+teste('snapshot corrompido nao imprime negativo nem [object Object]', () => {
+  const hud = formatarHudRuntime({...base,
+    omittedAssets: [{a: 1}, null, 'vehicle'],
+    render: {fps: -5, calls: -1, triangles: -5000,
+      qualidadeAdaptativa: {escala: -1}}});
+  const texto = hud.linhas.join('\n');
+  assert.doesNotMatch(texto, /-5 FPS|-1 draw|-5k|object Object|escala -/);
+  assert.match(texto, /omitido do pacote: vehicle/);
+});
+
+teste('contagem fracionaria/enorme e lista longa nao quebram o painel', () => {
+  const hud = formatarHudRuntime({...base,
+    streaming: {...base.streaming, loaded: 1e21, pending: 0.5},
+    omittedAssets: Array.from({length: 20}, (_, i) => `asset-${i}`),
+    render: {fps: 1e21, calls: 2.5, triangles: 1e308,
+      qualidadeAdaptativa: {escala: 5}}});
+  const texto = hud.linhas.join('\n');
+  assert.doesNotMatch(texto, /1e\+|carregando|escala 5/);
+  assert.match(texto, /setores >999999\/50/);
+  assert.match(texto, /omitido do pacote: asset-0, asset-1.*e mais 14/);
+  assert.equal(aplicarHudRuntime({textContent: ''}, base).nivel, 'ok',
+    'elemento sem dataset nao derruba aplicarHudRuntime');
+  // Dataset primitivo truthy ('false'/1) passava no if e a
+  // atribuicao lancava TypeError: degrada como sem dataset.
+  for (const dataset of ['false', 1, true]) {
+    const el = {textContent: '', dataset};
+    assert.equal(aplicarHudRuntime(el, base).nivel, 'ok');
+    assert.match(el.textContent, /Estado do runtime/);
+  }
+  // Elemento primitivo truthy idem, um nivel acima do dataset:
+  // passava no if e textContent lancava; vale sem painel (null,
+  // mesmo contrato do elemento ausente).
+  for (const el of ['false', 1, true])
+    assert.equal(aplicarHudRuntime(el, base), null);
+});
+
+teste('rotulo numerico nao-finito nao imprime Infinity/NaN', () => {
+  const hud = formatarHudRuntime({...base, release: Infinity,
+    water: {enabled: true, mode: NaN},
+    pedestrianGraph: {enabled: true, fonte: -Infinity},
+    minimapa: {ruaAtual: {nome: Infinity}}});
+  assert.doesNotMatch(hud.linhas.join('\n'), /Infinity|NaN/);
+});
+teste('rotulo em branco/objeto e snapshot contraditorio nao fingem estado', () => {
+  // Sonda: release/modo/fonte/nome em branco ou objeto imprimiam
+  // "release  · agua  · rua  (nome candidato)"; carro loaded+fallback
+  // dizia "asset real carregado" escondendo o fallback; setores
+  // 60/50 saia como pronto ok.
+  for (const lixo of ['   ', {}]) {
+    const hud = formatarHudRuntime({...base, release: lixo,
+      carAsset: {loaded: true, fallback: true, reason: lixo},
+      water: {enabled: true, mode: lixo},
+      pedestrianGraph: {enabled: true, fonte: lixo},
+      minimapa: {ruaAtual: {nome: lixo}}});
+    const texto = hud.linhas.join('\n');
+    assert.match(texto, /release — ·/);
+    assert.match(texto, /carro FALLBACK declarado · sem motivo/);
+    assert.doesNotMatch(texto, /asset real carregado/);
+    assert.match(texto, /água ligada · NPC grafo real/);
+    assert.doesNotMatch(texto, /rua .*nome candidato/);
+    assert.equal(hud.nivel, 'atencao');
+  }
+  assert.doesNotMatch(formatarHudRuntime({...base,
+    minimapa: {ruaAtual: {nome: 123}}}).linhas.join('\n'),
+    /rua 123/, 'nome numerico nao e nome de rua');
+  const setores = formatarHudRuntime({...base,
+    streaming: {...base.streaming, loaded: 60, total: 50}});
+  assert.match(setores.linhas[0], /setores 60\/50 \(inconsistente\)/);
+  assert.equal(setores.nivel, 'atencao');
+});
+teste('booleano em string nao inverte o painel', () => {
+  // Sonda: 'false' e truthy — terrain_review/trafego/FALLBACK/
+  // agua/veiculo/erro WebGL apareciam com tudo declarado desligado,
+  // enquanto simNao (chao/pronto) ja era estrito.
+  const hud = formatarHudRuntime({...base,
+    trafficGate: {terrainReview: 'false', enabled: 'false'},
+    carAsset: {loaded: true, fallback: 'false'},
+    water: {enabled: 'false', mode: 'x'},
+    vehicle: {enabled: 'false', occupied: 'false'},
+    pedestrianGraph: {enabled: 'false', fonte: 'real'},
+    contextLost: 'false'});
+  const texto = hud.linhas.join('\n');
+  assert.match(texto, /terreno fora de revisão · tráfego desligado/);
+  assert.match(texto, /carro asset real carregado/);
+  assert.doesNotMatch(texto, /terrain_review|FALLBACK|água|veículo|NPC grafo|contexto WebGL/);
+  assert.equal(hud.nivel, 'ok');
+  // Booleano de verdade segue declarando como antes.
+  const ligado = formatarHudRuntime({...base, contextLost: true,
+    vehicle: {enabled: true, occupied: 'false'}});
+  assert.equal(ligado.nivel, 'erro');
+  assert.match(ligado.linhas.join('\n'), /veículo disponível/);
+});
+teste('rua malformada de um painel nao bloqueia a valida do irmao', () => {
+  // Sonda: minimapa com nome objeto / rua em string / nome em
+  // branco vencia no ?? e a rua valida da bussola/objetivo sumia
+  // do HUD. Mesma regua ruaAtualValida dos paineis: invalida nao
+  // conta; valida sem nome (motivo declarado) segue mandando.
+  for (const lixo of [{nome: {x: 1}}, 'Rua Chile', {nome: '   '}]) {
+    const hud = formatarHudRuntime({...base,
+      minimapa: {ruaAtual: lixo},
+      bussola: {ruaAtual: {nome: 'Rua Chile'}}});
+    assert.match(hud.linhas.join('\n'), /rua Rua Chile \(nome candidato\)/);
+  }
+  const doObjetivo = formatarHudRuntime({...base,
+    minimapa: {ruaAtual: {nome: 123}},
+    bussola: {ruaAtual: null},
+    objetivo: {ruaAtual: {nome: ' Ladeira da Praça '}}});
+  assert.match(doObjetivo.linhas.join('\n'),
+    /rua Ladeira da Praça \(nome candidato\)/);
+  const semNome = formatarHudRuntime({...base,
+    minimapa: {ruaAtual: {nome: null, motivo: 'via-sem-nome-no-dado'}},
+    bussola: {ruaAtual: {nome: 'Rua Chile'}}});
+  assert.doesNotMatch(semNome.linhas.join('\n'), /rua .*nome candidato/,
+    'valida sem nome nao pega o nome do irmao');
+  const doMinimapa = formatarHudRuntime({...base,
+    minimapa: {ruaAtual: {nome: 'Rua Chile'}},
+    bussola: {ruaAtual: {nome: 'Outra Rua'}}});
+  assert.match(doMinimapa.linhas.join('\n'), /rua Rua Chile \(nome candidato\)/);
+});
+teste('campo ilegivel nao derruba o painel e mutante e lido uma vez', () => {
+  // Sonda: getter que lanca em streaming/trafficGate/ruaAtual
+  // derrubava formatarHudRuntime (1x/s no loop) em vez de valer
+  // ausente; terrainReview mutante (true na linha, false no
+  // nivel) anunciava terrain_review com nivel ok.
+  const semStreaming = formatarHudRuntime({
+    get streaming() { throw new Error('boom'); }});
+  assert.match(semStreaming.linhas[0], /setores —\/—/);
+  const aninhado = formatarHudRuntime({...base,
+    streaming: {...base.streaming,
+      get loaded() { throw new Error('boom'); }}});
+  assert.match(aninhado.linhas[0], /setores —\/50/);
+  assert.equal(aninhado.nivel, 'ok', 'campo ilegivel vale ausente, resto sao');
+  let leituras = 0;
+  const mutante = formatarHudRuntime({...base,
+    trafficGate: {enabled: true,
+      get terrainReview() { leituras++; return leituras === 1; }}});
+  assert.equal(leituras, 1);
+  assert.match(mutante.linhas.join('\n'), /terrain_review/);
+  assert.equal(mutante.nivel, 'atencao', 'linha e nivel leem o mesmo valor');
+  const rua = formatarHudRuntime({...base,
+    minimapa: {get ruaAtual() { throw new Error('boom'); }},
+    bussola: {ruaAtual: {nome: 'Rua Chile'}}});
+  assert.match(rua.linhas.join('\n'), /rua Rua Chile \(nome candidato\)/,
+    'rua ilegivel nao bloqueia a valida do irmao');
+});
 console.log(`${ok}/${ok} testes do HUD de runtime verdes`);

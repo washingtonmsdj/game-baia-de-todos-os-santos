@@ -164,6 +164,80 @@
         "recommendation": "(b) como salvaguarda principal — não expandir a dependência da ortoimagem e revalidar as medições com fonte licenciada antes de qualquer venda; (a) pode ser tentada em paralelo como oportunidade, sem virar caminho crítico. Recomendação registrada em 17/12/2026, sem decisão do Ordax."
       },
       "notes": "Registro formal criado em 17/12/2026 somente a partir de evidência presente no clone e nos relatórios das frentes 11 e 13. Campos nulos são pendências declaradas, não valores estimados: não inventar data, hash ou termo de licença. A geometria candidata derivada (rev. 9/10) segue approved=false; este registro não promove candidata alguma nem autoriza distribuição comercial."
+    },
+    {
+      "id": "glb-executive-sedan-cc0",
+      "type": "model",
+      "name": "Executive sedan (Vehicle Collection HD) — 3DAssets.dev",
+      "source_page": "https://3dassets.dev/assets/transport-collection-hd-executive-sedan-cfa7dfcf",
+      "source_url": "https://cdn.3dassets.dev/assets/18684/v1/model.glb",
+      "license": "CC0-1.0",
+      "license_verified_on": "2026-12-17",
+      "attribution_required": false,
+      "usage_class": "PRODUCAO_APROVADA",
+      "purpose": ["modelo-base de veículo do jogo"],
+      "status": "PROVA_ARQUIVADA",
+      "proof": "docs/references/provas/glb-executive-sedan-cc0.md",
+      "versioned_file": "automation/blender/assets/executive_sedan_cc0.glb",
+      "sha256": "4e110f8fc8bb4ef270d08b33524349020b727b129ca94858d5030e7a75bdebaa",
+      "size_bytes": 383416,
+      "notes": "SHA/tamanho conferem com o ponteiro LFS versionado e com EXPECTED_SHA/EXPECTED_SIZE de automation/blender/ordax_realistic_car_v7c.py. Página declara CC0 1.0 Universal (captura textual na prova)."
+    },
+    {
+      "id": "glb-premium-saloon-cc0",
+      "type": "model",
+      "name": "Four-door saloon (Car Park and Road Vehicle Fleet) — 3DAssets.dev",
+      "source_page": "https://3dassets.dev/assets/car-park-and-road-vehicle-fleet-saloon-ad831b1f",
+      "source_url": "https://cdn.3dassets.dev/assets/32490/v1/model.glb",
+      "license": "CC0-1.0",
+      "license_verified_on": "2026-12-17",
+      "attribution_required": false,
+      "usage_class": "PRODUCAO_APROVADA",
+      "purpose": ["modelo-base de veículo do jogo (derivados distribuídos: car-v14.glb e sidecar de metadados car-v14.json)"],
+      "status": "PROVA_ARQUIVADA",
+      "proof": "docs/references/provas/glb-premium-saloon-cc0.md",
+      "versioned_file": "automation/blender/assets/premium_saloon_cc0.glb",
+      "sha256": "84a41ed86865353cf1e97dca9c240f05c4c4737e77886f893381b8b6be02d488",
+      "size_bytes": 955288,
+      "known_derivatives": [
+        "prototypes/threejs-water-lab/public/assets/vehicles/car-v14.glb (via automation/blender/ordax_car_realistic_v14_reference_cleanup.blend; linhagem declarada no prep-16, a reconfirmar no .blend)",
+        "prototypes/threejs-water-lab/public/assets/vehicles/car-v14.json (sidecar de metadados do derivado: dimensões/hash da malha)"
+      ],
+      "notes": "SHA/tamanho conferem com o ponteiro LFS versionado e com EXPECTED_SHA/EXPECTED_SIZE de automation/blender/ordax_realistic_car_v8b.py. Página declara CC0 1.0 Universal e design genérico sem marca (captura textual na prova)."
+    },
+    {
+      "id": "rapier3d-compat",
+      "type": "software",
+      "name": "@dimforge/rapier3d-compat 0.17.3 (vendorizado, patch local)",
+      "repository_url": "https://github.com/dimforge/rapier.js",
+      "license": "Apache-2.0",
+      "attribution_required": true,
+      "usage_class": "PRODUCAO_COM_ATRIBUICAO",
+      "purpose": ["física do jogador e do veículo"],
+      "status": "PROVA_ARQUIVADA",
+      "proof": "docs/references/provas/rapier3d-compat.md",
+      "versioned_path": "prototypes/threejs-water-lab/vendor/rapier3d-compat/",
+      "notes": "LICENSE (Apache-2.0 integral) e NOTICE adicionados em 17/12/2026; patch local documentado em PATCH-LOCAL.md dentro do vendor."
+    },
+    {
+      "id": "onibus-torino-autoral",
+      "type": "model",
+      "name": "Ônibus Torino 31065 (modelagem autoral do projeto)",
+      "license": null,
+      "attribution_required": false,
+      "usage_class": "REFERENCIA_INTERNA",
+      "status": "PENDENTE_DECISAO_MARCAS_D4",
+      "verification_required": [
+        "decisão D4 do Ordax sobre o destino do ativo: fictionalizar, licenciar ou remover do build",
+        "revisão jurídica da reprodução da marca/modelo Marcopolo Torino e da identidade visual Integra antes de qualquer publicação comercial",
+        "auditoria das texturas e da publicidade embutidas no modelo (depende de LFS/Blender; completude não declarada sem isso)",
+        "confirmar que o GLB e o sidecar JSON de metadados distribuídos em public/ não entram em build público enquanto a decisão D4 estiver pendente"
+      ],
+      "versioned_file": "prototypes/threejs-water-lab/public/assets/vehicles/torino-31065/onibus_torino_31065_v03.glb",
+      "known_derivatives": [
+        "prototypes/threejs-water-lab/public/assets/vehicles/torino-31065/onibus_torino_31065_v03.json (sidecar de metadados da exportação: hashes e nomes de objetos, incluindo o emblema Torino)"
+      ],
+      "notes": "Geometria autoral (blender/assets/onibus_torino_31065_v03.blend), mas reproduz marca/modelo Marcopolo Torino e identidade Integra: destino é decisão D4, inventariado em docs/MARCAS_E_OBRAS.md. Entrada existe para o gate não tratar o ativo distribuído (GLB + sidecar JSON) como órfão; não é liberação de marca."
     }
   ]
 }

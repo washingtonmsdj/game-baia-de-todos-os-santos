@@ -7,10 +7,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 
 import bpy
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # Blender rodando o script de dentro de tools/blender
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 ROOT_COLLECTION = "SOURCE_GEOREF | STRUCTURAL_REFERENCE"
 TEXT_INDEX = "STRUCTURAL_REFERENCE_INDEX"
@@ -82,7 +90,7 @@ def create_layer_object(layer: str, features: list[dict], parent):
         z = settings["z"]
         for target, point in zip(spline.points, points):
             target.co = (float(point[0]), float(point[1]), z, 1.0)
-        spline.use_cyclic_u = bool(feature.get("closed"))
+        spline.use_cyclic_u = feature.get("closed") is True
         row = {
             "layer": layer,
             "spline_index": spline_index,
@@ -127,17 +135,59 @@ def write_index(payload, rows):
             "relation_hole_count sinaliza relações com anéis internos que exigem revisão antes de qualquer preenchimento.",
         ],
     }
-    text.write(json.dumps(index_payload, ensure_ascii=False, indent=2))
+    text.write(json.dumps(index_payload, ensure_ascii=False, indent=2,
+                          allow_nan=False))
+
+
+def carregar_referencia(reference_path):
+    # json.load cru aceitava chave duplicada (schema não suportado e
+    # fit_quality fraco antes dos bons faziam a última vencer e a
+    # referência entrava aprovada), NaN em blender_xy (spline NaN e
+    # índice com NaN literal) e closed:"false" coagido por bool()
+    # fechando spline aberta; raiz lista lançava AttributeError opaco
+    # (sonda 18/12). Parser estrito SSOT + forma fail-closed, antes de
+    # tocar na cena.
+    with open(reference_path, "r", encoding="utf-8") as stream:
+        try:
+            payload = carregar_json_estrito(stream.read())
+        except ValueError as exc:
+            raise RuntimeError(
+                f"referência estrutural inválida: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("referência estrutural inválida: raiz não é objeto")
+    if payload.get("schema") not in SUPPORTED_REFERENCE_SCHEMAS:
+        raise RuntimeError("schema de referência estrutural não suportado")
+    fit_quality = payload.get("fit_quality")
+    if fit_quality is not None and not isinstance(fit_quality, str):
+        raise RuntimeError("referência estrutural inválida: fit_quality")
+    features = payload.get("features", [])
+    if not isinstance(features, list):
+        raise RuntimeError("referência estrutural inválida: features")
+    for feature in features:
+        if not isinstance(feature, dict):
+            raise RuntimeError("referência estrutural inválida: feature")
+        layer = feature.get("layer", "other")
+        if not isinstance(layer, str) or not layer:
+            raise RuntimeError("referência estrutural inválida: layer")
+        if "closed" in feature and not isinstance(feature["closed"], bool):
+            raise RuntimeError("referência estrutural inválida: closed")
+        points = feature.get("blender_xy") or []
+        if not isinstance(points, list):
+            raise RuntimeError("referência estrutural inválida: blender_xy")
+        for point in points:
+            if (not isinstance(point, (list, tuple)) or len(point) < 2
+                    or any(isinstance(v, bool)
+                           or not isinstance(v, (int, float))
+                           or not math.isfinite(v) for v in point[:2])):
+                raise RuntimeError(
+                    "referência estrutural inválida: ponto blender_xy")
+    return payload
 
 
 def main():
     args = parse_args()
     reference_path = os.path.abspath(args.reference)
-    with open(reference_path, "r", encoding="utf-8") as stream:
-        payload = json.load(stream)
-
-    if payload.get("schema") not in SUPPORTED_REFERENCE_SCHEMAS:
-        raise RuntimeError("schema de referência estrutural não suportado")
+    payload = carregar_referencia(reference_path)
 
     existing = bpy.data.collections.get(ROOT_COLLECTION)
     if existing:

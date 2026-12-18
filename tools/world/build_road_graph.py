@@ -1,19 +1,49 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 SCHEMA = "bay-of-all-saints/road-graph-v1"
 
 
+def _numero_finito(valor: object, nome: str) -> float:
+    # bool/string coagidos e NaN/Inf não são medida: float() cru aceitava
+    # scale=True/"2"/NaN e gerava grafo colapsado ou JSON inválido.
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) \
+            or not math.isfinite(valor):
+        raise ValueError(f"{nome} inválido: {valor!r}")
+    return float(valor)
+
+
+def _par_finito(valor: object, nome: str) -> list[float]:
+    if not isinstance(valor, (list, tuple)) or len(valor) != 2:
+        raise ValueError(f"{nome} inválido: {valor!r}")
+    return [_numero_finito(valor[0], nome), _numero_finito(valor[1], nome)]
+
+
 def transform_point(point: list[float], fit: dict) -> list[float]:
-    x, y = float(point[0]), float(point[1])
-    scale = float(fit["scale_blender_units_per_meter"])
-    theta = math.radians(float(fit["rotation_epsg3857_to_blender_deg"]))
-    tx, ty = [float(v) for v in fit["translation_blender"]]
+    x, y = _par_finito(point, "ponto EPSG:3857")
+    scale = _numero_finito(
+        fit["scale_blender_units_per_meter"], "scale_blender_units_per_meter")
+    if scale <= 0:
+        raise ValueError(f"scale_blender_units_per_meter inválido: {scale!r}")
+    theta = math.radians(_numero_finito(
+        fit["rotation_epsg3857_to_blender_deg"],
+        "rotation_epsg3857_to_blender_deg"))
+    tx, ty = _par_finito(fit["translation_blender"], "translation_blender")
     c, s = math.cos(theta), math.sin(theta)
     return [scale * (c * x - s * y) + tx, scale * (s * x + c * y) + ty]
 
@@ -56,14 +86,20 @@ def build_graph(structure: dict, fit_report: dict) -> dict:
         access = access_class(tags)
         way_points: list[list[float]] = []
         for ref, point in zip(refs, coords):
-            xy = transform_point(point, robust)
+            epsg = _par_finito(point, "ponto EPSG:3857")
+            xy = transform_point(epsg, robust)
             way_points.append(xy)
             node_way_ids[ref].add(osm_id)
-            nodes.setdefault(ref, {
-                "id": ref,
-                "epsg3857": [float(point[0]), float(point[1])],
-                "blender_xy": xy,
-            })
+            existente = nodes.get(ref)
+            if existente is None:
+                nodes[ref] = {"id": ref, "epsg3857": epsg, "blender_xy": xy}
+            elif existente["epsg3857"] != epsg:
+                # Mesmo nó OSM com duas posições: setdefault mantinha a
+                # primeira no nó e a segunda na via — junção-teleporte
+                # entre consumidores de nodes e de ways.
+                raise ValueError(
+                    f"nó OSM {ref} com coordenadas divergentes: "
+                    f"{existente['epsg3857']} != {epsg}")
         for index in range(len(refs) - 1):
             a, b = refs[index], refs[index + 1]
             adjacency[a].add(b)
@@ -122,25 +158,91 @@ def build_graph(structure: dict, fit_report: dict) -> dict:
     }
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Constrói grafo lógico de vias a partir do OSM estrutural.")
-    parser.add_argument("--structure", required=True)
-    parser.add_argument("--fit", required=True)
-    parser.add_argument("--output", required=True)
-    args = parser.parse_args()
+RECEITA = ("python tools/world/build_road_graph.py --root . "
+           "--structure artifacts/structural-pipeline/mvp-centro-lacerda/osm_structure.json "
+           "--fit artifacts/structural-pipeline/mvp-centro-lacerda/georef_fit.json "
+           "--output prototypes/threejs-water-lab/public/data/road_graph.json")
+ENTRADAS_PADRAO = {
+    "structure": "artifacts/structural-pipeline/mvp-centro-lacerda/osm_structure.json",
+    "fit": "artifacts/structural-pipeline/mvp-centro-lacerda/georef_fit.json",
+}
 
-    structure_path = Path(args.structure).resolve()
-    fit_path = Path(args.fit).resolve()
-    output_path = Path(args.output).resolve()
-    structure = json.loads(structure_path.read_text(encoding="utf-8"))
-    fit_report = json.loads(fit_path.read_text(encoding="utf-8"))
+
+def _relativo(root: Path, path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(root.resolve()))
+    except ValueError:
+        raise SystemExit(f"entrada fora da raiz do repo (caminho absoluto proibido, D7): {path}")
+
+
+def _entrada(root: Path, path: Path) -> dict:
+    dados = path.read_bytes()
+    return {"file": _relativo(root, path), "bytes": len(dados),
+            "sha256": hashlib.sha256(dados).hexdigest()}
+
+
+def _ler_doc_objeto(path: Path) -> dict:
+    # Parser estrito SSOT: provenance/fit duplicados faziam a última
+    # vencer no json.loads cru — o --check conferia a proveniência
+    # duplicada que casava e ignorava a divergente, e fit scale 0
+    # depois 1 gerava o grafo; NaN atravessava e raiz lista lançava
+    # AttributeError opaco (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Constrói grafo lógico de vias a partir do OSM estrutural. "
+                    "Entradas relativas à raiz, com sha256 carimbado (D7).")
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--structure", default=ENTRADAS_PADRAO["structure"])
+    parser.add_argument("--fit", default=ENTRADAS_PADRAO["fit"])
+    parser.add_argument("--output",
+                        default="prototypes/threejs-water-lab/public/data/road_graph.json")
+    parser.add_argument("--check", action="store_true",
+                        help="só confere: entradas presentes e hash igual ao carimbado")
+    args = parser.parse_args()
+    root = Path(args.root)
+    structure_path, fit_path = root / args.structure, root / args.fit
+    output_path = root / args.output
+    for nome, path in (("structure", structure_path), ("fit", fit_path)):
+        if not path.is_file():
+            esperado = None
+            if output_path.is_file():
+                prov = _ler_doc_objeto(output_path).get("provenance", {})
+                entradas_prov = prov.get("inputs", []) \
+                    if isinstance(prov, dict) else []
+                esperado = next((e.get("sha256") for e in entradas_prov
+                                 if isinstance(e, dict)
+                                 and e.get("file") == _relativo(root, path)), None) \
+                    if isinstance(entradas_prov, list) else None
+            raise SystemExit(
+                f"entrada ausente ({nome}): {_relativo(root, path)} "
+                f"(sha256 esperado: {esperado or 'não carimbado — regenerar na máquina com artifacts/'}). "
+                f"Receita: {RECEITA}")
+    entradas = [_entrada(root, structure_path), _entrada(root, fit_path)]
+    if args.check:
+        atual = _ler_doc_objeto(output_path)
+        prov = atual.get("provenance", {})
+        carimbadas = prov.get("inputs", []) if isinstance(prov, dict) else None
+        if carimbadas != entradas:
+            raise SystemExit(f"proveniência diverge: carimbado={carimbadas} atual={entradas}")
+        print("road_graph: entradas e hashes conferem"); return
+    structure = _ler_doc_objeto(structure_path)
+    fit_report = _ler_doc_objeto(fit_path)
     graph = build_graph(structure, fit_report)
-    graph["sources"] = {
-        "structure": str(structure_path),
-        "fit": str(fit_path),
-    }
+    graph["provenance"] = {"generator": "tools/world/build_road_graph.py",
+                           "receita": RECEITA, "inputs": entradas}
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(graph, ensure_ascii=False, indent=2, allow_nan=False),
+        encoding="utf-8")
     print(json.dumps(graph["stats"], ensure_ascii=False, indent=2))
 
 

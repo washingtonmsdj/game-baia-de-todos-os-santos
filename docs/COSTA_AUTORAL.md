@@ -1,8 +1,10 @@
-# Costa autoral do MVP (praia, cais, oceano) — candidata
+# Costa autoral do MVP (cais, píeres, oceano — sem praia no MVP) — candidata
+
+> **Estado (17/12/2026):** candidata opt-in `?costa=1`, `approved=false`; o dado do MVP indica cais, não praia (praia não gerada). Fonte viva: este documento + `PROJECT_STATUS.md`.
 
 Status: `candidate`, `approved: false`. Opt-in no jogo com `?costa=1` (água visual com `?water=1`).
 Gerador: `tools/world/build_coast.py --root . --write`. Runtime: `src/coastCore.mjs` (núcleo sem Three.js) e `src/coastRuntime.js` (adaptador).
-Dados: `public/data/coast/setores/` (pacote por setores, usado pelo jogo), `public/data/coast/coast.json` (mesmo conteúdo inteiro), `public/data/coast/shore-edge.json` (margem para o shader).
+Dados: `public/data/coast/setores/` (pacote por setores com `bytes`/`sha256` por setor conferidos fail-closed no loader; monolito removido na onda 5, D5), `public/data/coast/shore-edge.json` (margem para o shader).
 Relatório: `docs/reports/coast/`.
 
 ## Fonte única
@@ -21,7 +23,7 @@ Nada move OSM, grafo ou o `.blend`. A B56 não foi aberta.
 | Coastline fora do terreno exportado | 1.921 m | `SOURCE_LIMITATION`: barreira baixa e visível, sem terreno inventado |
 | Contenção visual antiga (`CAIS \| contenção costeira`) | sobe 3,6 m acima do chão, sem colisão, cruza o eixo 1426173327 a 0,016 m | escondida com `?costa=1` e substituída pela parede de cais |
 
-A rampa de praia da Rev. 7 (`shore-skirt.json`) inventava praia no corte da exportação. Foi aposentada: o arquivo ficou vazio, com o motivo registrado.
+A rampa de praia da Rev. 7 inventava praia no corte da exportação. Foi aposentada e removida nas ondas de 17/12/2026 por completo: dado, gerador, fetch e etapa de boot — sem flag de retorno.
 
 ## Perfil
 
@@ -55,7 +57,7 @@ Mudanças fora dos meus arquivos (mínimas, com guarda de mtime):
 
 - `terrain.js`: `configureWaterQuery` (isWaterAt por polígono com a costa ligada).
 - `agua-nado-barco-runtime.js`:
-  - `shore_edge_url`, canal condicional e `boatResolve` (casco contra terra e estruturas);
+  - `shore_edge_url`, canal condicional e spawn/colisão do barco da costa (`boatSpawn` = `costa.doc.boat.spawn`, `boatCollision` = `costa.boat` com `hullClear`/`resolveBoat`/`pointBlocked`; sem costa, `?water=1` degrada declarado no snapshot em vez de derrubar o boot);
   - **correção do nado:** o passo da água usava `translation()` e descartava o deslocamento WASD já resolvido pelo controller. Sem a correção, nenhuma das 4 voltas à terra completa (preso 4×); com ela, 4/4.
 - `main.js`: bloco `?costa=1`, executado depois do recorte preparado das ruas.
 
@@ -96,3 +98,13 @@ Usam o `UrbanPlayer` e o `createUrbanPhysics` do jogo com a colisão da costa. O
 - Revisão filha da B56 (entalhe da contenção no eixo 1426173327) dentro do Blender.
 - Streaming real dos setores (costa e ruas).
 - Teste no jogo do PC: o Vite da porta 5230 está servindo um `main.js` em cache (sem `?costa`), então precisa ser reiniciado.
+
+## Gate humano (costa + ruas rev. 10)
+
+A decisão de aprovação da costa (e das ruas rev. 10) é do gate humano
+registrado em [`GATE_HUMANO_RUAS_COSTA.md`](GATE_HUMANO_RUAS_COSTA.md):
+roteiro de sessão única no PC (bloco C-01…C-08 para a costa), ficha em
+`docs/reports/human-gate/` e validador fail-closed da ficha. Até a ficha
+assinada, a costa segue candidata com `approved: false`; gates automáticos
+verdes são pré-condição, nunca decisão, e promoção é tarefa sequencial
+separada citando a ficha.

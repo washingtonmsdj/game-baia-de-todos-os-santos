@@ -88,6 +88,13 @@ class TestSidewalkNetwork(_unittest.TestCase):
     def test_rede_gerada(self): check_rede_gerada_sobre_walkable()
     def test_canto(self): check_canto_recua_da_pista_transversal()
     def test_travessia_declarada(self): check_travessia_declarada_liga_componentes()
+    def test_entrada_json_estrito(self):
+        import sidewalk_network as sn
+        for txt in (b'{"approved":true,"approved":false}',
+                    b'{"x":NaN}', b'{"x":1e999}', b'[]'):
+            with self.assertRaises(ValueError):
+                sn._ler_doc_objeto(txt, "rede viária")
+        self.assertEqual(sn._ler_doc_objeto(b'{"a":1}', "rede"), {"a": 1})
     def test_travessia_existente(self): check_travessia_existente_tem_prioridade_e_snap()
 
 

@@ -6,7 +6,8 @@
 // medido NÃO vira lombada inventada no chão plano — é omitida com
 // motivo declarado no resumo/snapshot. Nada aprovado por inércia:
 // approved=false e terrain_review viajam junto.
-const finite3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+import {quadDegenerado, malhaDegenerada, pontosValidos3} from './geometriaQuadCore.mjs';
+import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 
 export function validarCrossingGeometry(doc) {
   const erros = [], avisos = [];
@@ -14,21 +15,68 @@ export function validarCrossingGeometry(doc) {
     erros.push('schema boas/crossing-geometry-v1 ausente');
   const ids = new Set();
   let zebras = 0, rampas = 0, drapadas = 0;
-  for (const m of doc?.meshes ?? []) {
-    if (!m.id || ids.has(m.id)) erros.push(`mesh inválida/duplicada: ${m.id}`);
+  if (doc?.meshes !== undefined && !Array.isArray(doc.meshes))
+    erros.push('meshes deve ser array');
+  // crossings não-array passava e criarMeshesCrossing lançava
+  // TypeError no find do signal_group: reprova nomeado aqui.
+  if (doc?.crossings !== undefined && !Array.isArray(doc.crossings))
+    erros.push('crossings deve ser array');
+  // Identidade é texto não-vazio único: crossing duplicada com
+  // signal_group distinto fazia o find() de criarMeshesCrossing pegar
+  // a primeira em silêncio (zebra ligada ao grupo errado), e id de
+  // mesh 1/'1' colidia no nome/snapshot. Referência declarada a
+  // crossing inexistente idem: signal_group null sem reprovação.
+  // Rótulo seguro: id sem protótipo lançava no template do erro.
+  const idValido = (id) => typeof id === 'string' && id.length > 0;
+  const rotulo = (id) => idValido(id) ? id : typeof id;
+  const crossingIds = new Set();
+  for (const c of Array.isArray(doc?.crossings) ? doc.crossings : []) {
+    if (!c || typeof c !== 'object' || !idValido(c.id) ||
+        crossingIds.has(c.id) ||
+        (c.signal_group != null && !idValido(c.signal_group)))
+      erros.push(`crossing inválida/duplicada: ${rotulo(c?.id)}`);
+    if (idValido(c?.id)) crossingIds.add(c.id);
+  }
+  for (const m of Array.isArray(doc?.meshes) ? doc.meshes : []) {
+    if (!m || typeof m !== 'object') { erros.push('mesh inválida: não-objeto'); continue; }
+    if (!idValido(m.id) || ids.has(m.id))
+      erros.push(`mesh inválida/duplicada: ${rotulo(m.id)}`);
+    if (m.crossing != null && !crossingIds.has(m.crossing))
+      erros.push(`mesh com crossing inexistente: ${rotulo(m.id)}`);
     ids.add(m.id);
     if (m.role === 'zebra') zebras++;
     else if (m.role === 'curb-ramp') rampas++;
-    else erros.push(`role desconhecido: ${m.id} ${m.role}`);
+    else erros.push(`role desconhecido: ${rotulo(m.id)} ${rotulo(m.role)}`);
     const pos = m.grid?.positions ?? m.quad_draped ?? m.quad;
-    if (!Array.isArray(pos) || pos.length < 4 || !pos.every(finite3))
-      erros.push(`geometria inválida: ${m.id}`);
-    if (m.grid && (!Array.isArray(m.grid.indices) ||
-        m.grid.indices.some(i => !Number.isInteger(i) || i < 0 ||
-          i >= m.grid.positions.length)))
-      erros.push(`índices de grade inválidos: ${m.id}`);
+    // Sem grade, o contrato é quad de 4: vértice extra era ignorado em
+    // silêncio e grade com índices não-múltiplos de 3 renderizava torto.
+    const geometriaOk = pontosValidos3(pos) &&
+      (m.grid ? pos.length >= 3 : pos.length === 4);
+    if (!geometriaOk)
+      erros.push(`geometria inválida: ${rotulo(m.id)}`);
+    // Índices por posição, não every(): buraco em array esparso pulava
+    // a checagem e a área lançava TypeError em vez de reprovar nomeado.
+    const indices = m.grid?.indices;
+    let indicesOk = !m.grid;
+    if (m.grid && Array.isArray(indices) && indices.length &&
+        !(indices.length % 3)) {
+      indicesOk = true;
+      for (let k = 0; k < indices.length; k++)
+        if (!Number.isInteger(indices[k]) || indices[k] < 0 ||
+            indices[k] >= (m.grid.positions?.length ?? 0)) {
+          indicesOk = false;
+          break;
+        }
+    }
+    if (!indicesOk)
+      erros.push(`índices de grade inválidos: ${rotulo(m.id)}`);
+    // Quad/grade de área zero (vértices iguais/colineares) passava e
+    // virava zebra/rampa invisível: degenerado reprova nomeado.
+    if (geometriaOk && indicesOk &&
+        (m.grid ? malhaDegenerada(pos, m.grid.indices) : quadDegenerado(pos)))
+      erros.push(`geometria degenerada: ${rotulo(m.id)}`);
     if (m.support === 'draped_candidate') drapadas++;
-    if (m.approved === true) avisos.push(`mesh aprovada no dado: ${m.id}`);
+    if (m.approved === true) avisos.push(`mesh aprovada no dado: ${rotulo(m.id)}`);
   }
   if (!ids.size) erros.push('nenhuma mesh de travessia');
   if (!doc?.drape) avisos.push('sem drape: support pendente, zebra no Y declarado');
@@ -39,20 +87,25 @@ export function validarCrossingGeometry(doc) {
 
 export function resumoCrossingGeometry(doc) {
   const v = validarCrossingGeometry(doc);
-  const omitidas = (doc?.meshes ?? [])
-    .filter(m => m.role === 'curb-ramp' && m.support !== 'draped_candidate')
+  const omitidas = (Array.isArray(doc?.meshes) ? doc.meshes : [])
+    .filter(m => m?.role === 'curb-ramp' && m.support !== 'draped_candidate')
     .map(m => ({id: m.id, motivo: m.support ?? 'pending',
       rise_m: m.drape?.rise_m ?? null}));
   return {ok: v.ok, approved: doc?.approved === true,
-    status: doc?.status ?? 'candidate', crossings: doc?.crossings?.length ?? 0,
+    status: doc?.status ?? 'candidate',
+    crossings: Array.isArray(doc?.crossings) ? doc.crossings.length : 0,
     zebras: v.zebras, rampas: v.rampas, drapadas: v.drapadas,
     rampasOmitidas: omitidas, vereditos: v.vereditos, avisos: v.avisos};
 }
 
 export async function carregarCrossingGeometry(fetchFn, url = '/data/crossing-geometry.json') {
   const res = await fetchFn(url);
-  if (!res?.ok) throw new Error(`crossing-geometry HTTP ${res?.status ?? '?'}`);
-  const doc = await res.json();
+  if (res?.ok !== true) throw new Error(`crossing-geometry HTTP ${res?.status ?? '?'}`);
+  // Parser estrito SSOT: res.json() cru fazia a última chave duplicada
+  // vencer ("approved":false,"approved":true promovia a candidata e
+  // "support":"pending","support":"draped_candidate" inventava rampa
+  // medida sem drape).
+  const doc = parseJsonEstrito(await res.text());
   const v = validarCrossingGeometry(doc);
   if (!v.ok) throw new Error(v.erros.join('; '));
   return doc;
@@ -63,19 +116,25 @@ export async function carregarCrossingGeometry(fetchFn, url = '/data/crossing-ge
 export function criarMeshesCrossing(THREE, doc, opcoes = {}) {
   const v = validarCrossingGeometry(doc);
   if (!v.ok) throw new Error(v.erros.join('; '));
+  // Opções não-objeto (null de save/config) caem no padrão, sem lançar;
+  // incluir rampa não medida só com true de verdade — 'false'/1/[]
+  // truthy renderizava rampa sem meio-fio medido (lombada inventada).
+  const opts = opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes)
+    ? opcoes : {};
+  const incluirRampasNaoMedidas = opts.incluirRampasNaoMedidas === true;
   const grupo = new THREE.Group();
   grupo.name = 'crossing-geometry';
-  const matZebra = opcoes.zebraMaterial ?? new THREE.MeshBasicMaterial({
+  const matZebra = opts.zebraMaterial ?? new THREE.MeshBasicMaterial({
     color: 0xf5f5f0, transparent: true, opacity: 0.92,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     depthWrite: false});
-  const matRampa = opcoes.rampMaterial ?? new THREE.MeshBasicMaterial({
+  const matRampa = opts.rampMaterial ?? new THREE.MeshBasicMaterial({
     color: 0x9a9a94, polygonOffset: true,
     polygonOffsetFactor: -1, polygonOffsetUnits: -1});
   let renderizadas = 0;
   for (const m of doc.meshes) {
     if (m.role === 'curb-ramp' && m.support !== 'draped_candidate' &&
-        !opcoes.incluirRampasNaoMedidas) continue;
+        !incluirRampasNaoMedidas) continue;
     const pos = m.grid?.positions ?? m.quad_draped ?? m.quad;
     const idx = m.grid?.indices ?? [0, 1, 2, 0, 2, 3];
     const geo = new THREE.BufferGeometry();

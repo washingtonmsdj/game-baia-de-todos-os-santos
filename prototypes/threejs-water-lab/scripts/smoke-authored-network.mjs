@@ -12,17 +12,90 @@ import {join} from 'node:path';
 import RAPIER from '../vendor/rapier3d-compat/rapier.es.js';
 import {criarVeiculo, entrar, passoVeiculo} from '../src/veiculoCore.js';
 import {amostradorPista, camadasFisicas} from '../src/authoredStreets.js';
+import {COORD_MAX_M} from '../src/geometriaQuadCore.mjs';
+// Parser estrito SSOT: com JSON.parse cru, "lanes":[{...}],"lanes":[]
+// fazia a última vencer e o smoke aprovava rede vazia (0/0, rc 0);
+// argumento desconhecido (--chek) e --walk quebrado idem, ignorados.
+import {parseJsonEstrito} from './gerar-notices.mjs';
 
-const args = process.argv.slice(2);
-const wi = args.indexOf('--walk');
-const walkN = wi >= 0 ? Number(args[wi + 1]) : 120;
-const file = args.find((a, i) => !a.startsWith('--') && !(wi >= 0 && i === wi + 1)) ??
-  'public/world/releases/authored-streets/mvp-network.json';
+const USO = 'uso: node scripts/smoke-authored-network.mjs [caminho.json] [--walk N]';
+function reprovar(motivo) {
+  console.error(`smoke-authored-network: ${motivo}\n${USO}`);
+  process.exit(2);
+}
+let file = 'public/world/releases/authored-streets/mvp-network.json';
+let walkN = 120;
+{
+  const args = process.argv.slice(2);
+  let viuArquivo = false, viuWalk = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--walk') {
+      if (viuWalk) reprovar('--walk repetido');
+      viuWalk = true;
+      const bruto = args[++i];
+      if (!/^[1-9]\d*$/.test(bruto ?? '')) reprovar(`--walk exige inteiro positivo, veio ${JSON.stringify(bruto ?? null)}`);
+      walkN = Number(bruto);
+    } else if (args[i].startsWith('-')) reprovar(`argumento desconhecido: ${args[i]}`);
+    else if (viuArquivo) reprovar(`arquivo repetido: ${args[i]}`);
+    else { viuArquivo = true; file = args[i]; }
+  }
+}
 const outDir = process.env.OUT_DIR ?? '../../artifacts/authored-streets-smoke';
+let doc, CAR;
+try {
+  doc = parseJsonEstrito(readFileSync(file, 'utf8'));
+  // SSOT (V8): dimensoes lidas do asset; fonte declarada no relatorio.
+  CAR = parseJsonEstrito(readFileSync(
+    new URL('../public/assets/vehicles/car-v14.json', import.meta.url), 'utf8')).dimensions_m;
+} catch (e) { reprovar(`leitura inválida de ${file}: ${e.message}`); }
+// Rede vazia/órfã não é cobertura: sem esta régua, lanes/connectors/
+// walks 0/0 aprovavam (passed:true) e aresta órfã era filtrada em
+// silêncio, podendo zerar os walks do mesmo jeito.
+{
+  const objeto = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const listaCheia = (v) => Array.isArray(v) && v.length > 0;
+  const idOk = (v) => (typeof v === 'string' && v.trim() !== '')
+    || (typeof v === 'number' && Number.isFinite(v));
+  const pontoOk = (p) => Array.isArray(p) && p.length >= 3
+    && p.slice(0, 3).every((v) => typeof v === 'number'
+      && Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M);
+  const pontosOk = (pts) => Array.isArray(pts) && pts.length >= 2 && pts.every(pontoOk);
+  const rn = objeto(doc) ? doc.road_network : null;
+  const nav = objeto(doc) ? doc.navigation : null;
+  if (!objeto(rn) || !listaCheia(rn.lanes) || !listaCheia(rn.connectors)
+    || !objeto(nav) || !listaCheia(nav.nodes) || !listaCheia(nav.edges)
+    || !listaCheia(doc.meshes))
+    reprovar('rede vazia/incompleta: lanes, connectors, nodes, edges e meshes precisam ser listas não-vazias');
+  const ids = (itens, rotulo) => {
+    const vistos = new Set();
+    for (const item of itens) {
+      if (!objeto(item) || !idOk(item.id)) reprovar(`${rotulo} sem id válido`);
+      if (vistos.has(item.id)) reprovar(`${rotulo} com id duplicado: ${item.id}`);
+      vistos.add(item.id);
+    }
+    return vistos;
+  };
+  const laneIds = ids(rn.lanes, 'lane');
+  for (const lane of rn.lanes)
+    if (!pontosOk(lane.points)) reprovar(`lane ${lane.id} sem points válidos`);
+  for (const c of rn.connectors) {
+    if (!objeto(c) || !laneIds.has(c.from_lane) || !laneIds.has(c.to_lane))
+      reprovar(`connector órfão: ${c?.from_lane} -> ${c?.to_lane}`);
+    if (!pontosOk(c.points)) reprovar(`connector ${c.id ?? '?'} sem points válidos`);
+  }
+  const nodeIds = ids(nav.nodes, 'nó de navegação');
+  for (const no of nav.nodes)
+    if (!pontoOk(no.position)) reprovar(`nó ${no.id} sem position válida`);
+  for (const e of nav.edges)
+    if (!objeto(e) || !nodeIds.has(e.from) || !nodeIds.has(e.to))
+      reprovar(`aresta de navegação órfã: ${e?.from} -> ${e?.to}`);
+  if (!Array.isArray(CAR) || CAR.length !== 3
+    || !CAR.every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0))
+    reprovar('dimensions_m do car-v14.json inválido');
+}
 mkdirSync(outDir, {recursive: true});
-const doc = JSON.parse(readFileSync(file, 'utf8'));
 const pista = amostradorPista(doc);
-const CAR = [2.05, 1.514, 5.125];
+console.log('dimensoes do carro (car-v14.json):', CAR.join(' x '), 'm');
 
 function drive(pts) {
   if (pts.length < 2) return {ok: true, skipped: true};

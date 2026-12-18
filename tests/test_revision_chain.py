@@ -111,6 +111,31 @@ class RevisionChainTests(unittest.TestCase):
         self.save()
         self.assertTrue(any("inseguro" in err for err in audit_chain(self.root)["errors"]))
 
+    def test_rejects_duplicate_keys_and_non_object_contracts(self):
+        # Chave duplicada: a última vencia em silêncio e a cadeia aprovava
+        # com selection_policy errada / file de produção trocado (sonda 18/12).
+        raw = (self.area / "blender-revisions.json").read_text(encoding="utf-8")
+        raw = raw.replace('"selection_policy": "explicit_pointer',
+                          '"selection_policy": "latest", "selection_policy": "explicit_pointer', 1)
+        (self.area / "blender-revisions.json").write_text(raw, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            audit_chain(self.root)
+        self.save()
+        (self.area / "production.json").write_text(
+            '{"world_source": {"file": "blender/b3.blend",'
+            ' "file": "blender/production.blend"}}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            audit_chain(self.root)
+        self.save()
+        (self.area / "blender-revisions.json").write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "objetos JSON"):
+            audit_chain(self.root)
+        self.save()
+        (self.area / "production.json").write_text(
+            '{"world_source": "blender/production.blend"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "world_source"):
+            audit_chain(self.root)
+
     def test_requires_authority_and_never_promotes_production(self):
         self.catalog["selection_policy"] = "latest"
         self.save()

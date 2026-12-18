@@ -29,6 +29,13 @@ Uso:
 import argparse, json, math, sys
 from collections import Counter, defaultdict
 
+try:
+    from tools.runtime.ground_decimate import coordenada_valida
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # import direto do módulo, sem pacote
+    from ground_decimate import coordenada_valida
+    from json_estrito import carregar_json_estrito
+
 SUPPORT_ROLES = {"walkable", "terrain", "crossing", "curb", "steps",
                  "sidewalk", "platform", "ground", "pier", "deck"}
 ROAD_ROLES = {"road", "street", "asphalt"}
@@ -39,6 +46,8 @@ DIRS = [(math.cos(a), math.sin(a)) for a in
 
 
 def load_surfaces(data):
+    if not isinstance(data, dict):
+        return []
     for key in ("surfaces", "meshes"):
         if isinstance(data.get(key), list):
             return data[key]
@@ -52,21 +61,30 @@ def load_surfaces(data):
 def triangles(surfaces):
     """[(role, (ax,ay,az),(bx,by,bz),(cx,cy,cz))] só papéis conhecidos."""
     out, roles = [], Counter()
-    for mesh in surfaces or []:
-        role = (mesh.get("role") or "(sem-role)").lower()
+    for mesh in surfaces if isinstance(surfaces, list) else []:
+        if not isinstance(mesh, dict):
+            roles["(sem-role)"] += 1
+            continue
+        bruto = mesh.get("role")
+        role = bruto.lower() if isinstance(bruto, str) and bruto else "(sem-role)"
         roles[role] += 1
         if role not in SUPPORT_ROLES and role not in ROAD_ROLES:
             continue
-        p, idx = mesh.get("positions") or [], mesh.get("indices") or []
-        for i in range(0, len(idx) - 2, 3):
-            vs = []
-            for k in idx[i:i + 3]:
-                if k * 3 + 2 >= len(p):
-                    vs = None
-                    break
-                vs.append((p[k * 3], p[k * 3 + 1], p[k * 3 + 2]))
-            if vs and all(math.isfinite(c) for v in vs for c in v):
-                out.append((role, vs[0], vs[1], vs[2]))
+        p, idx = mesh.get("positions"), mesh.get("indices")
+        # Malha indexada fora do contrato não inventa suporte: índice
+        # negativo embrulharia p/ o fim da lista, bool/float/string
+        # coagiriam ou lançariam, e coordenada fora do domínio (SSOT
+        # coordenada_valida) não é chão medido. Mesh inválida sai inteira.
+        if (not isinstance(p, list) or not isinstance(idx, list)
+                or len(p) % 3 or len(idx) % 3
+                or not all(coordenada_valida(c) for c in p)
+                or not all(isinstance(k, int) and not isinstance(k, bool)
+                           and 0 <= k < len(p) // 3 for k in idx)):
+            continue
+        for i in range(0, len(idx), 3):
+            vs = [(p[k * 3], p[k * 3 + 1], p[k * 3 + 2])
+                  for k in idx[i:i + 3]]
+            out.append((role, vs[0], vs[1], vs[2]))
     return out, roles
 
 
@@ -147,7 +165,41 @@ def audit(rede, surfaces, delta_max=0.25, largura_min=0.9):
     tris, roles = triangles(surfaces)
     index = SupportIndex(tris)
     nodes, verdicts = [], Counter()
-    for n in rede.get("nodes", []):
+    # Integridade da rede: gate vácuo não promove. Rede sem nós, aresta
+    # (incl. crossing) apontando p/ nó inexistente e parada sem nó eram
+    # pulados em silêncio e saíam promotable=true sem nada auditado.
+    network_issues = []
+    # Rede fora do contrato reprova nomeada, nunca lança nem promove:
+    # posição NaN/string/bool derrubava a auditoria com erro opaco e
+    # id duplicado fazia by_id apontar p/ um nó só com verdicts de dois.
+    if not isinstance(rede, dict):
+        rede = {}
+        network_issues.append({"kind": "rede-invalida"})
+    def _lista(chave):
+        valor = rede.get(chave, [])
+        if isinstance(valor, list):
+            return valor
+        network_issues.append({"kind": f"{chave}-invalido"})
+        return []
+    nos_brutos, arestas_brutas, paradas_brutas = (
+        _lista("nodes"), _lista("edges"), _lista("stops"))
+    nos_validos, ids_vistos = [], set()
+    for n in nos_brutos:
+        pos = n.get("position") if isinstance(n, dict) else None
+        if (not isinstance(n, dict)
+                or not isinstance(n.get("id"), str) or not n["id"]
+                or n["id"] in ids_vistos
+                or not isinstance(pos, list) or len(pos) != 3
+                or not all(coordenada_valida(c) for c in pos)):
+            network_issues.append(
+                {"kind": "no-invalido",
+                 "id": n.get("id") if isinstance(n, dict) else None})
+            continue
+        ids_vistos.add(n["id"])
+        nos_validos.append(n)
+    if not nos_brutos:
+        network_issues.append({"kind": "rede-sem-nos"})
+    for n in nos_validos:
         x, y, z = n["position"]
         hit = index.support_at(x, z)
         road = index.support_at(x, z, ROAD_ROLES)
@@ -179,12 +231,21 @@ def audit(rede, surfaces, delta_max=0.25, largura_min=0.9):
                 row["verdict"] = "ok"
         verdicts[row["verdict"]] += 1
         nodes.append(row)
-    by_id = {n["id"]: n for n in rede.get("nodes", [])}
+    by_id = {n["id"]: n for n in nos_validos}
     edge_rows, edge_bad, crossing_rows = [], 0, []
     node_verdict_early = {r["id"]: r["verdict"] for r in nodes}
-    for e in rede.get("edges", []):
-        a, b = by_id.get(e["from"]), by_id.get(e["to"])
+    for e in arestas_brutas:
+        if (not isinstance(e, dict)
+                or not isinstance(e.get("id"), str) or not e["id"]):
+            network_issues.append(
+                {"kind": "aresta-invalida",
+                 "id": e.get("id") if isinstance(e, dict) else None})
+            continue
+        a, b = by_id.get(e.get("from")), by_id.get(e.get("to"))
         if not a or not b:
+            network_issues.append({"kind": "aresta-sem-endpoint",
+                                   "id": e.get("id"), "from": e.get("from"),
+                                   "to": e.get("to")})
             continue
         ax, ay, az = a["position"]; bx, by, bz = b["position"]
         length = math.hypot(bx - ax, bz - az)
@@ -221,7 +282,16 @@ def audit(rede, surfaces, delta_max=0.25, largura_min=0.9):
                               "samples": steps + 1, "unsupported_samples": bad})
     stops = []
     node_verdict = {r["id"]: r["verdict"] for r in nodes}
-    for s in rede.get("stops", []):
+    for s in paradas_brutas:
+        if not isinstance(s, dict):
+            network_issues.append({"kind": "parada-invalida", "id": None})
+            continue
+        if (s.get("pedestrian_node_id") not in node_verdict
+                or s.get("sidewalk_node_id") not in node_verdict):
+            network_issues.append(
+                {"kind": "parada-sem-no", "id": s.get("id"),
+                 "pedestrian_node_id": s.get("pedestrian_node_id"),
+                 "sidewalk_node_id": s.get("sidewalk_node_id")})
         stops.append({**s,
                       "platform_verdict": node_verdict.get(s.get("pedestrian_node_id")),
                       "sidewalk_verdict": node_verdict.get(s.get("sidewalk_node_id"))})
@@ -234,13 +304,15 @@ def audit(rede, surfaces, delta_max=0.25, largura_min=0.9):
         "nodes_total": len(nodes),
         "verdicts": dict(verdicts),
         "nodes": nodes,
-        "edges_total": len(rede.get("edges", [])),
+        "edges_total": len(arestas_brutas),
         "edges_with_unsupported_samples": edge_bad,
         "edges_bad": edge_rows,
         "crossings_total": len(crossing_rows),
         "crossings": crossing_rows,
         "stops": stops,
-        "promotable": (verdicts.get("ok", 0) == len(nodes)
+        "network_issues": network_issues,
+        "promotable": (bool(nodes) and not network_issues
+                       and verdicts.get("ok", 0) == len(nodes)
                        and edge_bad == 0
                        and all(c["endpoints_ok"] for c in crossing_rows)),
     }
@@ -254,8 +326,18 @@ def main(argv=None):
     ap.add_argument("--strict", action="store_true",
                     help="exit 1 se promotable=false")
     args = ap.parse_args(argv)
-    rede = json.load(open(args.rede, encoding="utf-8"))
-    surfaces = load_surfaces(json.load(open(args.superficies, encoding="utf-8")))
+    try:
+        # Parser estrito (SSOT dos gates): chave duplicada fazia a rede
+        # vazia sumir atrás da válida e sair promotable (sonda 18/12);
+        # NaN/Infinity/overflow idem reprovam nomeados.
+        with open(args.rede, "rb") as f:
+            rede = carregar_json_estrito(f.read())
+        with open(args.superficies, "rb") as f:
+            surfaces = load_surfaces(carregar_json_estrito(f.read()))
+    except (OSError, ValueError) as exc:
+        print(f"audit-sidewalk-support: entrada inválida: {exc}",
+              file=sys.stderr)
+        return 1
     result = audit(rede, surfaces)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
@@ -263,7 +345,8 @@ def main(argv=None):
     summary = {k: result[k] for k in
                ("surfaces_roles", "triangles_indexed", "nodes_total",
                 "verdicts", "edges_total", "edges_with_unsupported_samples",
-                "crossings_total", "crossings", "stops", "promotable")}
+                "crossings_total", "crossings", "stops", "network_issues",
+                "promotable")}
     summary["nao_ok"] = [n for n in result["nodes"] if n["verdict"] != "ok"]
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     return 1 if args.strict and not result["promotable"] else 0

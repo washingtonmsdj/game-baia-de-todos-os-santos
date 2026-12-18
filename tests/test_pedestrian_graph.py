@@ -1,4 +1,7 @@
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -31,6 +34,27 @@ class PedestrianGraphTests(unittest.TestCase):
         self.assertEqual(graph["stats"]["step_ways"], 1)
         self.assertEqual(graph["ways"][0]["kind"], "steps")
 
+
+    def test_shared_node_with_divergent_coords_is_rejected(self):
+        # Mesmo nó OSM em duas posições virava junção-teleporte: nodes
+        # ficava com a primeira, ways com a segunda.
+        first = self._feature("pedestrian", 1, [10, 11])
+        second = self._feature("pedestrian", 2, [11, 12])
+        second["epsg3857"] = [[999.0, 999.0], [1000.0, 999.0]]
+        with self.assertRaisesRegex(ValueError, "coordenadas divergentes"):
+            build_graph({"features": [first, second]}, self._fit())
+
+    def test_invalid_fit_or_point_is_rejected(self):
+        feature = self._feature("pedestrian", 1, [10, 11])
+        for scale in (float("nan"), float("inf"), 0, -1, True, "2"):
+            fit = self._fit()
+            fit["robust_fit"]["scale_blender_units_per_meter"] = scale
+            with self.subTest(scale=scale), self.assertRaises(ValueError):
+                build_graph({"features": [feature]}, fit)
+        bad = self._feature("pedestrian", 1, [10, 11])
+        bad["epsg3857"] = [[0.0, 0.0], [float("nan"), 0.0]]
+        with self.assertRaises(ValueError):
+            build_graph({"features": [bad]}, self._fit())
 
     def _sample_route_graph(self, tags=None):
         feature = self._feature("pedestrian", 88, [1, 2, 3])
@@ -93,6 +117,56 @@ class PedestrianGraphTests(unittest.TestCase):
         self.assertAlmostEqual(6.712, result["target_snap_gap_m"], delta=0.05)
         self.assertEqual("UNVERIFIED_ENDPOINT_GAP", result["status"])
         self.assertFalse(result["route_approved"])
+
+    def test_cli_rejects_duplicate_fit_nan_and_non_object_root(self):
+        # Fit duplicado (scale 0 depois 1) gerava o grafo pela última
+        # chave no json.loads cru; NaN atravessava e raiz lista
+        # lançava AttributeError. Parser estrito reprova sem escrever.
+        root = Path(__file__).resolve().parents[1]
+        script = root / "tools/world/build_pedestrian_graph.py"
+        structure = ('{"features": [{"osm_id": 1, "layer": "pedestrian",'
+                     ' "node_refs": [1, 2], "epsg3857": [[0, 0], [1, 0]],'
+                     ' "tags": {}}]}')
+        fit_ok = ('{"robust_fit": {"scale_blender_units_per_meter": 1,'
+                  ' "rotation_epsg3857_to_blender_deg": 0,'
+                  ' "translation_blender": [0, 0]}}')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "struct.json").write_text(structure, encoding="utf-8")
+            out = tmp / "out.json"
+
+            def run(fit_text, struct_text=structure):
+                (tmp / "struct.json").write_text(struct_text, encoding="utf-8")
+                (tmp / "fit.json").write_text(fit_text, encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, str(script),
+                     "--structure", str(tmp / "struct.json"),
+                     "--fit", str(tmp / "fit.json"),
+                     "--output", str(out)],
+                    capture_output=True, text=True)
+
+            result = run(fit_ok.replace(
+                '"scale_blender_units_per_meter": 1',
+                '"scale_blender_units_per_meter": 0,'
+                ' "scale_blender_units_per_meter": 1'))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("duplicada", result.stderr)
+            self.assertFalse(out.exists())
+            result = run(fit_ok, structure.replace("[[0, 0]", "[[NaN, 0]"))
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("entrada inválida", result.stderr)
+            self.assertFalse(out.exists())
+            result = run("[]")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("raiz não é objeto", result.stderr)
+            self.assertFalse(out.exists())
+            # Válido segue gerando, sem caminho absoluto em sources.
+            result = run(fit_ok)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            graph = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(graph["stats"]["nodes"], 2)
+            self.assertEqual(graph["sources"],
+                             {"structure": "struct.json", "fit": "fit.json"})
 
     @staticmethod
     def _feature(layer, osm_id, refs):

@@ -10,11 +10,11 @@ const t = (nome, fn) => { fn(); passou++; console.log('ok', nome); };
 t('mapeamento settings -> parametros agrupado e declarado', () => {
   assert.deepEqual(parametrosCameraDeSettings({}),
     { bobCorrida: true, dipPouso: true, leanStrafe: true, dipVeiculo: true,
-      shakeColisao: true, fovKick: true, fovFreio: true });
+      shakeColisao: true, fovKick: true, fovFreio: true, miraAtiva: true, trocaOmbroAtiva: true, avatarSegueCameraParado: false });
   assert.deepEqual(
     parametrosCameraDeSettings({ bobCorrida: false, leanStrafe: false, shakeColisao: false, fovDinamico: false }),
     { bobCorrida: false, dipPouso: false, leanStrafe: false, dipVeiculo: false,
-      shakeColisao: false, fovKick: false, fovFreio: false });
+      shakeColisao: false, fovKick: false, fovFreio: false, miraAtiva: true, trocaOmbroAtiva: true, avatarSegueCameraParado: false });
 });
 
 try {
@@ -50,6 +50,60 @@ try {
     }
     assert.equal(rollMax, 0);
     assert.equal(modos.snapshot().impacto.trauma, 0);
+  });
+  t('parametros de criacao quebrados nao envenenam nem ligam efeito', () => {
+    const nova = (parametros) => {
+      const cam = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 1000);
+      cam.rotation.order = 'YXZ';
+      const topo = { active: true, toggle() { this.active = !this.active; },
+        update() {}, snapshot: () => ({ yaw: 0, active: true }) };
+      return { cam, modos: criarCameraModos(
+        { camera: cam, topDown: topo, parametros }) };
+    };
+    // null = padrao declarado, sem TypeError na criacao.
+    const nula = nova(null);
+    assert.equal(nula.modos.snapshot().parametros.bobCorrida, true);
+    nula.modos.dispose();
+    // Booleano coagido cai no padrao (mesma regua do setParametros e
+    // dos toggles de mira): 'false' nao liga nem desliga por verdade.
+    const coagida = nova({ bobCorrida: 'false', shakeColisao: 'false',
+      avatarSegueCameraParado: 'true' });
+    const pCoag = coagida.modos.snapshot().parametros;
+    assert.equal(pCoag.bobCorrida, true);
+    assert.equal(pCoag.shakeColisao, true);
+    assert.equal(pCoag.avatarSegueCameraParado, false);
+    coagida.modos.dispose();
+    // Numero quebrado: transicao/zoom/pitch/FOV da mira seguem finitos
+    // (antes camera NaN no blend, zoom NaN e rotacao NaN p/ sempre).
+    const quebrada = nova({ transicaoS: NaN, distanciaMin: NaN,
+      distanciaMax: NaN, pitchMin: NaN, pitchMax: NaN,
+      fovMiraDelta: 1e308 });
+    quebrada.modos.set('terceira-pessoa', [0, 0, 0]);
+    for (let i = 0; i < 90; i++)
+      quebrada.modos.update(1 / 60, [0, 0, 0],
+        { miraPressionado: true, pointerLock: true });
+    assert.ok(quebrada.cam.position.toArray().every(Number.isFinite),
+      `posicao ${quebrada.cam.position.toArray()}`);
+    assert.ok([quebrada.cam.rotation.x, quebrada.cam.rotation.y]
+      .every(Number.isFinite), 'rotacao finita');
+    assert.equal(quebrada.modos.snapshot().emTransicao, false);
+    // Delta saturado no teto declarado (+30): piso -4,5+30 sobre a
+    // base 68 = 93,5 — finito, sem o estouro do 1e308 cru.
+    assert.ok(Number.isFinite(quebrada.cam.fov) && quebrada.cam.fov <= 93.5,
+      `fov ${quebrada.cam.fov}`);
+    assert.ok(Number.isFinite(quebrada.modos.zoom(0.1)), 'zoom finito');
+    quebrada.modos.setDistancia(3);
+    assert.equal(quebrada.modos.snapshot().distancia, 3);
+    quebrada.modos.dispose();
+    // Valido segue exato; distancia nasce dentro do min/max declarado.
+    const valida = nova({ bobCorrida: false, distancia: 5,
+      distanciaMin: 2, distanciaMax: 6, transicaoS: 0.2 });
+    assert.equal(valida.modos.snapshot().parametros.bobCorrida, false);
+    assert.equal(valida.modos.snapshot().distancia, 5);
+    valida.modos.dispose();
+    const fora = nova({ distancia: 50, distanciaMin: 2, distanciaMax: 6 });
+    assert.equal(fora.modos.snapshot().distancia, 6);
+    fora.modos.dispose();
   });
 } catch (e) {
   console.log('integracao three pulada (VM sem three):', String(e?.message ?? e).slice(0, 80));

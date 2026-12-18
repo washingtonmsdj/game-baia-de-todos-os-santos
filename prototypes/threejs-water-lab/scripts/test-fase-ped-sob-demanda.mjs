@@ -28,7 +28,7 @@ const novaSim = (extra = {}, signalGate = null) => new UrbanSimulation({
   phases: fasesReais, routes: fixture.routes, viagens,
   planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
   ...extra,
-}, 4.8, null, signalGate);
+},{comprimento:4.8,largura:2.05}, null, signalGate);
 const semPedestres = (sim) => sim.pedestrians.forEach((p) => { p.wait = 1e9; });
 // Deixa a sim na limpeza imediatamente anterior a fase ped, vencida.
 const naPortaDoPed = (sim) => {
@@ -112,6 +112,69 @@ teste('tempo fixo (pedSobDemanda:false) nao pula: fallback A/B intacto', () => {
   sim.update(0.01, null);
   assert.equal(sim.phase.group, 'ped');
   assert.equal(sim.metrics.pedPhaseSkips, 0);
+});
+
+teste("flag sob demanda coagida ('false'/1/[]) nao liga o actuated", () => {
+  for (const v of ['false', 1, []]) {
+    const sim = novaSim({ pedSobDemanda: v, veiculoSobDemanda: v,
+      veiculoSkipSemDemanda: v, veiculoEsperaMaxSoVazio: v,
+      veiculoEsperaMaxS: v, veiculoEsperaMaxPedS: v });
+    assert.equal(sim.pedSobDemanda, false);
+    assert.equal(sim.veiculoSobDemanda, false);
+    assert.equal(sim.veiculoSkipSemDemanda, false);
+    assert.equal(sim.veiculoEsperaMaxSoVazio, false);
+    // Limiar invalido volta ao padrao declarado, nao coage
+    // (1 e limiar numerico valido de 1 s, nao flag).
+    assert.equal(sim.veiculoEsperaMaxS, v === 1 ? 1 : 30);
+    assert.equal(sim.veiculoEsperaMaxPedS, v === 1 ? 1 : 30);
+    semPedestres(sim); naPortaDoPed(sim);
+    sim.update(0.01, null);
+    assert.equal(sim.phase.group, 'ped');
+    assert.equal(sim.metrics.pedPhaseSkips, 0);
+  }
+  // Omitido/true/null seguem ligando; false desliga a guarda (null)
+  // e limiar numerico valido e respeitado.
+  for (const v of [undefined, true, null])
+    assert.equal(novaSim({ pedSobDemanda: v }).pedSobDemanda, true);
+  const guarda = novaSim({ veiculoEsperaMaxS: false, veiculoEsperaMaxPedS: 45 });
+  assert.equal(guarda.veiculoEsperaMaxS, null);
+  assert.equal(guarda.veiculoEsperaMaxPedS, 45);
+});
+
+teste("parametro numerico do actuated coagido ('false'/[]/NaN/-1/true) volta ao padrao", () => {
+  for (const v of ['false', [], NaN, -1, true]) {
+    const sim = novaSim({ veiculoDetectorM: v, veiculoVerdeMinS: v,
+      veiculoGapS: v, veiculoSkipDetectorM: v, veiculoSkipEtaS: v,
+      veiculoSkipDetectorPedM: v, veiculoSkipEsperaConflitanteMinS: v });
+    assert.equal(sim.veiculoDetectorM, 20, String(v));
+    assert.equal(sim.veiculoVerdeMinS, 5, String(v));
+    assert.equal(sim.veiculoGapS, 2, String(v));
+    assert.equal(sim.veiculoSkipDetectorM, 45, String(v));
+    assert.equal(sim.veiculoSkipEtaS, 0, String(v));
+    assert.equal(sim.veiculoSkipDetectorPedM, null, String(v));
+    assert.equal(sim.veiculoSkipEsperaConflitanteMinS, 0, String(v));
+  }
+  // Numero finito >=0 e respeitado, inclusive 0 e o detector ped.
+  const valido = novaSim({ veiculoDetectorM: 0, veiculoVerdeMinS: 7,
+    veiculoGapS: 3, veiculoSkipDetectorM: 60, veiculoSkipEtaS: 4,
+    veiculoSkipDetectorPedM: 30, veiculoSkipEsperaConflitanteMinS: 10 });
+  assert.equal(valido.veiculoDetectorM, 0);
+  assert.equal(valido.veiculoVerdeMinS, 7);
+  assert.equal(valido.veiculoGapS, 3);
+  assert.equal(valido.veiculoSkipDetectorM, 60);
+  assert.equal(valido.veiculoSkipEtaS, 4);
+  assert.equal(valido.veiculoSkipDetectorPedM, 30);
+  assert.equal(valido.veiculoSkipEsperaConflitanteMinS, 10);
+  // Detector invalido nao cega a demanda: carro main a 5 m da linha
+  // conta como demanda igual ao padrao (antes gap<'false' era falso
+  // e o gap-out cortava o verde com fila na aproximacao).
+  const padrao = novaSim(), invalida = novaSim({ veiculoDetectorM: 'false' });
+  for (const sim of [padrao, invalida]) {
+    const car = sim.cars.find((c) => c.route.signal_group === 'main' && c.route.stop !== null);
+    car.s = car.route.stop - 5;
+  }
+  assert.ok(padrao.demandaVeiculo('main') > 0);
+  assert.equal(invalida.demandaVeiculo('main'), padrao.demandaVeiculo('main'));
 });
 
 teste('240 s sem pedestre: 0 s de fase ped, mais viagens que o tempo fixo', () => {

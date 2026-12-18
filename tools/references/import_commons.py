@@ -18,14 +18,41 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.references.validate_registry import load_json
+from tools.runtime.json_estrito import carregar_json_estrito
+
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "BayOfAllSaintsReferencePipeline/1.0 (GitHub: washingtonmsdj/game-baia-de-todos-os-santos)"
-FREE_LICENSE_MARKERS = ("CC BY ", "CC BY-SA ", "CC0", "PUBLIC DOMAIN", "PUBLIC DOMAIN MARK")
+# Allowlist automática só na forma canônica inteira do LicenseShortName.
+# Substring aprovava negação ("NOT CC BY 4.0", "Not public domain") e
+# vizinho ("CC01") como licença livre para PRODUCAO_APROVADA; forma fora
+# daqui (dual, GFDL, sem versão) fica pending para revisão manual.
+FREE_LICENSE_PATTERNS = (
+    re.compile(r"CC BY(?:-SA)? \d+(?:\.\d+)?(?: [A-Z]{2})?"),
+    re.compile(r"CC0(?:[ -]1\.0)?"),
+    re.compile(r"PUBLIC DOMAIN(?: MARK(?: 1\.0)?)?"),
+)
+# IDs de área/local são slugs do registro (locations.json); qualquer outra
+# forma é tentativa de escapar do acervo via "../" — fail-closed.
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+# Download só de hosts do Wikimedia, sempre HTTPS: a URL vem da resposta
+# da API e redirect para fora dela não é fonte declarada.
+HOSTS_DOWNLOAD = {"upload.wikimedia.org", "commons.wikimedia.org"}
 
 
-def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def validar_id(valor: str, rotulo: str) -> str:
+    if not isinstance(valor, str) or not ID_RE.match(valor):
+        raise SystemExit(f"{rotulo} inválido (esperado slug [a-z0-9_-]): {valor!r}")
+    return valor
+
+
+def validar_url_download(url: str) -> str:
+    parsed = urlparse(url or "")
+    if parsed.scheme != "https" or parsed.hostname not in HOSTS_DOWNLOAD:
+        raise SystemExit(f"URL de download fora do Wikimedia/HTTPS recusada: {url!r}")
+    return url
 
 
 def clean_html(value: str | None) -> str:
@@ -59,21 +86,36 @@ def commons_query(title: str) -> dict:
     )
     request = Request(query, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=30) as response:
-        payload = json.load(response)
-    pages = payload.get("query", {}).get("pages", [])
-    if not pages or pages[0].get("missing"):
+        # Parser estrito SSOT também na resposta da API: chave
+        # duplicada em extmetadata (LicenseShortName.value NC depois
+        # BY) fazia a última vencer no json.load cru e auto-aprovava
+        # licença restrita para PRODUCAO_APROVADA.
+        try:
+            payload = carregar_json_estrito(response.read())
+        except ValueError as exc:
+            raise SystemExit(
+                f"Resposta inválida do Wikimedia Commons: {exc}") from exc
+    query_doc = payload.get("query") if isinstance(payload, dict) else None
+    pages = query_doc.get("pages") if isinstance(query_doc, dict) else None
+    if not isinstance(pages, list) or not pages \
+            or not isinstance(pages[0], dict) or pages[0].get("missing"):
         raise SystemExit(f"Arquivo não encontrado no Wikimedia Commons: {title}")
-    info = (pages[0].get("imageinfo") or [None])[0]
-    if not info:
+    imageinfo = pages[0].get("imageinfo")
+    info = imageinfo[0] if isinstance(imageinfo, list) and imageinfo else None
+    if not isinstance(info, dict) or not info:
         raise SystemExit(f"Página encontrada sem imageinfo: {title}")
+    if "extmetadata" in info and not isinstance(info["extmetadata"], dict):
+        raise SystemExit(f"extmetadata inválido no Wikimedia Commons: {title}")
     return {"page": pages[0], "imageinfo": info}
 
 
 def is_auto_approved_license(name: str) -> bool:
-    upper = name.upper()
+    if not isinstance(name, str):
+        return False
+    upper = " ".join(name.upper().split())
     if " NC" in upper or "-NC" in upper or " ND" in upper or "-ND" in upper:
         return False
-    return any(marker in upper for marker in FREE_LICENSE_MARKERS)
+    return any(pattern.fullmatch(upper) for pattern in FREE_LICENSE_PATTERNS)
 
 
 def infer_capture_date(ext: dict) -> str | None:
@@ -105,8 +147,11 @@ def extension_from_url(url: str, mime: str) -> str:
 
 
 def download(url: str, target: Path, max_bytes: int) -> None:
+    validar_url_download(url)
     request = Request(url, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=60) as response, target.open("wb") as output:
+        # Redirect não pode levar o download para host não declarado.
+        validar_url_download(response.geturl())
         length = response.headers.get("Content-Length")
         if length and int(length) > max_bytes:
             raise SystemExit(f"Arquivo excede limite configurado: {int(length):,} bytes")
@@ -122,8 +167,18 @@ def download(url: str, target: Path, max_bytes: int) -> None:
 
 
 def candidate_from_file(repo_root: Path, area: str, candidate_id: str) -> dict:
+    validar_id(area, "area")
     path = repo_root / "world" / "areas" / area / "reference-candidates.json"
-    data = load_json(path)
+    # Parser estrito SSOT: chave duplicada (area_id/file_title revisado
+    # depois trocado) fazia a última vencer no json.loads cru e o
+    # download registrava outra foto sob a cobertura do candidato.
+    try:
+        data = load_json(path)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if not isinstance(data, dict) or not isinstance(data.get("candidates", []), list) \
+            or not all(isinstance(item, dict) for item in data.get("candidates", [])):
+        raise SystemExit(f"reference-candidates.json inválido em {path}")
     if data.get("area_id") != area:
         raise SystemExit(f"area_id inconsistente em {path}")
     found = next((item for item in data.get("candidates", []) if item.get("candidate_id") == candidate_id), None)
@@ -167,6 +222,8 @@ def main() -> int:
         title = normalize_title(args.title)
         view = args.view
     covers = candidate_coverage + args.covers
+    validar_id(args.area, "area")
+    validar_id(location, "location")
 
     result = commons_query(title)
     info = result["imageinfo"]
@@ -175,6 +232,7 @@ def main() -> int:
     description_url = info.get("descriptionurl") or f"https://commons.wikimedia.org/wiki/{quote(title.replace(' ', '_'))}"
     if not original_url:
         raise SystemExit("Wikimedia Commons não retornou URL do arquivo original")
+    validar_url_download(original_url)
 
     license_name = metadata_value(ext, "LicenseShortName") or metadata_value(ext, "UsageTerms")
     artist = metadata_value(ext, "Artist") or "autor não informado"
@@ -203,7 +261,9 @@ def main() -> int:
     extension = extension_from_url(original_url, info.get("mime") or "")
     if extension == ".bin":
         raise SystemExit(f"Tipo de imagem não suportado: {info.get('mime')}")
-    destination_dir = media_root / args.area / location
+    destination_dir = (media_root / args.area / location).resolve()
+    if not destination_dir.is_relative_to(media_root):
+        raise SystemExit(f"Destino fora do acervo recusado: {destination_dir}")
     destination_dir.mkdir(parents=True, exist_ok=True)
     final_path = destination_dir / f"{safe_stem(title)}{extension}"
     if final_path.exists():

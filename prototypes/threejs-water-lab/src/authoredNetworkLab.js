@@ -17,7 +17,8 @@ import {
 const params = new URLSearchParams(location.search);
 const mode = params.get('mode') === 'before' ? 'before' : 'after';
 const URL_REDE = '/world/releases/authored-streets/mvp-network.json';
-const CAR_DIMS = [2.05, 1.514, 5.125];
+// SSOT (V8): dimensoes do asset, nao copia a mao.
+const CAR_DIMS = (await (await fetch('/assets/vehicles/car-v14.json')).json()).dimensions_m;
 const etapas = {};
 let t = performance.now();
 const marca = n => { const a = performance.now(); etapas[n] = Math.round(a - t); t = a; };

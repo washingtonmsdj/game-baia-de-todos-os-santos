@@ -1,0 +1,139 @@
+// Teste céu item 8: tiers de qualidade (oitavas nuvem, PMREM
+// on/off+tamanho, mapaSombra declarado) na régua única do
+// adaptativo. Headless, PMREM injetado.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { TIERS_CEU, tierCeu, createAdaptiveQuality } from '../src/qualidadeAdaptativa.js';
+import { gerarRuidoNuvem } from '../src/ceu-core.mjs';
+import { criarCeuThree } from '../src/ceu-three.mjs';
+
+let passou = 0;
+const check = (nome, fn) => { fn(); passou += 1; console.log(`ok ${passou} - ${nome}`); };
+
+check('tabela de tiers monotônica e congelada', () => {
+  assert.ok(Object.isFrozen(TIERS_CEU) && Object.isFrozen(TIERS_CEU.alta));
+  assert.ok(TIERS_CEU.alta.oitavasNuvem > TIERS_CEU['media-alta'].oitavasNuvem);
+  assert.ok(TIERS_CEU['media-alta'].oitavasNuvem > TIERS_CEU.media.oitavasNuvem);
+  assert.equal(TIERS_CEU.media.pmrem, false);
+  assert.ok(TIERS_CEU.alta.mapaSombra > TIERS_CEU.media.mapaSombra);
+  assert.equal(tierCeu(2).nivel, 'media');
+  assert.equal(tierCeu('inexistente').nivel, 'alta');
+});
+
+check('adaptativo expõe tierCeu do nível no snapshot', () => {
+  const q = createAdaptiveQuality({ targetFps: 30 });
+  assert.equal(q.snapshot().tierCeu.nivel, 'alta');
+  assert.equal(q.tierCeu().pmrem, true);
+});
+
+check('gerarRuidoNuvem oitavas muda textura; padrão 4 intacto', () => {
+  const padrao = gerarRuidoNuvem({ tamanho: 64 });
+  const explicito = gerarRuidoNuvem({ tamanho: 64, oitavas: 4 });
+  const baixo = gerarRuidoNuvem({ tamanho: 64, oitavas: 2 });
+  assert.deepEqual([...padrao.dados], [...explicito.dados]);
+  assert.notDeepEqual([...padrao.dados], [...baixo.dados]);
+});
+
+function montar(opcoes = {}) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.08, 1100);
+  const tamanhos = [];
+  const criarPMREM = () => ({
+    fromScene: (cena, sigma, near, far, { size }) => {
+      tamanhos.push(size);
+      return { texture: new THREE.Texture(), dispose() {} };
+    },
+    dispose() {},
+  });
+  const ceu = criarCeuThree({ scene, camera, renderer: { toneMappingExposure: 1 }, criarPMREM, ...opcoes });
+  return { scene, ceu, tamanhos };
+}
+
+check('aplicarTierCeu media desliga PMREM e corta ruído', () => {
+  const { scene, ceu } = montar();
+  assert.equal(ceu.snapshot().ibl.ativo, true);
+  const r = ceu.aplicarTierCeu(TIERS_CEU.media);
+  assert.equal(r.mapaSombra, 512);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  assert.equal(ceu.snapshot().ibl.habilitado, false);
+  assert.equal(scene.environment, null);
+  assert.equal(ceu.snapshot().tier.ruido.tamanho, 128);
+  assert.equal(ceu.snapshot().tier.ruido.oitavas, 2);
+  assert.equal(ceu.snapshot().nuvens.texturaRuido, 128);
+});
+
+check('subir tier religa PMREM no tamanho do tier', () => {
+  const { ceu, tamanhos } = montar({ tier: TIERS_CEU.media });
+  assert.equal(ceu.snapshot().ibl.habilitado, false);
+  assert.equal(ceu.snapshot().tier.nivel, 'media');
+  ceu.aplicarTierCeu(TIERS_CEU['media-alta']);
+  assert.equal(ceu.snapshot().ibl.ativo, true);
+  assert.equal(tamanhos.at(-1), 128);
+  ceu.aplicarTierCeu(TIERS_CEU.alta);
+  assert.equal(tamanhos.at(-1), 256);
+  assert.equal(ceu.snapshot().nuvens.texturaRuido, 256);
+});
+
+check('opt-out ?ibl=0 sobrevive ao tier; dispose é terminal', () => {
+  const { scene, ceu, tamanhos } = montar({ ibl: false });
+  ceu.aplicarTierCeu(TIERS_CEU.alta); // main aplica tier logo após criar
+  assert.equal(ceu.snapshot().ibl.permitido, false);
+  assert.equal(ceu.snapshot().ibl.habilitado, false);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  assert.equal(tamanhos.length, 0, 'nenhum PMREM gerado contra o opt-out');
+  assert.equal(scene.environment, null);
+  // Explícito religa; tier depois modula sem apagar a permissão.
+  assert.equal(ceu.definirIBLHabilitado(true), true);
+  ceu.aplicarTierCeu(TIERS_CEU.media);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  ceu.aplicarTierCeu(TIERS_CEU.alta);
+  assert.equal(ceu.snapshot().ibl.ativo, true);
+  // Dispose terminal: céu morto não reescreve fog/clima da cena.
+  ceu.dispose();
+  const fogAntes = scene.fog?.color.getHex();
+  ceu.definirClima('chuva');
+  assert.equal(scene.fog?.color.getHex(), fogAntes);
+  assert.equal(ceu.snapshot().enabled, false);
+  assert.equal(ceu.definirIBLHabilitado(true), false);
+});
+
+check('definirIBLHabilitado muda a permissão, não fura o tier media', () => {
+  // Criado já em media: religar explícito registra a permissão mas
+  // não gera PMREM no nível que existe p/ desligá-lo.
+  const { scene, ceu, tamanhos } = montar({ tier: TIERS_CEU.media });
+  assert.equal(ceu.definirIBLHabilitado(true), false);
+  assert.equal(ceu.snapshot().ibl.permitido, true);
+  assert.equal(ceu.snapshot().ibl.habilitado, false);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  assert.equal(tamanhos.length, 0, 'nenhum PMREM gerado no tier media');
+  assert.equal(scene.environment, null);
+  // Subir o tier religa pela permissão registrada.
+  ceu.aplicarTierCeu(TIERS_CEU.alta);
+  assert.equal(ceu.snapshot().ibl.ativo, true);
+  assert.equal(tamanhos.at(-1), 256);
+  // Idem na descida: media desliga e o explícito não religa nela.
+  ceu.aplicarTierCeu(TIERS_CEU.media);
+  assert.equal(ceu.definirIBLHabilitado(true), false);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  assert.equal(tamanhos.length, 1, 'só o PMREM do tier alta');
+});
+
+check('tier forjado/invalido recusado sem envenenar estado', () => {
+  const { ceu } = montar();
+  ceu.aplicarTierCeu(TIERS_CEU['media-alta']);
+  for (const lixo of [{}, { nivel: 'constructor' }, { nivel: 'x', mapaSombra: NaN },
+    { nivel: 'media', oitavasNuvem: NaN, tamanhoRuidoNuvem: NaN, mapaSombra: NaN }]) {
+    // nivel conhecido vale pela tabela canonica, campos forjados nao
+    const r = ceu.aplicarTierCeu(lixo);
+    assert.ok(Number.isFinite(r.mapaSombra), `mapaSombra finito p/ ${JSON.stringify(lixo)}`);
+    assert.ok(Number.isFinite(ceu.snapshot().tier.ruido.oitavas));
+  }
+  assert.equal(ceu.snapshot().tier.nivel, 'media');
+  assert.equal(ceu.snapshot().tier.mapaSombra, 512);
+  assert.equal(ceu.snapshot().tier.ruido.oitavas, 2);
+  const invalido = montar({ tier: { nivel: 'inexistente', pmrem: false } });
+  assert.equal(invalido.ceu.snapshot().tier, null); // padroes declarados
+  assert.equal(invalido.ceu.snapshot().ibl.habilitado, true);
+});
+
+console.log(`test-ceu-tier: ${passou} ok`);

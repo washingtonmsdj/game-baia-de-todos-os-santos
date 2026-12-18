@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-
-USABLE_USAGE = {"PRODUCAO_APROVADA", "REFERENCIA_INTERNA"}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.references.validate_registry import load_json as load, midia_producao_licenciada, validar_area
 ACTIVE_CANDIDATE_STATUS = {"candidate", "accepted"}
-
-
-def load(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def media_pairs(item: dict):
@@ -35,15 +32,23 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args()
 
-    area_dir = args.repo_root.resolve() / "world" / "areas" / args.area
-    locations = load(area_dir / "locations.json").get("locations", [])
-    media = load(area_dir / "media-manifest.json").get("media", [])
-    candidates_path = area_dir / "reference-candidates.json"
-    candidates = load(candidates_path).get("candidates", []) if candidates_path.is_file() else []
+    area_dir = args.repo_root.resolve() / "world" / "areas" / validar_area(args.area)
+    # Parser estrito SSOT: chave duplicada (ex.: license_status
+    # unknown+verified) reprova nomeada em vez de a última vencer e
+    # declarar pronto o que o validador reprova.
+    try:
+        locations = load(area_dir / "locations.json").get("locations", [])
+        media = load(area_dir / "media-manifest.json").get("media", [])
+        candidates_path = area_dir / "reference-candidates.json"
+        candidates = load(candidates_path).get("candidates", []) if candidates_path.is_file() else []
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
     views_by_location: dict[str, set[str]] = {}
     for item in media:
-        if item.get("usage_class") not in USABLE_USAGE:
+        # Referência interna sustenta revisão visual; produção só com
+        # licença verificada e nomeada (predicado SSOT do validador).
+        if item.get("usage_class") != "REFERENCIA_INTERNA" and not midia_producao_licenciada(item):
             continue
         for location_id, view in media_pairs(item):
             if location_id and view:
@@ -90,7 +95,9 @@ def main() -> int:
             "available_views": available_views,
             "missing_views": missing_views,
             "candidate_suggestions": suggestions,
-            "ready_for_visual_review": not missing_views and loc["reference_status"] in {"sufficient", "verified"}
+            # Sem vista obrigatória declarada não há prova de cobertura:
+            # required_views vazia/ausente não declara pronto por vacuidade.
+            "ready_for_visual_review": isinstance(required_views, list) and bool(required_views) and all(isinstance(v, str) for v in required_views) and not missing_views and loc["reference_status"] in {"sufficient", "verified"}
         })
 
     if args.as_json:

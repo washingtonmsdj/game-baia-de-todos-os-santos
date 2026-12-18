@@ -226,7 +226,7 @@
     "This contract is engine-agnostic and does not create a navmesh."
   ],
   "sources": {
-    "graph": "C:\\Users\\TONECOS\\Documents\\github\\game-baia-de-todos-os-santos\\docs\\reports\\blender\\r30a11\\pedestrian_graph.json",
-    "scene": "C:\\Users\\TONECOS\\Documents\\github\\game-baia-de-todos-os-santos\\docs\\reports\\blender\\r30a11\\pedestrian_nav_scene.json"
+    "graph": "docs/reports/blender/r30a11/pedestrian_graph.json",
+    "scene": "docs/reports/blender/r30a11/pedestrian_nav_scene.json"
   }
 }

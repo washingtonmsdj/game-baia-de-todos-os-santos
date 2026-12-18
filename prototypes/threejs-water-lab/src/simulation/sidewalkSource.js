@@ -12,33 +12,85 @@
 //  - do_not_cross / control ausente ou contraditório: rede inválida
 //    aqui (fallback declarado), nunca vira não semaforizada por omissão.
 import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,
-  regraControleTravessia} from './npcGrafo.js';
+  regraControleTravessia,ESPERA_OBSERVACAO_MAX_S,
+  posicaoValida,CUSTO_ARESTA_MAX_M,LARGURA_MAX_M,
+  ACCESS_ARESTA_NPC} from './npcGrafo.js';
+import {mensagemDeErro} from '../erroCore.mjs';
 
 // Padrao declarado p/ dado antigo sem o campo; o gerador declara
 // espera_observacao_s=1 nas gap_acceptance (A/B 2026-12-15:
 // 0/1/2 s -> espera ped 152,2/163,2/186,4 s, seguranca igual).
 export const ESPERA_OBSERVACAO_S=1;
 
-const finite3=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
-
 export function validarRedeCalcada(doc){
   const erros=[],avisos=[];
   if(doc?.schema!=='boas/sidewalk-network-v1')erros.push('schema boas/sidewalk-network-v1 ausente');
   if(doc?.coordinate_space!=='X,Z,-Y')erros.push('coordinate_space deve ser X,Z,-Y');
+  if(!Array.isArray(doc?.nodes))erros.push('nodes nao e lista');
+  if(!Array.isArray(doc?.edges))erros.push('edges nao e lista');
+  if(doc?.stops!=null&&!Array.isArray(doc.stops))erros.push('stops nao e lista');
+  // Mesmo contrato do grafo NPC: id string nao-vazia. Id numerico
+  // passava aqui e o GrafoNPC rio abaixo lancava sem fallback.
+  const idValido=id=>typeof id==='string'&&id.length>0;
   const nodes=new Map();
-  for(const n of doc?.nodes??[]){
-    if(!n.id||nodes.has(n.id))erros.push(`nó inválido/duplicado: ${n.id}`);
-    if(!finite3(n.position))erros.push(`posição inválida: ${n.id}`);
-    nodes.set(n.id,n);
+  for(const n of Array.isArray(doc?.nodes)?doc.nodes:[]){
+    if(!idValido(n?.id)||nodes.has(n.id))erros.push(`nó inválido/duplicado: ${n?.id}`);
+    if(!posicaoValida(n?.position))erros.push(`posição inválida: ${n?.id}`);
+    if(idValido(n?.id))nodes.set(n.id,n);
   }
   if(nodes.size<2)erros.push('rede precisa de ao menos 2 nós');
   const ids=new Set();let crossings=0,sinalizadas=0;
   const porRegra={wait_signal_phase:0,gap_acceptance:0,do_not_cross:0};
-  for(const e of doc?.edges??[]){
-    if(!e.id||ids.has(e.id))erros.push(`aresta inválida/duplicada: ${e.id}`);
-    ids.add(e.id);
+  for(const e of Array.isArray(doc?.edges)?doc.edges:[]){
+    if(!idValido(e?.id)||ids.has(e.id))erros.push(`aresta inválida/duplicada: ${e?.id}`);
+    if(idValido(e?.id))ids.add(e.id);
+    if(!e)continue;
     if(!nodes.has(e.from)||!nodes.has(e.to))erros.push(`aresta sem nó: ${e.id}`);
     if(e.from===e.to)erros.push(`aresta laço: ${e.id}`);
+    // length_m vira cost_m do grafo: NaN/negativo passava aqui e so
+    // reprovava rio abaixo (loader declarava loaded:true).
+    // Tetos SSOT do grafo NPC: length_m vira cost_m e a posicao vira
+    // no rio abaixo — absurdo finito passava aqui e so quebrava (ou
+    // andava para o infinito) depois do loader declarar loaded:true.
+    if(e.length_m!=null&&!(Number.isFinite(e.length_m)&&e.length_m>0
+        &&e.length_m<=CUSTO_ARESTA_MAX_M))
+      erros.push(`length_m invalido: ${e.id}`);
+    // Comprimento declarado nao e confiado: length_m mentiroso
+    // (0,01 ou 20000 em toda aresta) passava na faixa e virava
+    // cost_m do grafo — Dijkstra escolhia rota por contagem de
+    // arestas, nao por distancia, e o cost_m dos pares/resumo
+    // mentia (0,1 m ou 500 km numa rota real de ~280 m) sem nomear
+    // o dado. length_m nasce distXZ dos nos no gerador
+    // (sidewalk_network.py; divergencia real maxima 0,0005 m):
+    // tem de bater com a geometria, folga max(1 m, 20%) como na
+    // rede viaria/signal-nodes. Posicao invalida ja reprova pelo
+    // erro proprio, sem duplicar.
+    else if(e.length_m!=null&&posicaoValida(nodes.get(e.from)?.position)
+        &&posicaoValida(nodes.get(e.to)?.position)){
+      const a=nodes.get(e.from).position,b=nodes.get(e.to).position;
+      const geometrica=Math.hypot(a[0]-b[0],a[2]-b[2]);
+      if(Math.abs(e.length_m-geometrica)>Math.max(1,geometrica*0.2))
+        erros.push(`length_m ${e.length_m} != distancia entre nos ${Math.round(geometrica*100)/100}: ${e.id}`);
+    }
+    if(e.width_m!=null&&!(Number.isFinite(e.width_m)&&e.width_m>0
+        &&e.width_m<=LARGURA_MAX_M))
+      erros.push(`width_m invalido: ${e.id}`);
+    // Vocabulario do gerador (tools/runtime/sidewalk_network.py):
+    // kind fora dele ('road', 'crossingg', null) caia no ramo da
+    // calcada em grafoNPCDaCalcada e o NPC andava na pista sem
+    // controle de travessia — fail-open, mesmo padrao ja fechado
+    // na rede autoral (authoredPedestrianSource).
+    if(!['sidewalk','corner-link','platform-access','crossing'].includes(e.kind))
+      erros.push(`kind invalido: ${e.id}:${e.kind}`);
+    // access viaja intacto p/ o grafo do NPC: fora do vocabulario
+    // SSOT ('no','private','blockedd') so reprovava rio abaixo,
+    // depois do loader declarar loaded:true.
+    if(e.access!=null&&!ACCESS_ARESTA_NPC.includes(e.access))
+      erros.push(`access invalido: ${e.id}:${e.access}`);
+    // Idem bidirectional: 'false' nao e false e roteava a mao unica
+    // nos dois sentidos rio abaixo.
+    if(e.bidirectional!=null&&typeof e.bidirectional!=='boolean')
+      erros.push(`bidirectional invalido: ${e.id}:${e.bidirectional}`);
     if(e.kind==='crossing'){
       crossings++;
       const regra=regraControleTravessia(e);
@@ -48,7 +100,8 @@ export function validarRedeCalcada(doc){
         porRegra[regra.rule]++;
         if(regra.rule==='wait_signal_phase')sinalizadas++;
         if(regra.rule==='gap_acceptance'&&e.espera_observacao_s!=null&&
-           !(Number.isFinite(e.espera_observacao_s)&&e.espera_observacao_s>=0))
+           !(Number.isFinite(e.espera_observacao_s)&&e.espera_observacao_s>=0
+             &&e.espera_observacao_s<=ESPERA_OBSERVACAO_MAX_S))
           erros.push(`espera_observacao_s invalida: ${e.crossing_id??e.id}`);
         if(regra.rule==='gap_acceptance'&&e.espera_observacao_s==null)
           avisos.push(`travessia sem espera_observacao_s declarada (padrao ${ESPERA_OBSERVACAO_S} s): ${e.crossing_id??e.id}`);
@@ -60,16 +113,16 @@ export function validarRedeCalcada(doc){
       if(e.approved===true)avisos.push(`travessia aprovada no dado: ${e.crossing_id??e.id}`);
     }
   }
-  for(const s of doc?.stops??[]){
-    if(!nodes.has(s.pedestrian_node_id))erros.push(`parada sem nó pedonal: ${s.stop_id}`);
-    if(s.sidewalk_node_id&&!nodes.has(s.sidewalk_node_id))erros.push(`parada sem nó de calçada: ${s.stop_id}`);
+  for(const s of Array.isArray(doc?.stops)?doc.stops:[]){
+    if(!nodes.has(s?.pedestrian_node_id))erros.push(`parada sem nó pedonal: ${s?.stop_id}`);
+    if(s?.sidewalk_node_id&&!nodes.has(s.sidewalk_node_id))erros.push(`parada sem nó de calçada: ${s.stop_id}`);
   }
   if(doc?.validation?.paradas_todas_alcancaveis!==true)
     avisos.push('paradas não declaradas todas alcançáveis na rede');
   return {ok:erros.length===0,erros,avisos,nodes:nodes.size,edges:ids.size,
     crossings,sinalizadas,semSinal:porRegra.gap_acceptance,
     travessias_por_regra:porRegra,
-    paradas:(doc?.stops??[]).length};
+    paradas:Array.isArray(doc?.stops)?doc.stops.length:0};
 }
 
 // Rede de calçada -> grafo pedestrian-runtime-v1 do NPCGrafo.
@@ -86,6 +139,9 @@ export function grafoNPCDaCalcada(doc){
       width_m:e.width_m??undefined,
       access:e.access??'candidate',
       approved:e.approved===true,
+      // Mao unica declarada viaja: descartar o campo fazia o
+      // GrafoNPC rotear a aresta nos dois sentidos.
+      ...(e.bidirectional!=null?{bidirectional:e.bidirectional}:{}),
       support:e.support??'pending'};
     if(e.kind!=='crossing')return {...base,origem_kind:e.kind};
     const regra=regraControleTravessia(e);
@@ -120,6 +176,8 @@ export function grafoNPCDaCalcada(doc){
 // (medido 2026-12-14: npc1 sem-rota ~86 s de sim).
 // Rota é conferida no grafo; par sem rota não entra (sem spawn inventado).
 export function paresParadasCalcada(doc,quantidade=6){
+  if(!Number.isInteger(quantidade)||quantidade<1)
+    return {pares:[],grafo:grafoNPCDaCalcada(doc),motivo:'quantidade-pares-calcada-invalida:'+quantidade};
   const grafo=grafoNPCDaCalcada(doc);
   const graph=new GrafoNPC(grafo);
   const paradas=(doc.stops??[]).map(s=>s.pedestrian_node_id);
@@ -142,7 +200,8 @@ export function paresParadasCalcada(doc,quantidade=6){
 
 // Fonte opt-in (?npc=calcada): válida entra com pares parada->parada;
 // qualquer falha cai para o slice COM motivo declarado, igual ao real.
-export function prepararFonteCalcada({doc=null,config,quantidade=6}={}){
+export function prepararFonteCalcada(opcoes={}){
+  let {doc=null,config,quantidade=6}=opcoes??{};
   const fallback=motivo=>{
     const grafo=grafoDoSliceUrbano(config);
     return {fonte:'slice-urbano',motivo,grafo,
@@ -152,6 +211,8 @@ export function prepararFonteCalcada({doc=null,config,quantidade=6}={}){
       resumo:{fonte:'slice-urbano',motivo,nodes:grafo.nodes.length,
         edges:grafo.edges.length,approved:false}};
   };
+  if(!Number.isInteger(quantidade)||quantidade<1){
+    quantidade=6;return fallback('quantidade-calcada-invalida: usando 6 pares do slice');}
   if(!doc)return fallback('rede de calçada não carregada');
   const v=validarRedeCalcada(doc);
   if(!v.ok)return fallback(`rede de calçada inválida: ${v.erros[0]}`);
@@ -179,7 +240,9 @@ export function prepararFonteCalcada({doc=null,config,quantidade=6}={}){
 export async function carregarRedeCalcada(fetchFn,url='/data/sidewalk-network.json'){
   try{
     const resp=await fetchFn(url);
-    if(!resp?.ok)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
+    // ok so vale booleano true: 'false'/1/[] (truthy) carregavam a
+    // rede de uma resposta HTTP de erro com JSON valido.
+    if(resp?.ok!==true)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
     const doc=await resp.json();
     const v=validarRedeCalcada(doc);
     if(!v.ok)return {doc:null,resumo:{loaded:false,url,error:v.erros[0]}};
@@ -188,6 +251,6 @@ export async function carregarRedeCalcada(fetchFn,url='/data/sidewalk-network.js
       travessias_sem_sinal:v.semSinal,travessias_por_regra:v.travessias_por_regra,paradas:v.paradas,
       approved:doc.approved===true,status:doc.status??null}};
   }catch(error){
-    return {doc:null,resumo:{loaded:false,url,error:String(error?.message??error)}};
+    return {doc:null,resumo:{loaded:false,url,error:mensagemDeErro(error)}};
   }
 }

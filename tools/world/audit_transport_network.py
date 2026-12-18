@@ -5,8 +5,12 @@ import hashlib
 import json
 import math
 import statistics
+import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.runtime.json_estrito import carregar_json_estrito
 
 try:
     from .build_road_graph import transform_point
@@ -194,6 +198,34 @@ def build(area_id, graph, source, widths, supports, turns, bus_profile, fit):
                            'Sem física veicular, varredura volumétrica de ônibus, exportação runtime ou ajuste por largura real.']}
 
 
+def _carregar(path):
+    # Parser estrito SSOT: chave duplicada ("graph_sha256" errado,
+    # depois certo) fazia a última vencer no json.loads cru e a
+    # referência de outro grafo passava na conferência (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding='utf8'))
+    except ValueError as exc:
+        raise SystemExit(f'JSON inválido em {path}: {exc}') from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f'JSON inválido em {path}: raiz não é objeto')
+    return doc
+
+
+def _exigir(condicao, mensagem):
+    # assert some com python -O: hash de outro grafo gerava a rede
+    # candidata com rc 0 (sonda 18/12). Gate é SystemExit nomeado.
+    if not condicao:
+        raise SystemExit(mensagem)
+
+
+def _fonte_com_sha(doc, chave, origem):
+    fonte = doc.get(chave)
+    _exigir(isinstance(fonte, dict) and isinstance(fonte.get('sha256'), str)
+            and bool(fonte['sha256']),
+            f'{origem} sem {chave}.sha256 válido')
+    return fonte
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for flag in ('graph','source','widths','supports','turns','output'):
@@ -203,17 +235,37 @@ def main():
     parser.add_argument('--fit',type=Path,required=True)
     parser.add_argument('--preservation-report',type=Path,help='Prova de pavimento visual preservado entre revisões diferentes')
     args=parser.parse_args()
-    inputs={k:json.loads(getattr(args,k).read_text(encoding='utf8')) for k in ('graph','source','widths','supports','turns')}
-    assert hashlib.sha256(args.graph.read_bytes()).hexdigest()==inputs['source']['source']['graph_sha256'], 'Referência OSM pertence a outro grafo; reextrair'
-    width_source=inputs['widths']['source'];support_source=inputs['supports']['source_before']
+    inputs={k:_carregar(getattr(args,k)) for k in ('graph','source','widths','supports','turns')}
+    fonte_osm=inputs['source'].get('source')
+    _exigir(isinstance(fonte_osm,dict)
+            and hashlib.sha256(args.graph.read_bytes()).hexdigest()==fonte_osm.get('graph_sha256'),
+            'Referência OSM pertence a outro grafo; reextrair')
+    width_source=_fonte_com_sha(inputs['widths'],'source','relatório de larguras')
+    support_source=_fonte_com_sha(inputs['supports'],'source_before','relatório de apoios')
     if width_source['sha256']!=support_source['sha256']:
-        assert args.preservation_report, 'Relatórios de cenas diferentes sem prova de preservação'
-        preservation=json.loads(args.preservation_report.read_text(encoding='utf8'))
-        assert preservation['source_before']['sha256']==width_source['sha256'] and preservation['source_after']['sha256']==support_source['sha256']
-        assert not preservation['road_widths_changed'] and not preservation['protected_visual_differences'] and preservation['source_reopened']
-    bus_profile=json.loads(args.production_contract.read_text(encoding='utf8'))['vehicle']['dimensions']
-    assert positive_number(bus_profile['width']), 'Perfil nominal do ônibus sem largura'
-    fit=json.loads(args.fit.read_text(encoding='utf8'))
+        _exigir(args.preservation_report, 'Relatórios de cenas diferentes sem prova de preservação')
+        preservation=_carregar(args.preservation_report)
+        antes=_fonte_com_sha(preservation,'source_before','prova de preservação')
+        depois=_fonte_com_sha(preservation,'source_after','prova de preservação')
+        _exigir(antes['sha256']==width_source['sha256'] and depois['sha256']==support_source['sha256'],
+                'Prova de preservação não casa com os hashes dos relatórios')
+        # Só booleano exato prova: 0/"" valiam "não mudou" e
+        # source_reopened:"false" (truthy) valia reaberto (sonda 18/12).
+        _exigir(preservation.get('road_widths_changed') is False
+                and preservation.get('protected_visual_differences') is False
+                and preservation.get('source_reopened') is True,
+                'Prova de preservação sem flags booleanas exatas '
+                '(road_widths_changed/protected_visual_differences=false, source_reopened=true)')
+    contrato=_carregar(args.production_contract)
+    veiculo=contrato.get('vehicle')
+    dimensoes=veiculo.get('dimensions') if isinstance(veiculo,dict) else None
+    _exigir(isinstance(dimensoes,dict), 'Contrato de produção sem vehicle.dimensions')
+    largura=positive_number(dimensoes.get('width'))
+    _exigir(largura, 'Perfil nominal do ônibus sem largura')
+    # Largura normalizada: "2.5" crua passava na conferência e
+    # quebrava/divergia na comparação de faixa estreita rio abaixo.
+    bus_profile={**dimensoes,'width':largura}
+    fit=_carregar(args.fit)
     data=build(args.area_id,**inputs,bus_profile=bus_profile,fit=fit)
     data['georef_fit_sha256']=hashlib.sha256(args.fit.read_bytes()).hexdigest()
     data['georef_fit_quality']=fit.get('quality')
@@ -221,9 +273,21 @@ def main():
     data['input_hashes']['production_contract']=hashlib.sha256(args.production_contract.read_bytes()).hexdigest()
     data['scene_source']=support_source
     data['width_audit_source']=width_source
-    data['width_geometry_preserved_report']=args.preservation_report.resolve().relative_to(Path(__file__).resolve().parents[2]).as_posix() if args.preservation_report else None
+    if args.preservation_report:
+        # Relatório fora do repo quebrava no relative_to depois de
+        # todas as conferências; fora da árvore registra só o nome e
+        # o hash (input_hashes), sem caminho absoluto versionado.
+        data['input_hashes']['preservation_report']=hashlib.sha256(
+            args.preservation_report.read_bytes()).hexdigest()
+        try:
+            data['width_geometry_preserved_report']=args.preservation_report.resolve().relative_to(
+                Path(__file__).resolve().parents[2]).as_posix()
+        except ValueError:
+            data['width_geometry_preserved_report']=args.preservation_report.name
+    else:
+        data['width_geometry_preserved_report']=None
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+    args.output.write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf8')
     print(json.dumps(data['summary'],ensure_ascii=False))
 
 

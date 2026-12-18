@@ -4,13 +4,27 @@
 // As teclas abaixo espelham o código real (urbanPlayer.js,
 // veiculoDirigivel.js, agua-nado-barco-runtime.js, main.js) — se uma
 // tecla mudar lá, mudar aqui e no teste junto.
+import { textoObjetivoMissao } from './objetivoTutorial.js';
+import { creditosHtml } from './creditosCore.mjs';
+import { abrirDialogoFoco, fecharDialogoFoco, focaveisDialogo, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset } from './dialogoFoco.js';
 
 export const SECOES_AJUDA = [
   {
     titulo: 'Objetivo',
     linhas: [
-      ['—', 'Caminhe pelo passeio da Rua Chile, espere o sinal de pedestres e atravesse a faixa. Observe os carros formando fila e saindo no verde.'],
-      ['—', 'O teste abrange Rua Chile, Ladeira da Praça, Rua da Ajuda e Rua das Vassouras. Sinais e travessia são adaptações provisórias de gameplay; os limites da circulação acompanham as superfícies implementadas.'],
+      // Primeira linha vem de textoObjetivoMissao (fonte unica,
+      // objetivoTutorial.js) conforme o estado real da missao.
+      ['—', 'Siga as etapas do painel do objetivo (tecla O): minimapa e bússola apontam o próximo waypoint do caminho a pé, não o destino final em linha reta.'],
+      ['—', 'Atravesse na faixa e espere o sinal de pedestres. Sinais e travessia são adaptações provisórias de gameplay; os limites da circulação acompanham as superfícies implementadas.'],
+    ],
+  },
+  {
+    titulo: 'Mapa e objetivo',
+    linhas: [
+      ['M', 'minimapa: vista geral → perto de você (segue o jogador, com a rua atual) → oculto'],
+      ['B', 'bússola de marcos: rumo, rua atual e o waypoint do objetivo (seta dourada na borda quando ele está fora da vista)'],
+      ['O', 'painel do objetivo: etapa atual, distância de rota até o destino e dica'],
+      ['—', 'O marcador dourado aponta o próximo waypoint do caminho a pé — não siga a linha reta até o destino final pela escarpa.'],
     ],
   },
   {
@@ -32,6 +46,8 @@ export const SECOES_AJUDA = [
     linhas: [
       ['C', 'alternar câmera: top-down (padrão ao abrir) → terceira pessoa → primeira pessoa (sair do top-down captura o mouse)'],
       ['Roda do mouse', 'zoom: altura no top-down, distância na terceira pessoa'],
+      ['V', 'trocar o ombro da câmera na terceira pessoa (esquerda/direita, fica salvo)'],
+      ['Botão direito (segurar)', 'mirar na terceira pessoa: aproxima, fecha o FOV e mostra o retículo'],
       ['Arrastar / Q E', 'girar a vista no top-down (E só fora do carro)'],
       ['—', 'o modo e o zoom escolhidos ficam salvos para a próxima abertura'],
     ],
@@ -59,7 +75,7 @@ export const SECOES_AJUDA = [
     ],
   },
   {
-    titulo: 'Água, nado e barco (?water=1)',
+    titulo: 'Água, nado e barco (?costa=1&water=1)',
     modo: 'water',
     linhas: [
       ['W A S D + mouse', 'nadar'],
@@ -75,8 +91,8 @@ export const SECOES_AJUDA = [
 export const MODOS_AJUDA = [
   ['traffic', '?traffic=1', 'tráfego experimental (em terrain_review ele só liga com esta flag)'],
   ['vehicle', '?vehicle=1', 'carro dirigível experimental'],
-  ['water', '?water=1', 'água, nado e barco'],
-  ['audio', '?water=1&audio=1', 'som ambiente da água (começa após um clique/tecla)'],
+  ['water', '?costa=1&water=1', 'água, nado e barco (water implica costa)'],
+  ['audio', '?costa=1&water=1&audio=1', 'som ambiente da água (começa após um clique/tecla)'],
   ['npcReal', '?npc=real', 'NPCs no grafo pedonal real drapeado'],
   ['npcCalcada', '?npc=calcada', 'NPCs na rede de calçada com paradas ligadas'],
   ['viagem', '?viagem=1', 'carros da IA em viagens origem→destino pelo grafo viário'],
@@ -86,14 +102,55 @@ const escapar = (valor) => String(valor ?? '')
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
+// Modos da sessao sao booleanos de verdade: truthy coagido
+// ('false', 1, objeto) declarava modo ligado que nao esta, e
+// htmlAjuda(null) lancava em vez de declarar tudo desligado.
+// Regua unica htmlAjuda/createHelpScreen/setModes: so === true
+// liga, missaoCompleta so true/false (resto = carregando/neutro),
+// chave desconhecida nao vaza p/ o snapshot. Chave ausente segue
+// ausente (snapshot nao muda de forma).
+const CHAVES_MODO_AJUDA = [...new Set([
+  ...SECOES_AJUDA.map((secao) => secao.modo).filter(Boolean),
+  ...MODOS_AJUDA.map(([chave]) => chave),
+  'terrainReview',
+])];
+function normalizarModesAjuda(modes) {
+  if (!modes || typeof modes !== 'object' || Array.isArray(modes)) return {};
+  const normalizados = {};
+  // Cada campo e lido uma vez so, protegido: getter que lanca (ou
+  // Proxy cujo `in` lanca) derrubava htmlAjuda/setModes em vez de
+  // valer modo desligado/neutro, e missaoCompleta era lido ate 3x
+  // — getter mutante (false na 1a leitura, true na 2a) virava o
+  // neutro null em vez do false declarado. Ilegivel vale ausente,
+  // sem apagar os demais (mesma regra das settings da pausa).
+  const campo = (chave) => {
+    try { return chave in modes ? { presente: true, valor: modes[chave] } : null; }
+    catch { return null; }
+  };
+  for (const chave of CHAVES_MODO_AJUDA) {
+    const lido = campo(chave);
+    if (lido) normalizados[chave] = lido.valor === true;
+  }
+  const missao = campo('missaoCompleta');
+  if (missao) {
+    normalizados.missaoCompleta = missao.valor === true ? true
+      : missao.valor === false ? false : null;
+  }
+  return normalizados;
+}
+
 // HTML da tela a partir dos modos ligados nesta sessão. Modo ausente =
 // desligado declarado; nada aqui aprova terrain_review nem inventa tecla.
-export function htmlAjuda(modes = {}) {
+export function htmlAjuda(modesBrutos = {}) {
+  const modes = normalizarModesAjuda(modesBrutos);
   const secoes = SECOES_AJUDA.map((secao) => {
+    const linhasSecao = secao.titulo === 'Objetivo'
+      ? [['—', textoObjetivoMissao(modes.missaoCompleta ?? null)], ...secao.linhas.slice(1)]
+      : secao.linhas;
     const estado = secao.modo
       ? ` <span class="help-badge" data-modo="${escapar(secao.modo)}" data-ligado="${modes[secao.modo] ? 'true' : 'false'}">${modes[secao.modo] ? 'ligado nesta sessão' : 'desligado — ligue pela URL'}</span>`
       : '';
-    const linhas = secao.linhas
+    const linhas = linhasSecao
       .map(([tecla, acao]) => `<div class="help-linha"><kbd>${escapar(tecla)}</kbd><span>${escapar(acao)}</span></div>`)
       .join('');
     return `<section class="help-secao"><h3>${escapar(secao.titulo)}${estado}</h3>${linhas}</section>`;
@@ -110,6 +167,7 @@ export function htmlAjuda(modes = {}) {
     ${terreno}
     ${secoes}
     <section class="help-secao"><h3>Modos experimentais (URL)</h3>${modos}</section>
+    <section class="help-secao"><h3>Créditos e licenças</h3>${creditosHtml(escapar)}</section>
     <p class="help-rodape">H abre/fecha · Esc fecha · clique fora do cartão fecha. Com a ajuda aberta o jogo pausa.</p>
   </div>`;
 }
@@ -117,22 +175,58 @@ export function htmlAjuda(modes = {}) {
 // Liga a tela a um elemento (#help-screen). H alterna, Esc fecha,
 // clique no fundo ou no botão Fechar fecha. onToggle(open) avisa o
 // main (pausar o jogo e soltar o mouse ao abrir).
-export function createHelpScreen(el, { modes = {}, onToggle = null, button = null } = {}) {
+export function createHelpScreen(el, opcoesBrutas = {}) {
+  el = elementoUtilizavel(el);
   if (!el) throw new Error('createHelpScreen: elemento #help-screen ausente');
+  // Fronteira de opcoes (mesma regua do boot/menu inicial/pausa):
+  // null/primitivo nao derruba a criacao, e callback so vale funcao
+  // de verdade — isBlocked/onToggle 'false' (truthy) lancavam
+  // TypeError ao abrir, com o estado ja mudado.
+  const opcoes = opcoesBrutas && typeof opcoesBrutas === 'object'
+    && !Array.isArray(opcoesBrutas) ? opcoesBrutas : {};
+  const { modes = {} } = opcoes;
+  const button = elementoUtilizavel(opcoes.button ?? null);
+  const onToggle = typeof opcoes.onToggle === 'function' ? opcoes.onToggle : null;
+  const isBlocked = typeof opcoes.isBlocked === 'function' ? opcoes.isBlocked : null;
   let open = false;
-  let currentModes = { ...modes };
+  let disposed = false;
+  let focoAnterior = null;
+  let currentModes = normalizarModesAjuda(modes);
 
   function render() {
+    // Reescrever o innerHTML destroi o controle focado (Fechar/link
+    // de creditos): setModes com a ajuda aberta e open() idempotente
+    // derrubavam o foco p/ o body atras do modal aria-modal, sem o
+    // trap saber de onde partir. Captura a posicao entre os
+    // focaveis (dialogoFoco.js, regra unica) e devolve ao
+    // equivalente depois do render, como a pausa ja faz.
+    const ativo = el.ownerDocument?.activeElement ?? null;
+    const indiceFoco = open ? focaveisDialogo(el).indexOf(ativo) : -1;
     el.innerHTML = htmlAjuda(currentModes);
     el.hidden = !open;
-    if (el.dataset) el.dataset.open = open ? 'true' : 'false';
-    if (button?.setAttribute) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    marcarDataset(el, 'open', open ? 'true' : 'false');
+    definirAtributo(button, 'aria-expanded', open ? 'true' : 'false');
+    if (open && indiceFoco >= 0) {
+      const focaveis = focaveisDialogo(el);
+      const alvo = focaveis[Math.min(indiceFoco, focaveis.length - 1)];
+      // Sem preventScroll: o render recria o cartao rolavel
+      // (.help-card overflow:auto, scrollTop volta a 0) e devolver
+      // o foco a um link de creditos do fim sem rolar deixava o
+      // foco fora da vista — mesma regra do dialogoFoco.js.
+      try { alvo?.focus?.(); } catch { /* controle sumiu no render */ }
+    }
   }
   function setOpen(next) {
+    if (disposed) return open;
     const value = Boolean(next);
+    if (value && isBlocked?.()) return open;
     if (value === open) { render(); return open; }
     open = value;
     render();
+    // Dialogo modal: abrir leva o foco p/ Fechar, fechar devolve a
+    // quem abriu (dialogoFoco.js, regra unica pausa/ajuda).
+    if (open) focoAnterior = abrirDialogoFoco(el, '[data-help-close]');
+    else { fecharDialogoFoco(focoAnterior, button); focoAnterior = null; }
     if (onToggle) onToggle(open);
     return open;
   }
@@ -141,20 +235,48 @@ export function createHelpScreen(el, { modes = {}, onToggle = null, button = nul
     close: () => setOpen(false),
     toggle: () => setOpen(!open),
     isOpen: () => open,
-    setModes(next = {}) { currentModes = { ...currentModes, ...next }; render(); },
-    snapshot: () => ({ open, modes: { ...currentModes } }),
+    setModes(next = {}) {
+      if (disposed) return;
+      currentModes = { ...currentModes, ...normalizarModesAjuda(next) }; render();
+    },
+    snapshot: () => ({ open, modes: { ...currentModes }, disposed }),
+    // HMR/recriacao: sem dispose, o keydown global da instancia velha
+    // alternava junto com a nova (H abria e fechava no mesmo toque).
+    // Idempotente e terminal, como pausa/boot.
+    dispose() {
+      if (disposed) return api.snapshot();
+      disposed = true;
+      desligarOuvinte(el, 'click', aoClicar);
+      desligarOuvinte(button, 'click', aoBotao);
+      if (aoTecla) desligarOuvinte(globalThis, 'keydown', aoTecla);
+      return api.snapshot();
+    },
   };
 
-  el.addEventListener?.('click', (event) => {
-    if (event?.target === el || event?.target?.dataset?.helpClose !== undefined) api.close();
-  });
-  button?.addEventListener?.('click', () => api.toggle());
+  // Dispose terminal tambem p/ handler ja enfileirado/capturado:
+  // removeEventListener nao cancela evento em voo (mesma regra da
+  // pausa/boot). Sem a guarda, o Tab enfileirado da instancia morta
+  // seguia preso no trap dela, com o foco atras do modal novo.
+  const aoClicar = (event) => {
+    if (disposed) return;
+    if (event?.target === el || lerDataset(event?.target, 'helpClose') !== undefined) api.close();
+  };
+  ligarOuvinte(el, 'click', aoClicar);
+  const aoBotao = () => { if (!disposed) api.toggle(); };
+  ligarOuvinte(button, 'click', aoBotao);
+  let aoTecla = null;
   if (typeof addEventListener === 'function') {
-    addEventListener('keydown', (event) => {
-      if (event?.repeat) return;
-      if (event?.code === 'KeyH') api.toggle();
-      else if (event?.code === 'Escape' && open) api.close();
-    });
+    aoTecla = (event) => {
+      if (disposed || event?.repeat || event?.ctrlKey || event?.metaKey || event?.altKey) return;
+      if (open && prenderTabDialogo(el, event)) return;
+      // H digitado num controle (ex.: select da pausa) e do controle.
+      const alvo = event?.target;
+      const emCampo = alvo?.isContentEditable
+        || ['INPUT', 'SELECT', 'TEXTAREA'].includes(alvo?.tagName);
+      if (event?.code === 'KeyH' && !emCampo) api.toggle();
+      else if (event?.code === 'Escape' && open && !emCampo) api.close();
+    };
+    addEventListener('keydown', aoTecla);
   }
   render();
   return api;

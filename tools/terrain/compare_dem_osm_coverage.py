@@ -14,7 +14,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 EARTH_RADIUS = 6378137.0
 MAX_LAT = 85.0511287798066
@@ -30,12 +39,34 @@ SUPPORTED_STRUCTURE_SCHEMAS = {
 
 
 def load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "schema" duplicado fazia a última vencer no
+    # json.loads cru e aprovava schema não suportado, bounds NaN saíam
+    # literais no relatório e raiz lista lançava AttributeError em vez
+    # de reprovar nomeado (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _numero(value, campo: str) -> float:
+    # bool/texto não é número medido: float(True)=1 e float("100")
+    # coagiam bounds/pixel malformados para cobertura aprovada.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value):
+        raise ValueError(f"{campo} precisa ser número finito: {value!r}")
+    return float(value)
 
 
 def mercator(lat: float, lon: float) -> tuple[float, float]:
@@ -46,25 +77,29 @@ def mercator(lat: float, lon: float) -> tuple[float, float]:
 
 
 def normalize_dem_bounds(audit: dict) -> dict:
-    meta = audit.get("metadata") or {}
-    bounds = meta.get("bounds") or {}
+    meta = audit.get("metadata")
+    bounds = meta.get("bounds") if isinstance(meta, dict) else None
+    if not isinstance(bounds, dict):
+        bounds = {}
     required = ("left", "bottom", "right", "top")
     if any(bounds.get(key) is None for key in required):
         raise ValueError("dem_audit não contém bounds completos")
     return {
-        "min_x": float(bounds["left"]),
-        "min_y": float(bounds["bottom"]),
-        "max_x": float(bounds["right"]),
-        "max_y": float(bounds["top"]),
+        "min_x": _numero(bounds["left"], "bounds.left"),
+        "min_y": _numero(bounds["bottom"], "bounds.bottom"),
+        "max_x": _numero(bounds["right"], "bounds.right"),
+        "max_y": _numero(bounds["top"], "bounds.top"),
     }
 
 
 def normalize_osm_bounds(structure: dict) -> dict:
-    bounds = structure.get("bounds_epsg3857") or {}
+    bounds = structure.get("bounds_epsg3857")
+    if not isinstance(bounds, dict):
+        bounds = {}
     required = ("min_x", "min_y", "max_x", "max_y")
     if any(bounds.get(key) is None for key in required):
         raise ValueError("osm_structure não contém bounds_epsg3857 completos")
-    return {key: float(bounds[key]) for key in required}
+    return {key: _numero(bounds[key], f"bounds_epsg3857.{key}") for key in required}
 
 
 def extract_wgs84_bounds(payload: dict) -> dict:
@@ -75,8 +110,9 @@ def extract_wgs84_bounds(payload: dict) -> dict:
     if isinstance(payload.get("bounds"), list) and len(payload["bounds"]) == 4:
         candidate = payload["bounds"]
         source_kind = "aleph_manifest"
-    elif isinstance((payload.get("geografia") or {}).get("bounds"), list):
-        values = (payload.get("geografia") or {}).get("bounds")
+    elif isinstance(payload.get("geografia"), dict) \
+            and isinstance(payload["geografia"].get("bounds"), list):
+        values = payload["geografia"]["bounds"]
         if len(values) == 4:
             candidate = values
             source_kind = "aleph_source_summary"
@@ -89,7 +125,8 @@ def extract_wgs84_bounds(payload: dict) -> dict:
     if candidate is None:
         raise ValueError("fonte de bounds não contém bounds WGS84 reconhecidos")
 
-    south, west, north, east = (float(value) for value in candidate)
+    south, west, north, east = (
+        _numero(value, "bounds WGS84") for value in candidate)
     if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
         raise ValueError("bounds WGS84 inválidos; esperado [south, west, north, east]")
     return {
@@ -150,6 +187,9 @@ def compare(
     target_bounds_epsg3857: dict | None = None,
     target_metadata: dict | None = None,
 ) -> dict:
+    min_margin = _numero(min_margin, "minimum_margin_m")
+    if min_margin < 0:
+        raise ValueError("minimum_margin_m não pode ser negativo")
     dem_schema = dem_audit.get("schema")
     structure_schema = structure.get("schema")
     if dem_schema not in SUPPORTED_DEM_SCHEMAS:
@@ -169,8 +209,14 @@ def compare(
     coverage_ratio = overlap_area / target_area if target_area > 0 else 0.0
     status, notes = classify(dem, target, min_margin)
 
-    pixel = (dem_audit.get("metadata") or {}).get("pixel_size") or {}
-    max_pixel = max(float(pixel.get("x") or 0), float(pixel.get("y") or 0))
+    meta = dem_audit.get("metadata")
+    pixel = meta.get("pixel_size") if isinstance(meta, dict) else None
+    if not isinstance(pixel, dict):
+        pixel = {}
+    max_pixel = max(
+        _numero(pixel["x"], "pixel_size.x") if pixel.get("x") is not None else 0.0,
+        _numero(pixel["y"], "pixel_size.y") if pixel.get("y") is not None else 0.0,
+    )
     edge_margin_pixels = None
     m = margins(dem, target)
     if max_pixel > 0:
@@ -235,8 +281,8 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--minimum-margin-m", type=float, default=20.0)
     args = parser.parse_args()
-    if args.minimum_margin_m < 0:
-        raise SystemExit("--minimum-margin-m não pode ser negativo")
+    if not math.isfinite(args.minimum_margin_m) or args.minimum_margin_m < 0:
+        raise SystemExit("--minimum-margin-m precisa ser finito >= 0")
 
     target_bounds = None
     target_metadata = None
@@ -244,7 +290,10 @@ def main() -> int:
         source = args.capture_bounds_source.resolve()
         if not source.is_file():
             raise SystemExit(f"fonte de bounds não encontrada: {source}")
-        parsed = extract_wgs84_bounds(load_json(source))
+        try:
+            parsed = extract_wgs84_bounds(load_json(source))
+        except ValueError as exc:
+            raise SystemExit(f"entrada inválida {source}: {exc}") from exc
         target_bounds = project_wgs84_bounds(parsed["wgs84"])
         target_metadata = {
             "source_path": str(source),
@@ -252,13 +301,16 @@ def main() -> int:
             "bounds_wgs84": parsed["wgs84"],
         }
 
-    payload = compare(
-        load_json(args.dem_audit),
-        load_json(args.structure),
-        args.minimum_margin_m,
-        target_bounds_epsg3857=target_bounds,
-        target_metadata=target_metadata,
-    )
+    try:
+        payload = compare(
+            load_json(args.dem_audit),
+            load_json(args.structure),
+            args.minimum_margin_m,
+            target_bounds_epsg3857=target_bounds,
+            target_metadata=target_metadata,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida: {exc}") from exc
     write_json(args.output, payload)
     print(json.dumps({
         "status": payload["status"],
@@ -266,7 +318,7 @@ def main() -> int:
         "coverage_ratio": payload["areas_projected"]["target_bbox_coverage_ratio"],
         "margins": payload["margins"],
         "warnings": payload["warnings"],
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, indent=2, allow_nan=False))
     return 2 if payload["status"] == "insufficient" else 0
 
 

@@ -46,13 +46,15 @@ Três consequências diretas desse inventário:
    checkout limpo**: faltam os dois arquivos gitignored. Não rodei a CI nesta
    tarefa; a conclusão é do desenho + do pré-voo abaixo, que reproduz a mesma
    ausência localmente.
-2. **Mesmo com todas as entradas, o empacotamento reprova hoje** por
-   proveniência defasada da malha autoral do corredor:
-   `load_authored_streets()` recusa porque o `road_graph.json` atual
-   (`d767208c…`) difere do sha registrado nas `provenance.inputs` do dado
-   (`5da66600…`). É o fail-closed funcionando (frente 11, risco 3); a
-   regeneração da malha é outra tarefa, fora desta. Sem ela, nenhuma opção de
-   distribuição produz pacote novo — só redistribui o último pacote bom.
+2. ~~**Mesmo com todas as entradas, o empacotamento reprova hoje** por
+   proveniência defasada da malha autoral do corredor~~ — **resolvido**:
+   a malha do corredor foi regenerada na onda 2 (proveniência verdadeira,
+   hashes de entrada conferindo em 17/12/2026) e o `--check` do corredor
+   entrou na CI na onda 3 (nº 13), junto de `slice_provenance.py`
+   LFS-aware e `package_authored_network.py --verify-manifest`. O
+   empacotador não está mais bloqueado por proveniência; o que falta
+   para pacote novo fora do PC é só a decisão D1 (itens 1 e 3 acima e
+   §4). Ver §6.
 3. **A última release registrada** em `docs/reports/runtime/package_world.json`
    é `063bfaa468cfd0c8039b` (50 setores, 30.816.308 bytes de setores,
    validação estrita ok, sem ônibus). Ela **não é meta de reprodução byte a
@@ -218,8 +220,8 @@ preço é aprovar e provar exportação headless na VM antes de confiar nela.
 4. **Registrar sha256+bytes esperados** de `official_surfaces.json` e do JSON
    de proveniência na primeira geração conferida (sem isso, "gerou" não é
    "gerou igual").
-5. **Regenerar a malha autoral do corredor** (proveniência defasada, §1.2) —
-   pré-requisito de qualquer pacote novo, independente da opção.
+5. ~~**Regenerar a malha autoral do corredor**~~ — feito na onda 2 e
+   guardado por `--check` na CI desde a onda 3 (§6); não é mais pendência.
 6. Consertar o desenho da CI `package-validation.yml` conforme a opção
    escolhida (hoje ela não passa de checkout limpo, §1.1) — fora dos arquivos
    desta tarefa.
@@ -242,3 +244,31 @@ da tarefa. Nenhum arquivo fora de `docs/RUNTIME_PACKAGE.md`,
 `tools/runtime/package_world.py` e `tools/runtime/validate_release_assets.py`
 foi editado por esta tarefa; `.gitignore`, `production.json` e READMEs não
 foram tocados.
+
+## 6. Atualização onda 3 (nº 13, 17/12/2026): pipeline reproduzível na VM
+
+Entregue sem decidir a D1 (que continua pendente, §4):
+
+- `tools/requirements-pipeline.txt`: dependências geoespaciais pinadas
+  (numpy, shapely, mapbox-earcut, rasterio, Pillow, scipy), instaláveis
+  em um comando em venv fora do repo; núcleo do pipeline continua
+  stdlib. Job `pipeline-geo` da CI instala e prova importação/CLIs no
+  Python 3.11 quando arquivo geo muda.
+- `tools/runtime/lfs_pointer.py`: parser único de ponteiro LFS;
+  `slice_provenance.py` fecha por oid com aviso (exit 0) e reprova
+  ponteiro com `--strict-materialized`; pré-voo do empacotador e
+  validador de release migrados sem mudar mensagens.
+- Checks na CI (`validate-python.yml`, gatilhos por entrada):
+  `slice_provenance.py`, `package_authored_network.py
+  --verify-manifest` (manifest/global/25 setores por oid, sem o
+  documento-fonte de 65,8 MB, `approved=false` imposto) e
+  `authored_streets.py --check` do corredor regenerado na onda 2.
+- `build_coast.py`/`audit_terrain_coast.py`: dependência ausente avisa
+  alto, declara degradação e reprova com `--strict-deps` (sem mudar
+  geometria com dependências presentes; costa segue `approved=false`).
+
+Continua esperando a D1, sem improviso: instalar `git-lfs`/baixar LFS
+seletivo, obter `official_surfaces.json` + proveniência do staging fora
+do PC, registrar os hashes esperados na primeira geração conferida,
+gerar/conferir o primeiro pacote fora do PC, publicar artefato (opção
+B) e redesenhar `package-validation.yml` conforme a opção escolhida.

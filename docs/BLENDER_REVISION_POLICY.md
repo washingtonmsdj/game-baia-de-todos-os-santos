@@ -4,7 +4,9 @@ Decisão de 02/10/2026. O catálogo distingue histórico, recuperação, trabalh
 
 | Papel | Revisão | Estado |
 | --- | --- | --- |
-| Trabalho/modelagem | B40 `salvador_lacerda_r30b40_fluxos_e_colisao.blend` | Candidata: refino de colisor, larguras auditadas e guias de fluxo; produção continua B30, ônibus/física pendentes |
+| Autoria (modelagem) | B41 `salvador_lacerda_r30b41_perfil_misericordia.blend` | Candidata de autoria (`authoring_source`); produção continua B30 |
+| Validação | B56 `salvador_lacerda_r30b56_pieres_gameplay.blend` | Candidata de validação (`validation_candidate`), `approved=false` |
+| Candidata local | B57 `salvador_lacerda_r30b57_escadaria_misericordia_candidate.blend` | Candidata de 14/12/2026, `approved=false`; hash do ponteiro LFS, conteúdo/parentesco pending de confirmação no PC |
 | Produção registrada | B30 `salvador_lacerda_r30b30_conexao_real_recorte.blend` | Conferência estrutural localizada; jogabilidade/cidade não aprovadas integralmente |
 | Base histórica | B23 `salvador_lacerda_r30b23_fachada_praca.blend` | Antecessora; não reiniciar o trabalho dela |
 | Experimentos R30C | `salvador_lacerda_mvp_r30c*.blend` | Rejeitados como base |
@@ -27,7 +29,7 @@ isso criaria outro ramo e excluiria correções sucessoras.
 - `artifacts/blender-sessions/current-session.json`: janela/porta adotadas e
   recuperação local; não é autoridade da cidade nem revisão de produção.
 - O pacote do navegador conserva sua própria origem/hash. Abrir outro `.blend`
-  não atualiza o jogo; não assumir que o navegador representa a candidata B40.
+  não atualiza o jogo; não assumir que o navegador representa as candidatas B41/B56/B57.
 
 A B23 aberta na 9876 tinha alterações não salvas. Foi preservada uma cópia de
 recuperação em `artifacts/blender-sessions/`, sem sobrescrever a fonte e sem criar

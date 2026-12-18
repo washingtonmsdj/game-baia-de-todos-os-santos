@@ -36,6 +36,15 @@ Fonte ou licença ainda não foi confirmada o suficiente para distribuição. Po
 
 Não deve ser incorporada ao conteúdo distribuído nem usada como fonte derivativa de produção dentro do pipeline definido neste projeto.
 
+### `TEMPORARIA` (só mídia catalogada)
+
+Referência controlada e removível (ex.: Street View restrito): nunca textura,
+nunca justificativa de asset `approved`. Não é classe de fonte no
+`SOURCE_REGISTRY.json`. A lista executável única das classes é
+`VALID_USAGE_CLASS` em `tools/references/validate_registry.py`, que valida o
+registro e os manifestos em modo fail-closed (registro ausente reprova;
+referência interna/pendente/temporária nunca sustenta produção).
+
 ## Registro mínimo por captura
 
 Cada captura/fonte territorial deve registrar:
@@ -124,13 +133,43 @@ Ao importar dados geográficos:
 
 ## Créditos e release
 
-Antes de qualquer build público/comercial, criar uma revisão específica de créditos/licenças contendo pelo menos:
+Estado em 17/12/2026 (nº 16, onda 3; prep-16):
 
-- atribuição OpenStreetMap;
-- licença ODbL e escopo do dado utilizado;
-- licenças de datasets de elevação/ortofoto adotados;
-- citação da Prefeitura de Salvador pela ortoimagem de referência de medição (texto exato ainda pendente da fonte primária; uso comercial proibido até decisão D4/autorização — ver seção acima);
-- fontes de fotografias/referências que precisem atribuição;
-- avisos de software de terceiros incorporado/distribuído.
+- Fonte única de créditos: `prototypes/threejs-water-lab/src/creditosCore.mjs`
+  (OSM/ODbL, DEM/Tilezen em verificação, ortoimagem com citação
+  **provisória** marcada, Three.js MIT, Rapier Apache-2.0, GLBs CC0,
+  projeto © Ordax todos os direitos reservados até D4). Exibição na ajuda
+  (`src/helpScreen.js`, seção "Créditos e licenças", sem parâmetro de URL)
+  ligada; painel na tela inicial segue pendente com o dono dessa superfície.
+  `public/CREDITS.txt` e `public/THIRD_PARTY_NOTICES.txt` são gerados por
+  `scripts/gerar-notices.mjs` e versionados. Gates fail-closed:
+  `tools/references/validate_registry.py` (consistência do registro no CI
+  Python) e `scripts/validar-licencas-build.mjs` (build público; hoje
+  reprova por LICENSE/D4, ortoimagem, DEM pendente, Torino de referência
+  interna distribuído e GLBs ponteiros LFS não materializados).
+- Registro/provas: GLBs CC0 e Rapier entraram em
+  `docs/references/SOURCE_REGISTRY.json` com provas em
+  `docs/references/provas/`; LICENSE/NOTICE Apache-2.0 no vendor Rapier.
+- Marcas/brasões/obras: inventário em `docs/MARCAS_E_OBRAS.md`, destino é
+  decisão D4 (nada fictionalizado/removido).
+- **Gate fail-closed**: `node scripts/validar-licencas-build.mjs`
+  (no lab; `--comercial` para release comercial) é pré-condição para
+  declarar qualquer artefato "build público". Hoje **reprova** por desenho:
+  LICENSE raiz ausente (D4) e `attribution_text_exact` da ortoimagem nulo
+  (fonte primária pendente). Não entra no `npm run check`.
+- Endurecimento: workflow de gitleaks, actions pinadas por SHA com
+  `permissions: contents: read`, bloco de segredos no `.gitignore` raiz.
 
 Este documento é uma política técnica de proveniência, não substitui revisão jurídica para o release comercial.
+
+## Receita do `road_graph.json` (D7, onda 5)
+
+`prototypes/threejs-water-lab/public/data/road_graph.json` é gerado por
+`tools/world/build_road_graph.py` a partir de
+`artifacts/structural-pipeline/mvp-centro-lacerda/osm_structure.json` e
+`georef_fit.json` (fora do Git). O bloco `provenance` do próprio arquivo
+carrega a receita e as entradas relativas; o gerador carimba
+`bytes`/`sha256` reais de cada entrada e `--check` reprova nomeando a
+entrada ausente. Enquanto as entradas não voltarem a uma máquina com
+`artifacts/`, `sha256: null` declarado — nunca caminho absoluto nem hash
+inventado.

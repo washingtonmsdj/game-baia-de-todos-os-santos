@@ -9,16 +9,28 @@ import re
 from pathlib import Path
 
 from tools.blender.audit_authoring_inventory import (
-    AREA, LFS_HEADER, file_digest, safe_path, tracked_paths,
+    AREA, file_digest, safe_path, tracked_paths,
 )
+from tools.runtime.json_estrito import carregar_json_estrito
+from tools.runtime.lfs_pointer import read_lfs_pointer
 
 _SHA = re.compile(r"^[a-f0-9]{64}$")
 
 
 def audit_chain(root, *, verify_sha=False, require_tracked=False):
     root = Path(root).resolve()
-    catalog = json.loads((root / AREA / "blender-revisions.json").read_text(encoding="utf-8"))
-    production = json.loads((root / AREA / "production.json").read_text(encoding="utf-8"))
+    # Parser estrito SSOT: chave duplicada (selection_policy errada antes
+    # da certa, file de produção duplicado) passava em silêncio com a
+    # última vencendo e a cadeia aprovava (sonda 18/12).
+    catalog = carregar_json_estrito(
+        (root / AREA / "blender-revisions.json").read_text(encoding="utf-8"))
+    production = carregar_json_estrito(
+        (root / AREA / "production.json").read_text(encoding="utf-8"))
+    if not isinstance(catalog, dict) or not isinstance(production, dict):
+        raise ValueError("Catálogo e contrato de produção devem ser objetos JSON")
+    world_source = production.get("world_source")
+    if not isinstance(world_source, dict) or not isinstance(world_source.get("file"), str):
+        raise ValueError("production.json#/world_source.file ausente ou inválido")
     if catalog.get("production_source_reference") != "production.json#/world_source":
         raise ValueError("Autoridade de produção divergente")
     if catalog.get("selection_policy") != "explicit_pointer_never_filename_mtime_or_open_window":
@@ -79,9 +91,11 @@ def audit_chain(root, *, verify_sha=False, require_tracked=False):
             record["problems"].append("Fonte ausente")
         else:
             record["size_bytes"] = path.stat().st_size
-            with path.open("rb") as f:
-                if f.read(len(LFS_HEADER)) == LFS_HEADER:
+            try:
+                if read_lfs_pointer(path) is not None:
                     record["problems"].append("Ponteiro LFS sem conteúdo .blend")
+            except ValueError as exc:
+                record["problems"].append(str(exc))
             expected = current.get("sha256")
             if not isinstance(expected, str) or not _SHA.fullmatch(expected):
                 record["problems"].append("SHA-256 não declarado ou inválido")
@@ -135,8 +149,8 @@ def audit_chain(root, *, verify_sha=False, require_tracked=False):
     return {
         "schema": "boas/authoring-chain-audit-v1",
         "head": head["file"],
-        "production_file": production["world_source"]["file"],
-        "production_unchanged": head["file"] != production["world_source"]["file"],
+        "production_file": world_source["file"],
+        "production_unchanged": head["file"] != world_source["file"],
         "revisions_in_catalog": len(entries),
         "ancestry_count": len(records),
         "source_bytes": sum(record.get("size_bytes", 0) for record in records),
@@ -144,7 +158,7 @@ def audit_chain(root, *, verify_sha=False, require_tracked=False):
         "source_untracked": sum("Fonte fora do Git" in r["warnings"] for r in records),
         "evidence_untracked": sum("Evidência fora do Git" in r["warnings"] for r in records),
         "errors": errors, "warnings": warnings, "records": records,
-        "passed": not errors and head["file"] != production["world_source"]["file"],
+        "passed": not errors and head["file"] != world_source["file"],
     }
 
 

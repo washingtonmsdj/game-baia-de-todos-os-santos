@@ -29,8 +29,28 @@ const novaSim = () => new UrbanSimulation({
   crossing: { points: rede.crossings[0].points },
   phases: fasesReais, routes: fixture.routes, viagens,
   planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
-}, 4.8);
+},{comprimento:4.8,largura:2.05});
 const longe = (sim, exceto) => sim.cars.forEach((c) => { if (c !== exceto) { c.p = [1000, 0, 1000]; c.speed = 0; } });
+
+teste('dt invalido nao envenena; dt gigante capa em 0,5 s sem teleportar', () => {
+  // dt Infinity passava no dt>0 e envenenava time/posicao dos carros
+  // (NaN permanente); dt 3600 virava 30 subpassos de 120 s (87 voltas).
+  for (const dt of [Infinity, NaN, -1, 0, '0.1', true, null]) {
+    const sim = novaSim();
+    const antes = sim.cars.map((c) => c.p.slice());
+    sim.update(dt, null);
+    assert.equal(sim.time, 0, `dt=${dt}`);
+    assert.deepEqual(sim.cars.map((c) => c.p), antes, `dt=${dt}`);
+  }
+  const sim = novaSim();
+  sim.update(3600, null);
+  assert.ok(Math.abs(sim.time - 0.5) < 1e-9, `teto de 30 subpassos de 1/60: ${sim.time}`);
+  assert.ok(sim.cars.every((c) => c.p.every(Number.isFinite) && Number.isFinite(c.speed)));
+  assert.equal(sim.metrics.laps, 0, 'sem teleporte de voltas');
+  sim.update(1 / 60, null);
+  assert.ok(sim.time > 0.5 && sim.cars.every((c) => c.p.every(Number.isFinite)),
+    'caminho valido segue andando');
+});
 
 teste('fila na linha de parada nao bloqueia; veiculo dentro bloqueia', () => {
   const sim = novaSim();

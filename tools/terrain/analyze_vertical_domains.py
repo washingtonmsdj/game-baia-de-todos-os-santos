@@ -26,12 +26,17 @@ SUPPORTED_SAMPLE_SCHEMAS = {"bay-of-all-saints/blender-terrain-samples-v1"}
 
 
 def load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Mesmo loader estrito do fit vertical (SSOT): "quality" duplicada
+    # aprovava fit fraco e raiz lista lançava AttributeError (18/12).
+    return vertical.load_json(path)
 
 
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def split_domains(records: list[dict], sea_level_m: float = 0.0) -> tuple[list[dict], list[dict]]:
@@ -149,19 +154,7 @@ def spatial_grid(
 
 
 def flatten_samples(samples: dict, robust_xy: dict) -> list[dict]:
-    flattened = []
-    for obj in samples.get("objects", []):
-        for point in obj.get("points_world", []):
-            if len(point) < 3:
-                continue
-            epsg_xy = vertical.inverse_xy((float(point[0]), float(point[1])), robust_xy)
-            flattened.append({
-                "object_name": obj.get("object_name"),
-                "blender_xyz": [float(point[0]), float(point[1]), float(point[2])],
-                "epsg3857_xy": [epsg_xy[0], epsg_xy[1]],
-                "blender_z": float(point[2]),
-            })
-    return flattened
+    return vertical.flatten_samples(samples, robust_xy)
 
 
 def main() -> int:
@@ -179,27 +172,36 @@ def main() -> int:
     parser.add_argument("--min-cell-samples", type=int, default=8)
     args = parser.parse_args()
 
-    if args.grid_size_m <= 0:
-        raise SystemExit("--grid-size-m precisa ser > 0")
+    # Limiares e entradas validados antes do rasterio: --grid-size-m
+    # nan passava no <= 0, --residual-floor inf suprimia todo outlier
+    # e --review-median-abs-residual inf apagava a revisão (18/12).
+    if not math.isfinite(args.sea_level_m):
+        raise SystemExit("--sea-level-m precisa ser finito")
+    if not math.isfinite(args.grid_size_m) or args.grid_size_m <= 0:
+        raise SystemExit("--grid-size-m precisa ser finito > 0")
+    if args.min_points < 2:
+        raise SystemExit("--min-points precisa ser >= 2")
+    if not math.isfinite(args.residual_floor) or args.residual_floor < 0:
+        raise SystemExit("--residual-floor precisa ser finito >= 0")
+    if not math.isfinite(args.mad_multiplier) or args.mad_multiplier < 0:
+        raise SystemExit("--mad-multiplier precisa ser finito >= 0")
+    if not math.isfinite(args.review_median_abs_residual) \
+            or args.review_median_abs_residual < 0:
+        raise SystemExit("--review-median-abs-residual precisa ser finito >= 0")
     if args.min_cell_samples < 1:
         raise SystemExit("--min-cell-samples precisa ser >= 1")
-
-    try:
-        import rasterio  # type: ignore
-    except ImportError as exc:
-        raise SystemExit("analyze_vertical_domains.py requer rasterio.") from exc
 
     samples = load_json(args.samples)
     fit_report = load_json(args.fit)
     if samples.get("schema") not in SUPPORTED_SAMPLE_SCHEMAS:
         raise SystemExit(f"schema de samples não suportado: {samples.get('schema')}")
-    robust_xy = fit_report.get("robust_fit")
-    if not robust_xy:
-        raise SystemExit("georef_fit.json não contém robust_fit")
-    if fit_report.get("quality") not in {"candidate", "strong_candidate"}:
-        raise SystemExit("fit XY precisa ser candidate/strong_candidate")
-
+    robust_xy = vertical.validar_fit_xy(fit_report)
     flattened = flatten_samples(samples, robust_xy)
+
+    try:
+        import rasterio  # type: ignore
+    except ImportError as exc:
+        raise SystemExit("analyze_vertical_domains.py requer rasterio.") from exc
     with rasterio.open(args.dem) as dataset:
         epsg = dataset.crs.to_epsg() if dataset.crs else None
         if epsg != 3857 and "3857" not in str(dataset.crs or ""):
@@ -283,7 +285,7 @@ def main() -> int:
         "all_quality": all_fit["quality"],
         "land_quality": land_fit["quality"],
         "review_cells": len(review),
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

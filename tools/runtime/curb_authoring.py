@@ -39,6 +39,25 @@ import math
 import os
 import sys
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/runtime
+    from json_estrito import carregar_json_estrito  # noqa: E402
+
+def _ler_doc_objeto(raw, rotulo):
+    """Parser estrito SSOT: duplicada/NaN/Infinity/overflow reprovam
+    nomeados (a última chave vencia em silêncio e NaN saía literal no
+    JSON gerado, que o runtime rejeita — sonda 18/12); raiz não-objeto
+    idem, sem AttributeError opaco rio abaixo."""
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as exc:
+        raise ValueError(f"{rotulo} inválido: {exc}") from None
+    if not isinstance(doc, dict):
+        raise ValueError(f"{rotulo} inválido: raiz não é objeto JSON")
+    return doc
+
+
 CURB_M = 0.15           # altura declarada do meio-fio (assumida)
 MAX_SLOPE = 1.0 / 12.0  # rampa acessível 1:12
 OPENING_FLARE_M = 0.15  # folga lateral da abertura além da largura
@@ -217,6 +236,7 @@ def generate(network, source_sha256=None, curb_m=CURB_M):
         "generated_by": "tools/runtime/curb_authoring.py",
         "source_schema": network.get("schema"),
         "source_status": network.get("status"),
+        "source_file": "public/data/sidewalk-network.json",
         "source_sha256": source_sha256,
         "params": {"curb_m": curb_m, "max_slope": round(MAX_SLOPE, 6),
                    "opening_flare_m": OPENING_FLARE_M,
@@ -264,14 +284,19 @@ def main(argv=None):
                     help="não escreve; reprova se --out estiver velho/ausente")
     args = ap.parse_args(argv)
     raw = open(args.network, "rb").read()
-    network = json.loads(raw)
+    try:
+        network = _ler_doc_objeto(raw, "rede de calçada")
+    except ValueError as exc:
+        print(f"ERRO {exc}", file=sys.stderr)
+        return 1
     doc, erros = generate(network, hashlib.sha256(raw).hexdigest(),
                           curb_m=args.curb_m)
     if erros:
         for e in erros:
             print(f"ERRO {e}", file=sys.stderr)
         return 1
-    text = json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+    text = json.dumps(doc, ensure_ascii=False, indent=1,
+                      allow_nan=False) + "\n"
     if args.check:
         try:
             atual = open(args.out, encoding="utf-8").read()

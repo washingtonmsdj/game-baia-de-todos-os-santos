@@ -112,9 +112,13 @@ A lógica de trânsito também deve ser separada da geometria das ruas: lanes, d
 
 ## Engine
 
-A engine definitiva ainda não deve ser escolhida apenas por preferência ou popularidade.
+O vertical slice funcional real já existe em **Three.js** (protótipo jogável
+Three.js/Rapier; configuração de avaliação no build canônico v0 candidato, ver
+`BUILD_CANONICO.md`). Three.js é a engine atual de fato; a decisão formal sobre
+o papel dela — laboratório, engine do MVP web ou engine do produto — continua
+pendente (decisão D3) e não deve ser tomada só por preferência ou popularidade.
 
-Blender, metadados e pipeline do mundo devem permanecer suficientemente neutros para futura integração com Godot, Unity ou Unreal. A decisão deve ser tomada depois de um vertical slice funcional real, medindo:
+Blender, metadados e pipeline do mundo devem permanecer suficientemente neutros para futura integração com Godot, Unity ou Unreal. A decisão formal (D3) deve medir, sobre o slice existente:
 
 - qualidade de navegação;
 - veículos;

@@ -109,5 +109,31 @@ class TestCrossingGeometry(unittest.TestCase):
         self.assertTrue(math.isfinite(d1["meshes"][0]["quad"][0][1]))
 
 
+    def test_entrada_json_estrito_reprova_sem_escrever(self):
+        # duplicada (última vencia), NaN/overflow (saíam literais no
+        # JSON gerado) e raiz lista (AttributeError) reprovam nomeados
+        import tempfile
+        casos = [
+            '{"nodes":[{"id":"a","position":[0,10,0]},'
+            '{"id":"b","position":[10,10.4,0]}],"crossings":'
+            '[{"id":"x","from":"a","to":"b","width_m":99,'
+            '"width_m":1.7}],"edges":[]}',
+            '{"nodes":[{"id":"a","position":[NaN,10,0]}],'
+            '"crossings":[],"edges":[]}',
+            '{"nodes":[{"id":"a","position":[1e999,10,0]}],'
+            '"crossings":[],"edges":[]}',
+            '[]',
+        ]
+        for txt in casos:
+            with tempfile.TemporaryDirectory() as d:
+                net, out = os.path.join(d, "net.json"), os.path.join(d, "o.json")
+                with open(net, "w") as f:
+                    f.write(txt)
+                self.assertEqual(cg.main(["--network", net, "--out", out]), 1)
+                self.assertFalse(os.path.exists(out))
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            cg._ler_doc_objeto(b'{"a":1,"a":2}', "rede")
+        self.assertEqual(cg._ler_doc_objeto(b'{"a":1}', "rede"), {"a": 1})
+
 if __name__ == "__main__":
     unittest.main()

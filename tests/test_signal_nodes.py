@@ -2,6 +2,7 @@ import copy
 import hashlib
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.runtime.signal_nodes import (  # noqa: E402
     build_document,
     head_states,
+    main,
     pedestrian_may_enter,
     serialize,
     validate_signal_nodes,
@@ -145,6 +147,26 @@ class SignalNodesTest(unittest.TestCase):
         self.assertEqual(serialize(build()), serialize(build()))
         self.assertFalse(build()["approved"])
         self.assertEqual(build()["status"], "candidate")
+
+    def test_main_rejeita_json_nao_estrito_sem_escrever(self):
+        # NaN na fase ped gerava signal-nodes com ped_phase_s=NaN e
+        # validation ok; chave duplicada idem passava (sonda 18/12).
+        nan_slice = copy.deepcopy(SLICE)
+        for phase in nan_slice["phases"]:
+            if phase["group"] == "ped":
+                phase["seconds"] = float("nan")
+        casos = [
+            json.dumps(nan_slice),
+            '{"id": "errado",' + json.dumps(SLICE)[1:],
+        ]
+        for texto in casos:
+            with tempfile.TemporaryDirectory() as td:
+                entrada = Path(td) / "urban_slice.json"
+                saida = Path(td) / "signal-nodes.json"
+                entrada.write_text(texto, encoding="utf-8")
+                rc = main(["--input", str(entrada), "--output", str(saida)])
+                self.assertEqual(rc, 1)
+                self.assertFalse(saida.exists())
 
 
 if __name__ == "__main__":

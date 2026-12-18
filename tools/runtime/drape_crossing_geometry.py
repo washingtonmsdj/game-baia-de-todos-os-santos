@@ -34,6 +34,11 @@ import os
 import sys
 from collections import Counter, defaultdict
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/runtime
+    from json_estrito import carregar_json_estrito  # noqa: E402
+
 ROLES = {"road", "street", "asphalt", "walkable", "terrain", "crossing",
          "curb", "steps", "sidewalk", "platform", "ground", "pier", "deck"}
 ROAD_ROLES = {"road", "street", "asphalt"}
@@ -325,6 +330,20 @@ def drape(doc, surfaces, surfaces_sha256=None, input_sha256=None):
     return doc, []
 
 
+def _ler_doc_objeto(raw, rotulo):
+    """Parser estrito SSOT: duplicada/NaN/Infinity/overflow reprovam
+    nomeados (a última chave vencia em silêncio e NaN saía literal no
+    JSON gerado, que o runtime rejeita — sonda 18/12); raiz não-objeto
+    idem, sem AttributeError opaco rio abaixo."""
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as exc:
+        raise ValueError(f"{rotulo} inválido: {exc}") from None
+    if not isinstance(doc, dict):
+        raise ValueError(f"{rotulo} inválido: raiz não é objeto JSON")
+    return doc
+
+
 def main(argv=None):
     base = os.path.join("prototypes", "threejs-water-lab", "public", "data")
     ap = argparse.ArgumentParser(description=__doc__)
@@ -340,8 +359,13 @@ def main(argv=None):
     out = args.out or args.geometry
     raw_geo = open(args.geometry, "rb").read()
     raw_surf = open(args.surfaces, "rb").read()
-    doc = json.loads(raw_geo)
-    surfaces = load_surfaces(json.loads(raw_surf))
+    try:
+        doc = _ler_doc_objeto(raw_geo, "geometria de travessias")
+        surfaces = load_surfaces(
+            _ler_doc_objeto(raw_surf, "superfícies"))
+    except ValueError as exc:
+        print(f"ERRO {exc}", file=sys.stderr)
+        return 1
     doc, erros = drape(doc, surfaces,
                        hashlib.sha256(raw_surf).hexdigest(),
                        hashlib.sha256(raw_geo).hexdigest())
@@ -349,7 +373,8 @@ def main(argv=None):
         for e in erros:
             print(f"ERRO {e}", file=sys.stderr)
         return 1
-    text = json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+    text = json.dumps(doc, ensure_ascii=False, indent=1,
+                      allow_nan=False) + "\n"
     if args.check:
         try:
             atual = open(out, encoding="utf-8").read()
@@ -359,10 +384,15 @@ def main(argv=None):
         # input_sha256 muda quando o arquivo já está drapado; o check
         # compara sem esse campo para ser idempotente
         def canon(t):
-            d = json.loads(t)
+            d = _ler_doc_objeto(t, "geometria de travessias")
             d.get("drape", {}).pop("input_sha256", None)
             return json.dumps(d, ensure_ascii=False, sort_keys=True)
-        if canon(atual) != canon(text):
+        try:
+            confere = canon(atual) == canon(text)
+        except ValueError as exc:
+            print(f"ERRO {exc}", file=sys.stderr)
+            return 1
+        if not confere:
             print(f"ERRO {out} velho em relação às entradas — redrapear",
                   file=sys.stderr)
             return 1

@@ -1,0 +1,285 @@
+// Validador do manifesto de smokes: casos sintéticos nomeados + o
+// manifesto real contra a pasta real (smoke novo sem entrada reprova
+// npm run test e a CI). Puro/leve, sem browser.
+import assert from 'node:assert';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validarManifesto, contagemPorEstado, ehVivo, lerManifesto } from './validar-manifesto.mjs';
+
+let n = 0;
+const ok = (c, m) => { assert.ok(c, m); console.log('ok', ++n, m); };
+
+const vigente = (arquivo, extra = {}) => ({
+  arquivo, estado: 'vigente', sistema: 'hud', rodada: 'r1', prova: 'afirma algo',
+  comando: `node scripts/${arquivo}`, url: null, portas: { vite: 5300, cdp: 9400 },
+  plataforma: 'windows', precisa: ['vite', 'chrome'], ci: false,
+  ci_motivo: 'smoke vivo fora da CI', substituido_por: null,
+  ultima_execucao: 'desconhecida', revisar_em: '2027-01-17', ...extra,
+});
+const manifesto = (entradas) => ({ schema: 'boas/manifesto-smokes-v1', entradas });
+const HOJE = { hoje: '2026-12-17' };
+
+ok(validarManifesto(manifesto([vigente('smoke-a.mjs')]), ['smoke-a.mjs', 'test-x.mjs'], HOJE).length === 0,
+  'manifesto válido sintético passa (test-* não entra)');
+ok(validarManifesto(manifesto([]), ['smoke-fantasma.mjs'], HOJE).some((e) => e.includes('smoke-fantasma.mjs')),
+  'smoke vivo sem entrada reprova nomeando o arquivo');
+// Caixa não esconde smoke: SMOKE-x.MJS roda no Node igual, mas o
+// inventário .mjs minúsculo não o via e a entrada .MJS era malformada.
+ok(ehVivo('SMOKE-x.MJS') && ehVivo('Smoke-y.Mjs') && !ehVivo('smoke-core.MJS')
+  && validarManifesto(manifesto([]), ['SMOKE-x.MJS'], HOJE)
+    .some((e) => e.includes('SMOKE-x.MJS: script vivo sem entrada'))
+  && validarManifesto(manifesto([vigente('SMOKE-x.MJS')]), ['SMOKE-x.MJS'], HOJE).length === 0,
+  'smoke .MJS/prefixo maiúsculo entra no manifesto e pode ser declarado');
+ok(validarManifesto(manifesto([vigente('smoke-sumiu.mjs')]), [], HOJE).some((e) => e.includes('fantasma')),
+  'entrada sem arquivo na pasta reprova');
+ok(validarManifesto(manifesto([vigente('smoke-a.mjs', { comando: null })]), ['smoke-a.mjs'], HOJE)
+  .some((e) => e.includes('comando')), 'vigente sem comando reprova');
+// Comando que só nomeia o arquivo não reproduz prova nenhuma: echo,
+// comentário, .bak, outra pasta, outro script e encadeamento que
+// mascara o exit passavam com o includes solto (sonda 18/12).
+for (const comando of [
+  'echo smoke-a.mjs',
+  'true # smoke-a.mjs',
+  'node scripts/smoke-a.mjs.bak',
+  'node outro/smoke-a.mjs',
+  'node scripts/outro.mjs # smoke-a.mjs',
+  'node --check scripts/smoke-a.mjs',
+  'node scripts/smoke-a.mjs; true',
+  'node scripts/smoke-a.mjs || true',
+  'PATH=/tmp/fake node scripts/smoke-a.mjs',
+  'NODE_OPTIONS=--eval=0 node scripts/smoke-a.mjs',
+]) {
+  ok(validarManifesto(manifesto([vigente('smoke-a.mjs', { comando })]), ['smoke-a.mjs'], HOJE)
+    .some((e) => e.includes('comando')), `comando que não executa a prova reprova: ${comando}`);
+}
+for (const comando of [
+  'node scripts/smoke-a.mjs',
+  'node scripts/smoke-a.mjs --porta 5292 --cdp 9392',
+  'CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/smoke-a.mjs',
+]) {
+  ok(validarManifesto(manifesto([vigente('smoke-a.mjs', { comando })]), ['smoke-a.mjs'], HOJE).length === 0,
+    `comando na forma declarada passa: ${comando}`);
+}
+const colidem = [vigente('smoke-a.mjs'), vigente('smoke-b.mjs')];
+ok(validarManifesto(manifesto(colidem), ['smoke-a.mjs', 'smoke-b.mjs'], HOJE).some((e) => e.includes('colide')),
+  'porta de vigentes colidindo reprova');
+const compartilhadas = [
+  vigente('runtime-smoke.mjs', { portas: { vite: 5173, cdp: 9223, compartilhadas: true } }),
+  vigente('smoke-b.mjs', { portas: { vite: 5173, cdp: 9223, compartilhadas: true } }),
+];
+ok(validarManifesto(manifesto(compartilhadas), ['runtime-smoke.mjs', 'smoke-b.mjs'], HOJE).length === 0,
+  'Vite/Chrome compartilhado declarado não é colisão');
+// Porta é namespace numérico único: tipo diferente não separa.
+ok(validarManifesto(manifesto([vigente('smoke-a.mjs', { portas: { vite: 5300, cdp: 5300 } })]), ['smoke-a.mjs'], HOJE)
+  .some((e) => e.includes('colide')), 'vite=cdp na mesma entrada colide');
+ok(validarManifesto(manifesto([
+  vigente('smoke-a.mjs', { portas: { vite: 5300, cdp: 9400 } }),
+  vigente('smoke-b.mjs', { portas: { vite: 5301, cdp: 5300 } }),
+]), ['smoke-a.mjs', 'smoke-b.mjs'], HOJE).some((e) => e.includes('colide')),
+  'cdp de um vigente na porta do vite de outro colide');
+ok(validarManifesto(manifesto([
+  vigente('smoke-a.mjs', { portas: { vite: 5173, cdp: 9223, compartilhadas: true } }),
+  vigente('smoke-b.mjs', { portas: { vite: 5173, cdp: 9400 } }),
+]), ['smoke-a.mjs', 'smoke-b.mjs'], HOJE).some((e) => e.includes('colide')),
+  'porta própria sobre a compartilhada colide');
+const sucessorHistorico = [
+  { arquivo: 'smoke-velho.mjs', estado: 'substituido-por', sistema: 'hud', prova: 'x', substituido_por: 'smoke-novo.mjs' },
+  { arquivo: 'smoke-novo.mjs', estado: 'historico', sistema: 'hud', prova: 'x' },
+];
+ok(validarManifesto(manifesto(sucessorHistorico), ['smoke-velho.mjs', 'smoke-novo.mjs'], HOJE)
+  .some((e) => e.includes('não está vigente')), 'sucessor histórico reprova');
+ok(validarManifesto(manifesto([{ arquivo: 'gates-coast.mjs', estado: 'bloqueado-dado', sistema: 'costa', prova: 'x' }]),
+  ['gates-coast.mjs'], HOJE).length >= 3, 'bloqueado-dado sem motivo/dono/revisar_em reprova');
+ok(validarManifesto(manifesto([vigente('smoke-a.mjs')]), ['smoke-a.mjs'], { hoje: '2027-02-01' })
+  .some((e) => e.includes('revisar_em vencido')), 'declaração vencida sem renovação reprova');
+ok(validarManifesto(manifesto([vigente('smoke-a.mjs')]), ['smoke-a.mjs'], { ...HOJE, conferirOrfas: true })
+  .some((e) => e.includes('declaração órfã')), 'pasta real sem pesado/declarado reprova órfã nomeada (C6)');
+ok(ehVivo('smoke-canonico.mjs') && ehVivo('bench-canonico.mjs') && !ehVivo('smoke-canonico-core.mjs') && !ehVivo('test-x.mjs') && ehVivo('gates-coast.mjs'),
+  'ehVivo separa vivo de core/teste');
+ok(validarManifesto(manifesto([null, 42]), [], HOJE).filter((e) => e.includes('malformada')).length === 2,
+  'entrada malformada reprova nomeada, sem lançar');
+// contagem roda antes dos erros no main(): malformado não lança stack
+// nem 'constructor' herdado vira estado contado.
+ok([null, {}, { entradas: 'x' }, { entradas: [null, { estado: 'constructor' }, { estado: 'vigente' }] }]
+  .every((m) => { const cc = contagemPorEstado(m); return Object.keys(cc).length === 4 && Object.values(cc).every(Number.isFinite); })
+  && contagemPorEstado({ entradas: [{ estado: 'vigente' }] }).vigente === 1,
+  'contagemPorEstado tolera manifesto malformado sem lançar nem contar herdado');
+for (const [extra, trecho, rotulo] of [
+  [{ portas: { vite: 'abc', cdp: 99999 } }, 'porta', 'porta não-numérica/fora da faixa reprova'],
+  [{ portas: { vite: 5173.5 } }, 'porta', 'porta fracionária reprova'],
+  [{ portas: { vites: 99999, cdp: 9400 } }, 'portas.vites desconhecida', 'typo em portas reprova (não escapa da faixa/colisão)'],
+  [{ portas: { vite: 5300, compartilhada: true } }, 'portas.compartilhada desconhecida', 'compartilhada no singular reprova'],
+  [{ portas: {} }, 'portas sem vite nem cdp', 'portas vazio reprova (null declara sem porta)'],
+  [{ portas: { compartilhadas: true } }, 'portas sem vite nem cdp', 'compartilhadas sem porta reprova'],
+  [{ portas: null }, null, 'portas null (smoke sem porta) passa'],
+  [{ precisa: ['vite', 123] }, 'precisa', 'precisa com não-texto reprova'],
+  [{ revisar_em: 'banana' }, 'revisar_em inválido', 'revisar_em não-data reprova'],
+  [{ revisar_em: '2026-02-30' }, 'revisar_em inválido', 'revisar_em data inexistente reprova'],
+  [{ revisar_em: '2020-01-01' }, 'revisar_em vencido', 'vigente com revisão vencida reprova'],
+  [{ ultima_execucao: 'banana' }, 'ultima_execucao inválida', 'ultima_execucao inventada reprova'],
+  [{ ultima_execucao: { quando: '2026-12-15', onde: 'PC', resultado: 'verde' } }, null, 'ultima_execucao objeto completo passa'],
+  [{ ultima_execucao: '2026-12-17' }, null, 'ultima_execucao hoje passa'],
+  [{ ultima_execucao: '2999-01-01' }, 'ultima_execucao no futuro', 'ultima_execucao futura reprova (prova fabricada)'],
+  [{ ultima_execucao: { quando: '2026-12-18', onde: 'PC', resultado: 'verde' } }, 'ultima_execucao no futuro', 'ultima_execucao objeto futura reprova'],
+]) {
+  const errosExtra = validarManifesto(manifesto([vigente('smoke-a.mjs', extra)]), ['smoke-a.mjs'], HOJE);
+  ok(trecho === null ? errosExtra.length === 0 : errosExtra.some((e) => e.includes(trecho)), rotulo);
+}
+
+// Leitura estrita: chave duplicada lavava o estado na leitura crua —
+// "vigente" seguido de "historico" pulava comando/portas/ci/revisar
+// sem reprovar. Duplicada (inclusive escapada) e overflow reprovam
+// nomeados; válido lê exato.
+for (const texto of [
+  '{"schema":"boas/manifesto-smokes-v1","entradas":[{"arquivo":"smoke-a.mjs","estado":"vigente","estado":"historico","sistema":"hud","prova":"x"}]}',
+  '{"schema":"boas/manifesto-smokes-v1","entradas":[],"entradas":[]}',
+  '{"schema":"boas/manifesto-smokes-v1","entradas":[{"arquivo":"smoke-a.mjs","estado":"vigente","sistema":"hud","prova":"x","portas":{"vite":1e999}}]}',
+]) {
+  let lancou = '';
+  try { lerManifesto(texto); } catch (e) { lancou = e.message; }
+  ok(/duplicada|não-finito/.test(lancou), `manifesto com chave duplicada/overflow reprova na leitura: ${lancou}`);
+}
+ok(lerManifesto('{"schema":"boas/manifesto-smokes-v1","entradas":[]}').entradas.length === 0,
+  'manifesto válido lê exato pelo parser estrito');
+
+// Real: manifesto versionado contra a pasta real.
+const aqui = dirname(fileURLToPath(import.meta.url));
+const real = lerManifesto(await readFile(resolve(aqui, 'manifesto-smokes.json'), 'utf8'));
+const arquivos = (await readdir(aqui)).filter((a) => /\.mjs$/i.test(a));
+const erros = validarManifesto(real, arquivos, { conferirOrfas: true });
+ok(erros.length === 0, `manifesto real cobre a pasta real${erros.length ? ': ' + erros.join('; ') : ''}`);
+const c = contagemPorEstado(real);
+ok(c.vigente > 0 && real.entradas.length === arquivos.filter(ehVivo).length,
+  `contagem real: ${real.entradas.length} entradas (${c.vigente} vigentes, ${c.historico} históricos, ${c['substituido-por']} substituídos, ${c['bloqueado-dado']} bloqueados)`);
+
+// gates-coast (vivo bloqueado-dado) reprova no exit code: imprimia
+// ok:false e saía rc 0, e as saídas (lista) nem entravam no resumo —
+// chamador por exit code lia "gates verdes" com gate vermelho.
+{
+  const { spawnSync } = await import('node:child_process');
+  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'boas-gates-coast-'));
+  try {
+    cpSync(resolve(aqui, '../public/data/coast'), join(tmp, 'data/coast'), { recursive: true });
+    writeFileSync(join(tmp, 'data/official_surfaces.json'), '{"meshes":[]}');
+    const rodar = () => spawnSync(process.execPath, [resolve(aqui, 'gates-coast.mjs'), tmp], { encoding: 'utf8' });
+    const r1 = rodar();
+    const g1 = JSON.parse(r1.stdout);
+    ok(r1.status === 1 && g1.resumo.borda_cais_topo_vs_colisao === false && g1.resumo.saidas === true,
+      'gates-coast com gate vermelho sai rc 1 e resumo inclui saidas');
+    const globalPath = join(tmp, 'data/coast/setores/global.json');
+    const global = JSON.parse(readFileSync(globalPath, 'utf8'));
+    global.saidas[0].inclinacao = 9;
+    writeFileSync(globalPath, JSON.stringify(global));
+    const g2 = JSON.parse(rodar().stdout);
+    ok(g2.resumo.saidas === false, 'saída íngreme reprova no resumo (lista não escapa)');
+    writeFileSync(globalPath, '{"approved":false,' + readFileSync(globalPath, 'utf8').slice(1));
+    const r3 = rodar();
+    ok(r3.status !== 0 && /duplicada/.test(r3.stderr + r3.stdout),
+      'chave duplicada no global da costa reprova na leitura estrita');
+    ok(spawnSync(process.execPath, [resolve(aqui, 'gates-coast.mjs')], { encoding: 'utf8' }).status === 2,
+      'gates-coast sem raiz sai rc 2 nomeando o uso');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// validate.mjs (gate do npm run check) e verificar-canonico.mjs liam
+// JSON cru: sha256 duplicado (errado seguido do certo) aprovava o
+// congelamento com 1/1 íntegros rc 0, e o mesmo valia p/ os contratos
+// do validate (swimmable/waterLevel duplicados). Leitura estrita SSOT.
+{
+  const { spawnSync } = await import('node:child_process');
+  const { createHash } = await import('node:crypto');
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'boas-canonico-'));
+  try {
+    const sha = createHash('sha256')
+      .update(readFileSync(resolve(aqui, '../package.json'))).digest('hex');
+    const registro = (shaTexto) => '{"id":"sonda","carimbos":[{"arquivo":'
+      + '"prototypes/threejs-water-lab/package.json","sha256":' + shaTexto + '}]}';
+    const rodar = (texto) => {
+      const caminho = join(tmp, 'registro.json');
+      writeFileSync(caminho, texto);
+      return spawnSync(process.execPath,
+        [resolve(aqui, 'verificar-canonico.mjs'), caminho], { encoding: 'utf8' });
+    };
+    const valido = rodar(registro(`"${sha}"`));
+    ok(valido.status === 0 && /1\/1 íntegros/.test(valido.stdout),
+      'verificar-canonico com registro válido segue íntegro rc 0');
+    const dup = rodar(registro(`"${'0'.repeat(64)}","sha256":"${sha}"`));
+    ok(dup.status !== 0 && /duplicada/.test(dup.stderr + dup.stdout),
+      'sha256 duplicado no registro reprova nomeado (não lava o carimbo)');
+    const fonteValidate = readFileSync(resolve(aqui, 'validate.mjs'), 'utf8');
+    ok(!fonteValidate.includes('JSON.parse(')
+      && fonteValidate.includes('parseJsonEstrito'),
+      'validate.mjs lê os contratos pelo parser estrito SSOT, sem JSON.parse cru');
+    const v = spawnSync(process.execPath, [resolve(aqui, 'validate.mjs')],
+      { encoding: 'utf8' });
+    ok(v.status === 0 && JSON.parse(v.stdout).ok === true,
+      'validate.mjs real segue verde com os contratos versionados');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// smoke-authored-network (vigente) aprovava rede vazia: lanes/
+// connectors/walks 0/0 davam passed:true rc 0, chave duplicada lavava
+// as lanes na leitura crua e --chek/--walk quebrado eram ignorados.
+{
+  const { spawnSync } = await import('node:child_process');
+  const { existsSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'boas-rede-autoral-'));
+  try {
+    const rodar = (texto, args = []) => {
+      const caminho = join(tmp, 'rede.json');
+      writeFileSync(caminho, texto);
+      return spawnSync(process.execPath,
+        [resolve(aqui, 'smoke-authored-network.mjs'), caminho, ...args],
+        { encoding: 'utf8', env: { ...process.env, OUT_DIR: join(tmp, 'out') } });
+    };
+    const vazia = '{"road_network":{"lanes":[],"connectors":[]},'
+      + '"navigation":{"nodes":[],"edges":[]},"meshes":[]}';
+    const rVazia = rodar(vazia);
+    ok(rVazia.status === 2 && /rede vazia/.test(rVazia.stderr)
+      && !existsSync(join(tmp, 'out')),
+      'rede vazia reprova rc 2 sem escrever relatório (não aprova 0/0)');
+    const dup = '{"road_network":{"lanes":[{"id":"x"}],"lanes":[],"connectors":[]},'
+      + '"navigation":{"nodes":[],"edges":[]},"meshes":[]}';
+    const rDup = rodar(dup);
+    ok(rDup.status === 2 && /duplicada/.test(rDup.stderr),
+      'lanes duplicada reprova na leitura estrita (não lava a rede)');
+    ok(rodar(vazia, ['--chek']).status === 2
+      && rodar(vazia, ['--walk', '0']).status === 2
+      && rodar(vazia, ['--walk', 'abc']).status === 2,
+      'argumento desconhecido e --walk quebrado reprovam rc 2');
+    const malha = (layer, role, collision) => ({ layer, role, collision,
+      positions: [-10, 0, -10, 30, 0, -10, 30, 0, 10, -10, 0, 10],
+      indices: [0, 2, 1, 0, 3, 2] });
+    const valida = JSON.stringify({
+      road_network: {
+        lanes: [{ id: 'a', points: [[0, 0, 0], [20, 0, 0]] }],
+        connectors: [{ id: 'c', from_lane: 'a', to_lane: 'a', junction: 'j',
+          points: [[20, 0, 0], [10, 0, 0], [0, 0, 0]] }],
+      },
+      navigation: {
+        nodes: [{ id: 'n1', position: [0, 0, 5] }, { id: 'n2', position: [20, 0, 5] }],
+        edges: [{ from: 'n1', to: 'n2', kind: 'sidewalk' }],
+      },
+      meshes: [malha('visual', 'carriageway', null), malha('collision', 'ground', 'ground')],
+    });
+    const rValida = rodar(valida, ['--walk', '1']);
+    ok(rValida.status === 0 && /"passed": true/.test(rValida.stdout)
+      && /"lanes": "1\/1/.test(rValida.stdout),
+      'rede sintética válida segue aprovando 1/1 rc 0');
+    const orfa = valida.replace('"to":"n2"', '"to":"fantasma"');
+    const rOrfa = rodar(orfa, ['--walk', '1']);
+    ok(rOrfa.status === 2 && /órfã/.test(rOrfa.stderr),
+      'aresta órfã reprova nomeada (não some do walks em silêncio)');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+console.log(n + '/' + n + ' verdes');

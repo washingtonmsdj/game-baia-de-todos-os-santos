@@ -7,12 +7,27 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # import direto do módulo, sem pacote
+    from json_estrito import carregar_json_estrito
+
 SCHEMA = "bay-of-all-saints/foundation-runtime-v1"
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    """Documento pelo parser estrito SSOT, raiz objeto exigida.
+
+    Com json.loads cru, chave duplicada fazia a última vencer: um
+    contrato de água com "swimmable": false e depois true gerava o
+    foundation nadável contra o declarado, e NaN em coordenada saía
+    literal no payload (sonda 18/12); raiz não-objeto lançava
+    AttributeError opaco rio abaixo."""
+    doc = carregar_json_estrito(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"raiz não-objeto em {path}")
+    return doc
 
 
 def parse_number(value):
@@ -165,6 +180,49 @@ def road_bounds(road_graph: dict) -> dict:
     }
 
 
+def _numero_finito(valor) -> bool:
+    return (not isinstance(valor, bool)
+            and isinstance(valor, (int, float))
+            and math.isfinite(valor))
+
+
+def water_niveis(water: dict) -> dict:
+    """Nível/faixa da água do contrato, fail-closed.
+
+    Sem régua, NaN/string/1e308 saíam crus no payload (NaN nem é JSON
+    que o runtime leia) e a faixa real do contrato
+    (``volume_vertical_range_m``) era ignorada em favor de um default
+    coincidente. Nível na faixa do coastCore (-10..10 m); faixa
+    ordenada contendo o nível."""
+    if not isinstance(water, dict):
+        raise ValueError("water deve ser objeto")
+    level = water.get("water_level_m", 0.35)
+    if not _numero_finito(level) or not -10.0 <= level <= 10.0:
+        raise ValueError("water.water_level_m deve ser número em -10..10")
+    faixa = water.get("volume_vertical_range_m", [-16.0, 0.35])
+    if (not isinstance(faixa, list) or len(faixa) != 2
+            or not all(_numero_finito(v) and abs(v) <= 5000.0 for v in faixa)
+            or not faixa[0] < faixa[1]
+            or not faixa[0] <= level <= faixa[1]):
+        raise ValueError(
+            "water.volume_vertical_range_m deve ser [fundo, topo] "
+            "ordenada contendo o nível")
+    return {"level_m": level, "vertical_range_m": list(faixa)}
+
+
+def gameplay_flags(water: dict) -> dict:
+    gameplay = water.get("gameplay", {})
+    if not isinstance(gameplay, dict):
+        raise ValueError("water.gameplay deve ser objeto")
+    flags = {}
+    for key in ("swimmable", "diveable", "boats_supported"):
+        value = gameplay.get(key, True)
+        if not isinstance(value, bool):
+            raise ValueError(f"water.gameplay.{key} deve ser booleano")
+        flags[key] = value
+    return flags
+
+
 def build_payload(structural: dict, terrain: dict, roads: dict, water: dict, nx: int, nz: int) -> dict:
     bounds = road_bounds(roads)
     points = terrain_points(terrain)
@@ -196,11 +254,8 @@ def build_payload(structural: dict, terrain: dict, roads: dict, water: dict, nx:
             "steps": steps,
         },
         "water": {
-            "level_m": water.get("water_level_m", 0.35),
-            "vertical_range_m": water.get("volume", {}).get("vertical_range_m", [-16.0, 0.35]),
-            "swimmable": bool(water.get("gameplay", {}).get("swimmable", True)),
-            "diveable": bool(water.get("gameplay", {}).get("diveable", True)),
-            "boats_supported": bool(water.get("gameplay", {}).get("boats_supported", True)),
+            **water_niveis(water),
+            **gameplay_flags(water),
         },
         "stats": {
             "buildings": len(buildings),
@@ -228,7 +283,7 @@ def main() -> int:
         load_json(args.structural), load_json(args.terrain), load_json(args.roads), load_json(args.water), args.nx, args.nz
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    args.output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     print(json.dumps({"output": str(args.output), "schema": payload["schema"], "stats": payload["stats"]}, ensure_ascii=False, indent=2))
     return 0
 

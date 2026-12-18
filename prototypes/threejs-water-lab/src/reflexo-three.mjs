@@ -2,12 +2,13 @@
 // Duck-typed: recebe o namespace THREE de quem chama (testável sem
 // three instalado). Câmera espelhada no plano y=waterLevel + clipping
 // oblíquo (só o que está ACIMA da água entra no reflexo; fundo/cais
-// submerso não vaza) + amostragem projetiva distorcida pela normal
-// da onda no shader existente de water.js. Sem renderer/câmera ou
+// submerso não vaza) + amostragem projetiva com mips, distorcida
+// pelo slope de detalhe e bias por distância/rugosidade (item 5 ⭐)
+// no shader existente de water.js, sobre o céu gradiente dele. Sem renderer/câmera ou
 // qualidade off: controlador desligado declarado, céu analítico do
 // shader segue sozinho — nada de reflexo fingido.
 import {
-  CANDIDATE_WATER_REFLECTION, REFLECTION_EXCLUDED_LAYER, qualityPreset,
+  CANDIDATE_WATER_REFLECTION, REFLECTION_EXCLUDED_LAYER, REFLEXO_FILTRO, qualityPreset,
   reflectionViewFactor, shouldRenderReflection, stepReflectionTimeGate,
   validateWaterReflection,
 } from './reflexo-core.mjs';
@@ -43,7 +44,8 @@ export const REFLECTION_FAR_M = 450;
 // objeto some tambem da vista normal — por isso `camera` opcional
 // ja habilita aqui. Raycast padrao (layer 0) deixa de acertar o
 // objeto: nao marcar o que precisa de clique/colisao por raycast.
-export function markExcludedFromReflection(object, { camera = null } = {}) {
+export function markExcludedFromReflection(object, opcoes) {
+  const { camera = null } = opcoes ?? {};
   if (!object) return 0;
   let marked = 0;
   const visit = (o) => { o.layers?.set?.(REFLECTION_EXCLUDED_LAYER); marked++; };
@@ -53,8 +55,25 @@ export function markExcludedFromReflection(object, { camera = null } = {}) {
 }
 
 const FRAGMENT_ANCHOR = 'uniform vec3 uSunColor;';
-const REFLECTED_ANCHOR =
-  'vec3 reflected = mix(uSkyColor * .5, uSkyColor * 1.28, clamp(fresnel + horizon * .35, 0.0, 1.0));';
+const REFLECTED_ANCHOR = '  vec3 reflected = ceuGradiente;';
+
+// Constantes de filtragem formatadas p/ GLSL (float sempre com ponto).
+const glslFloat = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
+const REFLEXO_FILTRO_GLSL = Object.freeze(Object.fromEntries(
+  Object.entries(REFLEXO_FILTRO).map(([k, v]) => [k, glslFloat(v)])));
+
+// Alvo planar COM mips (item 5 ⭐): sem mips a amostragem pontual
+// cintilava em rasante; gerar mips de 384² a 15 Hz é desprezível e
+// o bias por distância/rugosidade vira reflexo molhado. Linear no
+// mag p/ não serrilhar de perto.
+function criarAlvoReflexo(THREE, size) {
+  return new THREE.WebGLRenderTarget(size, size, {
+    depthBuffer: true, stencilBuffer: false,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
+  });
+}
 
 // Liga os uniforms + amostragem planar no ShaderMaterial de water.js.
 // Âncoras conferidas ANTES de mutar: shader diferente = recusa sem
@@ -62,7 +81,16 @@ const REFLECTED_ANCHOR =
 export function applyPlanarReflection(material, uniforms) {
   if (!material?.isShaderMaterial || typeof material.fragmentShader !== 'string'
       || !material.uniforms || !uniforms?.uReflectionMap) return false;
-  if (material.userData?.boasReflection) return true;
+  if (material.userData?.boasReflection) {
+    // Shader já patchado: quem reaplica assume os uniformes. Sem
+    // trocar, controlador recriado no mesmo material (dispose +
+    // novo runtime/qualidade) renderizava o passe e declarava
+    // força no snapshot, mas o shader seguia lendo os uniformes do
+    // controlador descartado — força 0 e textura de alvo disposed:
+    // reflexo morto em silêncio pagando o passe planar inteiro.
+    Object.assign(material.uniforms, uniforms);
+    return true;
+  }
   if (!material.fragmentShader.includes(FRAGMENT_ANCHOR)
       || !material.fragmentShader.includes(REFLECTED_ANCHOR)) return false;
   material.fragmentShader = material.fragmentShader
@@ -74,11 +102,21 @@ uniform float uReflectionDistortion;`)
     .replace(REFLECTED_ANCHOR, `${REFLECTED_ANCHOR}
   vec4 reflCoord = uReflectionMatrix * vec4(vWorldPos, 1.0);
   vec2 reflUv = reflCoord.xy / max(reflCoord.w, 0.0001);
-  reflUv += N.xz * uReflectionDistortion;
+  // Distorção pelo slope de detalhe (ondas curtas + slope map), não
+  // por N.xz: é o detalhe que quebra o espelho. Calma com a
+  // distância e bias de mip por distância/rugosidade — constantes
+  // de REFLEXO_FILTRO (reflexo-core), espelho de distortReflectionUv
+  // /reflectionMipBias testados. texture2D(...,bias): o three r180
+  // converte p/ texture() GLSL3, que aceita bias no fragmento.
+  float reflDistM = length(cameraPosition - vWorldPos);
+  reflUv -= slopeDetalhe * uReflectionDistortion
+    / (1.0 + reflDistM / ${REFLEXO_FILTRO_GLSL.alcanceCalmaM});
   float reflValid = step(0.0001, reflCoord.w)
     * step(0.0, reflUv.x) * step(reflUv.x, 1.0)
     * step(0.0, reflUv.y) * step(reflUv.y, 1.0);
-  vec3 planar = texture2D(uReflectionMap, clamp(reflUv, 0.001, 0.999)).rgb;
+  float reflBias = clamp(log2(1.0 + reflDistM / ${REFLEXO_FILTRO_GLSL.alcanceMipM})
+    + rugosidade * ${REFLEXO_FILTRO_GLSL.biasPorRugosidade}, 0.0, ${REFLEXO_FILTRO_GLSL.biasMax});
+  vec3 planar = texture2D(uReflectionMap, clamp(reflUv, 0.001, 0.999), reflBias).rgb;
   reflected = mix(reflected, planar, reflValid * uReflectionStrength);`);
   Object.assign(material.uniforms, uniforms);
   material.userData = { ...(material.userData ?? {}), boasReflection: true };
@@ -105,13 +143,14 @@ const BIAS = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1];
 // qualidade e devolve true se renderizou. Esconde a própria água (e
 // hideObjects, ex. halo de espuma) durante o passe e restaura alvo e
 // visibilidade mesmo se o render lançar.
-export function createPlanarReflection({
-  THREE, renderer, scene, camera, waterMesh, hideObjects = [],
-  waterLevel = 0.35, quality = 'medium', resolution = null,
-  excludeLayer = REFLECTION_EXCLUDED_LAYER,
-  autoExcludeNames = REFLECTION_AUTO_EXCLUDE_NAMES,
-  config = CANDIDATE_WATER_REFLECTION,
-} = {}) {
+export function createPlanarReflection(entrada) {
+  const {
+    THREE, renderer, scene, camera, waterMesh, hideObjects = [],
+    waterLevel = 0.35, quality = 'medium', resolution = null,
+    excludeLayer = REFLECTION_EXCLUDED_LAYER,
+    autoExcludeNames = REFLECTION_AUTO_EXCLUDE_NAMES,
+    config = CANDIDATE_WATER_REFLECTION,
+  } = entrada ?? {};
   const preset = qualityPreset(quality);
   const valid = Boolean(THREE?.WebGLRenderTarget && THREE?.Matrix4
     && renderer?.render && renderer?.setRenderTarget
@@ -130,9 +169,7 @@ export function createPlanarReflection({
   // na rodada 10 sem trocar de qualidade/gate).
   const validResolution = (px) => Number.isInteger(px) && px >= 64 && px <= 2048;
   let size = validResolution(resolution) ? resolution : preset.resolution;
-  let target = new THREE.WebGLRenderTarget(size, size, {
-    depthBuffer: true, stencilBuffer: false,
-  });
+  let target = criarAlvoReflexo(THREE, size);
   const virtualCamera = camera.clone();
   // Camera virtual so na layer 0: clone herdaria a layer de exclusao
   // se a camera principal a tiver habilitada, e o detalhe marcado
@@ -166,8 +203,29 @@ export function createPlanarReflection({
       gateAccS = Math.min(gateAccS + dt, 1 / effectiveHz);
     }
   };
+  // Dono atual do material: os uniformes DESTE controlador são os
+  // que o shader lê. Outro controlador reaplicado no mesmo material
+  // assume a posse (applyPlanarReflection troca os uniformes);
+  // este aqui vira desligado declarado — não renderiza passe que
+  // ninguém amostra nem declara força que o shader não vê.
+  const donoAtual = () => applied
+    && waterMesh.material?.uniforms?.uReflectionMap === uniforms.uReflectionMap;
 
-  function update(frame = 0, { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null, dt = null } = {}) {
+  function update(frame = 0, opcoes) {
+    const { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null, dt = null } = opcoes ?? {};
+    // Dispose é terminal: update enfileirado depois dele não pode
+    // religar a força sobre o alvo já descartado (o ramo abaixo
+    // restaura strength de renders>0 antes do check de disposed).
+    if (disposed) {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
+    if (!donoAtual()) {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
     // Top-down: reflexo vale ~2% da cor (Fresnel de cima) e o passe
     // dobra os draw calls — pula o passe e zera a força (textura
     // velha com matriz velha não pode ser amostrada). No fade entre
@@ -254,10 +312,22 @@ export function createPlanarReflection({
     const autoHidden = [];
     if (scene?.traverse && autoExcludeNames?.length) {
       const names = new Set([...autoExcludeNames, ...REFLECTION_AUTO_EXCLUDE_ROOTS]);
+      // Nome de detalhe vale em qualquer material do mesh: em
+      // multi-material (array/grupos do GLB) `material?.name` é
+      // undefined e a janela/vidro do grupo entrava no passe planar,
+      // enquanto o mesmo par com material único era excluído. Só
+      // texto de verdade entra no padrão (nome objeto lançava no
+      // template e derrubava o update inteiro).
+      const texto = (v) => (typeof v === 'string' ? v : '');
+      const detalhe = (o) => {
+        const materiais = Array.isArray(o.material) ? o.material : [o.material];
+        return REFLECTION_AUTO_EXCLUDE_PATTERN.test(
+          [texto(o.name), ...materiais.map((m) => texto(m?.name))].join(' | '));
+      };
       scene.traverse((o) => {
         if (o !== waterMesh && o.visible !== false
             && (names.has(o.name) || o.userData?.boasSemReflexo
-              || REFLECTION_AUTO_EXCLUDE_PATTERN.test(`${o.name || ''} | ${o.material?.name || ''}`))) autoHidden.push(o);
+              || detalhe(o))) autoHidden.push(o);
       });
     }
     excludedObjects = autoHidden.length;
@@ -278,7 +348,7 @@ export function createPlanarReflection({
   }
 
   return {
-    enabled: applied,
+    get enabled() { return donoAtual() && !disposed; },
     uniforms,
     update,
     // Troca a resolucao do alvo sem recriar o controlador (A/B
@@ -294,9 +364,7 @@ export function createPlanarReflection({
     },
     setResolution(px) {
       if (disposed || !validResolution(px) || px === size) return false;
-      const next = new THREE.WebGLRenderTarget(px, px, {
-        depthBuffer: true, stencilBuffer: false,
-      });
+      const next = criarAlvoReflexo(THREE, px);
       target.dispose?.();
       target = next;
       size = px;
@@ -310,12 +378,12 @@ export function createPlanarReflection({
     },
     get snapshot() {
       return {
-        enabled: applied && !disposed, quality, resolution: size,
+        enabled: donoAtual() && !disposed, quality, resolution: size,
         updateEvery: preset.updateEvery, updateHz: effectiveHz, presetUpdateHz: preset.updateHz,
         gateAccMs: Math.round(gateAccS * 1000),
         renders, skipped, skippedTopDown, skippedGate,
         excludedLayer: excludeLayer, excludedObjects, farReflexoM: REFLECTION_FAR_M,
-        viewFactor, strength: uniforms.uReflectionStrength.value,
+        viewFactor, strength: uniforms.uReflectionStrength.value, mips: true,
       };
     },
   };

@@ -1,0 +1,156 @@
+// N5: orçamento de streaming medido/declarado (prep-9 §6, R4/R5).
+import { criarControladorSetores } from '../src/runtime/sectorStreamingCore.mjs';
+import { avaliarOrcamentoStreaming, medicaoDeStats, ORCAMENTO_STREAMING }
+  from '../src/runtime/streamingOrcamentoCore.mjs';
+
+let n = 0;
+const ok = (cond, msg) => { n++; if (!cond) throw new Error('FALHOU: ' + msg); };
+const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(bytes ? { bytes } : {}) });
+
+// Montagem separada do fetch: carregar lento não vira hitch.
+{
+  let t = 0;
+  const c = criarControladorSetores({
+    setores: [setor('a', 0, 100)],
+    carregar: async () => { t += 500; return {}; }, // fetch/hash 500 ms
+    onCarregado: () => { t += 3; },                // montagem 3 ms
+    agora: () => t,
+  });
+  await c.ensureReadyAt({ x: 10, z: 10 });
+  const st = c.stats();
+  ok(st.montagemMs.p95 === 3, 'montagem p95 só síncrona: ' + st.montagemMs.p95);
+  ok(st.fetchMs.p95 === 500, 'fetch p95 separado: ' + st.fetchMs.p95);
+  // bytesBoot congelado: valor, não fórmula viva.
+  const boot = c.marcarBoot();
+  ok(boot.bytesBaixadosTotal === 100 && boot.residentes.length === 1, 'boot congelado');
+  ok(c.marcarBoot() === boot, 'marcarBoot idempotente (mesmo objeto)');
+}
+
+// Sem metadado de bytes: null declarado, nunca 0 falso (R4).
+{
+  const c = criarControladorSetores({
+    setores: [setor('sem-bytes', 0)],
+    carregar: async () => ({}),
+  });
+  await c.ensureReadyAt({ x: 10, z: 10 });
+  const st = c.stats();
+  ok(st.bytesResidentes === null && st.bytesBaixadosTotal === null,
+    'sem bytes = null, não 0');
+  ok(st.setoresSemBytes.length === 1, 'setor sem bytes nomeado');
+}
+
+// Avaliação fail-closed: sem medição reprova nomeando; dentro reprova nada.
+{
+  const vazia = avaliarOrcamentoStreaming({});
+  ok(!vazia.ok && vazia.falhas.length >= 8, 'medição vazia reprova nomeada: ' + vazia.falhas.length);
+  const boa = avaliarOrcamentoStreaming({
+    ruas: { bytesBoot: 10_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 9_000_000, drawsExtras: 20, montagemMsP95: 4 },
+    costa: { bytesBoot: 915_000, bytesResidentes: 400_000,
+      drawsExtras: 6, montagemMsP95: 2 },
+  });
+  ok(boa.ok && boa.falhas.length === 0, 'medição dentro dos tetos passa');
+  const estourada = avaliarOrcamentoStreaming({
+    ruas: { bytesBoot: 40_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 30_000_000, drawsExtras: 80, montagemMsP95: 30 },
+    costa: { bytesBoot: 915_000, bytesResidentes: 400_000,
+      drawsExtras: 6, montagemMsP95: 2 },
+  });
+  ok(estourada.avisos.length === 4, 'estouro de teto não calibrado = aviso nomeado');
+  ok(ORCAMENTO_STREAMING.approved === false, 'orçamento não aprova candidata');
+}
+
+// medicaoDeStats não inventa: draws sem PC = null e reprova nomeado.
+{
+  const med = medicaoDeStats({
+    ruas: { stats: { bytesResidentes: 1, montagemMs: { p95: 1 }, boot: { bytesBaixadosTotal: 5 } },
+      resumo: { bytesBoot: 5, bytesBootBaseline: 45_000_000 } },
+    costa: { stats: { bytesResidentes: 1, montagemMs: { p95: 1 } }, resumo: { bytesBoot: 915_000 } },
+  });
+  ok(med.ruas.drawsExtras === null && med.costa.drawsExtras === null, 'draws sem medição = null');
+  const v = avaliarOrcamentoStreaming(med);
+  ok(!v.ok && v.falhas.some((f) => f.includes('drawsExtras')), 'falta de draws reprova nomeada');
+}
+
+// Medicao negativa impossivel reprova; drawsExtras negativo e ganho.
+{
+  const neg = avaliarOrcamentoStreaming({
+    ruas: { bytesBoot: -1, bytesBootBaseline: 45_000_000,
+      bytesResidentes: -5, drawsExtras: -100, montagemMsP95: -1 },
+    costa: { bytesBoot: -1, bytesResidentes: -1, drawsExtras: -1, montagemMsP95: -1 },
+  });
+  ok(!neg.ok && neg.falhas.some(f => f.includes('negativa')),
+    'bytes/montagem negativos reprovam nomeados: ' + neg.falhas.join('; '));
+  ok(!neg.falhas.some(f => f.includes('drawsExtras')),
+    'drawsExtras negativo nao reprova (ganho real)');
+}
+
+// Redução negativa (boot pior que o baseline) é medição legítima:
+// estouro do teto mínimo — aviso até calibrar, falha depois — nunca
+// "medição negativa impossível" (os bytes em si são >= 0).
+{
+  const pior = {
+    ruas: { bytesBoot: 90_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 9_000_000, drawsExtras: 20, montagemMsP95: 4 },
+    costa: { bytesBoot: 915_000, bytesResidentes: 400_000,
+      drawsExtras: 6, montagemMsP95: 2 },
+  };
+  const r = avaliarOrcamentoStreaming(pior);
+  ok(r.ok && r.falhas.length === 0 &&
+    r.avisos.some((a) => a.includes('redução bytesBoot: -1 < teto')),
+    'redução negativa = aviso de estouro, não impossível: ' + JSON.stringify(r));
+  const calibrado = { ...ORCAMENTO_STREAMING,
+    reducaoBytesBootRuasMin: { ...ORCAMENTO_STREAMING.reducaoBytesBootRuasMin,
+      calibrado: true } };
+  const rc = avaliarOrcamentoStreaming(pior, calibrado);
+  ok(!rc.ok && rc.falhas.some((f) => f.includes('redução bytesBoot: -1 < teto')) &&
+    !rc.falhas.some((f) => f.includes('impossível')),
+    'redução negativa calibrada reprova pelo teto: ' + JSON.stringify(rc));
+}
+
+// Orçamento malformado não aprova: teto NaN fazia toda comparação dar
+// falso e medição estourada saía ok:true mesmo calibrado; orçamento
+// null/{} lançava em vez de reprovar nomeado. medicaoDeStats null
+// idem: padrão declarado, medição null reprova na avaliação.
+{
+  const estourada = {
+    ruas: { bytesBoot: 40_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 30_000_000, drawsExtras: 80, montagemMsP95: 30 },
+    costa: { bytesBoot: 9_000_000, bytesResidentes: 9_000_000,
+      drawsExtras: 80, montagemMsP95: 30 },
+  };
+  const tetos = Object.entries(ORCAMENTO_STREAMING)
+    .filter(([, v]) => v && typeof v === 'object');
+  for (const mutacao of [
+    (v) => ({ ...v, valor: NaN, calibrado: true }),
+    (v) => ({ ...v, valor: '999999999999', calibrado: true }),
+    (v) => ({ ...v, valor: -1, calibrado: true }),
+    (v) => ({ ...v, calibrado: 'false' }),
+    () => null,
+  ]) {
+    const orc = Object.fromEntries(tetos.map(([k, v]) => [k, mutacao(v)]));
+    const r = avaliarOrcamentoStreaming(estourada, orc);
+    ok(!r.ok && r.falhas.some((f) => f.includes('teto inválido')),
+      'teto malformado reprova nomeado: ' + JSON.stringify(r));
+  }
+  for (const orc of [null, {}, 'lixo']) {
+    const r = avaliarOrcamentoStreaming(estourada, orc);
+    ok(!r.ok && r.falhas.some((f) => f.includes('teto inválido')),
+      'orçamento malformado reprova sem lançar: ' + JSON.stringify(orc));
+  }
+  // Teto válido calibrado segue reprovando estouro como falha.
+  const calibrado = Object.fromEntries(
+    tetos.map(([k, v]) => [k, { ...v, calibrado: true }]));
+  const rc = avaliarOrcamentoStreaming(estourada, calibrado);
+  ok(!rc.ok && rc.avisos.length === 0 && rc.falhas.length === 8,
+    'teto válido calibrado: estouro é falha, não aviso');
+  const medNull = medicaoDeStats(null);
+  ok(medNull.ruas.bytesBoot === null && medNull.costa.drawsExtras === null,
+    'medicaoDeStats(null) = padrão declarado');
+  ok(medicaoDeStats({ drawsExtras: null }).ruas.drawsExtras === null,
+    'drawsExtras null = sem medição declarada');
+  ok(!avaliarOrcamentoStreaming(medNull).ok,
+    'medição do padrão null reprova nomeada');
+}
+
+console.log(`test-streaming-orcamento: ${n} OK`);

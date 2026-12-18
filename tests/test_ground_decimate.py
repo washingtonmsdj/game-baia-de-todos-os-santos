@@ -56,6 +56,40 @@ class DecimatePrimitiveTest(unittest.TestCase):
         self.assertEqual(stats["max_error_m"], 0.0)
         self.assertEqual(stats["triangles_after"], stats["triangles_before"])
 
+    def test_celula_fora_do_dominio_falha_fechado(self):
+        # Regressão: inf/1e308 passavam no gate ``< 0`` do package_world
+        # e colapsavam o chão visual inteiro num vértice (0 triângulos,
+        # pacote "válido" sem chão); NaN desligava em silêncio.
+        positions, attributes, order = grid()
+        for cell in (math.nan, math.inf, -math.inf, -1, 1e308, 10.5,
+                     True, "0.5", None):
+            with self.assertRaises(ValueError, msg=repr(cell)):
+                decimate_primitive(positions, attributes, order, cell, IDENTITY)
+        # Teto exato segue válido.
+        _, _, _, stats = decimate_primitive(
+            positions, attributes, order, 10, IDENTITY)
+        self.assertEqual(stats["cell_m"], 10.0)
+
+    def test_dado_fora_do_dominio_falha_fechado(self):
+        positions, attributes, order = grid()
+        for bad_pos in ([(math.inf, 0, 0)] + positions[1:],
+                        [(math.nan, 0, 0)] + positions[1:],
+                        [(1e308, 0, 0)] + positions[1:]):
+            with self.assertRaises(ValueError):
+                decimate_primitive(bad_pos, attributes, order, 0.5, IDENTITY)
+        # Índice negativo envolvia para o último vértice em silêncio.
+        for bad_order in ([0, 1, -1], [0, 1, True], [0, 1, len(positions)],
+                          [0, 1]):
+            with self.assertRaises(ValueError, msg=repr(bad_order)):
+                decimate_primitive(positions, attributes, bad_order, 0.5,
+                                   IDENTITY)
+        with self.assertRaises(ValueError):
+            decimate_primitive(positions, {"NORMAL": attributes["NORMAL"][:-1]},
+                               order, 0.5, IDENTITY)
+        bad_attrs = {"NORMAL": [(math.nan, 1.0, 0.0)] + attributes["NORMAL"][1:]}
+        with self.assertRaises(ValueError):
+            decimate_primitive(positions, bad_attrs, order, 0.5, IDENTITY)
+
     def test_erro_em_mundo_com_transform(self):
         positions, attributes, order = grid()
         scaled = [row[:] for row in IDENTITY]
@@ -132,6 +166,20 @@ class SliceDecimatedTest(unittest.TestCase):
             accessor = doc["accessors"][primitive["attributes"]["POSITION"]]
             self.assertEqual(accessor["min"],
                              [min(p[d] for p in sliced_pos) for d in range(3)])
+
+    def test_decimate_fora_do_dominio_reprova_antes_do_doc(self):
+        doc, binary = make_doc()
+        for cell in (math.nan, math.inf, 1e308, -1):
+            with self.assertRaises(ValueError, msg=repr(cell)):
+                slice_ground_node(doc, binary, 0, IDENTITY, 256,
+                                  decimate_m=cell)
+
+    def test_cli_package_world_reprova_celula_absurda(self):
+        from tools.runtime.package_world import main as package_main
+        for valor in ("nan", "inf", "1e308", "-1", "10.5"):
+            with self.assertRaises(SystemExit, msg=valor) as ctx:
+                package_main(["--ground-decimate-m", valor])
+            self.assertEqual(ctx.exception.code, 2, valor)
 
     def test_sem_decimacao_sem_extras(self):
         doc, binary = make_doc()

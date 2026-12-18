@@ -1,0 +1,165 @@
+// Atropelamento jogador->NPC (V1): detector puro de batidaPedestreCore.js.
+// Dimensoes explicitas de fixture declarada; heading 0 = frente +z.
+import { criarDetectorAtropelamento, passoDetectorAtropelamento,
+  snapshotDetectorAtropelamento, criarDetectorBatidaPedestre,
+  passoDetectorBatidaPedestre } from '../src/batidaPedestreCore.js';
+let ok = 0, bad = 0; const check = (n, c) => { c ? ok++ : bad++; console.log(c ? 'ok' : 'FAIL', n); };
+const DIM = { comprimento: 5.125, largura: 2.05 };
+const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
+
+// 1. contato frontal a 8 m/s: 1 evento, edge-trigger em 60 passos
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ped = [{ id: 'npc-1', p: [0, 0, 2] }];
+  const ev = passoDetectorAtropelamento(det, { carro: carro(8), pedestres: ped });
+  check('frontal 8 m/s: 1 evento com pedestreId certo',
+    ev?.pedestreId === 'npc-1' && ev.velocidade === 8 && det.eventos === 1);
+  for (let i = 0; i < 60; i++) passoDetectorAtropelamento(det, { carro: carro(8), pedestres: ped });
+  check('60 passos sobreposto: continua 1 (edge-trigger)', det.eventos === 1);
+  check('snapshot registra evento e contato',
+    snapshotDetectorAtropelamento(det).ultimoEvento?.pedestreId === 'npc-1'
+    && snapshotDetectorAtropelamento(det).pedestresEmContato === 1);
+}
+// 2. lateral fora do envelope: 0
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ev = passoDetectorAtropelamento(det,
+    { carro: carro(8), pedestres: [{ id: 'npc-2', p: [2, 0, 0] }] });
+  check('lateral fora do envelope: 0 eventos', ev === null && det.eventos === 0);
+}
+// 3. encostar devagar nao dispara; acelerar dentro dispara
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ped = [{ id: 'npc-3', p: [0, 0, 2] }];
+  check('encostar a 0,3 m/s: 0 eventos',
+    passoDetectorAtropelamento(det, { carro: carro(0.3), pedestres: ped }) === null
+    && det.eventos === 0);
+  const ev = passoDetectorAtropelamento(det, { carro: carro(3), pedestres: ped });
+  check('acelerar a 3 m/s ainda dentro: 1 evento', ev?.pedestreId === 'npc-3' && det.eventos === 1);
+}
+// 4. re sobre pedestre atras: direcao oposta a frente
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ev = passoDetectorAtropelamento(det,
+    { carro: carro(-2), pedestres: [{ id: 'npc-4', p: [0, 0, -2] }] });
+  check('re -2 m/s atras: 1 evento, direcao oposta a frente',
+    ev?.pedestreId === 'npc-4' && Math.abs(ev.direcao[0]) < 1e-9 && ev.direcao[1] < -0.99);
+}
+// 5. ativo:false limpa; reativar sobreposto parado nao gera fantasma
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ped = [{ id: 'npc-5', p: [0, 0, 2] }];
+  passoDetectorAtropelamento(det, { carro: carro(0.3), pedestres: ped });
+  passoDetectorAtropelamento(det, { ativo: false });
+  const ev = passoDetectorAtropelamento(det, { carro: carro(0), pedestres: ped });
+  check('reativar sobreposto a 0 m/s: 0 eventos', ev === null && det.eventos === 0);
+}
+// 6. sem dimensao do asset: lanca (sem default de outro carro)
+{
+  let lancou = false;
+  try { criarDetectorAtropelamento({}); } catch { lancou = true; }
+  check('criarDetectorAtropelamento({}) lanca', lancou);
+}
+// 7. dois NPCs no mesmo quadro: contador conta os dois
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ev = passoDetectorAtropelamento(det, { carro: carro(8),
+    pedestres: [{ id: 'a', p: [0, 0, 2] }, { id: 'b', p: [0.5, 0, 1] },
+      { p: [-0.5, 0, 1] }] });
+  check('3 NPCs no mesmo quadro (1 sem id): eventos=3, 1 evento devolvido',
+    ev !== null && det.eventos === 3);
+}
+// 8. dado quebrado nao gera evento fantasma nem marca contato
+{
+  const det = criarDetectorAtropelamento(DIM);
+  const ped = [{ id: 'npc-8', p: [0, 0, 2] }];
+  check('velocidade NaN: 0 eventos',
+    passoDetectorAtropelamento(det,
+      { carro: { p: [0, 0, 0], heading: 0, velocidade: NaN }, pedestres: ped }) === null
+    && det.eventos === 0);
+  check('heading NaN: 0 eventos',
+    passoDetectorAtropelamento(det,
+      { carro: { p: [0, 0, 0], heading: NaN, velocidade: 8 }, pedestres: ped }) === null
+    && det.eventos === 0);
+  check('pedestre com y NaN: 0 eventos (altura desconhecida nao presume)',
+    passoDetectorAtropelamento(det,
+      { carro: carro(8), pedestres: [{ id: 'npc-8b', p: [0, NaN, 2] }] }) === null
+    && det.eventos === 0);
+  const ev = passoDetectorAtropelamento(det, { carro: carro(8), pedestres: ped });
+  check('dado valido depois do quebrado: contato dispara 1x',
+    ev?.pedestreId === 'npc-8' && det.eventos === 1);
+}
+// 9. parametro invalido lanca na criacao (parado nao atropela)
+{
+  let lancou = 0;
+  for (const parametros of [{ velMinAtropelamento: -1 },
+    { velMinAtropelamento: NaN }, { raioJogador: 0 }, { alturaMax: -2 }]) {
+    try { criarDetectorAtropelamento({ ...DIM, parametros }); } catch { lancou++; }
+  }
+  check('velMin/raio/alturaMax invalidos lancam', lancou === 4);
+}
+// 10. batida recebida: carros IA sem id nao fundem; posicao NaN nao dispara
+{
+  const det = criarDetectorBatidaPedestre(DIM);
+  const ev = passoDetectorBatidaPedestre(det, {
+    carros: [{ p: [0, 0, 0], speed: 8, direction: [0, 0, 1] },
+      { p: [0, 0, 0], speed: 9, direction: [0, 0, 1] }],
+    posJogador: [0, 0, 2], dt: 1 / 60 });
+  check('2 carros sem id: o mais rapido do quadro vence',
+    ev?.velocidade === 9 && det.eventos === 1);
+  const det2 = criarDetectorBatidaPedestre(DIM);
+  check('posJogador NaN: 0 eventos',
+    passoDetectorBatidaPedestre(det2, {
+      carros: [{ id: 'ia-1', p: [0, 0, 0], speed: 8, direction: [0, 0, 1] }],
+      posJogador: [NaN, 0, 2], dt: 1 / 60 }) === null && det2.eventos === 0);
+}
+// 11. fronteira booleana/velocidade: 'false' nao ativa, speed coagido
+// ou absurdo nao dispara (snapshot nunca Infinity), lista malformada
+// nao lanca; caminho valido segue disparando depois.
+{
+  const ia = (speed) => [{ id: 'ia-11', p: [0, 0, 0], speed,
+    direction: [0, 0, 1] }];
+  for (const ativo of ['false', 1, []]) {
+    const det = criarDetectorBatidaPedestre(DIM);
+    check(`batida ativo=${JSON.stringify(ativo)}: 0 eventos`,
+      passoDetectorBatidaPedestre(det, { carros: ia(10),
+        posJogador: [0, 0, 2], dt: 1 / 60, ativo }) === null
+      && det.eventos === 0);
+    const detA = criarDetectorAtropelamento(DIM);
+    check(`atropelamento ativo=${JSON.stringify(ativo)}: 0 eventos`,
+      passoDetectorAtropelamento(detA, { carro: carro(10),
+        pedestres: [{ id: 'npc-11', p: [0, 0, 2] }], ativo }) === null
+      && detA.eventos === 0);
+  }
+  for (const speed of ['10', [10], true, 1e308, Infinity]) {
+    const det = criarDetectorBatidaPedestre(DIM);
+    check(`batida speed=${String(speed)}: 0 eventos`,
+      passoDetectorBatidaPedestre(det, { carros: ia(speed),
+        posJogador: [0, 0, 2], dt: 1 / 60 }) === null && det.eventos === 0);
+  }
+  const det = criarDetectorBatidaPedestre(DIM);
+  passoDetectorBatidaPedestre(det, { carros: ia(1e308),
+    posJogador: [0, 0, 2], dt: 1 / 60 });
+  const ev = passoDetectorBatidaPedestre(det, { carros: ia(10),
+    posJogador: [0, 0, 2], dt: 1 / 60 });
+  check('speed real depois do absurdo, mesmo overlap: dispara 10 m/s',
+    ev?.velocidade === 10 && det.eventos === 1);
+  for (const velocidade of [1e308, -1e308]) {
+    const detA = criarDetectorAtropelamento(DIM);
+    check(`atropelamento velocidade=${velocidade}: 0 eventos`,
+      passoDetectorAtropelamento(detA, { carro: carro(velocidade),
+        pedestres: [{ id: 'npc-11b', p: [0, 0, 2] }] }) === null
+      && detA.eventos === 0
+      && snapshotDetectorAtropelamento(detA).ultimoEvento === null);
+  }
+  const detL = criarDetectorBatidaPedestre(DIM);
+  check('carros nao-lista: 0 eventos sem lancar',
+    passoDetectorBatidaPedestre(detL, { carros: {},
+      posJogador: [0, 0, 2], dt: 1 / 60 }) === null && detL.eventos === 0);
+  const detP = criarDetectorAtropelamento(DIM);
+  check('pedestres nao-lista: 0 eventos sem lancar',
+    passoDetectorAtropelamento(detP, { carro: carro(10),
+      pedestres: {} }) === null && detP.eventos === 0);
+}
+console.log(`${ok}/${ok + bad} checks`);
+process.exit(bad ? 1 : 0);

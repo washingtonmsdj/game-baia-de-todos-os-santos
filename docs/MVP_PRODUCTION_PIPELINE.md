@@ -1,8 +1,8 @@
 # Produção do MVP: Blender → pacote interoperável → Three.js
 
-> Modelagem atual: B40 (colisor local, auditoria de largura e fluxos candidatos), candidata no catálogo. Produção mantém B30; nenhum pacote novo foi exportado. O replay cinemático de 97,79 m não aprova toda a rede ou a física.
+> **Estado (17/12/2026):** produção B30 · autoria B41 · validação B56 · candidata local B57 (14/12), todas as candidatas com `approved=false`. Fonte viva: `world/areas/mvp-centro-lacerda/production.json` + `blender-revisions.json`. O bloco de 04/10/2026 abaixo (B40) é histórico.
 
-Em 04/10/2026: trabalho autoral candidato B40 no catálogo
+Histórico (04/10/2026): trabalho autoral candidato B40 no catálogo
 `world/areas/mvp-centro-lacerda/blender-revisions.json`; produção registrada B30
 em `production.json`. B23 é antecessora. Política/entrada guardada:
 `docs/BLENDER_REVISION_POLICY.md`. Não escolher fonte pela janela aberta ou pelo
@@ -143,7 +143,7 @@ URLs contêm a identidade da release: arquivos antigos não são misturados com 
 
 ## Perfil de execução e limites ainda abertos
 
-O perfil inicial é provisório: 12 ônibus, teto de 30 FPS, pixel ratio máximo 1,25,
+O perfil inicial é provisório (alvo de FPS pendente, decisão D5 — não trocar o número sem ela): 12 ônibus, teto de 30 FPS, pixel ratio máximo 1,25,
 sombras 1024. Esses valores são configuráveis no contrato, não medições de capacidade
 da máquina nem substitutos para LOD/otimização geométrica.
 
@@ -168,3 +168,55 @@ canônico e do contrato, sem procurar "o arquivo mais recente".
 ## Gate de vias e expansão
 
 Referência/contrato de fluxo candidatos não substituem os derivados runtime. Aplicar `docs/ROAD_TRANSPORT_PRODUCTION.md`; `validate_transport_network.py --require-production-ready` bloqueia aprovação enquanto largura, sentido, apoio e ônibus estiverem pendentes. Fonte/produção permanecem explícitas no catálogo/contrato, sem exportar B40 neste passe.
+
+## Ambiente Python do pipeline
+
+O núcleo do pipeline é **somente stdlib** e roda num Python limpo, sem
+instalar nada: `tools/world/authored_streets.py`,
+`tools/world/package_authored_network.py`,
+`tools/runtime/package_world.py`, `tools/runtime/slice_provenance.py`,
+`tools/runtime/validate_release_assets.py` e a suíte `tests/`. É esse
+núcleo que a CI valida sem pip (job `validation` de
+`.github/workflows/validate-python.yml`), incluindo os checks
+fail-closed de proveniência/regeneração:
+
+```bash
+python3 tools/runtime/slice_provenance.py
+python3 tools/world/package_authored_network.py --root . --verify-manifest
+python3 tools/world/authored_streets.py --root . --check
+```
+
+`slice_provenance.py` é LFS-aware: fonte em ponteiro Git LFS com oid
+conferindo com o carimbo fecha com aviso (conferência por oid, não por
+conteúdo); `--strict-materialized` reprova ponteiro para os fluxos que
+precisam dos bytes em disco. `--verify-manifest` confere
+manifest/global/setores da rede autoral sem o documento-fonte de
+65,8 MB (setores podem estar em ponteiro LFS); o `--check` completo do
+empacotador continua sendo a prova de regeneração byte a byte.
+
+Os geradores/auditorias geoespaciais (costa, DEM, terreno costeiro)
+usam dependências pinadas em `tools/requirements-pipeline.txt`
+(numpy, shapely, mapbox-earcut, rasterio, Pillow, scipy — pins exatos
+com wheel para Python 3.11 da CI e 3.12 da VM). Instalação em um
+comando, em venv fora do repo:
+
+```bash
+python3 -m venv ~/.venvs/boas-pipeline
+~/.venvs/boas-pipeline/bin/pip install -r tools/requirements-pipeline.txt
+```
+
+Scripts Blender (`bpy`/`mathutils`) rodam no Python do próprio Blender
+(janela única no PC) e não fazem parte do manifesto; Aleph é ferramenta
+externa pinada por commit. Dependência geo ausente nunca degrada em
+silêncio: `build_coast.py` e `audit_terrain_coast.py` avisam alto em
+stderr, declaram a degradação e reprovam com `--strict-deps`. O job
+`pipeline-geo` da CI instala o manifesto no Python 3.11 e prova
+importação/CLIs quando arquivo geo muda; gerar costa/DEM na CI espera
+as entradas fora do PC (decisão D1, `docs/RUNTIME_PACKAGE.md`).
+
+Desenho futuro, ainda não executado: quando `official_surfaces.json` e
+o GLB da cidade estiverem disponíveis fora do PC, `build_coast.py`
+ganha `--check` no padrão do corredor (regenera em memória, exige
+igualdade byte a byte, `approved=false` imposto, `--strict-deps`
+implícito) e ele entra na CI. Antes disso, um `--check` que sempre
+reprova por arquivo ausente só ensinaria a ignorar vermelho.

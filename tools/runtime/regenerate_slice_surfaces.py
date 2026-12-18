@@ -27,8 +27,15 @@ superfícies convertidas. Status continua ``terrain_review``:
 Terrain entra com role próprio (superfície caminhável honesta do
 circuito), nunca renomeado para walkable. Somente stdlib.
 """
-import hashlib, json, math, os, sys
+import argparse, hashlib, json, math, os, sys
 from pathlib import Path
+
+try:
+    from tools.runtime.ground_decimate import coordenada_valida
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # import direto do módulo, sem pacote
+    from ground_decimate import coordenada_valida
+    from json_estrito import carregar_json_estrito
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = "world/areas/mvp-centro-lacerda/production.json"
@@ -65,8 +72,7 @@ def ped_phase_seconds(crossing_points):
     """
     if not (isinstance(crossing_points, list) and len(crossing_points) == 2
             and all(isinstance(p, list) and len(p) == 3
-                    and all(isinstance(c, (int, float)) and math.isfinite(c)
-                            for c in p)
+                    and all(coordenada_valida(c) for c in p)
                     for p in crossing_points)):
         raise ValueError("travessia: esperados 2 pontos [x,y,z] finitos")
     (x1, _y1, z1), (x2, _y2, z2) = crossing_points
@@ -84,9 +90,10 @@ def convert_mesh(mesh, revision):
         raise ValueError(f"{mesh.get('name')}: positions inválidas")
     if not isinstance(idx, list) or len(idx) % 3 or not idx:
         raise ValueError(f"{mesh.get('name')}: indices inválidos")
-    if not all(isinstance(c, (int, float)) and math.isfinite(c) for c in p):
-        raise ValueError(f"{mesh.get('name')}: positions não finitas")
-    if not all(isinstance(i, int) and 0 <= i < len(p) // 3 for i in idx):
+    if not all(coordenada_valida(c) for c in p):
+        raise ValueError(f"{mesh.get('name')}: positions fora do domínio")
+    if not all(isinstance(i, int) and not isinstance(i, bool)
+               and 0 <= i < len(p) // 3 for i in idx):
         raise ValueError(f"{mesh.get('name')}: índice fora dos vértices")
     positions = []
     for i in range(0, len(p), 3):
@@ -116,14 +123,28 @@ def support_y(tris, x, z):
     return best
 
 
+def _ler_doc(path):
+    """Documento pelo parser estrito SSOT, raiz objeto exigida.
+
+    Com json.loads cru, chave duplicada fazia a última vencer:
+    ``"approved": true`` depois ``false`` no sidecar aprovava a
+    regeneração (sonda 18/12), e ``NaN`` em campo copiado da slice
+    pública saía literal no JSON gerado, que o runtime rejeita.
+    Raiz não-objeto lançava TypeError/AttributeError opaco."""
+    doc = carregar_json_estrito(path.read_text(encoding="utf8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"raiz não-objeto em {path}")
+    return doc
+
+
 def regenerate(root=ROOT, write=True):
     root = Path(root)
-    contract = json.loads((root / CONTRACT).read_text(encoding="utf8"))
+    contract = _ler_doc(root / CONTRACT)
     src = contract["world_source"]
     sidecar_path = root / SIDECAR
-    side = json.loads(sidecar_path.read_text(encoding="utf8"))
-    public = json.loads((root / PUBLIC_SLICE).read_text(encoding="utf8"))
-    world = json.loads((root / WORLD_SLICE).read_text(encoding="utf8"))
+    side = _ler_doc(sidecar_path)
+    public = _ler_doc(root / PUBLIC_SLICE)
+    world = _ler_doc(root / WORLD_SLICE)
     errors = []
     if side.get("source") != src["file"]:
         errors.append(f"sidecar.source={side.get('source')!r} != {src['file']!r}")
@@ -241,6 +262,7 @@ def regenerate(root=ROOT, write=True):
             errors.append(f"phases: esperada 1 fase ped, há {len(ped)}")
         elif not all(isinstance(p, dict)
                      and isinstance(p.get("seconds"), (int, float))
+                     and not isinstance(p.get("seconds"), bool)
                      and math.isfinite(p["seconds"]) and p["seconds"] > 0
                      for p in phases):
             errors.append("phases: seconds inválidos")
@@ -280,8 +302,10 @@ def regenerate(root=ROOT, write=True):
         limitations.append(LIMITATION)
     world = {k: v for k, v in public.items() if k not in ("surfaces", "obstacles")}
 
-    public_text = json.dumps(public, ensure_ascii=False, separators=(",", ":"))
-    world_text = json.dumps(world, ensure_ascii=False, indent=2) + "\n"
+    public_text = json.dumps(public, ensure_ascii=False, separators=(",", ":"),
+                             allow_nan=False)
+    world_text = json.dumps(world, ensure_ascii=False, indent=2,
+                            allow_nan=False) + "\n"
     result = {"ok": True, "status": public["status"], "source": public["source"],
               "tris": {role: len(tris) for role, tris in sorted(by_role.items())},
               "spawn": public["spawn"], "crossing_points": crossing.get("points"),
@@ -300,7 +324,22 @@ def regenerate(root=ROOT, write=True):
     return result
 
 
-if __name__ == "__main__":
-    result = regenerate(write="--check" not in sys.argv)
+def main(argv=None):
+    # Argumento estrito: "--chek" (typo de --check) ou qualquer
+    # desconhecido regenerava/escrevia as slices versionadas em vez de
+    # só conferir ("--check" not in sys.argv, sonda 18/12: rc 0 e
+    # arquivo escrito). Desconhecido/repetido sai 2 sem escrever.
+    ap = argparse.ArgumentParser(
+        description="Regenera a urban slice do sidecar do circuito.")
+    ap.add_argument("--check", action="store_true",
+                    help="só confere, não escreve as slices")
+    args = ap.parse_args(argv)
+    if (argv if argv is not None else sys.argv[1:]).count("--check") > 1:
+        ap.error("--check repetido")
+    result = regenerate(write=not args.check)
     print(json.dumps(result, ensure_ascii=False, indent=1))
-    sys.exit(0 if result["ok"] else 1)
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

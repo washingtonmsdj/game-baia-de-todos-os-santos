@@ -37,17 +37,39 @@ export function validateCoastlineDistance(doc) {
   if (!doc || typeof doc !== 'object') return { ok: false, errors: ['documento ausente'] };
   if (doc.schema !== COASTLINE_DISTANCE_SCHEMA) errors.push(`schema esperado ${COASTLINE_DISTANCE_SCHEMA}`);
   if (typeof doc.approved !== 'boolean') errors.push('approved deve ser boolean');
-  if (!finite(doc.audibleDistanceM) || doc.audibleDistanceM <= 0) errors.push('audibleDistanceM deve ser > 0');
+  // Mesmo teto do som/borda (candidato 90 m): alcance absurdo do dado
+  // declarava audível margem a quilômetros no snapshot.
+  if (!finite(doc.audibleDistanceM) || doc.audibleDistanceM <= 0
+    || doc.audibleDistanceM > 500) errors.push('audibleDistanceM deve ser (0, 500]');
   return { ok: errors.length === 0, errors };
+}
+
+// Classificador único do espaço declarado (SSOT, reusado pela borda
+// do cais): só texto de verdade, ancorado no início. Substring solta
+// espelhava a margem — declaração runtime real do repo ("runtime X,
+// Y altura, Z = -Y Blender (metros)") contém 'blender' e caía em
+// blender, convertendo (x,-y) dado já em XZ; objeto coagido via
+// toString inventava o espaço e null-proto lançava no String(...)
+// derrubando a criação do campo. Vocabulário real: blender_* é
+// Blender; runtime*/three*/'X,Z,-Y' é runtime; resto é não-declarado
+// (null) e quem chama cai na heurística/padrão declarado dele.
+export function espacoCoordenadaDeclarado(doc) {
+  let declared;
+  try {
+    declared = doc?.coordinate_space ?? doc?.coordinateSpace ?? doc?.space;
+  } catch { return null; }
+  if (typeof declared !== 'string') return null;
+  const s = declared.trim().toLowerCase();
+  if (/^blender(?=$|[^a-z])/.test(s)) return 'blender';
+  if (/^(runtime|three)(?=$|[^a-z])/.test(s) || /^threejs(?=$|[^a-z])/.test(s)
+    || /^x\s*,\s*z\s*,\s*-y(?=$|[^a-z])/.test(s)) return 'runtime';
+  return null;
 }
 
 function detectSpace(doc, explicit) {
   if (explicit === 'blender' || explicit === 'runtime') return explicit;
-  const declared = String(
-    doc?.coordinate_space ?? doc?.coordinateSpace ?? doc?.space ?? '',
-  ).toLowerCase();
-  if (declared.includes('blender')) return 'blender';
-  if (declared.includes('runtime') || declared.includes('three')) return 'runtime';
+  const declared = espacoCoordenadaDeclarado(doc);
+  if (declared) return declared;
   // water-polygon-v1 já sai convertido p/ runtime (X,-Y) no export.
   if (doc?.schema === 'boas/water-polygon-v1') return 'runtime';
   // Foundation do projeto é blender_world_meters mesmo sem ler o campo.
@@ -55,15 +77,26 @@ function detectSpace(doc, explicit) {
   return 'runtime';
 }
 
+// Teto de sanidade da coordenada (cidade inteira + baía cabem com
+// folga a partir da origem do MVP): ponto finito absurdo do dado
+// (1e308) passava na extração, inventava segmento até o infinito e
+// envenenava os bounds do campo-costa assado a partir destes
+// segmentos (texel de ~2e305 m, margem a 2 m lendo shoreDist/depth
+// nos tetos — soft edge/espuma de interseção/caústica desligados
+// mesmo com margem válida no mesmo documento). Ponto absurdo é
+// pulado como ponto ilegível; a polilinha válida segue.
+const COORD_MAX_M = 50000;
+const coordOk = (v) => finite(v) && Math.abs(v) <= COORD_MAX_M;
+
 // Um ponto qualquer -> {x,z} runtime, ou null se não-finito/ilegível.
 function toRuntimePoint(p, space) {
   if (Array.isArray(p)) {
-    if (!finite(p[0]) || !finite(p[1])) return null;
+    if (!coordOk(p[0]) || !coordOk(p[1])) return null;
     return space === 'blender' ? { x: p[0], z: -p[1] } : { x: p[0], z: p[1] };
   }
   if (p && typeof p === 'object') {
-    if (finite(p.x) && finite(p.z)) return { x: p.x, z: p.z };
-    if (finite(p.x) && finite(p.y)) {
+    if (coordOk(p.x) && coordOk(p.z)) return { x: p.x, z: p.z };
+    if (coordOk(p.x) && coordOk(p.y)) {
       return space === 'blender' ? { x: p.x, z: -p.y } : { x: p.x, z: p.y };
     }
   }
@@ -77,8 +110,13 @@ const isPointLike = (v) =>
 // Coleta polilinhas de um nó qualquer: lista de pontos, lista de
 // polilinhas, {points|coordinates|nodes|ring|polygon}, GeoJSON
 // LineString/MultiLineString/Polygon/MultiPolygon/Feature(Collection).
-function collectPolylines(node, out, closedHint = false) {
-  if (!node) return;
+// GeoJSON/foundation aninham ~5 níveis; além disto é dado malformado
+// (ou hostil) e a recursão estourava a pilha (RangeError) derrubando
+// a criação do campo em vez do silêncio declarado sem margem.
+const COLLECT_MAX_DEPTH = 64;
+
+function collectPolylines(node, out, closedHint = false, depth = 0) {
+  if (!node || depth > COLLECT_MAX_DEPTH) return;
   if (Array.isArray(node)) {
     // Lista de pontos (aceita ponto inválido no meio: ele é pulado na
     // construção, não derruba a polilinha) vs lista de polilinhas.
@@ -89,21 +127,21 @@ function collectPolylines(node, out, closedHint = false) {
     if (hasPoint && !hasNestedLine) {
       out.push({ points: node, closed: closedHint });
     } else {
-      for (const child of node) collectPolylines(child, out, closedHint);
+      for (const child of node) collectPolylines(child, out, closedHint, depth + 1);
     }
     return;
   }
   if (typeof node !== 'object') return;
   const type = node.type;
-  if (type === 'LineString') return collectPolylines(node.coordinates, out, false);
-  if (type === 'MultiLineString') return collectPolylines(node.coordinates, out, false);
-  if (type === 'Polygon') return collectPolylines(node.coordinates, out, true);
-  if (type === 'MultiPolygon') return collectPolylines(node.coordinates, out, true);
-  if (type === 'Feature') return collectPolylines(node.geometry, out, closedHint);
-  if (type === 'FeatureCollection') return collectPolylines(node.features, out, closedHint);
+  if (type === 'LineString') return collectPolylines(node.coordinates, out, false, depth + 1);
+  if (type === 'MultiLineString') return collectPolylines(node.coordinates, out, false, depth + 1);
+  if (type === 'Polygon') return collectPolylines(node.coordinates, out, true, depth + 1);
+  if (type === 'MultiPolygon') return collectPolylines(node.coordinates, out, true, depth + 1);
+  if (type === 'Feature') return collectPolylines(node.geometry, out, closedHint, depth + 1);
+  if (type === 'FeatureCollection') return collectPolylines(node.features, out, closedHint, depth + 1);
   const closed = closedHint || node.closed === true || node.ring === true;
   for (const key of ['points', 'coordinates', 'nodes', 'ring', 'polygon', 'polyline', 'line']) {
-    if (node[key]) collectPolylines(node[key], out, closed);
+    if (node[key]) collectPolylines(node[key], out, closed, depth + 1);
   }
   if (Array.isArray(node.segments)) {
     for (const s of node.segments) {
@@ -127,7 +165,8 @@ const SOURCES = [
   ['geometry', (d) => (d?.type ? d : null)],
 ];
 
-export function extractCoastlineSegments(doc, { coordinateSpace = null } = {}) {
+export function extractCoastlineSegments(doc, opcoes) {
+  const { coordinateSpace = null } = opcoes ?? {};
   const space = detectSpace(doc, coordinateSpace);
   // Entrada direta: lista de segmentos/polilinhas já em runtime.
   if (Array.isArray(doc)) {
@@ -150,20 +189,41 @@ function buildSegments(lines, space, source) {
   const segments = [];
   let skipped = 0;
   for (const { points, closed } of lines) {
-    const pts = [];
+    // Ponto ilegível QUEBRA a polilinha: só pular ligava os vizinhos
+    // válidos com um segmento inventado atravessando a lacuna do
+    // dado (margem onde a coastline não declara nada — som, campo-
+    // costa e espuma liam essa ponte como margem real). Duplicado
+    // válido não quebra: é o mesmo ponto, sem lacuna.
+    const trechos = [];
+    let pts = [];
+    let quebrou = false;
     for (const raw of points) {
       const p = toRuntimePoint(raw, space);
-      if (!p) { skipped += 1; continue; }
+      if (!p) {
+        skipped += 1;
+        quebrou = true;
+        if (pts.length) { trechos.push(pts); pts = []; }
+        continue;
+      }
       const last = pts[pts.length - 1];
       if (last && Math.hypot(p.x - last.x, p.z - last.z) < 1e-9) { skipped += 1; continue; }
       pts.push(p);
     }
-    for (let i = 0; i + 1 < pts.length; i += 1) {
-      segments.push({ ax: pts[i].x, az: pts[i].z, bx: pts[i + 1].x, bz: pts[i + 1].z });
+    if (pts.length) trechos.push(pts);
+    for (const trecho of trechos) {
+      for (let i = 0; i + 1 < trecho.length; i += 1) {
+        segments.push({
+          ax: trecho[i].x, az: trecho[i].z,
+          bx: trecho[i + 1].x, bz: trecho[i + 1].z,
+        });
+      }
     }
-    if (closed && pts.length > 2) {
-      const a = pts[pts.length - 1];
-      const b = pts[0];
+    // Fechar o anel só sem lacuna: com ponto ilegível no meio, o
+    // fechamento ligaria as pontas por cima do trecho que falta.
+    const anel = trechos.length === 1 ? trechos[0] : [];
+    if (closed && !quebrou && anel.length > 2) {
+      const a = anel[anel.length - 1];
+      const b = anel[0];
       if (Math.hypot(b.x - a.x, b.z - a.z) >= 1e-9) {
         segments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
       }
@@ -181,11 +241,19 @@ function buildBvh(segments) {
     cx: (s.ax + s.bx) / 2, cz: (s.az + s.bz) / 2,
   }));
   const build = (list) => {
+    // Bounds por laço, sem spread: Math.min(...lista) com coastline
+    // densa (~150 mil segmentos) estourava o limite de argumentos
+    // (RangeError) e derrubava a criação do campo no boot da água.
     const node = {
-      minX: Math.min(...list.map((i) => i.minX)), maxX: Math.max(...list.map((i) => i.maxX)),
-      minZ: Math.min(...list.map((i) => i.minZ)), maxZ: Math.max(...list.map((i) => i.maxZ)),
+      minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity,
       left: null, right: null, items: null,
     };
+    for (const i of list) {
+      if (i.minX < node.minX) node.minX = i.minX;
+      if (i.maxX > node.maxX) node.maxX = i.maxX;
+      if (i.minZ < node.minZ) node.minZ = i.minZ;
+      if (i.maxZ > node.maxZ) node.maxZ = i.maxZ;
+    }
     if (list.length <= 8) { node.items = list; return node; }
     const axis = (node.maxX - node.minX) >= (node.maxZ - node.minZ) ? 'cx' : 'cz';
     const sorted = [...list].sort((a, b) => a[axis] - b[axis]);
@@ -217,10 +285,11 @@ function segmentNearest(s, x, z) {
 // devolve o contrato que updateAudio já consome {distanceM,bearingRad}
 // + nearest/segmentIndex p/ snapshot e smoke. Sem dado: ok=false e
 // distanceAt=null sempre (silêncio declarado, nunca margem inventada).
-export function createCoastlineDistance(doc, {
-  coordinateSpace = null,
-  config = CANDIDATE_COASTLINE_DISTANCE,
-} = {}) {
+export function createCoastlineDistance(doc, opcoes) {
+  const {
+    coordinateSpace = null,
+    config = CANDIDATE_COASTLINE_DISTANCE,
+  } = opcoes ?? {};
   const cfg = validateCoastlineDistance(config).ok ? config : CANDIDATE_COASTLINE_DISTANCE;
   const { segments, source, coordinateSpace: space, skipped, polylines } =
     extractCoastlineSegments(doc, { coordinateSpace });
@@ -230,8 +299,13 @@ export function createCoastlineDistance(doc, {
     : null;
   let last = null;
 
-  function distanceAt(x, z, { cameraForward = null } = {}) {
-    if (!root || !finite(x) || !finite(z)) { last = null; return null; }
+  function distanceAt(x, z, opcoes) {
+    const { cameraForward = null } = opcoes ?? {};
+    // Mesma régua dos pontos do dado: consulta finita absurda
+    // (1e308) transbordava dist2 p/ Infinity e o snapshot declarava
+    // distanceM Infinity com bearing inventado, em vez do silêncio
+    // declarado (null) da consulta inválida.
+    if (!root || !coordOk(x) || !coordOk(z)) { last = null; return null; }
     let best = null;
     const stack = [root];
     while (stack.length) {
@@ -256,10 +330,17 @@ export function createCoastlineDistance(doc, {
     const fx = Array.isArray(cameraForward) ? cameraForward[0] : cameraForward?.x;
     const fz = Array.isArray(cameraForward) ? cameraForward[1] : cameraForward?.z;
     if (finite(fx) && finite(fz) && distanceM > 1e-9) {
-      const fl = Math.hypot(fx, fz);
-      if (fl > 1e-9) {
-        const ux = fx / fl;
-        const uz = fz / fl;
+      // Normalização escalada pelo maior componente: forward
+      // diagonal finito absurdo ([1.5e308,1.5e308]) transbordava o
+      // hypot p/ Infinity, ux/uz zeravam e o bearing colapsava p/ 0
+      // (margem "à frente", pan no centro) em vez do rumo real.
+      const escala = Math.max(Math.abs(fx), Math.abs(fz));
+      const sx = escala > 0 ? fx / escala : 0;
+      const sz = escala > 0 ? fz / escala : 0;
+      const norma = Math.hypot(sx, sz);
+      if (escala * norma > 1e-9) {
+        const ux = sx / norma;
+        const uz = sz / norma;
         // right = forward × up em XZ = (-fz, fx); pan>0 = margem à direita.
         const sin = (dx * -uz + dz * ux) / distanceM;
         const cos = (dx * ux + dz * uz) / distanceM;

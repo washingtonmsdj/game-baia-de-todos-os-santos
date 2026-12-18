@@ -29,6 +29,49 @@ ok('config candidato válido, inválido reprova', () => {
   assert.equal(validateShoreEdge({ schema: 'x' }).ok, false);
   assert.equal(validateShoreEdge({ audibleDistanceM: -1 }).ok, false);
   assert.equal(validateShoreEdge(null).ok, false);
+  // Regressão: config absurda passava no gate e a preferência gigante
+  // fazia a borda a ~5 km vencer a coastline a 1 m (silêncio na água).
+  assert.equal(validateShoreEdge({ preferShoreEdgeWithinM: 1e308 }).ok, false);
+  assert.equal(validateShoreEdge({ audibleDistanceM: 1e308 }).ok, false);
+  const m = createShoreMargin({
+    coastlineDoc: { coastline: [[[0, 0], [0, 100]]] },
+    shoreEdgeDoc: {
+      schema: 'boas/shore-edge-v1', approved: false,
+      coordinate_space: 'runtime_xz', polylines: [[[5000, 0], [5000, 100]]],
+    },
+    config: { ...CANDIDATE_SHORE_EDGE, preferShoreEdgeWithinM: 1e308 },
+  });
+  const d = m.distanceAt(1, 50); // config inválida cai no candidato
+  assert.equal(d.source, 'coastline');
+  assert.equal(d.distanceM, 1);
+});
+
+ok('config parcial com campo undefined mantém o padrão declarado', () => {
+  // Regressão: undefined é ausente p/ validateShoreEdge, mas o spread
+  // cru apagava preferShoreEdgeWithinM do candidato e a borda a 1 m
+  // perdia p/ a coastline a 9 m (coast + undefined = NaN).
+  const m = createShoreMargin({
+    coastlineDoc: { coastline: [[[0, 0], [100, 0]]] },
+    shoreEdgeDoc: {
+      schema: 'boas/shore-edge-v1', approved: false,
+      coordinate_space: 'runtime_xz', polylines: [[[0, 10], [100, 10]]],
+    },
+    config: { audibleDistanceM: undefined, preferShoreEdgeWithinM: undefined },
+  });
+  const d = m.distanceAt(50, 9);
+  assert.equal(d.source, 'shore-edge');
+  assert.equal(d.distanceM, 1);
+  assert.equal(d.audible, true);
+  // Campo definido segue mandando: preferência 0 sem empate prático.
+  const semPreferencia = createShoreMargin({
+    coastlineDoc: { coastline: [[[0, 0], [100, 0]]] },
+    shoreEdgeDoc: {
+      schema: 'boas/shore-edge-v1', approved: false,
+      coordinate_space: 'runtime_xz', polylines: [[[0, 10], [100, 10]]],
+    },
+    config: { preferShoreEdgeWithinM: 0 },
+  });
+  assert.equal(semPreferencia.distanceAt(50, 4).source, 'coastline');
 });
 
 ok('extract acha polylines do documento gerado com proveniência', () => {
@@ -118,6 +161,64 @@ ok('integração com o mix: margem soa no píer, silêncio na Cidade Alta', () =
     distanceToWaterM: alta.distanceM, mode: 'A PÉ', quality: 'medium',
   });
   assert.equal(mixAlta.shore, 0);
+});
+
+ok('fonte preferida inválida não sombreia a complementar válida', () => {
+  // Regressão: shore_edge presente mas vazio/lixo/sem segmento válido
+  // vencia a extração e a margem sumia, mesmo com city.cais válido
+  // no mesmo documento. Preferência é entre fontes com segmento.
+  const cais = [[[0, 0], [10, 0]]];
+  for (const bad of [{}, 'lixo', [[['x', 'y']]], [[1e308, 0], [1e308, 1]], [[0, 0]]]) {
+    const m = createShoreMargin({
+      shoreEdgeDoc: { shore_edge: bad, city: { cais } },
+    });
+    assert.equal(m.ok, true, JSON.stringify(bad));
+    assert.equal(m.shoreEdgeSource, 'city.cais');
+    assert.equal(m.distanceAt(5, 1).distanceM, 1);
+  }
+  // Documento gerado aninhado em shore_edge: desembrulha polylines
+  // com proveniência/espaço dele, sem cair p/ a fonte seguinte.
+  const aninhado = createShoreMargin({
+    shoreEdgeDoc: {
+      shore_edge: {
+        schema: 'boas/shore-edge-v1', approved: false,
+        coordinate_space: 'runtime_xz', source: { kind: 'aninhado' },
+        polylines: cais,
+      },
+      city: { cais: [[[500, 0], [510, 0]]] },
+    },
+  });
+  assert.equal(aninhado.shoreEdgeSource, 'shore_edge');
+  assert.equal(aninhado.distanceAt(5, 1).distanceM, 1);
+  assert.equal(aninhado.declared.provenance.kind, 'aninhado');
+});
+
+
+ok('opcoes null caem no padrao declarado, sem lancar', () => {
+  const margem = createShoreMargin(null);
+  assert.equal(margem.ok, false);
+  assert.equal(margem.distanceAt(0, 0, null), null);
+});
+
+ok('espaço declarado ancorado: runtime que menciona Blender não espelha', () => {
+  // Regressão: mesma substring da coastline — borda runtime com
+  // 'Blender' no texto virava blender (z espelhado) e null-proto
+  // lançava derrubando a criação da margem.
+  for (const coordinate_space of [
+    'runtime X, Z (= -Y Blender)', Object.create(null),
+    { toString: () => 'blender_world_meters' },
+  ]) {
+    const e = extractShoreEdge({
+      schema: 'boas/shore-edge-v1', coordinate_space,
+      polylines: [[[0, 10], [100, 10]]],
+    });
+    assert.equal(e.coordinateSpace, 'runtime');
+  }
+  const blender = extractShoreEdge({
+    schema: 'boas/shore-edge-v1', coordinate_space: 'blender_world_meters',
+    polylines: [[[0, 10], [100, 10]]],
+  });
+  assert.equal(blender.coordinateSpace, 'blender');
 });
 
 console.log(`\n${n}/${n} verdes`);

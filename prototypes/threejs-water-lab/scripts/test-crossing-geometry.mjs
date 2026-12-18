@@ -1,7 +1,7 @@
 // Zebra/rampas drapadas no runtime: valida, carrega, cria malhas.
 // Rampa sem meio-fio medido é omitida com motivo, não vira lombada.
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {validarCrossingGeometry, resumoCrossingGeometry,
   carregarCrossingGeometry, criarMeshesCrossing}
   from '../src/crossingGeometry.js';
@@ -55,27 +55,171 @@ await ok('criar malhas: zebra + rampa medida, omite sem meio-fio', () => {
   const todas = criarMeshesCrossing(FakeTHREE, docSintetico(),
     {incluirRampasNaoMedidas: true});
   assert.equal(todas.renderizadas, 3);
+  // Coagido truthy não inclui rampa sem meio-fio medido; opções null
+  // caem no padrão, sem lançar.
+  for (const v of ['false', 1, []])
+    assert.equal(criarMeshesCrossing(FakeTHREE, docSintetico(),
+      {incluirRampasNaoMedidas: v}).renderizadas, 2);
+  assert.equal(criarMeshesCrossing(FakeTHREE, docSintetico(), null)
+    .renderizadas, 2);
 });
 
 await ok('carregar valida e falha fechado', async () => {
-  const fetchOk = async () => ({ok: true, json: async () => docSintetico()});
+  const fetchOk = async () => ({ok: true, text: async () => JSON.stringify(docSintetico())});
   assert.equal((await carregarCrossingGeometry(fetchOk)).meshes.length, 3);
   await assert.rejects(() => carregarCrossingGeometry(
     async () => ({ok: false, status: 404})), /404/);
+  // ok coagido truthy com 404 carregava do corpo do erro.
+  for (const okv of ['false', 1, []])
+    await assert.rejects(() => carregarCrossingGeometry(
+      async () => ({ok: okv, status: 404, text: async () => JSON.stringify(docSintetico())})), /404/);
   await assert.rejects(() => carregarCrossingGeometry(
-    async () => ({ok: true, json: async () => ({schema: 'x'})})), /schema/);
+    async () => ({ok: true, text: async () => JSON.stringify({schema: 'x'})})), /schema/);
+  // Chave duplicada lavava approved/support no res.json() cru.
+  await assert.rejects(() => carregarCrossingGeometry(async () => ({ok: true,
+    text: async () => '{"schema":"boas/crossing-geometry-v1",'
+      + '"approved":false,"approved":true,"crossings":[],"meshes":['
+      + '{"id":"z1","role":"zebra","support":"pending",'
+      + '"support":"draped_candidate",'
+      + '"quad":[[0,0,0],[1,0,0],[1,0,1],[0,0,1]]}]}'})),
+    /chave JSON duplicada: "approved"/);
 });
 
 await ok('doc real do repo (quando presente) valida e resume', () => {
   const caminho = new URL('../public/data/crossing-geometry.json', import.meta.url);
-  if (!existsSync(caminho)) { console.log('  (sem doc real local, pulado)'); return; }
   const doc = JSON.parse(readFileSync(caminho, 'utf8'));
   const v = validarCrossingGeometry(doc);
   assert.equal(v.ok, true, v.erros.join(';'));
+  // Gate anti-regressão silenciosa: regenerar sem o 2º passo (drape)
+  // deixa support=pending em tudo e nenhuma rampa renderiza. O doc real
+  // versionado tem de estar drapado, com vereditos declarados.
+  assert.ok(v.drapadas > 0,
+    'doc real sem drape (drapadas=0): rodar drape_crossing_geometry.py');
+  assert.ok(doc.drape?.verdicts?.draped_candidate > 0,
+    'doc real sem drape.verdicts.draped_candidate');
+  assert.equal(doc.meshes.filter(m => m.support === 'pending').length, 0,
+    'doc real com support=pending: drape não rodou');
   const {renderizadas, resumo} = criarMeshesCrossing(FakeTHREE, doc);
   assert.equal(renderizadas, v.zebras +
     doc.meshes.filter(m => m.role === 'curb-ramp' &&
       m.support === 'draped_candidate').length);
   console.log('  real:', JSON.stringify(resumo));
 });
+await ok('grade/quad inválidos reprovam nomeados (não renderizam torto)', () => {
+  const quad = [[0,0,0],[1,0,0],[1,0,1],[0,0,1]];
+  const base = {schema: 'boas/crossing-geometry-v1'};
+  assert.equal(validarCrossingGeometry({...base, meshes: [
+    {id: 'a', role: 'zebra', grid: {positions: quad, indices: [0, 1]}}]}).ok, false);
+  assert.equal(validarCrossingGeometry({...base, meshes: [
+    {id: 'a', role: 'zebra', quad: [...quad, [9, 9, 9]]}]}).ok, false);
+});
+
+await ok('mesh nula/meshes não-array reprovam sem lançar', () => {
+  const base = {schema: 'boas/crossing-geometry-v1'};
+  assert.equal(validarCrossingGeometry({...base, meshes: [null]}).ok, false);
+  assert.equal(validarCrossingGeometry({...base, meshes: 42}).ok, false);
+});
+
+await ok('crossings não-array reprova nomeado (criar não lança TypeError)', () => {
+  const doc = {...docSintetico(), crossings: {}};
+  const v = validarCrossingGeometry(doc);
+  assert.equal(v.ok, false);
+  assert.ok(v.erros.some(e => e.includes('crossings deve ser array')), v.erros.join(';'));
+  assert.throws(() => criarMeshesCrossing(FakeTHREE, doc), /crossings deve ser array/);
+  assert.equal(resumoCrossingGeometry(doc).crossings, 0);
+  const nula = {...docSintetico(), crossings: [null]};
+  assert.equal(validarCrossingGeometry(nula).ok, false);
+  assert.throws(() => criarMeshesCrossing(FakeTHREE, nula), /crossing inválida/);
+});
+
+await ok('quad/grade degenerados reprovam nomeados', () => {
+  const base = {schema: 'boas/crossing-geometry-v1'};
+  const igual = [[1,1,1],[1,1,1],[1,1,1],[1,1,1]];
+  const colinear = [[0,0,0],[1,0,0],[2,0,0],[3,0,0]];
+  for (const quad of [igual, colinear]) {
+    const v = validarCrossingGeometry({...base, meshes: [
+      {id: 'z', role: 'zebra', quad}]});
+    assert.equal(v.ok, false);
+    assert.ok(v.erros.some(e => e.includes('geometria degenerada: z')), v.erros.join(';'));
+  }
+  const grade = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra',
+     grid: {positions: igual, indices: [0, 1, 2, 0, 2, 3]}}]});
+  assert.equal(grade.ok, false);
+  assert.ok(grade.erros.some(e => e.includes('geometria degenerada: z')));
+  // Bow-tie: área grande, mas a triangulação cobre uma cunha em
+  // dobro e deixa outra sem zebra. Côncavo segue válido.
+  const bowtie = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra',
+     quad: [[0,0,0],[2,0,2],[0,0,2],[2,0,0]]}]});
+  assert.equal(bowtie.ok, false);
+  assert.ok(bowtie.erros.some(e => e.includes('geometria degenerada: z')));
+  const concavo = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra',
+     quad: [[0,0,0],[2,0,1],[0,0,2],[0.5,0,1]]}]});
+  assert.equal(concavo.ok, true, concavo.erros.join(';'));
+});
+
+await ok('coordenada absurda reprova nomeada, teto exato válido', () => {
+  const base = {schema: 'boas/crossing-geometry-v1'};
+  const absurda = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra',
+     quad: [[0,0,0],[1e308,0,0],[1e308,0,1],[0,0,1]]}]});
+  assert.equal(absurda.ok, false);
+  assert.ok(absurda.erros.some(e => e.includes('geometria inválida: z')),
+    absurda.erros.join(';'));
+  const teto = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra',
+     quad: [[50000,0,0],[50000,0,1],[49999,0,1],[49999,0,0]]}]});
+  assert.equal(teto.ok, true, teto.erros.join(';'));
+});
+
+await ok('array esparso reprova nomeado sem lançar (every pula buraco)', () => {
+  const base = {schema: 'boas/crossing-geometry-v1'};
+  const quad = [[0,0,0],[1,0,0],[1,0,1],[0,0,1]];
+  const casos = [
+    {id: 'z', role: 'zebra', quad: [quad[0], , quad[2], quad[3]]},
+    {id: 'z', role: 'zebra', quad: [[0, , 0], quad[1], quad[2], quad[3]]},
+    {id: 'z', role: 'zebra',
+     grid: {positions: [quad[0], , quad[2]], indices: [0, 1, 2]}},
+    {id: 'z', role: 'zebra',
+     grid: {positions: quad.slice(0, 3), indices: [0, , 2]}},
+  ];
+  for (const mesh of casos) {
+    const v = validarCrossingGeometry({...base, meshes: [mesh]});
+    assert.equal(v.ok, false);
+    assert.ok(v.erros.some(e => e.includes('inválid')), v.erros.join(';'));
+  }
+  const sao = validarCrossingGeometry({...base, meshes: [
+    {id: 'z', role: 'zebra', quad}]});
+  assert.equal(sao.ok, true, sao.erros.join(';'));
+});
+
+await ok('identidade de crossing/mesh é texto único e referência existe', () => {
+  const quad = [[0,0,0],[1,0,0],[1,0,1],[0,0,1]];
+  const zebra = (id, crossing) => ({id, role: 'zebra', crossing, quad});
+  const base = {schema: 'boas/crossing-geometry-v1',
+    crossings: [{id: 'c1', signal_group: 'main'}],
+    meshes: [zebra('z1', 'c1')]};
+  assert.equal(validarCrossingGeometry(base).ok, true);
+  // Duplicada com grupo distinto: find() pegava a primeira em silêncio.
+  const dup = {...base, crossings: [...base.crossings,
+    {id: 'c1', signal_group: 'ped'}]};
+  assert.equal(validarCrossingGeometry(dup).ok, false);
+  assert.throws(() => criarMeshesCrossing(FakeTHREE, dup),
+    /crossing inválida\/duplicada: c1/);
+  // Id não-texto colide com o texto (1/'1') e referência órfã some
+  // como signal_group null: ambos reprovam nomeados, sem lançar
+  // nem com id sem protótipo.
+  for (const doc of [
+    {...base, meshes: [zebra(1, 'c1'), zebra('1', 'c1')]},
+    {...base, meshes: [zebra('z1', 'inexistente')]},
+    {...base, crossings: [{id: 'c1', signal_group: 42}]},
+    {...base, meshes: [zebra(Object.create(null), 'c1')]},
+  ]) assert.equal(validarCrossingGeometry(doc).ok, false);
+  // Sem crossing declarado segue válido (quad solto dos testes acima).
+  const solta = {schema: base.schema, meshes: [{id: 'z', role: 'zebra', quad}]};
+  assert.equal(validarCrossingGeometry(solta).ok, true);
+});
+
 console.log(`${n} testes verdes`);

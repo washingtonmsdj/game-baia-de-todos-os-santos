@@ -31,6 +31,12 @@ check('altura manual nunca muda com o zoom auto (base salva intacta)', sim(24).s
 check('desligado (zoomAuto:false) = comportamento anterior', sim(24, { zoomAuto: false }).snap.heightEfetiva === 44);
 check('funcao pura: zona morta, rampa e teto', zoomAutoTopDown(6, 44) === 44 && zoomAutoTopDown(13, 44) > 44 && zoomAutoTopDown(30, 44) <= 68.2 + 1e-9);
 check('base manual alta (120 m): nunca passa de 150 m', zoomAutoTopDown(30, 120) === 150 && sim(24, { altura: 120 }).snap.heightEfetiva <= 150);
+// Ganho invalido nao envenena a altura efetiva: NaN devolvia NaN e
+// Infinity parado era Infinity x suave 0 = NaN p/ sempre.
+check('ganho invalido cai no padrao, nunca NaN',
+  zoomAutoTopDown(20, 44, NaN) === zoomAutoTopDown(20, 44)
+  && zoomAutoTopDown(0, 44, Infinity) === 44
+  && Number.isFinite(zoomAutoTopDown(NaN, NaN, NaN)));
 check('base manual perto (24 m): afasta proporcional, segue perto', Math.abs(sim(24, { altura: 24 }).snap.heightEfetiva - 37.2) < 1.5);
 
 // parar: volta suave, sem salto, e a manual continua 44
@@ -61,6 +67,52 @@ check('base manual perto (24 m): afasta proporcional, segue perto', Math.abs(sim
   const snap = top.snapshot();
   console.log(`  base manual 44 -> 30 m a 72 km/h: efetiva ${r1(snap.heightEfetiva)} m (esperado ~46,5), manual ${snap.height} m`);
   check('zoom manual manda na base mesmo com auto ligado', snap.height === 30 && Math.abs(snap.heightEfetiva - 46.5) < 1.5);
+}
+// Fronteira de opcoes: zoomAuto coagido ('false'/1/null de
+// settings/URL) nao liga por truthiness; callback nao-funcao nao
+// lanca no wheel/update e canUseE so libera o E com true de verdade.
+check('zoomAuto coagido nao afasta',
+  sim(24, { zoomAuto: 'false' }).snap.heightEfetiva === 44
+  && sim(24, { zoomAuto: 1 }).snap.heightEfetiva === 44
+  && sim(24, { zoomAuto: null }).snap.heightEfetiva === 44);
+{
+  const globais = {}; const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  globalThis.addEventListener = (t, f) => { (globais[t] ??= []).push(f); };
+  globalThis.removeEventListener = (t, f) => {
+    globais[t] = (globais[t] ?? []).filter((g) => g !== f);
+  };
+  const locais = {};
+  const dom = { addEventListener: (t, f) => { locais[t] = f; },
+    removeEventListener: () => {}, ownerDocument: null };
+  const mk = (opcoes) => {
+    const td = createTopDownCamera({
+      camera: new THREE.PerspectiveCamera(68, 1.6, .08, 1100),
+      domElement: dom, ...opcoes });
+    td.toggle([0, 68, 0]); return td;
+  };
+  const teclaE = (td) => {
+    (globais.keydown ?? []).forEach((f) => f({ code: 'KeyE', target: { tagName: 'BODY' } }));
+    td.update(0.1, [0, 68, 0]);
+    (globais.keyup ?? []).forEach((f) => f({ code: 'KeyE' }));
+    return td.snapshot().yaw;
+  };
+  let td = mk({ onZoom: 'false' });
+  locais.wheel({ deltaY: 100, deltaMode: 0, preventDefault() {} });
+  check('onZoom nao-funcao nao lanca e a roda segue valendo',
+    td.snapshot().height > 44);
+  td.dispose();
+  td = mk({ canUseE: 'false' });
+  check('canUseE nao-funcao bloqueia o E sem lancar', teclaE(td) === 0);
+  td.dispose();
+  td = mk({ canUseE: () => 'false' });
+  check("canUseE retornando 'false' nao libera o E", teclaE(td) === 0);
+  td.dispose();
+  td = mk({ canUseE: () => true });
+  check('canUseE true segue girando com E', teclaE(td) === -0.15);
+  td.dispose();
+  globalThis.addEventListener = addOriginal;
+  globalThis.removeEventListener = removeOriginal;
 }
 console.log(`${ok}/${ok + bad} checks`);
 process.exit(bad ? 1 : 0);

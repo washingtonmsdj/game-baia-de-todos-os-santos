@@ -141,6 +141,17 @@ mover(e, 3.8, 0, 2);
 let r = passoLean(e, { alvo: [500, 0, 500], dt, contexto: 'pe' });
 for (let t = 0; t < 1; t += dt) r = passoLean(e, { alvo: [500, 0, 500], dt, contexto: 'pe' });
 check('teleporte zera lean', r.lean === 0, `lean=${r.lean}`);
+// teleporte vertical no mesmo XZ (restore Alta↔Baixa) idem, já no
+// quadro do salto; queda real de 20 m/s strafando não zera.
+e = criarEstadoLean();
+mover(e, 3.8, 0, 2);
+r = passoLean(e, { alvo: [e.ultimoAlvo[0], 70, 0], dt, contexto: 'pe' });
+check('teleporte vertical zera lean', r.lean === 0 && r.velLateral === 0,
+  `lean=${r.lean} velLateral=${r.velLateral}`);
+e = criarEstadoLean();
+mover(e, 3.8, 0, 2);
+r = passoLean(e, { alvo: [e.ultimoAlvo[0] + 3.8 * dt, -20 * dt, 0], dt, contexto: 'pe' });
+check('queda real não zera lean', r.lean > 0.9, `lean=${r.lean}`);
 e = criarEstadoLean();
 {
   let x = 0;
@@ -154,7 +165,20 @@ reiniciarLean(e);
 tr = transicao(e, true, [10, 0, 0], 'veiculo', 1);
 check('reiniciar (troca de modo) não redispara dip', tr.dipMin === 0 && tr.r.transicoes === 1);
 
-// 7) integração: cameraModos real (three) — strafe inclina em 1ª/3ª,
+// 7) alvo/yaw inválidos não envenenam: NaN não amostra nem grava
+{
+  const eNaN = criarEstadoLean();
+  mover(eNaN, 3.8, 0, 1);
+  const rNaN = passoLean(eNaN, { alvo: [NaN, 0, 0], yaw: NaN, dt, contexto: 'pe' });
+  check('alvo/yaw NaN saída finita',
+    [rNaN.roll, rNaN.lean, rNaN.velLateral].every(Number.isFinite),
+    `roll=${rNaN.roll} lean=${rNaN.lean}`);
+  const sDepois = mover(eNaN, 3.8, 0, 1);
+  check('passo válido depois do NaN recupera lean', sDepois.r.lean > 0.9,
+    `lean=${sDepois.r.lean.toFixed(2)}`);
+}
+
+// 8) integração: cameraModos real (three) — strafe inclina em 1ª/3ª,
 //    entrar/sair mergulha via deslocamentoBobMundo. Na VM sem three pula.
 try {
   const THREE = await import('three');
@@ -218,8 +242,38 @@ try {
   console.log(`integração: lean=${JSON.stringify(snap.lean)}`);
 } catch (err) {
   if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
-  console.log('integração pulada (sem three)');
+  console.log('BOAS-PULADO: integração pulada (sem three)');
 }
+
+// parâmetros inválidos não divergem: tau negativo invertia o EMA
+// (strafe para a direita inclina para a esquerda, velLateral −69).
+{
+  const eInv = criarEstadoLean(); let rInv;
+  for (let i = 0; i < 60; i++) rInv = passoLean(eInv,
+    { alvo: [i * 3.8 * dt, 0, 0], yaw: 0, dt, contexto: 'pe',
+      parametros: { tauVelLateral: -0.12, tauLean: 0,
+        velLateralInicio: 3.8, velLateralCheia: 3.8, rollMax: 1e308 } });
+  check('parâmetros inválidos: lean finito e no sinal certo',
+    [rInv.roll, rInv.deslocLateral, rInv.ombroExtra, rInv.lean,
+      rInv.velLateral].every(Number.isFinite)
+      && rInv.velLateral > 0 && rInv.lean >= 0 && Math.abs(rInv.roll) <= 0.5,
+    `velLateral=${rInv.velLateral} lean=${rInv.lean} roll=${rInv.roll}`);
+}
+
+// 'false' (URL/save) nao vira transicao 'entrar' nem liga lean/dip.
+{
+  const e = criarEstadoLean();
+  passoLean(e, { alvo: [0, 0, 0], yaw: 0, dt, contexto: 'pe',
+    veiculoOcupado: false });
+  const r = passoLean(e, { alvo: [0, 0, 0], yaw: 0, dt, contexto: 'pe',
+    veiculoOcupado: 'false', leanAtivo: 'false', dipAtivo: 'false' });
+  check("'false' nao entra no veiculo", r.transicoes === 0
+    && r.ultimoEvento === null && r.dipVeiculo === 0,
+    `transicoes=${r.transicoes} evento=${r.ultimoEvento} dip=${r.dipVeiculo}`);
+}
+
+check('opções null = padrão', JSON.stringify(passoLean(criarEstadoLean(), null))
+  === JSON.stringify(passoLean(criarEstadoLean(), {})));
 
 console.log(`test-camera-lean ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

@@ -3,9 +3,9 @@
 // >= crossing_time_min_s; do_not_cross não entra nem roteia;
 // signal_group=null sem control nunca vira não semaforizada.
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
-import {NPCGrafo,GrafoNPC,validarGrafoNPC,regraControleTravessia,
-  brechaAceitavelTravessia,grafoDoSliceUrbano} from '../src/simulation/npcGrafo.js';
+import {readFileSync} from 'node:fs';
+import {NPCGrafo,GrafoNPC,RegistroBloqueios,validarGrafoNPC,regraControleTravessia,
+  travessiaLivreDeCarros,brechaAceitavelTravessia,grafoDoSliceUrbano} from '../src/simulation/npcGrafo.js';
 import {validarRedeCalcada,prepararFonteCalcada} from '../src/simulation/sidewalkSource.js';
 
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
@@ -58,11 +58,30 @@ ok('brecha: ETA ao corredor >= crossing_time_min_s',()=>{
     [{p:[10,0,5],speed:3,heading:[1,0,0]}],tempo),true);
   assert.equal(brechaAceitavelTravessia(a,b,
     [{p:[1,0,5],speed:0,heading:[1,0,0]}],tempo),true);
+  // Heading diagonal finito absurdo: hypot transbordava p/ Infinity,
+  // a direcao colapsava p/ [0,0] e o carro rapido era ignorado.
+  assert.equal(brechaAceitavelTravessia(a,b,
+    [{p:[-20,0,-15],speed:10,heading:[1.7e308,0,1.7e308]}],tempo),false);
+  assert.equal(brechaAceitavelTravessia(a,b,
+    [{p:[-20,0,-15],speed:10,heading:[1,0,1]}],tempo),false);
   // Sem heading não prova brecha no entorno imediato.
   assert.equal(brechaAceitavelTravessia(a,b,[{p:[20,0,5],speed:2}],tempo),false);
   assert.equal(brechaAceitavelTravessia(a,b,[{p:[40,0,5],speed:2}],tempo),true);
   // Sem tempo declarado, volta à regra legada do corredor.
   assert.equal(brechaAceitavelTravessia(a,b,[{p:[10,0,5],speed:2}]),true);
+  // Speed fora do domínio não é carro parado cedendo: NaN/negativa/
+  // string/ausente no corredor bloqueia, e rumo que cruza o corredor
+  // com ETA improvável não abre a brecha. Parado provado segue cedendo
+  // e velocidade desconhecida se afastando não prende o NPC.
+  for(const speed of [NaN,-9,'9',undefined,Infinity]){
+    assert.equal(travessiaLivreDeCarros(a,b,[{p:[1,0,5],speed}]),false,
+      `speed=${speed}`);
+    assert.equal(brechaAceitavelTravessia(a,b,
+      [{p:[-70,0,5],speed,heading:[1,0,0]}],tempo),false,`speed=${speed}`);
+  }
+  assert.equal(brechaAceitavelTravessia(a,b,
+    [{p:[20,0,5],speed:NaN,heading:[1,0,0]}],tempo),true);
+  assert.equal(travessiaLivreDeCarros(null,b,[]),false);
 });
 
 function grafoGap(){
@@ -112,6 +131,59 @@ ok('do_not_cross não roteia; alternativa é usada, sem alternativa sem rota',()
   assert.ok(validarGrafoNPC(semDesvio).avisos.some(a=>a.includes('do_not_cross')));
 });
 
+ok('validarGrafoNPC reprova nomeado sem lançar em dado malformado',()=>{
+  assert.equal(validarGrafoNPC(grafoGap()).ok,true);
+  // Entrada nula lançava TypeError e derrubava o fallback declarado
+  // de prepararFontePedonal em vez de reprovar com motivo.
+  for(const mut of [
+    g=>{g.nodes=[null,...g.nodes];},
+    g=>{g.edges=[null,...g.edges];},
+    g=>{g.spawns=[null];},
+    g=>{g.nodes='ab';},
+    g=>{g.edges={};},
+    g=>{g.spawns='a';},
+    // width_m Infinity/string/boolean passava no >0 sozinho.
+    g=>{g.edges[0].width_m=Infinity;},
+    g=>{g.edges[0].width_m='2';},
+    g=>{g.edges[0].width_m=true;},
+  ]){
+    const g=grafoGap();mut(g);
+    const v=validarGrafoNPC(g);
+    assert.equal(v.ok,false,JSON.stringify(v));
+    assert.ok(v.erros.length>0);
+  }
+  const largura=grafoGap();largura.edges[0].width_m=1.7;
+  assert.equal(validarGrafoNPC(largura).ok,true);
+  // Geometria/custo finitos absurdos passavam no gate e a rota saia
+  // com custo 1e308 (NPC andando para o infinito sem fallback).
+  for(const [mut,padrao] of [
+    [g=>{g.nodes[1].position=[1e308,0,0];},/posição inválida/],
+    [g=>{g.edges[0].cost_m=1e308;},/custo inválido/],
+    [g=>{g.edges[0].width_m=1e308;},/largura inválida/],
+  ]){
+    const g=grafoGap();mut(g);
+    const v=validarGrafoNPC(g);
+    assert.equal(v.ok,false,JSON.stringify(v));
+    assert.match(v.erros.join(';'),padrao);
+  }
+  // Nos tetos exatos (50 km/20 km/100 m) segue valido. Custo no teto
+  // vai na aresta de 20 km (coerente com a geometria); o nó a 50 km
+  // é o teto de coordenada, sem cost_m declarado na aresta dele.
+  const teto=grafoGap();teto.nodes[1].position=[20000,0,0];
+  teto.nodes[3].position=[50000,0,0];
+  teto.edges[0].cost_m=20000;teto.edges[0].width_m=100;
+  assert.equal(validarGrafoNPC(teto).ok,true);
+  // Posicao esparsa: p.every pula buraco, entao [,,] e [0,,0]
+  // aprovavam no gate SSOT e o NPC nascia [NaN,undefined,NaN]
+  // andando no lugar, sem fallback. Buraco reprova nomeado.
+  for(const posicao of [new Array(3),[0,,0],[,0,0],[0,0,]]){
+    const g=grafoGap();g.nodes[0].position=posicao;
+    const v=validarGrafoNPC(g);
+    assert.equal(v.ok,false,JSON.stringify(v));
+    assert.match(v.erros.join(';'),/posição inválida/);
+  }
+});
+
 ok('rede calçada sem control válido cai para fallback declarado',()=>{
   const node=(id,x,z,kind='corner',extra={})=>({id,position:[x,0,z],kind,...extra});
   const doc={schema:'boas/sidewalk-network-v1',status:'candidate',approved:false,
@@ -140,11 +212,66 @@ ok('rede calçada sem control válido cai para fallback declarado',()=>{
   // Gap carregando fase ped é contradição dura.
   doc.edges[1].ped_phase_min_s=12;
   assert.equal(validarRedeCalcada(doc).ok,false);
+  doc.edges[1].ped_phase_min_s=null;
+  // length_m/posicao absurdos: reprovam aqui (loader nao declara
+  // loaded) e a fonte cai no fallback sem lancar no GrafoNPC.
+  doc.edges[0].length_m=1e308;
+  assert.match(validarRedeCalcada(doc).erros.join(';'),/length_m invalido: e0/);
+  const f2=prepararFonteCalcada({doc,config:{crossing:{points:[[0,0,0],[10,0,0]]}}});
+  assert.equal(f2.fonte,'slice-urbano');assert.match(f2.motivo,/inválida/);
+  doc.edges[0].length_m=5;doc.nodes[1].position=[1e308,0,0];
+  assert.match(validarRedeCalcada(doc).erros.join(';'),/posição inválida/);
 });
 
-// Rede real do pipeline, quando o teste roda dentro do repo.
+ok('tempos de travessia absurdos reprovam nomeados (NPC nao espera para sempre)',()=>{
+  const grafo={schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
+    nodes:[{id:'a',position:[0,0,0]},{id:'b',position:[10,0,0]}],
+    edges:[{id:'cross',from:'a',to:'b',kind:'crossing',width_m:1.7,
+      crossing_time_min_s:1e308,espera_observacao_s:1e308,
+      control:ctl('gap_acceptance')}],spawns:[]};
+  const v=validarGrafoNPC(grafo);
+  assert.equal(v.ok,false);
+  assert.match(v.erros.join(';'),/espera_observacao_s inválida: cross/);
+  assert.match(v.erros.join(';'),/crossing_time_min_s inválido: cross/);
+  // Regra direta tambem fecha: brecha absurda nao vira gap_acceptance.
+  const regra=regraControleTravessia(grafo.edges[0]);
+  assert.equal(regra.rule,'do_not_cross');assert.equal(regra.valido,false);
+  // Dentro dos tetos generosos (brecha 120 s, observacao 60 s) segue valido.
+  grafo.edges[0].crossing_time_min_s=120;grafo.edges[0].espera_observacao_s=60;
+  assert.equal(validarGrafoNPC(grafo).ok,true);
+  assert.equal(regraControleTravessia(grafo.edges[0]).rule,'gap_acceptance');
+});
+
+ok('legado estrito: truthy coagido nao abre travessia',()=>{
+  // exige_trafego_livre:'false' e espera:'5' coagiam p/ gap valido
+  // sem brecha declarada; signal_group:123 virava wait de grupo que
+  // nenhuma fase emite. Tudo fecha do_not_cross invalido (fallback).
+  for(const extra of [{exige_trafego_livre:'false'},{exige_trafego_livre:1},
+      {espera_observacao_s:'5'},{espera_observacao_s:1e308},
+      {signal_group:123},{signal_group:{}}]){
+    const regra=regraControleTravessia(edge(extra));
+    assert.equal(regra.rule,'do_not_cross',JSON.stringify(extra));
+    assert.equal(regra.valido,false,JSON.stringify(extra));
+  }
+  assert.equal(regraControleTravessia(edge({signal_group:123,
+    control:ctl('wait_signal_phase',{signal_group:123})})).valido,false);
+  // Legado de verdade continua: boolean true, espera numerica, grupo string.
+  assert.equal(regraControleTravessia(edge({exige_trafego_livre:true})).rule,
+    'gap_acceptance');
+  assert.equal(regraControleTravessia(edge({espera_observacao_s:2})).rule,
+    'gap_acceptance');
+  assert.equal(regraControleTravessia(edge({signal_group:'ped'})).rule,
+    'wait_signal_phase');
+  // Grafo com o legado coagido reprova no validador (fallback, nao NPC preso).
+  const grafo={schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
+    nodes:[{id:'a',position:[0,0,0]},{id:'b',position:[0,0,10]}],
+    edges:[edge({exige_trafego_livre:'false'})],spawns:[]};
+  assert.equal(validarGrafoNPC(grafo).ok,false);
+});
+
+// Rede real versionada: ausência reprova (fail-closed).
 const realUrl=new URL('../public/data/sidewalk-network.json',import.meta.url);
-if(existsSync(realUrl)){
+{
   const doc=JSON.parse(readFileSync(realUrl,'utf8'));
   const v=validarRedeCalcada(doc);
   assert.equal(v.ok,true,v.erros.join(';'));
@@ -163,7 +290,20 @@ if(existsSync(realUrl)){
     'brechas_s',regras.filter(r=>r.rule==='gap_acceptance')
       .map(r=>r.crossing_time_min_s).join(','));
   n++;console.log('ok',n,'rede real: 1 wait + 9 gap declarados, nenhum inferido');
-}else{
-  console.log('rede real ausente neste checkout (teste sintético apenas)');
 }
+ok('opções null = padrão declarado no grafo NPC',()=>{
+  assert.equal(brechaAceitavelTravessia([0,0,0],[0,0,10],[],null),true);
+  assert.throws(()=>grafoDoSliceUrbano(null),/config\.crossing\.points inválido/);
+  assert.throws(()=>grafoDoSliceUrbano({crossing:{points:[[0,0,0],[1e308,0,0]]}}),
+    /config\.crossing\.points inválido/);
+  const g=new GrafoNPC(grafoGap());
+  assert.deepEqual(g.rota('a','d',null),g.rota('a','d',{}));
+  assert.deepEqual([...g.distancias('a',null)],[...g.distancias('a',{})]);
+  const reg=new RegistroBloqueios();
+  reg.bloquear('e1',null);assert.equal(reg.ativo('e1',0),true);
+  assert.throws(()=>new NPCGrafo(grafoGap(),null),/sem rota NPC undefined -> undefined/);
+  const npc=new NPCGrafo(grafoGap(),{origem:'a',destino:'d'});
+  assert.equal(npc.replanejar('a',null),true); // padrão sem forcar, sem lançar
+  assert.ok(npc.update(0.1,null).position.every(Number.isFinite));
+});
 console.log(`${n}/${n} verdes`);

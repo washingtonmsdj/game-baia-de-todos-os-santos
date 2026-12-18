@@ -60,6 +60,10 @@ html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}body{background:#
 #objetivo-tutorial [data-objetivo-titulo]{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#e5be57}
 #objetivo-tutorial [data-objetivo-texto]{margin-top:3px;font-size:14px;font-weight:700;line-height:1.35}
 #objetivo-tutorial [data-objetivo-dica]{margin-top:4px;font-size:11px;line-height:1.45;color:#bdd5dc}
+/* Linha da rua atual (bussola + objetivo): classe unica, sem cssText
+   duplicado nos dois modulos. */
+.hud-rua-atual{margin-top:2px;font-size:11px;font-weight:700;letter-spacing:.02em;color:#e5be57;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bussola-marcos .hud-rua-atual{text-align:center}
 .objetivo-trilho{height:5px;margin-top:7px;background:#ffffff22;border-radius:99px;overflow:hidden}
 .objetivo-trilho span{display:block;height:100%;width:0;background:#7fb069;border-radius:99px;transition:width .25s ease}
 @media(max-width:700px){#objetivo-tutorial{left:12px;bottom:176px;width:min(280px,calc(100vw - 24px))}}
@@ -68,7 +72,6 @@ html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}body{background:#
 .brand{top:12px;left:16px;text-shadow:0 1px 8px #0009}
 #status{top:12px;right:16px;padding:7px 10px;font-size:12px;max-width:300px}
 .actions{left:16px;top:50px;transform:scale(.92);transform-origin:top left}
-details#details{left:16px;top:94px;max-width:300px;opacity:.92}
 #runtime-hud{right:16px;bottom:48px;width:300px;max-width:300px;max-height:112px;overflow:hidden;font-size:10px;line-height:1.45;opacity:.88}
 #minimapa-corredor{right:16px;top:54px;width:150px;padding:6px}
 #minimapa-corredor canvas{width:150px;height:150px}
@@ -76,9 +79,8 @@ details#details{left:16px;top:94px;max-width:300px;opacity:.92}
 #bussola-marcos canvas{height:40px}
 #objetivo-tutorial{left:16px;bottom:48px;width:min(270px,calc(100vw - 32px));padding:8px 10px}
 .help{bottom:10px;padding:7px 10px;font-size:11px;opacity:.94}
-.hud details:last-of-type{display:none}
 @media(max-width:900px){#bussola-marcos{top:54px;width:min(320px,calc(100vw - 220px))}#runtime-hud{display:none}}
-@media(max-width:700px){#minimapa-corredor{right:10px;top:54px;width:112px}#minimapa-corredor canvas{width:112px;height:112px}#objetivo-tutorial{left:10px;bottom:44px;width:min(240px,calc(100vw - 20px))}.actions{left:10px}.brand{left:10px}details#details{display:none}}
+@media(max-width:700px){#minimapa-corredor{right:10px;top:54px;width:112px}#minimapa-corredor canvas{width:112px;height:112px}#objetivo-tutorial{left:10px;bottom:44px;width:min(240px,calc(100vw - 20px))}.actions{left:10px}.brand{left:10px}}
 
 /* Agente7 HUD/UI: diagnostico nao estica (top generico + bottom inline
    cobria o objetivo), paineis em zonas sem sobrepor centro/ajuda. */
@@ -98,11 +100,11 @@ details#details{left:16px;top:94px;max-width:300px;opacity:.92}
 @media(max-width:900px){#bussola-marcos{max-width:calc(100vw - 220px)}.hud details:has(>#diagnostics){bottom:168px}}
 @media(max-width:700px){.hud details:has(>#diagnostics){left:10px;bottom:158px;max-width:calc(100vw - 20px)}#status{max-width:calc(100vw - 150px)}}
 /* Agente3 rodada1 (2026-12-15): pente fino HUD.
-   - details#details duplicava ajuda(H)+objetivo+barra .help: some.
+   - details#details (duplicava ajuda/objetivo) removido do index.
    - diagnostico sai de cima do objetivo (bottom:178) p/ coluna esquerda livre.
    - bussola nao cobre botoes .actions (~400px) nem status/minimapa em telas medias.
    - status pode quebrar linha sem invadir o minimapa; runtime-hud com teto. */
-details#details{display:none}
+
 .hud details:has(>#diagnostics){top:94px;bottom:auto;left:16px}
 #bussola-marcos{width:min(340px,calc(100vw - 880px));min-width:200px}
 #status{white-space:normal;line-height:1.35;max-width:min(320px,38vw);text-align:right}
@@ -131,8 +133,7 @@ details#details{display:none}
 
 /* Lane 7 tela de inicio rodada 2 (2026-12-15): cartao de missao
    (Continuar/recorde/objetivo reais) + polimento visual do menu.
-   Fundo segue ilustracao SVG: captura real so com aprovacao do dono
-   (FUNDO_CAPTURA_MENU em telaInicio.js), sem asset pesado. */
+   Fundo: ilustracao SVG. */
 #tela-inicio::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 78% 18%,transparent 40%,#06141d66 100%),linear-gradient(90deg,#06141d55,transparent 55%)}
 .menu-painel{z-index:1;border-color:#e5be5766;box-shadow:0 24px 70px #000c,0 0 0 1px #0006}
 .menu-titulo{text-shadow:0 2px 18px #0009}
@@ -158,3 +159,11 @@ details#details{display:none}
    para o primeiro paint, aqui fica o refinamento pos-boot. */
 .menu-controles:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
 .menu-opcao-linha{min-height:36px}
+
+/* Acessibilidade (varredura a11y/pt-BR): foco visivel tambem fora do
+   menu inicial (acoes do HUD, pausa, ajuda, diagnostico) — antes so
+   .menu-* tinha outline proprio e o resto dependia do padrao do
+   navegador sobre fundo escuro. Movimento reduzido cobre as barras
+   de boot/objetivo, nao so a do menu. */
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.boot-barra span,.objetivo-trilho span{transition:none}}

@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
+import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 CROSSING_MAX_DISTANCE_M = 2.5
 SCHEMA = "bay-of-all-saints/r30a12-nav-links-v1"
@@ -17,12 +27,32 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _numero_finito(valor: object) -> float | None:
+    # bool é subclasse de int: True não é distância medida de 1 m.
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    numero = float(valor)
+    return numero if math.isfinite(numero) else None
+
+
+def _limite_valido(max_distance: float) -> float:
+    limite = _numero_finito(max_distance)
+    if limite is None or limite < 0:
+        raise ValueError(f"crossing-max-distance inválido: {max_distance!r}")
+    return limite
+
+
 def crossing_link(anchor: dict, nodes: dict[str, dict], max_distance: float) -> dict:
+    limite = _limite_valido(max_distance)
     crossing_id = str(anchor.get("osm_node_id") or "")
     nearest_id = str(anchor.get("nearest_nav_node_id") or "")
-    distance = float(anchor.get("nearest_nav_node_distance_m") or 0.0)
+    # Distância ausente/ilegível é evidência faltante, não 0 m: o produtor
+    # (r30a11) grava -1 como sentinela de "sem distância". Só número
+    # finito >= 0 prova o deslocamento; o resto bloqueia o link.
+    medida = _numero_finito(anchor.get("nearest_nav_node_distance_m"))
+    distance = medida if medida is not None and medida >= 0 else None
     exact_id = bool(crossing_id) and crossing_id == nearest_id and crossing_id in nodes
-    within_threshold = distance <= max_distance
+    within_threshold = distance is not None and distance <= limite
     approved = exact_id and within_threshold
     return {
         "source_object": anchor.get("source_object"),
@@ -69,6 +99,7 @@ def step_endpoint_anchors(graph: dict, nodes: dict[str, dict]) -> list[dict]:
 
 
 def build_contract(graph: dict, scene: dict, max_distance: float = CROSSING_MAX_DISTANCE_M) -> dict:
+    max_distance = _limite_valido(max_distance)
     nodes = {str(node["id"]): node for node in graph.get("nodes", [])}
     crossings = [crossing_link(anchor, nodes, max_distance) for anchor in scene.get("crossing_anchors", [])]
     steps = step_endpoint_anchors(graph, nodes)
@@ -97,20 +128,46 @@ def build_contract(graph: dict, scene: dict, max_distance: float = CROSSING_MAX_
     }
 
 
+def _ler_doc_objeto(path: Path) -> dict:
+    # Parser estrito SSOT: distância duplicada (99 depois 0,1) fazia a
+    # última vencer no json.loads cru e aprovava travessia longe como
+    # reviewed_candidate; NaN atravessava e raiz lista lançava
+    # AttributeError opaco (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
+
+
+def _fonte_relativa(path: Path) -> str:
+    # Caminho absoluto da máquina de autoria não entra em artefato
+    # versionado (anti-gambiarra do AGENTS.md): dentro do repo vai o
+    # caminho relativo; fora, só o nome.
+    try:
+        return path.resolve().relative_to(
+            Path(__file__).resolve().parents[2]).as_posix()
+    except ValueError:
+        return path.name
+
+
 def main() -> None:
     args = parse_args()
     graph_path = Path(args.graph)
     scene_path = Path(args.scene)
     output_path = Path(args.output)
-    graph = json.loads(graph_path.read_text(encoding="utf-8"))
-    scene = json.loads(scene_path.read_text(encoding="utf-8"))
+    graph = _ler_doc_objeto(graph_path)
+    scene = _ler_doc_objeto(scene_path)
     contract = build_contract(graph, scene, args.crossing_max_distance)
     contract["sources"] = {
-        "graph": str(graph_path.resolve()),
-        "scene": str(scene_path.resolve()),
+        "graph": _fonte_relativa(graph_path),
+        "scene": _fonte_relativa(scene_path),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(contract, ensure_ascii=False, indent=2), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(contract, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps(contract["stats"], ensure_ascii=False, indent=2))
 
 

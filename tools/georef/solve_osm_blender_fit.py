@@ -13,22 +13,44 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
+import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/georef
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 R = 6378137.0
 MAX_LAT = 85.0511287798066
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "objects" duplicado fazia a última vencer no
+    # json.loads cru e trocava os anchors do fit em silêncio; centro
+    # NaN saía literal no relatório (JSON que o runtime rejeita) e raiz
+    # lista lançava AttributeError em vez de reprovar nomeado (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def mercator(lat: float, lon: float) -> tuple[float, float]:
@@ -247,6 +269,12 @@ def main() -> int:
 
     if args.min_anchors < 3:
         raise SystemExit("--min-anchors deve ser >= 3 para validação espacial")
+    # Limiar não-finito/negativo fraudava a qualidade (--target-rms inf
+    # aprovava RMS qualquer como candidate) e saía literal no relatório.
+    for nome, valor in (("--max-residual", args.max_residual),
+                        ("--target-rms", args.target_rms)):
+        if not math.isfinite(valor) or valor < 0:
+            raise SystemExit(f"{nome} deve ser finito e >= 0")
     hints = load_json(args.hints)
     ways = parse_osm(args.osm)
 
@@ -266,7 +294,7 @@ def main() -> int:
             "notes": ["Nenhuma transformação foi promovida ou aplicada."],
         }
         write_json(args.output, payload)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
         return 2
 
     raw = fit_similarity(anchors)
@@ -302,7 +330,7 @@ def main() -> int:
         "rotation_deg": robust["rotation_epsg3857_to_blender_deg"],
         "origin_wgs84": robust["blender_origin_wgs84"],
         "removed_outliers": len(robust["removed_outliers"]),
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

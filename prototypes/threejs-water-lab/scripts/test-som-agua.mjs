@@ -14,6 +14,21 @@ test('candidato valida e segue não aprovado', () => {
   assert.equal(CANDIDATE_WATER_AMBIENT_AUDIO.approved, false);
   assert.equal(validateWaterAmbientAudio({ ...CANDIDATE_WATER_AMBIENT_AUDIO, masterGain: 2 }).ok, false);
   assert.equal(validateWaterAmbientAudio(null).ok, false);
+  // Regressão: config absurda passava no gate — alcance gigante fazia
+  // a margem soar cheia a 5 km e escala de altura gigante anulava o
+  // olho alto. Gate reprova; mix com config inválida é silêncio.
+  for (const patch of [
+    { audibleDistanceM: 1e308 },
+    { heightScaleM: 1e308 },
+    { heightScaleM: 1e-308 },
+    { boatFullSpeedMps: 1e-308 },
+    { boatFullSpeedMps: 1e308 },
+  ]) {
+    const cfg = { ...CANDIDATE_WATER_AMBIENT_AUDIO, ...patch };
+    assert.equal(validateWaterAmbientAudio(cfg).ok, false, JSON.stringify(patch));
+  }
+  const absurdo = { ...CANDIDATE_WATER_AMBIENT_AUDIO, audibleDistanceM: 1e308 };
+  assert.equal(ambientWaterMix({ distanceToWaterM: 5000, config: absurdo }).shore, 0);
 });
 
 test('qualidade off/inválida/mudo/volume zero = silêncio', () => {
@@ -29,6 +44,10 @@ test('qualidade off/inválida/mudo/volume zero = silêncio', () => {
   }
   assert.equal(audioQualityPreset('low').layers.length, 2);
   assert.equal(audioQualityPreset('nope'), null);
+  // Regressão: chave herdada do protótipo virava preset fantasma.
+  for (const quality of ['constructor', '__proto__', 'toString']) {
+    assert.equal(audioQualityPreset(quality), null, quality);
+  }
 });
 
 test('sem distância e fora da água não inventa margem', () => {
@@ -36,6 +55,45 @@ test('sem distância e fora da água não inventa margem', () => {
   assert.equal(mix.source, 'none');
   assert.equal(mix.shore, 0);
   assert.equal(mix.openWater, 0);
+});
+
+test('sobre a água sem distância: água aberta soa, margem não afirmada', () => {
+  // Regressão: overWater era aceito pelo núcleo (e calculado pelo
+  // runtime via isWaterAt) mas ignorado — píer/veículo sobre a baía
+  // sem campo de margem caía no silêncio 'none'.
+  const mix = ambientWaterMix({ mode: 'A PÉ', overWater: true });
+  assert.equal(mix.source, 'over-water');
+  assert.ok(mix.openWater > 0.25);
+  assert.equal(mix.shore, 0);
+  assert.equal(mix.proximity, 0);
+  // Coagido não inventa o fato; com distância medida, ela segue a fonte.
+  for (const overWater of ['false', 'true', 1, []]) {
+    assert.equal(ambientWaterMix({ overWater }).source, 'none', JSON.stringify(overWater));
+  }
+  const comDistancia = ambientWaterMix({ overWater: true, distanceToWaterM: 200 });
+  assert.equal(comDistancia.source, 'distance');
+  assert.equal(comDistancia.shore, 0);
+  assert.ok(comDistancia.openWater > 0.25);
+});
+
+test('aboard/muted/blend coagidos não inventam água nem silenciam', () => {
+  // Regressão: aboard:'false' truthy declarava in-water + casco sem
+  // distância; muted:'false' silenciava; blend '0.5' coagia no clamp.
+  for (const aboard of ['false', 'true', 1, []]) {
+    const mix = ambientWaterMix({ aboard });
+    assert.equal(mix.source, 'none', JSON.stringify(aboard));
+    assert.equal(mix.openWater + mix.boat, 0);
+  }
+  assert.ok(ambientWaterMix({ muted: 'false', distanceToWaterM: 3 }).shore > 0);
+  assert.equal(ambientWaterMix({ muted: true, distanceToWaterM: 3 }).shore, 0);
+  for (const underwaterBlend of ['0.5', [0.5], true]) {
+    const mix = ambientWaterMix({ mode: 'MERGULHO', underwaterBlend });
+    assert.equal(mix.underwater, 0, JSON.stringify(underwaterBlend));
+    assert.ok(mix.openWater > 0);
+  }
+  // Caminho válido intacto.
+  assert.equal(ambientWaterMix({ aboard: true }).source, 'in-water');
+  assert.ok(ambientWaterMix({ mode: 'MERGULHO', underwaterBlend: 0.5 }).underwater > 0);
 });
 
 test('margem perto soa, longe some, fade monotônico', () => {
@@ -69,6 +127,16 @@ test('submerso cruza para abafado e apaga superfície', () => {
   assert.ok(deep.underwater > 0.35);
   assert.equal(deep.openWater, 0);
   assert.ok(deep.filters.underwaterHz < 260);
+});
+
+test('blend submerso NaN nao envenena o mix (regressao)', () => {
+  const nan = ambientWaterMix({ mode: 'MERGULHO', underwaterBlend: NaN });
+  for (const v of [nan.shore, nan.openWater, nan.underwater, nan.filters.underwaterHz]) {
+    assert.ok(Number.isFinite(v), `valor nao-finito no mix: ${v}`);
+  }
+  assert.equal(nan.underwater, 0); // NaN declarado = superficie, nao silencio total
+  assert.ok(nan.openWater > 0);
+  assert.ok(ambientWaterMix({ mode: 'MERGULHO', underwaterBlend: Infinity }).underwater > 0.35);
 });
 
 test('barco: casco cresce com velocidade, parado só lapida', () => {
@@ -123,6 +191,7 @@ function fakeContextClass() {
     createOscillator() { const n = new FakeNode('osc'); made.oscs.push(n); return n; }
     createBuffer(ch, len, rate) { const data = new Float32Array(len); return { getChannelData: () => data, length: len, sampleRate: rate }; }
     async resume() { this.state = 'running'; }
+    async suspend() { this.state = 'suspended'; }
     async close() { made.closed = true; this.state = 'closed'; }
   }
   return { FakeAudioContext, made };
@@ -158,6 +227,37 @@ await testAsync('update aplica ganhos/filtro/pan e mute zera master', async () =
   assert.ok(made.sources.every((s) => s.stopped));
 });
 
+await testAsync('mix absurdo satura na régua do núcleo, sem estourar o AudioParam', async () => {
+  const { FakeAudioContext, made } = fakeContextClass();
+  const audio = createWaterAmbientAudio({ AudioContextCtor: FakeAudioContext });
+  await audio.unlock();
+  // Antes: ganho 1e308/-5, pan 1e308 e filtro -100/1e308 Hz iam
+  // crus ao parâmetro (estouro) e ao snapshot.
+  const snap = audio.update({
+    master: 1e308, shore: -5, shoreFar: 2, openWater: '0.5',
+    underwater: true, boat: 1e308, pan: 1e308, source: {},
+    filters: { shoreHz: -100, openWaterHz: 1e308, underwaterHz: '220', boatHz: 0 },
+  });
+  assert.deepEqual(snap.gains, {
+    master: 1, shore: 0, shoreFar: 1, openWater: 0, underwater: 0, boat: 1,
+  });
+  assert.equal(snap.pan, 1);
+  assert.equal(snap.source, 'none');
+  assert.ok(made.gains.every((g) => g.gain.value >= 0 && g.gain.value <= 1));
+  assert.ok(made.panners.every((p) => p.pan.value >= -1 && p.pan.value <= 1));
+  // Filtro inválido mantém o anterior (600); absurdo satura audível.
+  assert.deepEqual(made.filters.map((f) => f.frequency.value), [600, 20000, 600, 600]);
+  // Mix válido do núcleo segue exato.
+  const mix = ambientWaterMix({ distanceToWaterM: 3, shoreBearingRad: Math.PI / 2 });
+  const valido = audio.update(mix);
+  assert.equal(valido.gains.master, mix.master);
+  assert.equal(valido.gains.shore, mix.shore);
+  assert.equal(valido.pan, mix.pan);
+  assert.equal(valido.source, mix.source);
+  assert.equal(made.filters[0].frequency.value, mix.filters.shoreHz);
+  audio.dispose();
+});
+
 await testAsync('sem WebAudio ou off: desligado declarado, sem exceção', async () => {
   const none = createWaterAmbientAudio({ AudioContextCtor: null });
   assert.equal(none.snapshot.state, 'unavailable');
@@ -165,6 +265,80 @@ await testAsync('sem WebAudio ou off: desligado declarado, sem exceção', async
   const off = createWaterAmbientAudio({ quality: 'off', AudioContextCtor: null });
   assert.equal(off.snapshot.state, 'disabled');
   assert.equal(off.snapshot.enabled, false);
+});
+
+await testAsync('suspender/retomar: gesto pausado nao retoma, idempotente', async () => {
+  const { FakeAudioContext } = fakeContextClass();
+  const audio = createWaterAmbientAudio({ AudioContextCtor: FakeAudioContext });
+  assert.equal(audio.suspender().suspenso, true); // antes do gesto: intencao declarada
+  assert.equal((await audio.unlock()).state, 'suspended'); // nasce suspenso, nao toca no menu
+  await audio.unlock(); // clique na pausa/menu nao retoma
+  assert.equal(audio.snapshot.state, 'suspended');
+  audio.suspender(); // idempotente
+  assert.equal(audio.retomar().state, 'running');
+  assert.equal(audio.snapshot.suspenso, false);
+  audio.retomar(); // idempotente
+  assert.equal(audio.suspender().state, 'suspended');
+  assert.equal(audio.snapshot.suspenso, true);
+  audio.dispose();
+});
+
+await testAsync('dispose terminal: gesto/frame tardios nao ressuscitam (regressao)', async () => {
+  const { FakeAudioContext, made } = fakeContextClass();
+  const audio = createWaterAmbientAudio({ AudioContextCtor: FakeAudioContext });
+  await audio.unlock();
+  audio.update(ambientWaterMix({ distanceToWaterM: 3 }));
+  assert.equal(made.sources.length, 4);
+  const snap = audio.dispose();
+  assert.equal(snap.state, 'descartado');
+  assert.equal(snap.gains, null);
+  assert.equal(made.closed, true);
+  // Antes: unlock tardio recriava contexto+4 camadas e voltava a
+  // 'running'; setMuted/suspender tardios comandavam o bus.
+  const tardio = await audio.unlock();
+  assert.equal(tardio.state, 'descartado');
+  assert.equal(tardio.unlocked, false);
+  assert.deepEqual(tardio.layers, []);
+  assert.equal(made.sources.length, 4);
+  audio.update(ambientWaterMix({ distanceToWaterM: 3 }));
+  assert.equal(audio.snapshot.gains, null);
+  assert.equal(audio.setMuted(true).bus.muted, false);
+  assert.equal(audio.suspender().suspenso, false);
+  assert.deepEqual(audio.snapshot.bus.suspensoes, []);
+  audio.dispose(); // idempotente
+  assert.equal(audio.snapshot.state, 'descartado');
+});
+
+test('opções null caem no padrão declarado (mix/construtor)', () => {
+  assert.deepEqual(ambientWaterMix(null), ambientWaterMix());
+  const audio = createWaterAmbientAudio(null);
+  assert.equal(typeof audio.update, 'function');
+  audio.dispose();
+});
+
+await testAsync('valor lançado ilegível no unlock vira erro declarado', async () => {
+  // createBuffer lançando Object.create(null): o catch lançava de
+  // novo no String(e?.message ?? e) e o unlock rejeitava.
+  class CtorIlegivel {
+    constructor() {
+      this.state = 'running'; this.currentTime = 0; this.sampleRate = 44100;
+      this.destination = {};
+    }
+    createGain() { return { gain: { value: 0 }, connect() {}, disconnect() {} }; }
+    createDynamicsCompressor() { return { connect() {}, disconnect() {} }; }
+    createBufferSource() {
+      return { buffer: null, loop: false, connect() {}, start() {}, stop() {}, disconnect() {} };
+    }
+    createBuffer() { throw Object.create(null); }
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+  }
+  const audio = createWaterAmbientAudio({ AudioContextCtor: CtorIlegivel });
+  const snap = await audio.unlock();
+  assert.equal(snap.state, 'erro');
+  assert.match(snap.erro, /erro sem mensagem/);
+  assert.deepEqual(snap.layers, []);
+  audio.dispose();
 });
 
 console.log(`\n${passed}/${passed} verdes`);

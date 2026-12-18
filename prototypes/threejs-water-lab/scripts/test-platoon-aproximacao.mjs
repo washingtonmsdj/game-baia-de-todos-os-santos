@@ -28,7 +28,7 @@ const novaSim = () => new UrbanSimulation({
   crossing: { points: rede.crossings[0].points },
   phases: fasesReais, routes: fixture.routes, viagens,
   planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
-}, 4.8);
+},{comprimento:4.8,largura:2.05});
 const isolar = (sim, manter) => {
   sim.cars.forEach((c) => { if (!manter.includes(c)) { c.estadoViagem = 'sem-destino'; c.p = [1000 + c.id * 20, 0, 1000]; c.speed = 0; } });
   sim.pedestrians.forEach((p) => { p.wait = 999; p.crossing = false; });
@@ -77,6 +77,49 @@ teste('verde acaba antes da linha: seguidor sai do platoon e para', () => {
   sim.phaseIndex = 1; sim.phaseTime = 0; // amarelo main
   for (let i = 0; i < 5 * 60; i++) sim.update(1 / 60, null);
   assert.equal(seguidor.platoonRole, null, 'seguidor dissolvido do platoon');
+  assert.equal(seguidor.entered, false);
+  assert.ok(seguidor.s <= seguidor.route.stop + 0.05, `parou na linha (s=${seguidor.s.toFixed(2)} stop=${seguidor.route.stop.toFixed(2)})`);
+});
+
+teste('lider admitido no fim do verde nao cruza no vermelho', () => {
+  const sim = novaSim();
+  const lider = porGrupo(sim, 'main');
+  isolar(sim, [lider]);
+  lider.wait = 10;
+  porNaRota(lider, lider.route.stop - 16); lider.speed = 0;
+  sim.phaseIndex = 0; sim.phaseTime = 13.9; // 0,1 s de verde main restante
+  sim.update(1 / 60, null);
+  assert.equal(sim.snapshot().platoon.leader, lider.id, 'admitido ainda no verde');
+  // Fases sem demanda sao puladas e o proximo verde main pode chegar
+  // dentro da janela: o que nao pode e passar da linha fora dele.
+  let passouForaDoVerde = false, dissolvido = false;
+  for (let i = 0; i < 10 * 60; i++) {
+    sim.update(1 / 60, null);
+    if (lider.platoonRole === null) dissolvido = true;
+    if (sim.phase.group !== 'main' && lider.s > lider.route.stop + 0.05) passouForaDoVerde = true;
+  }
+  assert.equal(dissolvido, true, 'lider dissolvido ao perder o verde antes da linha');
+  assert.equal(passouForaDoVerde, false, 'nao cruzou a linha fora do verde main');
+});
+
+teste('seguidor promovido apos saida do lider nao cruza no vermelho', () => {
+  const sim = novaSim();
+  const lider = porGrupo(sim, 'main');
+  const seguidor = sim.cars.find((c) => c !== lider);
+  seguidor.route = sim.prepararRota(viagens[lider.id]);
+  isolar(sim, [lider, seguidor]);
+  lider.wait = 10; seguidor.wait = 5;
+  porNaRota(lider, lider.route.stop - 2); lider.speed = 0;
+  porNaRota(seguidor, seguidor.route.stop - 9.5); seguidor.speed = 0;
+  sim.phaseIndex = 0; sim.phaseTime = 0;
+  sim.update(1 / 60, null);
+  assert.equal(seguidor.platoonRole, 'follower');
+  // Lider ja saiu do raio do cruzamento e o verde main acabou com o
+  // seguidor ainda antes da linha: a promocao a lider nao o isenta.
+  porNaRota(lider, lider.route.stop + 30); lider.entered = true; lider.speed = 5;
+  sim.phaseIndex = 3; sim.phaseTime = 0; // verde side = vermelho main
+  for (let i = 0; i < 5 * 60; i++) sim.update(1 / 60, null);
+  assert.equal(seguidor.platoonRole, null, 'promovido dissolvido do platoon');
   assert.equal(seguidor.entered, false);
   assert.ok(seguidor.s <= seguidor.route.stop + 0.05, `parou na linha (s=${seguidor.s.toFixed(2)} stop=${seguidor.route.stop.toFixed(2)})`);
 });

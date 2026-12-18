@@ -38,7 +38,12 @@ export const AUDIO_QUALITY = Object.freeze({
   high:   Object.freeze({ layers: Object.freeze(['shore', 'shoreFar', 'openWater', 'underwater', 'boat']) }),
 });
 
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
+// NaN vira 0 declarado: blend submerso NaN envenenava ganhos/filtros
+// do mix (adaptador zerava tudo no setParam, água muda no mergulho).
+// Não-número idem: '0.5'/[0.5]/true coagiam no Math.min e fingiam
+// blend medido; Infinity segue saturando em 1 (contrato do teste).
+const clamp01 = (v) => (typeof v !== 'number' || Number.isNaN(v)
+  ? 0 : Math.min(1, Math.max(0, v)));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -51,17 +56,30 @@ export function validateWaterAmbientAudio(doc) {
   for (const key of ['masterGain', 'shoreGain', 'openWaterGain', 'underwaterGain', 'boatGain']) {
     if (!finite(doc[key]) || doc[key] < 0 || doc[key] > 1) errors.push(`${key} deve ser 0..1`);
   }
+  // Tetos de sanidade (mesma régua da espuma): sem eles, dado absurdo
+  // passava no gate — audibleDistanceM gigante fazia a margem soar
+  // cheia a quilômetros, heightScaleM gigante anulava o olho alto e
+  // boatFullSpeedMps ínfimo saturava o casco parado. Candidatos:
+  // 90 m / 35 m / 8 m/s; tetos generosos, não ajuste fino.
   if (!finite(doc.audibleDistanceM) || !finite(doc.fullDistanceM)
-      || doc.fullDistanceM < 0 || doc.audibleDistanceM <= doc.fullDistanceM) {
-    errors.push('distâncias exigem 0 <= fullDistanceM < audibleDistanceM');
+      || doc.fullDistanceM < 0 || doc.audibleDistanceM <= doc.fullDistanceM
+      || doc.audibleDistanceM > 500) {
+    errors.push('distâncias exigem 0 <= fullDistanceM < audibleDistanceM <= 500');
   }
-  if (!finite(doc.heightScaleM) || doc.heightScaleM <= 0) errors.push('heightScaleM deve ser > 0');
-  if (!finite(doc.boatFullSpeedMps) || doc.boatFullSpeedMps <= 0) errors.push('boatFullSpeedMps deve ser > 0');
+  if (!finite(doc.heightScaleM) || doc.heightScaleM < 1 || doc.heightScaleM > 500) {
+    errors.push('heightScaleM deve ser 1..500');
+  }
+  if (!finite(doc.boatFullSpeedMps) || doc.boatFullSpeedMps < 1
+      || doc.boatFullSpeedMps > 30) {
+    errors.push('boatFullSpeedMps deve ser 1..30');
+  }
   return { ok: errors.length === 0, errors };
 }
 
 export function audioQualityPreset(quality = 'medium') {
-  return AUDIO_QUALITY[quality] ?? null;
+  // Só chave própria: 'constructor'/'__proto__' herdados do Object
+  // viravam preset fantasma (truthy sem layers).
+  return Object.hasOwn(AUDIO_QUALITY, quality) ? AUDIO_QUALITY[quality] : null;
 }
 
 const ZERO_MIX = Object.freeze({
@@ -75,22 +93,39 @@ const ZERO_MIX = Object.freeze({
 // distanceToWaterM (null = sem dado), shoreBearingRad relativo à
 // câmera (null = centro), mode/aboard/overWater, velocidade do
 // barco/corrente, altura do olho sobre a superfície, blend submerso.
-export function ambientWaterMix({
-  distanceToWaterM = null, shoreBearingRad = null,
-  mode = 'A PÉ', aboard = false, overWater = false,
-  boatSpeedMps = 0, currentSpeedMps = 0,
-  eyeHeightAboveWaterM = null, underwaterBlend = 0,
-  muted = false, volume = 1,
-  quality = 'medium', config = CANDIDATE_WATER_AMBIENT_AUDIO,
-} = {}) {
+export function ambientWaterMix(opcoes = {}) {
+  // Opções não-objeto (null de save/URL/config) lançavam TypeError
+  // opaco na desestruturação; fora do contrato vale o padrão
+  // inteiro declarado (mesma régua de planoCsm2/configSombra).
+  if (!opcoes || typeof opcoes !== 'object') opcoes = {};
+  const {
+    distanceToWaterM = null, shoreBearingRad = null,
+    mode = 'A PÉ', aboard = false, overWater = false,
+    boatSpeedMps = 0, currentSpeedMps = 0,
+    eyeHeightAboveWaterM = null, underwaterBlend = 0,
+    muted = false, volume = 1,
+    quality = 'medium', config = CANDIDATE_WATER_AMBIENT_AUDIO,
+  } = opcoes;
   const preset = audioQualityPreset(quality);
   if (!preset || preset.layers.length === 0) return { ...ZERO_MIX };
   if (!validateWaterAmbientAudio(config).ok) return { ...ZERO_MIX };
-  if (muted || !finite(volume) || volume <= 0) return { ...ZERO_MIX };
+  // Booleanos estritos (família URL/save): aboard:'false' truthy
+  // declarava 'in-water' e ligava casco/água aberta sem distância
+  // nenhuma — ouvir a baía sem fato, o que o núcleo promete não
+  // inventar. muted:'false' idem silenciava o não-mudo.
+  if (muted === true || !finite(volume) || volume <= 0) return { ...ZERO_MIX };
+  const embarcado = aboard === true;
 
-  const inWater = aboard || mode === 'BARCO' || mode === 'NADANDO' || mode === 'MERGULHO';
+  const inWater = embarcado || mode === 'BARCO' || mode === 'NADANDO' || mode === 'MERGULHO';
+  // Sobre a água (píer/ponte/veículo sobre a baía) também é fato
+  // medido pelo runtime (isWaterAt), não proximidade inventada: sem
+  // distância da margem, a água aberta soa e a margem segue não
+  // afirmada. Antes overWater era aceito e ignorado — silêncio
+  // declarado encostado/sobre a água quando o campo da margem faltava.
+  // Booleano estrito, mesma régua de aboard/muted.
+  const sobreAgua = overWater === true;
   const hasDistance = finite(distanceToWaterM) && distanceToWaterM >= 0;
-  if (!inWater && !hasDistance) return { ...ZERO_MIX };
+  if (!inWater && !sobreAgua && !hasDistance) return { ...ZERO_MIX };
 
   // Proximidade da margem: 1 junto à água, 0 no limite audível.
   // Dentro da água sem distância conhecida, margem não é afirmada.
@@ -112,12 +147,12 @@ export function ambientWaterMix({
   const currentBoost = finite(currentSpeedMps)
     ? 1 + 0.35 * clamp01(Math.abs(currentSpeedMps) / 1.5) : 1;
   const openWater = preset.layers.includes('openWater')
-    ? config.openWaterGain * (inWater ? 1 : proximity * 0.55)
+    ? config.openWaterGain * (inWater || sobreAgua ? 1 : proximity * 0.55)
       * heightFactor * surface * currentBoost
     : 0;
   const speed01 = finite(boatSpeedMps)
     ? clamp01(Math.abs(boatSpeedMps) / config.boatFullSpeedMps) : 0;
-  const boat = preset.layers.includes('boat') && aboard
+  const boat = preset.layers.includes('boat') && embarcado
     ? config.boatGain * (0.18 + 0.82 * speed01) * surface
     : 0;
   const underwater = config.underwaterGain * blend;
@@ -131,7 +166,7 @@ export function ambientWaterMix({
     boat: clamp01(boat),
     // Rumo da margem vira pan; sem rumo, centro (não inventa lado).
     pan: finite(shoreBearingRad) ? clamp(Math.sin(shoreBearingRad), -1, 1) * 0.7 : 0,
-    source: inWater ? 'in-water' : 'distance',
+    source: inWater ? 'in-water' : (hasDistance ? 'distance' : 'over-water'),
     proximity,
     filters: {
       shoreHz: 620 + 260 * proximity,

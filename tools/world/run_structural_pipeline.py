@@ -9,9 +9,63 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
+
+def ler_doc_objeto(path: Path) -> dict:
+    """Artefato intermediário pelo parser estrito SSOT.
+
+    O orquestrador decide gate a partir destes documentos (qualidade do
+    fit, status da cobertura): com ``json.loads`` cru, chave duplicada
+    fazia a última vencer — ``"quality":"weak","quality":"candidate"``
+    aprovava fit fraco e gerava a referência Blender —, ``NaN``
+    atravessava e raiz lista crashava com ``AttributeError`` opaco
+    (sonda 18/12).
+    """
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise SystemExit(f"artefato inválido {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"artefato inválido {path}: raiz não é objeto")
+    return doc
+
+
+def campo_objeto(doc: dict, campo: str, path: Path) -> dict:
+    valor = doc.get(campo)
+    if valor is None:
+        return {}
+    if not isinstance(valor, dict):
+        raise SystemExit(
+            f"artefato inválido {path}: {campo} não é objeto")
+    return valor
+
+
+def validar_limiares(args) -> None:
+    # Limiar não-finito passava no ``< 0`` (--dem-osm-minimum-margin-m
+    # nan) e só reprovava rio abaixo, depois de extração/QA já rodarem;
+    # a régua é a mesma dos scripts chamados.
+    if args.min_anchors < 3:
+        raise SystemExit("--min-anchors deve ser >= 3 para validação espacial")
+    for nome, valor in (
+            ("--max-residual", args.max_residual),
+            ("--target-rms", args.target_rms),
+            ("--boundary-margin-m", args.boundary_margin_m),
+            ("--near-miss-m", args.near_miss_m),
+            ("--dem-osm-minimum-margin-m", args.dem_osm_minimum_margin_m)):
+        if not math.isfinite(valor) or valor < 0:
+            raise SystemExit(f"{nome} deve ser finito e >= 0")
 
 
 def run(command: list[str], label: str, allowed_returncodes: set[int] | None = None) -> int:
@@ -54,6 +108,7 @@ def main() -> int:
     parser.add_argument("--allow-insufficient-dem-coverage", action="store_true", help="diagnóstico somente; não transforma falta de cobertura em dado válido")
     parser.add_argument("--allow-weak-fit", action="store_true")
     args = parser.parse_args()
+    validar_limiares(args)
 
     root = Path(__file__).resolve().parents[2]
     osm = args.osm.resolve()
@@ -69,8 +124,6 @@ def main() -> int:
         raise SystemExit("--audit-road-profiles exige --dem")
     if args.dem_statistics and not args.dem:
         raise SystemExit("--dem-statistics exige --dem")
-    if args.dem_osm_minimum_margin_m < 0:
-        raise SystemExit("--dem-osm-minimum-margin-m não pode ser negativo")
 
     capture_bounds_source = resolve_capture_bounds_source(osm, args.capture_bounds_source)
 
@@ -125,9 +178,18 @@ def main() -> int:
             "QA de cobertura DEM <-> janela estrutural",
             allowed_returncodes={0, 2} if args.allow_insufficient_dem_coverage else {0},
         )
-        coverage_data = json.loads(dem_osm_coverage.read_text(encoding="utf-8"))
+        coverage_data = ler_doc_objeto(dem_osm_coverage)
         dem_coverage_status = coverage_data.get("status")
-        dem_coverage_target_kind = (coverage_data.get("target") or {}).get("kind")
+        if dem_coverage_status is not None and not isinstance(
+                dem_coverage_status, str):
+            raise SystemExit(
+                f"artefato inválido {dem_osm_coverage}: status não é texto")
+        dem_coverage_target_kind = campo_objeto(
+            coverage_data, "target", dem_osm_coverage).get("kind")
+        if dem_coverage_target_kind is not None and not isinstance(
+                dem_coverage_target_kind, str):
+            raise SystemExit(
+                f"artefato inválido {dem_osm_coverage}: target.kind não é texto")
         if returncode == 2:
             print("WARNING: cobertura DEM insuficiente mantida apenas para diagnóstico por opção explícita.")
 
@@ -162,8 +224,10 @@ def main() -> int:
         "--target-rms", str(args.target_rms),
     ], "Fit OSM -> Blender")
 
-    fit_data = json.loads(fit.read_text(encoding="utf-8"))
+    fit_data = ler_doc_objeto(fit)
     quality = fit_data.get("quality")
+    if quality is not None and not isinstance(quality, str):
+        raise SystemExit(f"artefato inválido {fit}: quality não é texto")
     if quality not in {"candidate", "strong_candidate"} and not args.allow_weak_fit:
         raise SystemExit(f"Fit não atingiu gate mínimo: {quality}. Referência Blender não será gerada.")
 
@@ -192,7 +256,15 @@ def main() -> int:
         transport_command.extend(["--capture-id", args.capture_id])
     run(transport_command, "Sentidos, faixas, restrições e transporte coletivo OSM")
 
-    topology_data = json.loads(topology.read_text(encoding="utf-8"))
+    topology_data = ler_doc_objeto(topology)
+    topology_review_items = campo_objeto(
+        topology_data, "summary", topology).get("review_items")
+    if topology_review_items is not None and (
+            isinstance(topology_review_items, bool)
+            or not isinstance(topology_review_items, int)
+            or topology_review_items < 0):
+        raise SystemExit(
+            f"artefato inválido {topology}: summary.review_items inválido")
     summary = {
         "output_dir": str(output_dir),
         "osm_structure": str(structure),
@@ -209,11 +281,11 @@ def main() -> int:
         "capture_bounds_source": str(capture_bounds_source) if capture_bounds_source else None,
         "dem_road_profiles": str(road_profiles) if args.audit_road_profiles else None,
         "fit_quality": quality,
-        "topology_review_items": (topology_data.get("summary") or {}).get("review_items"),
+        "topology_review_items": topology_review_items,
         "next_step": "revisar QA topológico/DEM/fit e importar structural_reference.json no Blender",
     }
     print("\n== Pipeline concluído ==")
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

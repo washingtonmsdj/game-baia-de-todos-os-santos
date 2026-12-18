@@ -40,12 +40,16 @@ from pathlib import Path
 
 try:
     from tools.runtime.crossing_control import (
-        SIGNALIZED_TYPES, decide_crossing_control,
+        PED_CLEARANCE_S, PED_SPEED_MPS, SIGNALIZED_TYPES,
+        decide_crossing_control, timing_travessia,
         validate_crossing_control)
+    from tools.runtime.json_estrito import carregar_json_estrito
 except ImportError:  # script rodado de dentro de tools/runtime
     from crossing_control import (  # noqa: E402
-        SIGNALIZED_TYPES, decide_crossing_control,
+        PED_CLEARANCE_S, PED_SPEED_MPS, SIGNALIZED_TYPES,
+        decide_crossing_control, timing_travessia,
         validate_crossing_control)
+    from json_estrito import carregar_json_estrito  # noqa: E402
 
 SCHEMA = "boas/signal-nodes-v1"
 GENERATED_BY = "tools/runtime/signal_nodes.py"
@@ -69,7 +73,7 @@ def _heading(frm, to) -> float:
     return math.atan2(to[0] - frm[0], to[2] - frm[2])
 
 
-def derive_signal_nodes(slice_doc, *, ped_speed_mps=1.2, ped_clearance_s=2):
+def derive_signal_nodes(slice_doc):
     """Deriva o documento signal-nodes do slice. Puro, sem I/O."""
     erros, avisos = [], []
     crossing = slice_doc.get("crossing") or {}
@@ -101,11 +105,16 @@ def derive_signal_nodes(slice_doc, *, ped_speed_mps=1.2, ped_clearance_s=2):
 
     a, b = [list(p) for p in points]
     length = _dist_xz(a, b)
-    minimum = length / ped_speed_mps + ped_clearance_s
+    # Timing com dono único (crossing_control.timing_travessia) sobre o
+    # comprimento canônico = pontos declarados do slice. A fase vigente
+    # do slice não muda aqui: se reprovar o mínimo, é decisão do Ordax,
+    # nunca ajuste silencioso de fase.
+    timing = timing_travessia(length, sinalizada=True)
+    minimum = timing["ped_minimum_s"]
     if ped_phase < minimum:
         avisos.append(
             f"fase ped {ped_phase}s < mínimo {minimum:.2f}s "
-            f"({length:.1f}m a {ped_speed_mps}m/s + {ped_clearance_s}s de folga)"
+            f"({length:.1f}m a {PED_SPEED_MPS}m/s + {PED_CLEARANCE_S}s de folga)"
         )
     # Decisão de controle (boas/crossing-control-decision-v1): com
     # ADAPT_LOCAL a fase ped é adaptação declarada de gameplay, não
@@ -196,15 +205,17 @@ def derive_signal_nodes(slice_doc, *, ped_speed_mps=1.2, ped_clearance_s=2):
             "source_pedestrian_way_id": crossing.get("source_pedestrian_way_id"),
             "classification": crossing.get("classification"),
             "signal_group": "ped",
-            "crossing_time_min_s": math.ceil(length / 1.0 + 2),
-            "ped_phase_min_s": math.ceil(length / 1.0 + 2),
+            "timing_length_m": round(length, 3),
+            "crossing_time_min_s": timing["crossing_time_min_s"],
+            "ped_phase_min_s": timing["ped_phase_min_s"],
+            "espera_observacao_s": timing["espera_observacao_s"],
             "control": control,
         },
         "timing": {
             "ped_phase_s": ped_phase,
             "ped_minimum_s": round(minimum, 2),
-            "ped_speed_mps": ped_speed_mps,
-            "ped_clearance_s": ped_clearance_s,
+            "ped_speed_mps": PED_SPEED_MPS,
+            "ped_clearance_s": PED_CLEARANCE_S,
             "ped_phase_ok": ped_phase >= minimum,
             "purpose": (
                 "gameplay_adaptation_candidate"
@@ -335,7 +346,15 @@ def main(argv=None) -> int:
     except OSError:
         print(f"signal-nodes: entrada não encontrada: {input_path}", file=sys.stderr)
         return 1
-    slice_doc = json.loads(source_bytes.decode("utf-8"))
+    try:
+        # Parser estrito (SSOT dos gates): NaN/Infinity, chave duplicada
+        # e overflow reprovam nomeados em vez de gerar signal-nodes com
+        # fase NaN que o JSON.parse do runtime nem lê (sonda 18/12).
+        slice_doc = carregar_json_estrito(source_bytes)
+    except ValueError as exc:
+        print(f"signal-nodes: entrada inválida: {exc}", file=sys.stderr)
+        print("signal-nodes: nada escrito.", file=sys.stderr)
+        return 1
     doc = build_document(
         slice_doc,
         source_file=args.input.replace("\\", "/"),

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
@@ -24,7 +25,50 @@ ROAD_VALUES = {
 }
 
 
+_INTEIRO_RE = re.compile(r"-?\d+")
+
+
+def _inteiro_osm(valor: object, rotulo: str) -> int:
+    """ID/ref OSM só vale inteiro decimal de verdade (sem ``1_0``/``+1``/espaço)."""
+    if not isinstance(valor, str) or not _INTEIRO_RE.fullmatch(valor):
+        raise ValueError(f"{rotulo} inválido no OSM: {valor!r}")
+    return int(valor)
+
+
+def _coordenada_osm(valor: object, rotulo: str, minimo: float, maximo: float) -> float:
+    if not isinstance(valor, str) or "_" in valor or valor.strip() != valor:
+        raise ValueError(f"{rotulo} inválida no OSM: {valor!r}")
+    try:
+        numero = float(valor)
+    except ValueError:
+        raise ValueError(f"{rotulo} inválida no OSM: {valor!r}") from None
+    if not math.isfinite(numero) or not minimo <= numero <= maximo:
+        raise ValueError(f"{rotulo} fora do domínio no OSM: {valor!r}")
+    return numero
+
+
+def _tags_osm(elem: ET.Element, rotulo: str) -> dict[str, str]:
+    tags: dict[str, str] = {}
+    for child in elem:
+        if child.tag != "tag":
+            continue
+        chave = child.attrib.get("k")
+        if not chave or "v" not in child.attrib:
+            raise ValueError(f"tag sem k/v em {rotulo} no OSM")
+        if chave in tags:
+            raise ValueError(f"tag duplicada {chave!r} em {rotulo} no OSM")
+        tags[chave] = child.attrib["v"]
+    return tags
+
+
 def mercator(lat: float, lon: float) -> tuple[float, float]:
+    if (
+        isinstance(lat, bool) or isinstance(lon, bool)
+        or not isinstance(lat, (int, float)) or not isinstance(lon, (int, float))
+        or not math.isfinite(lat) or not math.isfinite(lon)
+        or not -90.0 <= lat <= 90.0 or not -180.0 <= lon <= 180.0
+    ):
+        raise ValueError(f"coordenada WGS84 inválida: lat={lat!r} lon={lon!r}")
     lat = max(-MAX_LAT, min(MAX_LAT, lat))
     x = EARTH_RADIUS * math.radians(lon)
     y = EARTH_RADIUS * math.log(math.tan(math.pi / 4.0 + math.radians(lat) / 2.0))
@@ -39,10 +83,15 @@ def parse_number(value: str | None) -> float | None:
         if text.endswith(suffix):
             text = text[: -len(suffix)].strip()
             break
+    if "_" in text:
+        return None
     try:
-        return float(text)
+        numero = float(text)
     except ValueError:
         return None
+    # Largura declarada só vale finita e positiva; NaN/Infinity/negativa é
+    # desconhecida declarada (None), nunca número inventado no artefato.
+    return numero if math.isfinite(numero) and numero > 0 else None
 
 
 def classify_way(tags: dict[str, str]) -> str | None:
@@ -89,28 +138,49 @@ def parse_osm(path: Path) -> tuple[dict[str, tuple[float, float]], dict[int, dic
     nodes: dict[str, tuple[float, float]] = {}
     ways: dict[int, dict] = {}
     relations: list[dict] = []
-    for _, elem in ET.iterparse(path, events=("end",)):
-        if elem.tag == "node":
-            nodes[elem.attrib["id"]] = (float(elem.attrib["lat"]), float(elem.attrib["lon"]))
-            elem.clear()
-        elif elem.tag == "way":
-            refs = [child.attrib["ref"] for child in elem if child.tag == "nd"]
-            tags = {child.attrib["k"]: child.attrib["v"] for child in elem if child.tag == "tag"}
-            ways[int(elem.attrib["id"])] = {"id": int(elem.attrib["id"]), "refs": refs, "tags": tags}
-            elem.clear()
-        elif elem.tag == "relation":
-            tags = {child.attrib["k"]: child.attrib["v"] for child in elem if child.tag == "tag"}
-            if tags.get("type") == "multipolygon":
-                members = [
-                    {
-                        "type": child.attrib.get("type"),
-                        "ref": int(child.attrib["ref"]),
-                        "role": child.attrib.get("role", ""),
-                    }
-                    for child in elem if child.tag == "member" and child.attrib.get("ref", "").isdigit()
-                ]
-                relations.append({"id": int(elem.attrib["id"]), "members": members, "tags": tags})
-            elem.clear()
+    relation_ids: set[int] = set()
+    try:
+        elementos = ET.iterparse(path, events=("end",))
+        for _, elem in elementos:
+            if elem.tag == "node":
+                node_id = _inteiro_osm(elem.attrib.get("id"), "id de node")
+                chave = str(node_id)
+                if chave in nodes:
+                    raise ValueError(f"node duplicado no OSM: {node_id}")
+                nodes[chave] = (
+                    _coordenada_osm(elem.attrib.get("lat"), f"lat do node {node_id}", -90.0, 90.0),
+                    _coordenada_osm(elem.attrib.get("lon"), f"lon do node {node_id}", -180.0, 180.0),
+                )
+                elem.clear()
+            elif elem.tag == "way":
+                way_id = _inteiro_osm(elem.attrib.get("id"), "id de way")
+                if way_id in ways:
+                    raise ValueError(f"way duplicada no OSM: {way_id}")
+                refs = []
+                for child in elem:
+                    if child.tag == "nd":
+                        refs.append(str(_inteiro_osm(child.attrib.get("ref"), f"ref de nd da way {way_id}")))
+                ways[way_id] = {"id": way_id, "refs": refs, "tags": _tags_osm(elem, f"way {way_id}")}
+                elem.clear()
+            elif elem.tag == "relation":
+                relation_id = _inteiro_osm(elem.attrib.get("id"), "id de relation")
+                if relation_id in relation_ids:
+                    raise ValueError(f"relation duplicada no OSM: {relation_id}")
+                relation_ids.add(relation_id)
+                tags = _tags_osm(elem, f"relation {relation_id}")
+                if tags.get("type") == "multipolygon":
+                    members = [
+                        {
+                            "type": child.attrib.get("type"),
+                            "ref": _inteiro_osm(child.attrib.get("ref"), f"ref de member da relation {relation_id}"),
+                            "role": child.attrib.get("role", ""),
+                        }
+                        for child in elem if child.tag == "member"
+                    ]
+                    relations.append({"id": relation_id, "members": members, "tags": tags})
+                elem.clear()
+    except ET.ParseError as erro:
+        raise ValueError(f"map.osm não é XML válido: {erro}") from None
     return nodes, ways, relations
 
 
@@ -126,17 +196,19 @@ def build_way_feature(way: dict, nodes: dict[str, tuple[float, float]]) -> dict 
     tags = way["tags"]
     width = parse_number(tags.get("width"))
     lanes = None
-    try:
-        lanes = int(tags["lanes"]) if "lanes" in tags else None
-    except ValueError:
-        lanes = None
+    if "lanes" in tags:
+        try:
+            declarado = _inteiro_osm(tags["lanes"], "lanes")
+        except ValueError:
+            declarado = 0
+        lanes = declarado if declarado > 0 else None
     closed = len(valid_refs) >= 4 and valid_refs[0] == valid_refs[-1]
     return {
         "osm_type": "way",
         "osm_id": way["id"],
         "layer": layer,
         "closed": closed,
-        "node_refs": [int(ref) for ref in valid_refs],
+        "node_refs": [_inteiro_osm(ref, "node_ref") for ref in valid_refs],
         "missing_node_ref_count": len(way["refs"]) - len(valid_refs),
         "wgs84": [[lat, lon] for lat, lon in coords_wgs84],
         "epsg3857": [[x, y] for x, y in coords_3857],
@@ -232,7 +304,7 @@ def build_relation_features(relation: dict, ways: dict[int, dict], nodes: dict[s
             "relation_part_index": part_index,
             "layer": layer,
             "closed": True,
-            "node_refs": [int(ref) for ref in valid_refs],
+            "node_refs": [_inteiro_osm(ref, "node_ref") for ref in valid_refs],
             "member_way_ids": member_way_ids,
             "missing_node_ref_count": len(refs) - len(valid_refs),
             "wgs84": [[lat, lon] for lat, lon in coords_wgs84],
@@ -294,7 +366,7 @@ def main() -> int:
     relation_feature_count = sum(1 for item in features if item["osm_type"] == "relation")
     payload = {
         "schema": "bay-of-all-saints/osm-structure-v2",
-        "source": {"osm_path": str(osm), "crs_source": "EPSG:4326", "crs_projected": "EPSG:3857"},
+        "source": {"osm_path": osm.name, "crs_source": "EPSG:4326", "crs_projected": "EPSG:3857"},
         "bounds_wgs84": compute_bounds(features, "wgs84"),
         "bounds_epsg3857": compute_bounds(features, "epsg3857"),
         "stats": {
@@ -324,8 +396,9 @@ def main() -> int:
         ],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(payload["stats"], ensure_ascii=False, indent=2))
+    texto = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    args.output.write_text(texto, encoding="utf-8")
+    print(json.dumps(payload["stats"], ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

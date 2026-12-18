@@ -242,5 +242,6 @@
         "s_traseira_m": 19.5
       }
     }
-  ]
+  ],
+  "consumidor": "entrada de tools/runtime/sidewalk_network.py (--paradas); sem consumidor de runtime — mantido em public/ só até a lane de pedestres confirmar o caminho novo (D8)"
 }

@@ -97,6 +97,25 @@ class AuthoringInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "escolha de revisão"):
             audit(self.root)
 
+    def test_production_ready_coagido_nao_aprova_candidata(self):
+        # "false" via bool() virava True e furava a trava fonte==produção.
+        for valor in ("false", "no", 1, []):
+            self.revisions["authoring_source"]["production_ready"] = valor
+            self.production["world_source"] = dict(
+                self.revisions["authoring_source"])
+            self.save()
+            with self.assertRaisesRegex(ValueError, "production_ready"):
+                audit(self.root)
+
+    def test_chave_duplicada_no_catalogo_reprova(self):
+        texto = (self.area / "blender-revisions.json").read_text(encoding="utf-8")
+        (self.area / "blender-revisions.json").write_text(
+            texto.replace('"selection_policy"',
+                          '"selection_policy": "errada", "selection_policy"', 1),
+            encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            audit(self.root)
+
     def test_never_marks_unapproved_source_as_production(self):
         self.production["world_source"] = dict(self.revisions["authoring_source"])
         self.save()

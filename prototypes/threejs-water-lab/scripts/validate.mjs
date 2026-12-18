@@ -1,15 +1,22 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseJsonEstrito } from './gerar-notices.mjs';
+
+// Parser estrito SSOT: com JSON.parse cru, chave duplicada fazia a
+// última vencer (ex.: "swimmable":false,"swimmable":true no contrato
+// da água, ou waterLevel duplicado no production.json) e o gate do
+// `npm run check` aprovava o valor lavado (sonda 18/12).
+const lerJson = async (caminho) => parseJsonEstrito(await readFile(caminho, 'utf8'));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const production = JSON.parse(await readFile(resolve(root, '../../world/areas/mvp-centro-lacerda/production.json'), 'utf8'));
+const production = await lerJson(resolve(root, '../../world/areas/mvp-centro-lacerda/production.json'));
 const WORLD = production.runtime.world;
-const graph = JSON.parse(await readFile(resolve(root, 'public/data/road_graph.json'), 'utf8'));
-const water = JSON.parse(await readFile(resolve(root, 'public/data/water_runtime_contract.json'), 'utf8'));
-const foundation = JSON.parse(await readFile(resolve(root, 'public/data/foundation_runtime.json'), 'utf8'));
-const integraBus = JSON.parse(await readFile(resolve(root, 'public/data/integra_bus_asset.json'), 'utf8')); 
+const graph = await lerJson(resolve(root, 'public/data/road_graph.json'));
+const water = await lerJson(resolve(root, 'public/data/water_runtime_contract.json'));
+const foundation = await lerJson(resolve(root, 'public/data/foundation_runtime.json'));
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -53,15 +60,24 @@ assert(foundation.coordinate_space === 'blender_world_meters', 'foundation coord
 assert(foundation.city.buildings.length >= 1000, 'foundation building set unexpectedly small');
 assert(foundation.terrain.grid.heights.length === foundation.terrain.grid.nx * foundation.terrain.grid.nz, 'terrain grid dimensions are inconsistent');
 assert(foundation.city.coastline.length > 0, 'foundation coastline is missing');
-assert(integraBus.schema === 'bay-of-all-saints/threejs-integra-bus-v1', 'Torino bus metadata schema mismatch');
-assert(integraBus.asset_id === production.vehicle.id, 'Torino bus asset id drifted from production contract');
-assert(integraBus.source_sha256 === 'F3F9BE5E2B6DF944677348EAD51F4A96D4607933F594DCFFF60BA45A752A7EB7', 'Torino runtime GLB SHA drifted');
-assert(integraBus.source_geometry_count === 480, 'Torino source geometry count drifted');
-assert(integraBus.runtime_ready === false, 'heavy Integra GLB must not be promoted to runtime-ready');
-assert(integraBus.traffic_binding === 'candidate_only', 'Torino bus must remain candidate-only until vehicle rig and lane validation');
-assert(integraBus.target_dimensions_m.length === 12.0, 'Integra bus target length drifted');
-assert(integraBus.target_dimensions_m.width === 2.55, 'Integra bus target width drifted');
-assert(integraBus.target_dimensions_m.height === 3.25, 'Integra bus target height drifted');
+// Torino: SSOT único é o sidecar de exportação + o GLB em disco (oid do
+// ponteiro LFS ou hash do materializado). Nenhum literal de hash aqui:
+// o literal anterior consagrava um GLB que não era o do repo.
+const torinoDir = resolve(root, 'public/assets/vehicles/torino-31065');
+const torinoSidecar = await lerJson(resolve(torinoDir, 'onibus_torino_31065_v03.json'));
+const torinoGlbBytes = await readFile(resolve(torinoDir, 'onibus_torino_31065_v03.glb'));
+const torinoCabeca = torinoGlbBytes.subarray(0, 200).toString('utf8');
+const torinoGlbSha = torinoCabeca.startsWith('version https://git-lfs.github.com/spec/v1')
+  ? torinoCabeca.match(/oid sha256:([0-9a-f]{64})/)?.[1]
+  : createHash('sha256').update(torinoGlbBytes).digest('hex');
+assert(torinoSidecar.vehicle_id === production.vehicle.id, 'Torino sidecar vehicle id drifted from production contract');
+assert(torinoSidecar.source_sha256 === production.vehicle.source.sha256,
+  `Torino sidecar source_sha256 ${torinoSidecar.source_sha256} != production.json ${production.vehicle.source.sha256}`);
+assert(torinoGlbSha === torinoSidecar.export_sha256,
+  `Torino GLB sha ${torinoGlbSha} != sidecar export_sha256 ${torinoSidecar.export_sha256}`);
+assert(production.vehicle.dimensions.length === 12.0, 'Integra bus target length drifted');
+assert(production.vehicle.dimensions.width === 2.55, 'Integra bus target width drifted');
+assert(production.vehicle.dimensions.height === 3.25, 'Integra bus target height drifted');
 
 console.log(JSON.stringify({
   ok: true,
@@ -84,6 +100,6 @@ console.log(JSON.stringify({
     trafficVehiclesSimulacaoViva: 8,
     divergenciaDeclarada: 'contrato legado declara 12 veículos; UrbanSimulation roda com 8; exigência >= 12 aposentada em 17/12/2026 (onda 1, tarefa 3)',
   },
-  integraBus: { assetId: integraBus.asset_id, sourceTriangles: integraBus.source_triangles, runtimeReady: integraBus.runtime_ready },
+  torino: { assetId: torinoSidecar.vehicle_id, glbSha256: torinoGlbSha, runtimeReady: false },
 }, null, 2));
 

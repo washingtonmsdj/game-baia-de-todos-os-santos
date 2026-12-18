@@ -6,8 +6,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.references.validate_registry import (
+    LICENCA_PLACEHOLDER, PRODUCTION_MEDIA, load_json, validar_area)
 
 
 VIEWS = {
@@ -15,7 +20,8 @@ VIEWS = {
     "street_context", "waterfront_context", "detail", "panorama", "map"
 }
 SOURCE_TYPES = {"own_photo", "licensed_photo", "public_archive", "government", "osm", "aleph_reference", "other"}
-USAGE_CLASSES = {"PRODUCAO_APROVADA", "REFERENCIA_INTERNA", "TEMPORARIA", "PROIBIDO_PRODUCAO"}
+# Espelho de VALID_USAGE_CLASS em validate_registry.py (SSOT executável lá).
+USAGE_CLASSES = {"PRODUCAO_APROVADA", "PRODUCAO_COM_ATRIBUICAO", "REFERENCIA_INTERNA", "PENDENTE_VERIFICACAO", "TEMPORARIA", "PROIBIDO_PRODUCAO"}
 LICENSE_STATUS = {"verified", "pending", "restricted", "unknown"}
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
 
@@ -26,10 +32,6 @@ def sha256_file(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
-
-
-def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def write_json(path: Path, value):
@@ -79,7 +81,9 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = args.repo_root.resolve()
-    area_dir = repo_root / "world" / "areas" / args.area
+    # Slug SSOT do validador: --area "../fora" gravava o manifesto
+    # fora de world/areas/ (sonda 18/12), escapando do gate.
+    area_dir = repo_root / "world" / "areas" / validar_area(args.area)
     locations_path = area_dir / "locations.json"
     manifest_path = area_dir / "media-manifest.json"
 
@@ -94,8 +98,19 @@ def main() -> int:
     except ValueError as exc:
         raise SystemExit("--file precisa estar dentro de --media-root") from exc
 
-    locations = load_json(locations_path)
-    valid_locations = {item["location_id"] for item in locations.get("locations", [])}
+    # Parser estrito SSOT: chave duplicada no manifesto (media com
+    # registros, depois media: []) fazia a última vencer no json.loads
+    # cru e a regravaçao apagava os registros anteriores em silêncio.
+    try:
+        locations = load_json(locations_path)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if not isinstance(locations, dict) or not isinstance(
+            locations.get("locations", []), list):
+        raise SystemExit(f"locations.json inválido em {locations_path}")
+    valid_locations = {item["location_id"] for item in locations.get("locations", [])
+                       if isinstance(item, dict)
+                       and isinstance(item.get("location_id"), str)}
     if args.location not in valid_locations:
         raise SystemExit(f"location_id inexistente em {locations_path}: {args.location}")
     coverage = parse_coverage(args.covers, valid_locations, (args.location, args.view))
@@ -113,13 +128,28 @@ def main() -> int:
         raise SystemExit("--lon fora do intervalo válido")
     if args.heading is not None and not 0 <= args.heading < 360:
         raise SystemExit("--heading deve estar em [0, 360)")
-    if args.usage_class == "PRODUCAO_APROVADA" and args.license_status != "verified":
-        raise SystemExit("PRODUCAO_APROVADA exige --license-status verified")
+    if args.usage_class in PRODUCTION_MEDIA and args.license_status != "verified":
+        raise SystemExit(f"{args.usage_class} exige --license-status verified")
+    # Sem isto o escritor gravava manifesto que o próprio gate reprova
+    # (produção "verificada" sem licença nomeada, ou placeholder).
+    if args.usage_class in PRODUCTION_MEDIA and (
+            not args.license or not args.license.strip()
+            or LICENCA_PLACEHOLDER.search(args.license)):
+        raise SystemExit(f"{args.usage_class} exige --license nomeada e não-placeholder")
 
     digest = sha256_file(media_file)
-    manifest = load_json(manifest_path)
+    try:
+        manifest = load_json(manifest_path)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    if not isinstance(manifest, dict) or not isinstance(
+            manifest.get("media", []), list) or not all(
+            isinstance(item, dict) for item in manifest.get("media", [])):
+        raise SystemExit(f"media-manifest.json inválido em {manifest_path}")
     existing = manifest.get("media", [])
-    duplicate = next((item for item in existing if (item.get("storage") or {}).get("sha256") == digest), None)
+    duplicate = next((item for item in existing
+                      if isinstance(item.get("storage"), dict)
+                      and item["storage"].get("sha256") == digest), None)
     if duplicate:
         raise SystemExit(f"Arquivo já registrado como {duplicate.get('media_id')}; acrescente cobertura ao registro existente em vez de duplicar o binário")
 

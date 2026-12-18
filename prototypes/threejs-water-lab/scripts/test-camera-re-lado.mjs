@@ -9,7 +9,7 @@ const r2=(v)=>Math.round(v*100)/100;
 // Carro em linha reta (heading 0, frente +z); velocidade/esterco por tempo.
 // Camera com headingCam/re/ladoRe guardados + lerp 10/s do chamador.
 function sim(velFn,estercoFn,segundos,{dt=1/60,lado0=0}={}){
-  const carro=criarVeiculo({x:0,y:0,z:0,heading:0});
+  const carro=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5});
   let headingCam=null,re=0,ladoRe=lado0,cam=null,prevCam=null,prevVista=null;
   let maiorPasso=0,maiorGiroVista=0,meio=null,meioVolta=null,lados=new Set(),ultima=null;
   for(let i=0;i<segundos/dt;i++){
@@ -54,7 +54,7 @@ const reAte=(v)=>t=>Math.max(v,-2*t);
 {
   const s=sim(reAte(-3),()=>0,4);
   check('sem esterco mantem lado da rodada 6 (+1, giro por -x)', s.ladoRe===1&&s.meio.x<-2);
-  const c=cameraChase(criarVeiculo({x:0,y:0,z:0,heading:0}));
+  const c=cameraChase(criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5}));
   check('regressao sem opcoes: ladoRe=1 e pos atras', c.ladoRe===1&&Math.abs(c.pos[2]+8.5)<1e-9);
 }
 // --- virar o volante no meio do giro nao troca o lado (sem balanco) ---
@@ -86,7 +86,7 @@ for(const [nome,entrada,ladoEsperado,sinalLat] of [
   ['esquerda',{frear:true,esquerda:true},-1,1],
   ['direita',{frear:true,direita:true},1,-1],
 ]){
-  const carro=criarVeiculo({x:0,y:0,z:0,heading:0}); entrar(carro);
+  const carro=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5}); entrar(carro);
   let headingCam=null,re=0,ladoRe=0,meio=null;
   for(let i=0;i<5*60;i++){
     passoVeiculo(carro,entrada,1/60,()=>0);

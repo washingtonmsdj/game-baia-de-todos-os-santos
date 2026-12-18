@@ -85,7 +85,7 @@ const configBase = {
 
 teste('simulacao em viagem: carros concluem viagens e renascem do destino', () => {
   const sim = new UrbanSimulation({ ...configBase, routes: fixture.routes, viagens,
-    planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }) }, 4.8);
+    planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }) },{comprimento:4.8,largura:2.05});
   assert.equal(sim.modoViagem, true);
   const destinosVistos = new Set();
   let saltoMax = 0;
@@ -111,7 +111,7 @@ teste('simulacao em viagem: carros concluem viagens e renascem do destino', () =
 
 teste('sem planejador de proxima viagem: para no destino e declara sem-destino', () => {
   const curta = [planejarViagemIa(rede, { de: '6939750290', para: '6939750291', id: 'viagem-teste' })];
-  const sim = new UrbanSimulation({ ...configBase, routes: fixture.routes, viagens: curta }, 4.8);
+  const sim = new UrbanSimulation({ ...configBase, routes: fixture.routes, viagens: curta },{comprimento:4.8,largura:2.05});
   for (let i = 0; i < 120 * 60; i++) sim.update(1 / 60, null);
   const snap = sim.snapshot();
   assert.ok(snap.metrics.viagensConcluidas >= 1);
@@ -122,7 +122,7 @@ teste('sem planejador de proxima viagem: para no destino e declara sem-destino',
 teste('tour fechado nao regride: rotas IA x fixture identicas em 60 s', () => {
   const { rotas } = gerarRotasIa(rede, { ordem: fixture.routes.map((r) => r.id) });
   const rodar = (routes) => {
-    const sim = new UrbanSimulation({ ...configBase, routes }, 4.8);
+    const sim = new UrbanSimulation({ ...configBase, routes },{comprimento:4.8,largura:2.05});
     for (let i = 0; i < 60 * 60; i++) sim.update(1 / 60, null);
     return sim.snapshot();
   };
@@ -135,4 +135,12 @@ teste('tour fechado nao regride: rotas IA x fixture identicas em 60 s', () => {
   assert.ok(ia.metrics.laps > 0);
 });
 
-console.log(`\n${ok}/9 testes de viagem origem->destino IA verdes`);
+teste('opções null = padrão declarado nos planejadores IA', () => {
+  assert.equal(planejarViagemIa(rede, null), null);
+  assert.equal(escolherDestinoIa(rede, null), null);
+  assert.equal(planejarProximaViagemIa(rede, null), null);
+  assert.deepEqual(gerarViagensIa(rede, null), gerarViagensIa(rede, {}));
+  assert.deepEqual(gerarRotasIa(rede, null), gerarRotasIa(rede, {}));
+});
+
+console.log(`\n${ok}/${ok} testes de viagem origem->destino IA verdes`);

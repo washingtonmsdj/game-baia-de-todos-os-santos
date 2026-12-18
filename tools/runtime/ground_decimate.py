@@ -26,6 +26,35 @@ Contrato honesto:
 """
 import math
 
+# Domínio da célula de decimação (SSOT: CLI do package_world, fatiamento
+# e decimador conferem a mesma régua). O uso real é 0,5 m; 10 m já é
+# margem generosa de 20x. Fora do domínio é erro de operação/dado, não
+# decimação: célula infinita/absurda colapsa o chão visual inteiro num
+# vértice só (triângulos todos degenerados, pacote "válido" sem chão) e
+# NaN desligava a decimação em silêncio no chamador (``nan > 0`` é falso).
+CELL_MAX_M = 10.0
+# Mesmo teto de sanidade de coordenada do restante do pipeline/runtime.
+COORD_MAX_M = 50000.0
+
+
+def coordenada_valida(valor):
+    """Coordenada de malha no domínio: número (sem bool), finito, |c| no teto."""
+    return (not isinstance(valor, bool)
+            and isinstance(valor, (int, float))
+            and math.isfinite(valor) and abs(valor) <= COORD_MAX_M)
+
+
+def validar_cell_m(cell_m):
+    """Célula de decimação válida (0 = desligado) ou ValueError nomeado."""
+    if isinstance(cell_m, bool) or not isinstance(cell_m, (int, float)):
+        raise ValueError(f"Célula de decimação não-numérica: {cell_m!r}")
+    cell_m = float(cell_m)
+    if not math.isfinite(cell_m) or cell_m < 0 or cell_m > CELL_MAX_M:
+        raise ValueError(
+            f"Célula de decimação fora do domínio [0, {CELL_MAX_M}] m: "
+            f"{cell_m!r} (0 desliga; uso real 0,5 m)")
+    return cell_m
+
 
 def _world(point, matrix):
     x, y, z = point[:3]
@@ -42,10 +71,14 @@ def decimate_primitive(positions, attributes, order, cell_m, world_matrix):
     ``positions``: lista de tuplas locais; ``attributes``: dict
     nome -> lista de tuplas (sem POSITION); ``order``: índices planos.
     Devolve ``(positions, attributes, order, stats)`` novos. Com
-    ``cell_m <= 0`` devolve a entrada intacta e stats zeradas de erro.
+    ``cell_m == 0`` devolve a entrada intacta e stats zeradas de erro;
+    célula fora do domínio (ver ``validar_cell_m``), posição/atributo
+    não-finito ou índice fora da primitiva falha fechado nomeando o
+    defeito, em vez de colapsar/envenenar o chão visual em silêncio.
     """
+    cell_m = validar_cell_m(cell_m)
     triangles_before = len(order) // 3
-    if cell_m <= 0:
+    if cell_m == 0:
         return positions, attributes, order, {
             "cell_m": 0.0, "vertices_before": len(positions),
             "vertices_after": len(positions),
@@ -53,12 +86,49 @@ def decimate_primitive(positions, attributes, order, cell_m, world_matrix):
             "triangles_after": triangles_before,
             "max_error_m": 0.0, "mean_error_m": 0.0,
         }
+    if len(order) % 3:
+        raise ValueError(
+            f"Índices de decimação não formam triângulos completos: "
+            f"{len(order)} índices")
+    for vertex in order:
+        if type(vertex) is not int or not 0 <= vertex < len(positions):
+            raise ValueError(
+                f"Índice de decimação fora da primitiva: {vertex!r} "
+                f"(vértices: {len(positions)})")
+    for name, values in attributes.items():
+        if len(values) != len(positions):
+            raise ValueError(
+                f"Atributo {name} com {len(values)} valores para "
+                f"{len(positions)} vértices na decimação")
+        width = len(values[0]) if values else 0
+        for value in values:
+            if len(value) != width or any(
+                    isinstance(c, bool) or not isinstance(c, (int, float))
+                    or not math.isfinite(c) for c in value):
+                raise ValueError(
+                    f"Atributo {name} com valor não-finito/irregular "
+                    f"na decimação: {value!r}")
+    for index, point in enumerate(positions):
+        if len(point) < 3 or any(
+                isinstance(c, bool) or not isinstance(c, (int, float))
+                or not math.isfinite(c) for c in point[:3]):
+            raise ValueError(
+                f"Posição local não-finita na decimação: "
+                f"vértice {index} em {point!r}")
     world = [_world(p, world_matrix) for p in positions]
     clusters = {}
     remap = [0] * len(positions)
     for index, point in enumerate(world):
-        key = (math.floor(point[0] / cell_m), math.floor(point[1] / cell_m),
-               math.floor(point[2] / cell_m))
+        if any(not math.isfinite(c) or abs(c) > COORD_MAX_M for c in point):
+            raise ValueError(
+                f"Posição de chão fora do domínio na decimação: "
+                f"vértice {index} em {point!r}")
+        quocientes = tuple(c / cell_m for c in point)
+        if any(not math.isfinite(q) for q in quocientes):
+            raise ValueError(
+                f"Célula de decimação pequena demais para a coordenada: "
+                f"{cell_m!r} m no vértice {index} em {point!r}")
+        key = tuple(math.floor(q) for q in quocientes)
         cluster = clusters.get(key)
         if cluster is None:
             cluster = clusters[key] = []

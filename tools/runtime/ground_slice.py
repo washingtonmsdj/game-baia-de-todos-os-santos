@@ -19,9 +19,9 @@ import math
 import struct
 
 try:
-    from tools.runtime.ground_decimate import decimate_primitive
+    from tools.runtime.ground_decimate import decimate_primitive, validar_cell_m
 except ImportError:  # import direto do módulo, sem pacote
-    from ground_decimate import decimate_primitive
+    from ground_decimate import decimate_primitive, validar_cell_m
 
 GROUND_CELL = "ground-cell"
 GROUND_CELL_PREFIX = "ground-cell-"
@@ -101,6 +101,9 @@ def slice_ground_node(doc, binary, node_index, world_matrix, cell_m,
     ``surfaces.json``. ``stats_out`` (dict opcional) recebe a lista
     ``primitives`` com tris/vértices antes-depois e erro medido.
     """
+    # Antes de tocar no doc: NaN desligava a decimação em silêncio
+    # (``nan > 0`` é falso) e célula absurda colapsava o chão visual.
+    decimate_m = validar_cell_m(decimate_m)
     node = doc["nodes"][node_index]
     mesh = doc["meshes"][node["mesh"]]
     binary = bytearray(binary)

@@ -3,8 +3,9 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const CAR_ASSET_URL='/assets/vehicles/car-v14.glb';
-// Dimensões declaradas em car-v14.json (medidas da malha, frente +Z).
-export const CAR_DIMENSIONS_M=[2.05,1.514,5.125];
+export const CAR_METADATA_URL='/assets/vehicles/car-v14.json';
+// SSOT de dimensoes (V8): dimensions_m de car-v14.json (medidas da malha,
+// frente +Z), lido em runtime — nenhuma copia a mao neste arquivo.
 
 // Classifica o cabeçalho do asset sem fingir presença: ponteiro Git LFS
 // não materializado (132 B, "version https://git-lfs.github.com/spec/v1")
@@ -17,10 +18,10 @@ export function classifyCarAssetHead(bytes) {
   return 'desconhecido';
 }
 
-function fallbackCarBatches(group,count) {
+function fallbackCarBatches(group,count,dimensionsM) {
   // Caixa declarada nas dimensões do asset: placeholder visível, nunca
   // fingindo o carro real. Some sozinha quando o GLB materializar.
-  const [w,h,l]=CAR_DIMENSIONS_M;
+  const [w,h,l]=dimensionsM;
   const body=new THREE.BoxGeometry(w*.93,h*.38,l*.96);body.translate(0,h*.38,0);
   const cabin=new THREE.BoxGeometry(w*.82,h*.34,l*.46);cabin.translate(0,h*.72,-l*.04);
   const wheels=[];
@@ -34,7 +35,13 @@ function fallbackCarBatches(group,count) {
 }
 
 async function loadCarBatches(group,count) {
+  let dimensionsM=null;
   try {
+    const meta=await fetch(CAR_METADATA_URL);
+    if(!meta.ok)throw new Error('HTTP '+meta.status+' em '+CAR_METADATA_URL);
+    dimensionsM=(await meta.json()).dimensions_m;
+    if(!Array.isArray(dimensionsM)||dimensionsM.length!==3||!dimensionsM.every(v=>Number.isFinite(v)&&v>0))
+      throw new Error('dimensions_m invalido em '+CAR_METADATA_URL);
     const response=await fetch(CAR_ASSET_URL);
     if(!response.ok)throw new Error('HTTP '+response.status+' em '+CAR_ASSET_URL);
     const buffer=await response.arrayBuffer();
@@ -53,11 +60,15 @@ async function loadCarBatches(group,count) {
     });
     const batches=[...materials.values()].map(batch=>{const geometry=mergeGeometries(batch.geometries,false);if(!geometry)throw new Error('Geometrias incompatíveis no carro');const mesh=new THREE.InstancedMesh(geometry,batch.material,count);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.frustumCulled=false;group.add(mesh);return mesh;});
     if(!batches.length)throw new Error('asset de carro sem malhas');
-    return {batches,carAsset:{url:CAR_ASSET_URL,loaded:true,fallback:false,reason:null,bytes:buffer.byteLength}};
+    return {batches,carAsset:{url:CAR_ASSET_URL,loaded:true,fallback:false,reason:null,bytes:buffer.byteLength,dimensions_m:dimensionsM,dimensoesFonte:CAR_METADATA_URL}};
   } catch(error) {
     const reason=String(error?.message||error);
     console.warn('[urbanView] carro em fallback declarado:',reason);
-    return {batches:fallbackCarBatches(group,count),carAsset:{url:CAR_ASSET_URL,loaded:false,fallback:true,reason,dimensions_m:CAR_DIMENSIONS_M}};
+    // Sem dimensions_m do asset nao ha caixa honesta: batches vazio e
+    // motivo declarado, nunca dimensao inventada/copiada.
+    return {batches:dimensionsM?fallbackCarBatches(group,count,dimensionsM):[],
+      carAsset:{url:CAR_ASSET_URL,loaded:false,fallback:true,reason,
+        dimensions_m:dimensionsM,dimensoesFonte:dimensionsM?CAR_METADATA_URL:null}};
   }
 }
 

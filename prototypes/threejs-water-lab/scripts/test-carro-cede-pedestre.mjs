@@ -4,7 +4,7 @@
 // corredor esvazia, e nao inventa cedencia para meio-fio, travessia
 // sinalizada ou rota que nao cruza a faixa.
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {UrbanSimulation,Route,travessiasDeCedencia,ocupantesCedencia,
   paradasCedenciaNaRota} from '../src/simulation/urban.js';
 import {prepararFonteCalcada} from '../src/simulation/sidewalkSource.js';
@@ -32,14 +32,14 @@ function fonte(vehicle='yield_to_pedestrian_in_crossing'){
     pares:Array.from({length:6},(_,i)=>({origem:i%2?'b':'a',destino:i%2?'a':'b',delay_s:999})),
     resumo:{fonte:'teste',approved:false}};
 }
-function novaSim({vehicle,routeZ=0}={}){
-  const config={signals:[],junction:[0,0,200],
+function novaSim({vehicle,routeZ=0,cedenciaCrossings=null}={}){
+  const config={signals:[],junction:[0,0,200],cedenciaCrossings,
     crossing:{points:[[0,0,-5],[0,0,5]]},
     phases:[{name:'Main',group:'main',seconds:600}],
     viagens:[{id:'v',fechada:false,signal_group:null,speed_m_s:6,
       points:[[-40,0,routeZ],[40,0,routeZ]],origem:'o',destino:'d'}],
     routes:[]};
-  const sim=new UrbanSimulation(config,4.8,fonte(vehicle));
+  const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonte(vehicle));
   sim.pedestrians.forEach(p=>{p.wait=999;p.crossing=false;p.edge=null;p.p=[0,0,-10];});
   sim.cars.forEach((c,i)=>{if(i>0){c.estadoViagem='sem-destino';c.p=[1000+i*20,0,1000];}});
   const car=sim.cars[0];
@@ -62,6 +62,86 @@ ok('extrai so travessia gap com vehicle_rule de cedencia',()=>{
   assert.ok(Math.abs(paradas[0].paradaS-35.75)<.01,paradas[0].paradaS);
   const paralela=new Route({id:'p',fechada:false,points:[[-40,0,20],[40,0,20]]});
   assert.equal(paradasCedenciaNaRota(paralela,lista[0],4.8).length,0);
+});
+
+ok('endpoint absurdo nao declara cedencia que nunca segura o carro',()=>{
+  // 1e308 passava no finite3: entrava no resumo, mas parada na rota
+  // e ocupante davam vazio (NaN) — cedencia declarada sem efeito.
+  for(const absurdo of [[1e308,0,10],[0,0,60000]]){
+    const grafo=fonte().grafo;
+    grafo.nodes[1].position=absurdo;
+    assert.equal(travessiasDeCedencia(grafo).length,0,
+      `endpoint ${absurdo} declarou cedencia`);
+  }
+  // No teto exato do grafo NPC (50 km) continua declarando.
+  const noTeto=fonte().grafo;
+  noTeto.nodes[1].position=[0,0,50000];
+  assert.equal(travessiasDeCedencia(noTeto).length,1);
+});
+
+ok('crossing_id malformado/repetido nao derruba cedencia valida',()=>{
+  // crossing_id cru (123/''/{}/true) entrava como id e
+  // normalizarCedencia descartava a travessia inteira rio abaixo;
+  // repetido entre arestas caia na dedup por id do construtor e a
+  // segunda nunca cedia. Identidade cai no id da aresta, unica.
+  for(const cid of [123,'',{},true,null,undefined]){
+    const grafo=fonte().grafo;grafo.edges[0].crossing_id=cid;
+    const lista=travessiasDeCedencia(grafo);
+    assert.equal(lista.length,1,`crossing_id ${JSON.stringify(cid)}`);
+    assert.equal(lista[0].id,'trav');assert.equal(lista[0].edgeId,'trav');
+  }
+  const espacos=fonte().grafo;espacos.edges[0].crossing_id=' trav-x ';
+  assert.equal(travessiasDeCedencia(espacos)[0].id,'trav-x');
+  const dup=fonte().grafo;
+  dup.nodes.push({id:'c',position:[20,0,-10]},{id:'d',position:[20,0,10]});
+  dup.edges.push({...dup.edges[0],id:'trav2',from:'c',to:'d'});
+  assert.deepEqual(travessiasDeCedencia(dup).map(c=>[c.id,c.edgeId]),
+    [['trav-x','trav'],['trav2','trav2']]);
+  // Aresta sem id texto nao casa ocupante: nao declara.
+  const semId=fonte().grafo;semId.edges[0].id=123;
+  assert.equal(travessiasDeCedencia(semId).length,0);
+});
+
+ok('cedencia extra fora do contrato nao declara nem derruba a simulacao',()=>{
+  // config.cedenciaCrossings entrava sem a validacao de
+  // travessiasDeCedencia: sem from/to derrubava o construtor, width
+  // NaN/absurda declarava parada NaN/-5e307, endpoint absurdo
+  // contava no resumo sem parada, rule sinalizada virava cedencia
+  // e id duplicado era sobrescrito no cedenciaPorId (pedestre na
+  // primeira travessia nunca ativava).
+  const valida={id:'extra',edgeId:'extra-edge',from:[0,0,-10],to:[0,0,10],
+    width_m:2,rule:'yield_to_pedestrian_in_crossing'};
+  const malformadas=[
+    {id:'x',edgeId:'x'},
+    {...valida,id:'w-nan',edgeId:'w-nan',width_m:NaN},
+    {...valida,id:'w-abs',edgeId:'w-abs',width_m:1e308},
+    {...valida,id:'e-abs',edgeId:'e-abs',from:[1e308,0,-10]},
+    {...valida,id:undefined,edgeId:'sem-id'},
+    {...valida,id:'sinal',edgeId:'sinal',rule:'signal_phase'},
+  ];
+  // width fora do dominio nao reprova: mesma regua de
+  // travessiasDeCedencia (padrao 1,7 / clamp 1..4), parada finita.
+  const {sim}=novaSim({vehicle:'signal_phase',
+    cedenciaCrossings:[...malformadas,valida]});
+  assert.deepEqual(sim.travessiasCedencia.map(c=>c.id),
+    ['w-nan','w-abs','extra']);
+  assert.equal(sim.cedenciaResumo.total,3);
+  assert.equal(sim.cedenciaResumo.autorais,3);
+  for(const parada of sim.cars[0].route.cedenciaParadas)
+    assert.ok(Number.isFinite(parada.paradaS),`parada ${parada.paradaS}`);
+  // Id duplicado com edgeId distinto: a primeira fica, a segunda
+  // nao sobrescreve — ocupante da primeira ativa a cedencia.
+  const dup=novaSim({vehicle:'signal_phase',cedenciaCrossings:[
+    {...valida,id:'dup',edgeId:'e1'},
+    {...valida,id:'dup',edgeId:'e2',from:[20,0,-10],to:[20,0,10]}]});
+  assert.equal(dup.sim.travessiasCedencia.length,1);
+  assert.equal(dup.sim.cedenciaPorId.get('dup').edgeId,'e1');
+  const ped=dup.sim.pedestrians[0];
+  ped.crossing=true;ped.edge='e1';ped.p=[0,0,-5];
+  const ativas=dup.sim.calcularCedenciasAtivas(null);
+  assert.equal(ativas.length,1);
+  assert.equal(ativas[0].crossing.edgeId,'e1');
+  assert.deepEqual(ativas[0].ocupantes,[0]);
 });
 
 ok('NPC na faixa fora da lane do carro: para antes do corredor e libera',()=>{
@@ -157,7 +237,8 @@ ok('NPCs opostos na mesma travessia nao travam um no outro',()=>{
 // NPC de calcada + viagens nao trava nem sobrepoe.
 const realUrl=new URL('../public/data/sidewalk-network.json',import.meta.url);
 const redeUrl=new URL('../public/data/road-network.json',import.meta.url);
-if(existsSync(realUrl)&&existsSync(redeUrl)){
+// Dado versionado: ausência reprova (fail-closed), nunca skip-verde.
+{
   const doc=JSON.parse(readFileSync(realUrl,'utf8'));
   const rede=JSON.parse(readFileSync(redeUrl,'utf8'));
   const fases=[{name:'Chile',group:'main',seconds:14},{name:'Amarelo',group:'mainAmber',seconds:3},
@@ -170,7 +251,7 @@ if(existsSync(realUrl)&&existsSync(redeUrl)){
     planejarProximaViagem:({carId,origem,sequencia})=>planejarProximaViagemIa(rede,{carId,origem,sequencia})};
   const fonteReal=prepararFonteCalcada({doc,config,quantidade:6});
   assert.equal(fonteReal.fonte,'rede-calcada');
-  const sim=new UrbanSimulation(config,4.8,fonteReal);
+  const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonteReal);
   assert.equal(sim.travessiasCedencia.length,9,
     JSON.stringify(sim.travessiasCedencia.map(c=>c.id)));
   const paradasRotas=sim.cars.reduce((s,c)=>s+c.route.cedenciaParadas.length,0);
@@ -189,7 +270,27 @@ if(existsSync(realUrl)&&existsSync(redeUrl)){
   assert.ok(snap.metrics.viagensConcluidas>=8);
   assert.ok(snap.metrics.pedestrianCrossings>0);
   n++;console.log('ok',n,'rede real: 9 cedencias declaradas, 240 s sem travar');
-}else{
-  console.log('rede real ausente neste checkout (teste sintetico apenas)');
 }
+ok('registro do carro do jogador chega ao NPC sem argumento no update (V1)',()=>{
+  const {sim}=novaSim();
+  let carrosVistos=null;
+  sim.pedestrians.forEach(p=>{p.wait=0;p.dwell=0;
+    p.npc.update=(dt,ctx)=>{carrosVistos=ctx.cars;
+      return {heading:[0,0,1],crossing:false,walked:0,estado:'andando',
+        motivoEspera:null,regraControle:null,brechaMinima_s:null,
+        edge:null,done:false};};});
+  sim.definirVeiculoJogador({p:[-15,0,0],speed:9,heading:[1,0,0]});
+  sim.update(1/60,null); // main nao passa o 3o argumento
+  assert.ok(carrosVistos.some(c=>c.speed===9&&c.p[0]===-15),
+    'NPC nao enxergou o carro do jogador registrado');
+  assert.equal(sim.snapshot().veiculoJogador.speed,9);
+  sim.definirVeiculoJogador(null);
+  sim.update(1/60,null);
+  assert.ok(!carrosVistos.some(c=>c.speed===9&&c.p[0]===-15),
+    'registro limpo continua visivel ao NPC');
+  assert.equal(sim.snapshot().veiculoJogador,null);
+  // Resumo quebrado limpa em vez de virar carro fantasma.
+  sim.definirVeiculoJogador({p:[0,0,0],speed:9,heading:[1,0,0]});
+  assert.equal(sim.definirVeiculoJogador({p:[NaN,0,0],speed:9,heading:[1,0,0]}),null);
+});
 console.log(`${n}/${n} verdes`);

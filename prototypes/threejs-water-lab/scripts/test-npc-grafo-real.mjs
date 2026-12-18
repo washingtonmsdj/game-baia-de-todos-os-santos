@@ -52,8 +52,31 @@ const r404=await carregarGrafoPedonalReal(async()=>({ok:false,status:404}));
 ok(!r404.resumo.loaded&&/404/.test(r404.resumo.error),'loader 404 honesto');
 const rOk=await carregarGrafoPedonalReal(async()=>({ok:true,json:async()=>real}));
 ok(rOk.resumo.loaded&&rOk.resumo.nodes===39&&rOk.resumo.approved===false,'loader sucesso');
+// ok coagido ('false'/1/[], truthy) nao carrega grafo de HTTP de erro,
+// nem aplica overlay de resposta de erro.
+for(const okCoagido of ['false',1,[]]){
+  const r=await carregarGrafoPedonalReal(async()=>({ok:okCoagido,status:404,json:async()=>real}));
+  ok(!r.resumo.loaded&&r.doc===null&&/404/.test(r.resumo.error),`ok coagido ${JSON.stringify(okCoagido)} nao carrega`);
+}
+{
+  let chamada=0;
+  const r=await carregarGrafoPedonalReal(async()=>(++chamada===1
+    ?{ok:true,json:async()=>real}
+    :{ok:'false',status:404,json:async()=>({schema:'boas/pedestrian-stitch-overlay-v1',edges:[]})}));
+  ok(r.resumo.loaded&&r.resumo.costura.aplicada===false&&/overlay HTTP 404/.test(r.resumo.costura.motivo),
+    'overlay de HTTP de erro nao e aplicado');
+}
+// Valor lancado ilegiveis nao quebra o catch do loader (nunca lanca).
+for(const valor of [Object.create(null),{get message(){throw new Error('getter')}}]){
+  const r=await carregarGrafoPedonalReal(async()=>{throw valor});
+  ok(!r.resumo.loaded&&/ileg/.test(r.resumo.error),'loader erro ilegiveis honesto');
+}
+{
+  const r=await carregarGrafoPedonalReal(async()=>{throw new Error('rede caiu')});
+  ok(!r.resumo.loaded&&r.resumo.error==='rede caiu','loader erro real exato');
+}
 // 6 simulação no grafo real: 6 NPCs andam, posição finita, sem teleporte
-const sim=new UrbanSimulation(config,4.8,fonte);
+const sim=new UrbanSimulation(config,{comprimento:4.8,largura:2.05},fonte);
 ok(sim.snapshot().pedestrianGraph.fonte==='real-drapeado','snapshot declara fonte real');
 let maxPasso=0,antes=sim.pedestrians.map(p=>p.p.slice());
 for(let i=0;i<60*120;i++){
@@ -67,7 +90,7 @@ ok(sim.pedestrians.every(p=>p.p.every(Number.isFinite)&&p.walked>0),'NPCs reais 
 ok(maxPasso<1,`sem teleporte (passo máx ${maxPasso.toFixed(3)} m)`);
 ok(sim.metrics.pedestrianCrossings>=1,'ao menos 1 NPC completou rota real e voltou');
 // 7 padrão sem fonte = slice (smoke atual intacto)
-const simSlice=new UrbanSimulation(config);
+const simSlice=new UrbanSimulation(config,{comprimento:4.8,largura:2.05});
 ok(simSlice.snapshot().pedestrianGraph.fonte==='slice-urbano','padrão segue slice');
 
 console.log(`npc-grafo-real ${n}/${n}`,JSON.stringify({

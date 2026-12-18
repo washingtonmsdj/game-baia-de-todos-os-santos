@@ -8,11 +8,15 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.runtime.json_estrito import carregar_json_estrito
+from tools.runtime.lfs_pointer import read_lfs_pointer
 
 AREA = "world/areas/mvp-centro-lacerda"
 HASH_RE = re.compile(r"^[a-f0-9]{64}$")
-LFS_HEADER = b"version https://git-lfs.github.com/spec/v1"
 
 
 def safe_path(root, value):
@@ -59,10 +63,13 @@ def file_record(root, entry, tracked, *, digest=True):
     expected = entry.get("sha256")
     if not isinstance(expected, str) or not HASH_RE.fullmatch(expected):
         record["issues"].append("sha256_nao_declarado")
-    with path.open("rb") as stream:
-        if stream.read(len(LFS_HEADER)) == LFS_HEADER:
-            record["issues"].append("somente_ponteiro_lfs")
-            return record
+    try:
+        ponteiro = read_lfs_pointer(path)
+    except ValueError:
+        ponteiro = True  # malformado também é só ponteiro, nunca conteúdo
+    if ponteiro is not None:
+        record["issues"].append("somente_ponteiro_lfs")
+        return record
     if digest and isinstance(expected, str) and HASH_RE.fullmatch(expected):
         record["sha256_verified"] = file_digest(path) == expected
         if not record["sha256_verified"]:
@@ -72,19 +79,30 @@ def file_record(root, entry, tracked, *, digest=True):
 
 def audit(root, *, require_tracked=False):
     root = Path(root).resolve()
-    sources = json.loads((root / AREA / "blender-revisions.json").read_text(encoding="utf-8"))
-    contract = json.loads((root / AREA / "production.json").read_text(encoding="utf-8"))
+    sources = carregar_json_estrito(
+        (root / AREA / "blender-revisions.json").read_text(encoding="utf-8"))
+    contract = carregar_json_estrito(
+        (root / AREA / "production.json").read_text(encoding="utf-8"))
+    if not isinstance(sources, dict) or not isinstance(contract, dict):
+        raise ValueError("Catálogo e contrato de produção devem ser objetos JSON")
     if sources.get("production_source_reference") != "production.json#/world_source":
         raise ValueError("Catálogo desconectado do SSOT de produção")
     if sources.get("selection_policy") != "explicit_pointer_never_filename_mtime_or_open_window":
         raise ValueError("A escolha de revisão não é explícita")
     tracked = tracked_paths(root)
-    authoring = sources["authoring_source"]
-    production = contract["world_source"]
+    authoring = sources.get("authoring_source")
+    production = contract.get("world_source")
+    if not isinstance(authoring, dict) or not isinstance(production, dict):
+        raise ValueError("authoring_source e world_source devem ser objetos JSON")
+    production_ready = authoring.get("production_ready", False)
+    if not isinstance(production_ready, bool):
+        # "false"/1/[] coagidos por bool() declaravam candidata pronta e
+        # furavam a trava fonte==produção abaixo (sonda 18/12).
+        raise ValueError("authoring_source.production_ready deve ser booleano")
     result = {"schema": "boas/authoring-audit-v1", "area_id": contract["area_id"],
               "production_revision": production["revision"],
               "authoring_revision": authoring["revision"],
-              "production_ready": bool(authoring.get("production_ready", False)),
+              "production_ready": production_ready,
               "records": {}}
     for kind, entry in (("authoring", authoring), ("production", production)):
         record = file_record(root, entry, tracked)
@@ -104,7 +122,7 @@ def audit(root, *, require_tracked=False):
                         for issue in obj["issues"]]
     result["warnings"] = [f"{kind}:{warning}" for kind, obj in result["records"].items()
                           for warning in obj["warnings"]]
-    if authoring.get("file") == production.get("file") and not authoring.get("production_ready"):
+    if authoring.get("file") == production.get("file") and not production_ready:
         result["issues"].append("fonte_nao_aprovada_e_igual_a_producao")
     if require_tracked and result["warnings"]:
         result["issues"].append("fontes_ou_evidencias_fora_do_git")

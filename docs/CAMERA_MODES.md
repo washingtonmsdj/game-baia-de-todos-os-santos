@@ -1,5 +1,8 @@
 # Modos de câmera
 
+> **Estado (17/12/2026):** três modos ligados no runtime (`src/main.js` importa `criarCameraModos`); abertura top-down, terceira pessoa é o modo final decidido.
+> **Fonte viva:** este documento + `PROJECT_STATUS.md` (consolidação). **Este documento:** referência do sistema.
+
 Decisão de produto: o jogo final é em **terceira pessoa estilo GTA**. Por ora o
 padrão ao abrir continua **top-down**; a terceira e a primeira pessoa já existem e
 se alternam com a tecla **C**. Mundo aberto, Salvador como protagonista (ver
@@ -43,12 +46,13 @@ Parâmetro de URL: `?camera=td|tp|fp` escolhe o modo inicial (`?camera=fp` e
 - `prototypes/threejs-water-lab/src/cameraModos.js` — módulo (isolado; compõe o `cameraTopDown.js`).
 - `prototypes/threejs-water-lab/scripts/test-camera-modos.mjs` — teste unitário (30 verificações, `node`, sem navegador).
 - `prototypes/threejs-water-lab/camera-modos-lab.html` + `src/cameraModosLab.js` + `scripts/smoke-camera-modos-live.mjs` — teste real (cidade GLB, Rapier, `UrbanPlayer` real).
-- `docs/patches/camera-modos-main.patch` — ligação no `main.js` (**não aplicada**; o `main.js` está com o Muse).
+- `docs/patches/aplicados/camera-modos-main.patch` — registro histórico da ligação no `main.js`, **já aplicada** (ver `src/main.js`, import de `criarCameraModos`); não reaplicar.
 
-## Ligar no `main.js`
+## Ligação no `main.js` (histórico — já aplicada)
 
-Na raiz do repositório: `git apply --check docs/patches/camera-modos-main.patch` e, se passar,
-`git apply docs/patches/camera-modos-main.patch`. O patch: importa o módulo e o RAPIER do
+A ligação descrita abaixo já está no `src/main.js` (import de `criarCameraModos`
+e instanciação dos modos); o patch foi arquivado em `docs/patches/aplicados/`
+como evidência e **não deve ser reaplicado**. O patch original: importa o módulo e o RAPIER do
 vendor (a mesma instância do `urbanWorld.js`), cria `cameraModos`, troca `toggleCamera`
 pelo ciclo de três modos, faz "Jogar" e "Visão geral" saírem do top-down para o último modo
 a pé e substitui o ramo de câmera do laço de render por `cameraModos.update(...)`.
@@ -72,6 +76,12 @@ Capturas em `docs/reports/camera/`.
 - **Mouse e pointer lock** só foram exercitados por rotação direta da câmera, não por um mouse real.
 - **Veículo na terceira pessoa** reaproveita o `cameraChase` (8,5 m atrás, sem colisão da câmera); falta dar a ele o mesmo tratamento de colisão e de suavização.
 - **Carros de tráfego** entram nos raios do Rapier e podem encurtar a câmera por um instante.
-- **Avatar** ainda é o boneco-cápsula de teste; a animação e o modelo do personagem vêm depois.
-- **Tela de ajuda/HUD** não menciona a terceira pessoa (arquivo do Muse).
-- **Troca de ombro** (esquerda/direita) e câmera de mira ainda não existem.
+- **Avatar** é articulado procedural (primitivas + `avatarAnimCore`, prep-19B); modelo/animação definitivos seguem aposta futura (D3).
+- **Tela de ajuda** menciona terceira pessoa, V (ombro) e botão direito (mira).
+- **Troca de ombro (V) e mira (segurar botão direito)** existem na terceira pessoa
+  (`cameraMiraCore` + entrada no `cameraModos`, toggles nas opções/pausa).
+  O elemento do retículo tem dono único no `main.js` (gateia menu/pausa/
+  overview e lê `cameraModos.reticuloVisivel`); `ladoOmbro` persiste em
+  `bay-camera-v1`, a sensibilidade aplica `fatorSensibilidadeMira` sem deriva
+  e o update recebe `pausado`/`avatarOpcoes`. V/roda não atuam pausado.
+  Aceite visual e pointer lock real seguem para o PC.

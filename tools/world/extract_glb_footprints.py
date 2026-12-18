@@ -24,6 +24,13 @@ import re
 import struct
 import sys
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
 NAME_RE = re.compile(r"^OSM( relação)?[ _]\|")
 COMP = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
 
@@ -69,7 +76,15 @@ def read_glb(path):
     if data[:4] != b"glTF":
         raise SystemExit("não é GLB (ponteiro LFS?): " + path)
     cl, _ = struct.unpack("<II", data[12:20])
-    j = json.loads(data[20:20 + cl])
+    try:
+        # Parser estrito SSOT: "nodes" duplicado fazia a última lista
+        # vencer no json.loads cru e translação NaN saía literal no
+        # footprint candidato, JSON que o runtime rejeita (sonda 18/12).
+        j = carregar_json_estrito(data[20:20 + cl])
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(j, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz do GLB não é objeto")
     off = 20 + cl
     bl, _ = struct.unpack("<II", data[off:off + 8])
     return j, data[off + 8:off + 8 + bl]
@@ -131,6 +146,14 @@ def main(argv=None):
                 X = M[0] * x + M[4] * y + M[8] * z + M[12]
                 Y = M[1] * x + M[5] * y + M[9] * z + M[13]
                 Z = M[2] * x + M[6] * y + M[10] * z + M[14]
+                if not (math.isfinite(X) and math.isfinite(Y)
+                        and math.isfinite(Z)):
+                    # Vértice binário NaN/Infinity (ou transform que
+                    # transborda) não pode virar ring/área não-finita
+                    # no artefato candidato.
+                    raise SystemExit(
+                        f"entrada inválida {gp}: coordenada não-finita "
+                        f"no footprint {name!r}")
                 pts.append((round(X, 3), round(Z, 3)))
                 ymin = min(ymin, Y)
         ring = hull(pts)
@@ -138,6 +161,10 @@ def main(argv=None):
             continue
         area = abs(sum(ring[k][0] * ring[(k + 1) % len(ring)][1] - ring[(k + 1) % len(ring)][0] * ring[k][1]
                        for k in range(len(ring)))) / 2
+        if not (math.isfinite(area) and math.isfinite(ymin)):
+            raise SystemExit(
+                f"entrada inválida {gp}: área/y_min não-finito "
+                f"no footprint {name!r}")
         if area < 4.0:
             continue        # mobiliário/objetos pequenos, não prédio
         fps.append({"id": name, "ring": [list(p) for p in ring], "y_min": round(ymin, 3),
@@ -148,10 +175,12 @@ def main(argv=None):
            "coordinate_space": "runtime X, Z (= -Y Blender)", "source": {"path": a.glb, "sha256": sha},
            "method": "fecho convexo XZ dos vértices de nós OSM (superestima prédios côncavos)",
            "count": len(fps), "footprints": fps}
+    texto = json.dumps(doc, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":"), allow_nan=False) + "\n"
     op = os.path.join(a.root, a.output)
     os.makedirs(os.path.dirname(op), exist_ok=True)
     with open(op, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
+        f.write(texto)
     print("footprints", len(fps), "->", a.output)
     return 0
 

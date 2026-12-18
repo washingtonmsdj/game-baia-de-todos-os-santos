@@ -7,6 +7,8 @@
 // (loaded:false + motivo) e minimapa/bussola seguem so com os
 // marcos do circuito. Nada e aprovado por inercia: approved/status
 // do documento sao repassados como estao.
+import {pontoValido,bboxMarcoValida,COORD_MAX_M} from './minimapaCorredor.js';
+import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
 export const MARCOS_SCHEMA='boas/marcos-v1';
 export const MARCOS_URL='/data/marcos.json';
@@ -14,48 +16,101 @@ export const MARCOS_URL='/data/marcos.json';
 export function validarMarcos(doc){
   if(!doc||typeof doc!=='object')
     return {loaded:false,marcos:[],motivo:'documento de marcos ausente ou nao-objeto'};
-  if(doc.schema!==MARCOS_SCHEMA)
-    return {loaded:false,marcos:[],motivo:`schema inesperado: ${doc.schema??'sem schema'}`};
-  if(!Array.isArray(doc.marcos))
+  // Schema ilegivel (getter que lanca) ou nao-texto (null-proto,
+  // Symbol, objeto) reprova nomeado: interpolar cru lancava na
+  // propria reprovação. Rotulo SSOT do erroCore.
+  let schema;try{schema=doc.schema;}catch{schema='ilegivel';}
+  if(schema!==MARCOS_SCHEMA)
+    return {loaded:false,marcos:[],motivo:`schema inesperado: ${schema==null?'sem schema':rotuloValorSeguro(schema)}`};
+  // Campo ilegivel (getter que lanca) fora do schema tambem nao
+  // derruba o validador: lista ilegivel reprova nomeada, marco
+  // ilegivel entra nos rejeitados e metadado ilegivel vira null —
+  // mesma regua de leitura do resumoMarcos. Cada campo e lido uma
+  // unica vez (getter mutante nao valida um valor e publica outro).
+  const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
+  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  const listaMarcos=ler(doc,'marcos');
+  if(!Array.isArray(listaMarcos))
     return {loaded:false,marcos:[],motivo:'marcos nao e lista'};
   const vistos=new Set(),marcos=[],rejeitados=[];
-  for(const m of doc.marcos){
-    const id=typeof m?.id==='string'&&m.id.trim()?m.id.trim():null;
-    const label=typeof m?.label==='string'&&m.label.trim()?m.label.trim():null;
-    const p=Array.isArray(m?.position)&&finito(m.position[0])&&finito(m.position[1])&&finito(m.position[2])
-      ?[m.position[0],m.position[1],m.position[2]]:null;
-    const fonte=typeof m?.source==='string'&&m.source.trim()?m.source.trim():null;
+  for(let i=0;i<listaMarcos.length;i++){
+    const m=ler(listaMarcos,i);
+    const id=texto(ler(m,'id'));
+    const label=texto(ler(m,'label'));
+    // Coordenada finita absurda (1e308) passava: marco impossivel
+    // no HUD/missao. Mesmo teto SSOT do minimapa, nos tres eixos.
+    const pos=ler(m,'position');
+    const px=Array.isArray(pos)?ler(pos,0):null;
+    const py=Array.isArray(pos)?ler(pos,1):null;
+    const pz=Array.isArray(pos)?ler(pos,2):null;
+    const p=pontoValido(px,pz)&&finito(py)&&Math.abs(py)<=COORD_MAX_M
+      ?[px,py,pz]:null;
+    const fonte=texto(ler(m,'source'));
     if(!id||!label||!p||!fonte){rejeitados.push(id??label??'sem-id');continue;}
     if(vistos.has(id)){rejeitados.push(id);continue;}
     vistos.add(id);
+    // bbox_xz [minX,maxX,minZ,maxZ] do grupo do marco (centro != porta):
+    // propagado validado p/ a chegada da missao; invalido vira null
+    // declarado, nunca caixa inventada (marco segue candidato).
+    let b=null;try{b=bboxMarcoValida(ler(m,'bbox_xz'),p[0],p[2]);}catch{b=null;}
     marcos.push({id,label,x:p[0],y:p[1],z:p[2],position:p,source:fonte,
-      kind:typeof m.kind==='string'?m.kind:null});
+      kind:texto(ler(m,'kind')),bbox:b});
   }
   if(!marcos.length)
     return {loaded:false,marcos:[],rejeitados,
       motivo:'nenhum marco valido (id/label/position/source) no documento'};
   return {loaded:true,marcos,rejeitados,motivo:null,
-    status:doc.status??null,approved:doc.approved===true,
-    sourceSha256:typeof doc.source_sha256==='string'?doc.source_sha256:null,
-    sourceFile:typeof doc.source_file==='string'?doc.source_file:null};
+    status:texto(ler(doc,'status')),approved:ler(doc,'approved')===true,
+    sourceSha256:texto(ler(doc,'source_sha256')),
+    sourceFile:texto(ler(doc,'source_file'))};
 }
 
 export async function carregarMarcos(fetchFn,url=MARCOS_URL){
+  // URL so vale texto nao-vazio aparado (mesma regua do metadado):
+  // Symbol/objeto sem prototipo/toString que lanca rejeitava o
+  // loader na interpolacao do motivo, e vazia/numero buscava o
+  // recurso errado em vez do fallback declarado. Invalida nem
+  // chama o fetch; o rotulo seguro nomeia o tipo sem lancar.
+  const urlTexto=typeof url==='string'&&url.trim()?url.trim():null;
+  if(!urlTexto)return {loaded:false,marcos:[],url:null,
+    motivo:`URL de marcos invalida: ${rotuloValorSeguro(url)}`};
   try{
-    const resp=await fetchFn(url);
-    if(!resp?.ok)
-      return {loaded:false,marcos:[],url,motivo:`HTTP ${resp?.status??'sem resposta'} em ${url}`};
+    const resp=await fetchFn(urlTexto);
+    // ok so vale booleano true (mesma regua do loaded): 'false'/1
+    // truthy carregava marcos de uma resposta HTTP de erro (404).
+    if(resp?.ok!==true)
+      return {loaded:false,marcos:[],url:urlTexto,motivo:`HTTP ${resp?.status==null?'sem resposta':rotuloValorSeguro(resp.status)} em ${urlTexto}`};
     const doc=await resp.json();
-    return {...validarMarcos(doc),url};
+    return {...validarMarcos(doc),url:urlTexto};
   }catch(e){
-    return {loaded:false,marcos:[],url,motivo:`falha ao carregar ${url}: ${e?.message??e}`};
+    // Valor lancado ilegivel (Object.create(null), getter de message
+    // que lanca) fazia o template lancar dentro do catch: o loader
+    // rejeitava em vez do fallback declarado. Mesma regua SSOT do
+    // boot (mensagemDeErro), nunca uma segunda excecao.
+    return {loaded:false,marcos:[],url:urlTexto,
+      motivo:`falha ao carregar ${urlTexto}: ${mensagemDeErro(e)}`};
   }
 }
 
 export function resumoMarcos(resultado){
-  return {loaded:Boolean(resultado?.loaded),url:resultado?.url??MARCOS_URL,
-    status:resultado?.status??null,approved:resultado?.approved===true,
-    sourceFile:resultado?.sourceFile??null,sourceSha256:resultado?.sourceSha256??null,
-    marcos:(resultado?.marcos??[]).map(m=>m.id),
-    rejeitados:resultado?.rejeitados??[],motivo:resultado?.motivo??null};
+  // Resultado montado fora de validarMarcos: marcos nao-lista ou
+  // item null/esparso lancava no snapshot do HUD em vez de resumir
+  // vazio declarado. So id texto nao-vazio entra no resumo.
+  // Campo cru tambem nao entra: approved:true com loaded:false
+  // publicava marco aprovado sem carregar (candidata promovida no
+  // snapshot) e url/status/fonte/motivo objeto iam crus. Approved
+  // so vale carregado; texto so vale string nao-vazia aparada.
+  const ler=campo=>{try{return resultado?.[campo];}catch{return undefined;}};
+  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  const listaMarcos=ler('marcos'),listaRejeitados=ler('rejeitados');
+  const ids=Array.isArray(listaMarcos)
+    ?listaMarcos.map(m=>{try{return texto(m?.id);}catch{return null;}})
+      .filter(Boolean):[];
+  const rejeitados=Array.isArray(listaRejeitados)
+    ?listaRejeitados.map(texto).filter(Boolean):[];
+  const loaded=ler('loaded')===true;
+  return {loaded,url:texto(ler('url'))??MARCOS_URL,
+    status:texto(ler('status')),approved:loaded&&ler('approved')===true,
+    sourceFile:texto(ler('sourceFile')),sourceSha256:texto(ler('sourceSha256')),
+    marcos:ids,rejeitados,motivo:texto(ler('motivo'))};
 }

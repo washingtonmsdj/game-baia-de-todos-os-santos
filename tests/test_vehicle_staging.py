@@ -21,6 +21,16 @@ def glb(document):
             + struct.pack("<II", len(binary), 0x004E4942) + binary)
 
 
+def glb_raw(text):
+    data = text.encode("utf-8")
+    data += b" " * (-len(data) % 4)
+    binary = bytes(range(12))
+    size = 28 + len(data) + len(binary)
+    return (struct.pack("<III", 0x46546C67, 2, size)
+            + struct.pack("<II", len(data), 0x4E4F534A) + data
+            + struct.pack("<II", len(binary), 0x004E4942) + binary)
+
+
 def scene_doc():
     return {"asset": {"version": "2.0"}, "scene": 0,
             "scenes": [{"name": SCENE, "nodes": [0]}],
@@ -96,6 +106,88 @@ class VehicleStagingTests(unittest.TestCase):
         obj["selected_objects"].append("Camera")
         manifest_path.write_text(json.dumps(obj), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "fora do ônibus"):
+            validate_vehicle_staging(self.path, self.vehicle)
+
+    def test_rejects_external_image_uri_outside_export_hash(self):
+        doc = scene_doc()
+        doc["images"] = [{"uri": "textura-externa.png"}]
+        self.save(doc)
+        with self.assertRaisesRegex(ValueError, "recurso externo em images"):
+            validate_vehicle_staging(self.path, self.vehicle)
+
+    def test_rejects_external_buffer_uri_outside_export_hash(self):
+        doc = scene_doc()
+        doc["buffers"] = [{"byteLength": 12}, {"uri": "https://example.invalid/extra.bin",
+                                               "byteLength": 4}]
+        self.save(doc)
+        with self.assertRaisesRegex(ValueError, "recurso externo em buffers"):
+            validate_vehicle_staging(self.path, self.vehicle)
+
+    def test_accepts_embedded_data_uri_image(self):
+        doc = scene_doc()
+        doc["images"] = [{"uri": "data:image/png;base64,iVBORw0KGgo="}]
+        self.save(doc)
+        self.assertEqual(1, validate_vehicle_staging(self.path, self.vehicle)["scene_count"])
+
+    def save_raw(self, document_text, manifest_text=None):
+        self.path.write_bytes(glb_raw(document_text))
+        if manifest_text is None:
+            manifest = {"schema": "boas/vehicle-export-v1",
+                        "vehicle_id": self.vehicle["id"],
+                        "source_file": self.vehicle["source"]["file"],
+                        "source_sha256": self.vehicle["source"]["sha256"],
+                        "source_scene": SCENE,
+                        "export_sha256": hashlib.sha256(
+                            self.path.read_bytes()).hexdigest(),
+                        "scene_count": 1,
+                        "selected_objects": ["BUS02 | Carroceria"]}
+            manifest_text = json.dumps(manifest)
+        self.path.with_suffix(".json").write_text(manifest_text,
+                                                  encoding="utf-8")
+
+    def test_rejects_duplicate_keys_and_malformed_structure(self):
+        # Chave duplicada: a última vencia em silêncio no json.loads comum
+        # (cena errada depois certa; source_sha256 idem no manifesto).
+        self.save_raw(
+            '{"scene":0,"scenes":[{"name":"OUTRA","name":"%s","nodes":[0]}],'
+            '"nodes":[{"name":"BUS02 | Carroceria"}]}' % SCENE)
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            validate_vehicle_staging(self.path, self.vehicle)
+        digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        self.save_raw(json.dumps(scene_doc()),
+                      '{"schema":"boas/vehicle-export-v1",'
+                      '"vehicle_id":"%s","source_file":"%s",'
+                      '"source_sha256":"%s","source_sha256":"%s",'
+                      '"source_scene":"%s","export_sha256":"%s",'
+                      '"scene_count":1,'
+                      '"selected_objects":["BUS02 | Carroceria"]}'
+                      % (self.vehicle["id"], self.vehicle["source"]["file"],
+                         "b" * 64, "a" * 64, SCENE, digest))
+        with self.assertRaisesRegex(ValueError, "duplicada"):
+            validate_vehicle_staging(self.path, self.vehicle)
+        # Malformado reprova nomeado (ValueError), sem Attribute/TypeError.
+        for document in ('[]',
+                         '{"scene":0,"scenes":[null],'
+                         '"nodes":[{"name":"x"}]}',
+                         '{"scene":0,"scenes":[{"name":"%s","nodes":[0]}],'
+                         '"nodes":[null]}' % SCENE,
+                         '{"scene":0,"scenes":[{"name":"%s","nodes":[0]}],'
+                         '"nodes":[{"name":123}]}' % SCENE,
+                         '{"scene":0,"scenes":[{"name":"%s","nodes":[0]}],'
+                         '"nodes":[{"name":"x"}],'
+                         '"extensionsUsed":"KHR_lights_punctual"}' % SCENE):
+            self.save_raw(document)
+            with self.assertRaises(ValueError, msg=document):
+                validate_vehicle_staging(self.path, self.vehicle)
+        self.save_raw(json.dumps(scene_doc()), '[]')
+        with self.assertRaisesRegex(ValueError, "Manifesto.*inválido"):
+            validate_vehicle_staging(self.path, self.vehicle)
+        manifest_path = self.path.with_suffix(".json")
+        self.save(scene_doc())
+        obj = json.loads(manifest_path.read_text(encoding="utf-8"))
+        obj["selected_objects"] = [["BUS02 | Carroceria"]]
+        manifest_path.write_text(json.dumps(obj), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Inventário"):
             validate_vehicle_staging(self.path, self.vehicle)
 
     def test_invalid_glb_header(self):

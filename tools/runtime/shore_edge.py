@@ -18,7 +18,13 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/runtime
+    from json_estrito import carregar_json_estrito  # noqa: E402
 
 SCHEMA = "boas/shore-edge-v1"
 # Papéis de superfície que podem encostar na água. Prédio/veículo fora:
@@ -29,14 +35,25 @@ GROUND_ROLES = {"terrain", "ground", "cais", "quay", "contencao",
 
 def _positions_indices(entry):
     pos = entry.get("positions") or entry.get("vertices") or entry.get("position")
-    idx = entry.get("indices") or entry.get("index") or entry.get("faces")
+    # indices declarado (mesmo vazio) é a verdade da entrada: [] não é
+    # ausência de índices nem autoriza inventar triangle soup das posições.
+    idx = None
+    for key in ("indices", "index", "faces"):
+        if entry.get(key) is not None:
+            idx = entry[key]
+            break
     if not pos:
         return None, None
     # positions: [[x,y,z],...] ou flat [x,y,z,x,y,z...]
     if pos and isinstance(pos[0], (int, float)):
         pos = [pos[i:i + 3] for i in range(0, len(pos) - 2, 3)]
-    if idx and isinstance(idx[0], (list, tuple)):
-        idx = [i for tri in idx for i in tri]
+    if isinstance(idx, (list, tuple)):
+        # faces aninhadas [[a,b,c],...] achatam; escalar solto fica e a
+        # validação do triângulo reprova o que não for índice inteiro.
+        idx = [i for item in idx
+               for i in (item if isinstance(item, (list, tuple)) else (item,))]
+    elif idx is not None:
+        idx = []  # declarado mas ilegível: nenhum triângulo, sem soup
     return pos, idx
 
 
@@ -69,18 +86,24 @@ def iter_surface_triangles(doc):
         if not isinstance(entry, dict):
             continue
         role = str(entry.get("role") or entry.get("name") or "").lower()
-        # role pode vir 'terrain' ou nome longo 'CAIS | contenção...'
-        if role and not any(r in role for r in GROUND_ROLES):
+        # role pode vir 'terrain', composto 'road_driveable'/'curb_top'
+        # ou nome longo 'CAIS | contenção...': casa por token inteiro,
+        # não substring — 'roadside_building'/'notterrain' contêm
+        # 'road'/'terrain' mas são prédio/não-terreno, não margem.
+        if role and not (set(re.findall(r"[^\W_]+", role)) & GROUND_ROLES):
             continue
         pos, idx = _positions_indices(entry)
         if not pos:
             continue
         if legacy:
             pos = [[p[0], p[1], -p[2]] for p in pos]
-        if idx:
+        if idx is not None:
             tris = (idx[i:i + 3] for i in range(0, len(idx) - 2, 3))
             for tri in tris:
-                if max(tri) < len(pos):
+                # Só índice inteiro dentro da tabela: negativo embrulharia
+                # para o fim da lista e inventaria vértice/margem; bool e
+                # float idem (True == 1, 1.0 lançava TypeError opaco).
+                if all(type(i) is int and 0 <= i < len(pos) for i in tri):
                     yield role or "ground", pos[tri[0]], pos[tri[1]], pos[tri[2]]
         else:  # triangle soup
             for i in range(0, len(pos) - 2, 3):
@@ -187,6 +210,19 @@ def simplify(line, tol):
 def build_shore_edge(doc, *, contour_y=1.0, water_level=0.35,
                      min_line_m=5.0, simplify_tol_m=0.5, source=None,
                      roles=None, max_x=None):
+    # Parâmetro não-finito não gera candidato: water_level NaN/inf saía
+    # no JSON (inválido p/ parser estrito) e simplify_tol_m NaN colapsava
+    # a polilinha nos extremos, inventando margem reta. Bool idem.
+    for nome, valor in (("contour_y", contour_y),
+                        ("water_level", water_level),
+                        ("min_line_m", min_line_m),
+                        ("simplify_tol_m", simplify_tol_m),
+                        ("max_x", max_x)):
+        if valor is None and nome == "max_x":
+            continue
+        if type(valor) not in (int, float) or not math.isfinite(valor):
+            return None, {"segments": 0, "by_role": {}, "lines": 0,
+                          "reason": f"parâmetro inválido: {nome}"}
     tris = iter_surface_triangles(doc)
     if roles:
         tris = (t for t in tris if t[0] in roles)
@@ -255,7 +291,18 @@ def main(argv=None):
 
     with open(args.surfaces, "rb") as f:
         raw = f.read()
-    doc = json.loads(raw.decode("utf-8"))
+    # Parser estrito SSOT: chave duplicada fazia a última vencer em
+    # silêncio ("surfaces":[] depois superfícies gerava a candidata, e
+    # "source" duplicado trocava a proveniência declarada); NaN/overflow
+    # em coordenada caía no "sem contorno" genérico. Entrada inválida
+    # reprova nomeada, nada escrito (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        print(json.dumps({"ok": False,
+                          "reason": f"entrada inválida: {exc}"},
+                         ensure_ascii=False))
+        return 1
     source = {
         "kind": "surfaces-contour",
         "file": os.path.basename(args.surfaces),
@@ -286,7 +333,8 @@ def main(argv=None):
     if args.out and not args.check:
         tmp = args.out + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"),
+                      allow_nan=False)
             f.write("\n")
         os.replace(tmp, args.out)
         report["written"] = args.out

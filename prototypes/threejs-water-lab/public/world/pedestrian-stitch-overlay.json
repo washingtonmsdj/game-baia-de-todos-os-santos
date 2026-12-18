@@ -20,11 +20,11 @@
   "needs_refine": false
  },
  "fontes": {
-  "grafo": "C:\\Users\\ordax\\Documents\\GitHub\\game-baia-de-todos-os-santos\\prototypes\\threejs-water-lab\\public\\world\\pedestrian-runtime.json",
+  "grafo": "prototypes/threejs-water-lab/public/world/pedestrian-runtime.json",
   "grafo_sha256": "5a55df6948f170f31b98716492b1808a591193860fd41bf410e8ccf1b35ad9ee",
   "grafo_nos": 456,
   "grafo_arestas": 435,
-  "superficies": "C:\\Users\\ordax\\Documents\\GitHub\\game-baia-de-todos-os-santos\\prototypes\\threejs-water-lab\\public\\data\\official_surfaces.json",
+  "superficies": "prototypes/threejs-water-lab/public/data/official_surfaces.json",
   "superficies_sha256": "94523705f44f61f674039db1eb198661e6c09ec53382ee382abbecc0c0f3a66a",
   "superficies_source": "blender/salvador_lacerda_r30b30_conexao_real_recorte.blend",
   "superficies_source_sha256": "28c608846d8da3a7e918b7e3f8744b1c456d89176849f81406a0ddce71ad0132",

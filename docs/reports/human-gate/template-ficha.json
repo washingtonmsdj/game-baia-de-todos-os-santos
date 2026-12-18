@@ -1,0 +1,314 @@
+{
+  "_instrucoes": "Template em branco do gate humano (docs/GATE_HUMANO_RUAS_COSTA.md). Copiar para <AAAA-MM-DD>-ficha.json na sessão, preencher tudo e validar com: node prototypes/threejs-water-lab/scripts/validar-gate-humano.mjs docs/reports/human-gate/<AAAA-MM-DD>-ficha.json . O template em branco REPROVA no validador de propósito (fail-closed). approved=false permanece em todos os arquivos referenciados; promoção é tarefa separada.",
+  "_enums": {
+    "veredito": [
+      "PASSA",
+      "FALHA",
+      "CONDICIONAL",
+      "NAO_APLICAVEL"
+    ],
+    "severidade": [
+      "S0",
+      "S1",
+      "S2",
+      "S3"
+    ],
+    "estadoAchado": [
+      "aberto",
+      "resolvido"
+    ],
+    "decisao": [
+      "APROVAR",
+      "APROVAR_COM_AJUSTES",
+      "REPROVAR",
+      "ABORTADA"
+    ]
+  },
+  "schema": "boas/gate-humano-ficha-v1",
+  "dataHora": null,
+  "participantes": [
+    "Ordax"
+  ],
+  "hardware": {
+    "gpu": null,
+    "navegador": null,
+    "so": null,
+    "resolucaoDpr": null
+  },
+  "identidade": {
+    "commit": null,
+    "branch": null,
+    "url": "http://127.0.0.1:5173/?ruas=1&costa=1&water=1&traffic=1&vehicle=1&npc=calcada&audio=1&camera=tp&clima=dia&vida=1&instancing=1",
+    "hashPacoteRuas": null,
+    "hashCoastJson": null,
+    "hashRegistroV0": null,
+    "configEfetiva": {
+      "buildCanonico": null,
+      "approved": false,
+      "fonteRuas": null,
+      "fallback": null
+    },
+    "arquivosReferenciados": [
+      "prototypes/threejs-water-lab/public/data/authored-streets/network/manifest.json",
+      "prototypes/threejs-water-lab/public/data/coast/setores/global.json"
+    ]
+  },
+  "precondicoes": {
+    "rev10Sincronizada": {
+      "ok": null,
+      "evidencia": null
+    },
+    "pacoteRuntimeHashConferido": {
+      "ok": null,
+      "evidencia": null
+    },
+    "smokeCanonicoVerde": {
+      "ok": null,
+      "evidencia": null
+    },
+    "gatesCostaVerdes": {
+      "ok": null,
+      "evidencia": null
+    },
+    "configEfetivaV0SemFallback": {
+      "ok": null,
+      "evidencia": null
+    },
+    "perfilLimpoSemSave": {
+      "ok": null,
+      "evidencia": null
+    },
+    "janelaEmFoco": {
+      "ok": null,
+      "evidencia": null
+    }
+  },
+  "fpsObservado": {
+    "media": null,
+    "minimo": null,
+    "nota": "observação sem limiar enquanto D5 (30 × 60, hardware-piso) não for decidida"
+  },
+  "pontos": [
+    {
+      "id": "R-01",
+      "ponto": "Spawn Cidade Alta, giro 360°",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-02",
+      "ponto": "Cruzamento Chile×Vassouras",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-03",
+      "ponto": "Escarpas Conceição×Montanha, de cima e de baixo",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-04",
+      "ponto": "Palacete Tira-Chapéu",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-05",
+      "ponto": "Ladeira do Ferrão: descer a pé e tentar de carro",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-06",
+      "ponto": "Theatro Miguel Santana e MUNCAB",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-07",
+      "ponto": "Descida Cidade Alta → Elevador Lacerda → Praça Cairu",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-08",
+      "ponto": "Mercado Modelo, contorno completo",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-09",
+      "ponto": "Volta de carro curta (Cidade Baixa/waterfront)",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "R-10",
+      "ponto": "Amostra de 3 ruas estreitas/becos fora do corredor",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-01",
+      "ponto": "Cais da Praça Cairu, andar a borda",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-02",
+      "ponto": "Passarela do Cairu (eixo 1426173327), ida e volta",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-03",
+      "ponto": "Píeres com deck (1426173139/1426173140) e lineares 1321682676/1321682677",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-04",
+      "ponto": "Cair na água e sair pelas rampas (ao menos 2 das 4, incl. a mais distante)",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-05",
+      "ponto": "Mergulho junto ao cais e a ~120 m",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-06",
+      "ponto": "Barco: embarcar (F), Cairu → mar aberto → voltar",
+      "obrigatorio": true,
+      "videoObrigatorio": true,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-07",
+      "ponto": "Vista do mar para o cais e do cais para o horizonte",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "C-08",
+      "ponto": "Comparação rápida sem costa=1 (opcional)",
+      "obrigatorio": false,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "F-01",
+      "ponto": "Repetir R-01 e C-01 ao fim da sessão",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "F-02",
+      "ponto": "Snapshot final + FPS observado",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    },
+    {
+      "id": "F-03",
+      "ponto": "Decisão ditada e assinada na sessão",
+      "obrigatorio": true,
+      "videoObrigatorio": false,
+      "veredito": null,
+      "captura": null,
+      "video": null,
+      "justificativa": null
+    }
+  ],
+  "achados": [],
+  "decisao": {
+    "valor": null,
+    "motivo": null,
+    "causa": null,
+    "ajustes": [],
+    "assinatura": {
+      "nome": null,
+      "data": null
+    }
+  }
+}

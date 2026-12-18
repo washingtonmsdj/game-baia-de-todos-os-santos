@@ -29,7 +29,28 @@ export const PARAMETROS_CHASE_AUTO = Object.freeze({
 });
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const suave = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
+const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
+// Parametros invalidos (tau<=0/NaN, rampa invertida) divergiam o EMA
+// ou geravam NaN permanente: faixa + padrao declarado.
+function parametrosValidos(parametros = {}) {
+  const bruto = { ...PARAMETROS_CHASE_AUTO, ...(parametros ?? {}) };
+  const faixa = (chave, lo, hi) => clamp(
+    finito(bruto[chave], PARAMETROS_CHASE_AUTO[chave]), lo, hi);
+  const P = {
+    velInicio: faixa('velInicio', 0, 30), velCheia: faixa('velCheia', 0, 30),
+    ganhoMax: faixa('ganhoMax', 0, 2),
+    tauAfasta: faixa('tauAfasta', 0.01, 10), tauVolta: faixa('tauVolta', 0.01, 10),
+    tauVelocidade: faixa('tauVelocidade', 0.01, 10),
+    yawRateMin: faixa('yawRateMin', 0, 10),
+    ganhoLateral: faixa('ganhoLateral', 0, 5), lateralMax: faixa('lateralMax', 0, 5),
+    tauLateral: faixa('tauLateral', 0.01, 10),
+    velLateralMin: faixa('velLateralMin', 0, 30),
+  };
+  if (P.velCheia <= P.velInicio) P.velCheia = P.velInicio + 0.1;
+  if (P.velLateralMin >= P.velCheia) P.velLateralMin = Math.max(0, P.velCheia - 0.1);
+  return P;
+}
+const suave = (t) => { const x = clamp(finito(t, 0), 0, 1); return x * x * (3 - 2 * x); };
 const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt / tau));
 const anguloCurto = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -41,17 +62,37 @@ export function criarEstadoChaseAuto() {
 // atual da câmera; devolve o fator de zoom e o ombro extra já suavizados.
 // Teleporte (salto do alvo) zera velocidade/yawRate e cola no neutro sem
 // salto de enquadramento além do próprio teleporte.
-export function passoChaseAuto(estado, { alvo, yaw, dt, parametros = {} } = {}) {
-  const P = { ...PARAMETROS_CHASE_AUTO, ...parametros };
+export function passoChaseAuto(estado, opcoes = {}) {
+  const { alvo, yaw, dt, parametros = {} } = opcoes ?? {}; // null = padrão
+  const P = parametrosValidos(parametros);
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
-  if (passo <= 0 || !alvo) {
+  // Estado envenenado (frame anterior invalido) se recupera p/ neutro;
+  // alvo/yaw invalidos nao atualizam ultimoAlvo/ultimoYaw (antes um
+  // unico NaN matava zoom/ombro pelo resto da sessao).
+  estado.velocidade = clamp(finito(estado.velocidade, 0), 0, 60);
+  estado.yawRate = clamp(finito(estado.yawRate, 0), -4, 4);
+  estado.fatorZoom = clamp(finito(estado.fatorZoom, 1), 1, 1 + P.ganhoMax);
+  estado.ombroExtra = clamp(finito(estado.ombroExtra, 0), -P.lateralMax, P.lateralMax);
+  if (!Array.isArray(estado.ultimoAlvo)
+    || ![estado.ultimoAlvo[0], estado.ultimoAlvo[1], estado.ultimoAlvo[2]]
+      .every(Number.isFinite))
+    estado.ultimoAlvo = null;
+  if (!Number.isFinite(estado.ultimoYaw)) estado.ultimoYaw = null;
+  const alvoOk = Array.isArray(alvo)
+    && [alvo[0], alvo[1], alvo[2]].every(Number.isFinite)
+    && Number.isFinite(yaw);
+  if (passo <= 0 || !alvoOk) {
     return { fatorZoom: estado.fatorZoom, ombroExtra: estado.ombroExtra,
       velocidade: estado.velocidade, yawRate: estado.yawRate };
   }
   if (estado.ultimoAlvo) {
     const dx = alvo[0] - estado.ultimoAlvo[0], dz = alvo[2] - estado.ultimoAlvo[2];
+    const dy = alvo[1] - estado.ultimoAlvo[1];
     const velInst = Math.hypot(dx, dz) / passo;
-    if (velInst > 30) { // teleporte/respawn: neutro, sem zoom fantasma
+    // Mesma régua do bob/FOV/impacto: |dy|/dt > 40 é teleporte
+    // (restore Alta↔Baixa no mesmo XZ mantinha zoom/ombro fantasmas
+    // de corrida/curva); queda real (≤40 m/s) não zera.
+    if (velInst > 30 || Math.abs(dy) / passo > 40) { // teleporte/respawn: neutro
       estado.velocidade = 0; estado.yawRate = 0; estado.fatorZoom = 1; estado.ombroExtra = 0;
     } else {
       estado.velocidade = ema(estado.velocidade, velInst, passo, P.tauVelocidade);

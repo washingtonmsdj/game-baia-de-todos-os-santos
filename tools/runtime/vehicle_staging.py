@@ -3,10 +3,10 @@
 O arquivo de staging não é autoridade; só o contrato da fonte e o
 manifesto ligado ao hash do GLB podem autorizar o empacotamento.
 """
-import json
 import struct
 from pathlib import Path
 
+from tools.runtime.json_estrito import carregar_json_estrito
 from tools.runtime.production import sha256
 
 
@@ -21,23 +21,52 @@ def inspect_vehicle_glb(path, expected_scene):
             raise ValueError("Cabeçalho GLB veículo inválido")
         if size != path.stat().st_size or json_size == 0 or json_size % 4:
             raise ValueError("GLB veículo com comprimento inválido")
-        document = json.loads(stream.read(json_size))
+        # Parser estrito (SSOT dos gates): chave duplicada no JSON do GLB
+        # fazia a última vencer em silêncio — ex. duas "name" na cena, o
+        # gate lia a certa e outro leitor podia ler a errada.
+        document = carregar_json_estrito(stream.read(json_size))
         tail = stream.read(8)
         if len(tail) != 8:
             raise ValueError("BIN do veículo ausente")
         bin_size, bin_kind = struct.unpack("<II", tail)
         if bin_kind != 0x004E4942 or size != 28 + json_size + bin_size:
             raise ValueError("BIN do veículo inválido")
+    if not isinstance(document, dict):
+        raise ValueError("GLB veículo com documento JSON inválido")
     scenes = document.get("scenes", [])
-    if len(scenes) != 1 or document.get("scene", 0) != 0:
+    if (not isinstance(scenes, list) or len(scenes) != 1
+            or not isinstance(scenes[0], dict)
+            or type(document.get("scene", 0)) is not int
+            or document.get("scene", 0) != 0):
         raise ValueError("GLB veículo contém cenas adicionais ou ativa outra cena")
     if scenes[0].get("name") != expected_scene:
         raise ValueError("Cena do GLB diverge do contrato do veículo")
     nodes = document.get("nodes", [])
-    if not scenes[0].get("nodes") or not nodes:
+    if (not isinstance(scenes[0].get("nodes"), list)
+            or not scenes[0]["nodes"]
+            or not isinstance(nodes, list) or not nodes
+            or not all(isinstance(node, dict)
+                       and isinstance(node.get("name", ""), str)
+                       for node in nodes)):
         raise ValueError("Cena exportada do veículo vazia")
-    if document.get("cameras") or "KHR_lights_punctual" in document.get("extensionsUsed", []):
+    extensions = document.get("extensionsUsed", [])
+    if (not isinstance(extensions, list)
+            or not all(isinstance(name, str) for name in extensions)):
+        raise ValueError("GLB veículo com extensionsUsed inválido")
+    if document.get("cameras") or "KHR_lights_punctual" in extensions:
         raise ValueError("Exportação de veículo contém câmeras ou luzes")
+    # Recurso externo (arquivo/URL) fica fora do export_sha256: trocar a
+    # textura/buffer referenciado não mudaria o hash nem a proveniência.
+    # Só uri data: é aceita, pois o conteúdo está embutido no GLB hasheado.
+    for kind in ("buffers", "images"):
+        items = document.get(kind, [])
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ValueError(f"GLB veículo com tabela {kind} inválida")
+        for item in items:
+            uri = item.get("uri")
+            if uri is not None and not (isinstance(uri, str)
+                                        and uri.casefold().startswith("data:")):
+                raise ValueError(f"GLB veículo referencia recurso externo em {kind}: {uri!r}")
     if any("estudio" in item.get("name", "").casefold()
            or "estúdio" in item.get("name", "").casefold()
            or "apresentacao" in item.get("name", "").casefold()
@@ -51,7 +80,11 @@ def validate_vehicle_staging(glb_path, vehicle):
     manifest_path = path.with_suffix(".json")
     if not manifest_path.is_file():
         raise ValueError("Manifesto de exportação do veículo ausente; reexportação canônica necessária")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # Estrito idem: source_sha256 duplicado (errado, depois certo)
+    # passava no gate com a última chave vencendo em silêncio.
+    manifest = carregar_json_estrito(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Manifesto de exportação do veículo inválido")
     source = vehicle["source"]
     expected = {
         "schema": "boas/vehicle-export-v1",
@@ -67,9 +100,13 @@ def validate_vehicle_staging(glb_path, vehicle):
     if manifest.get("export_sha256") != digest:
         raise ValueError("GLB do ônibus foi alterado após a exportação")
     selected = manifest.get("selected_objects")
-    if not isinstance(selected, list) or not selected or len(set(selected)) != len(selected):
+    # isinstance antes do set(): item lista/dict lançava TypeError
+    # (unhashable) em vez de reprovar nomeado.
+    if (not isinstance(selected, list) or not selected
+            or not all(isinstance(name, str) for name in selected)
+            or len(set(selected)) != len(selected)):
         raise ValueError("Inventário de objetos do ônibus ausente ou duplicado")
-    if not all(isinstance(name, str) and name.startswith(("BUS02 | ", "BUS03 | "))
+    if not all(name.startswith(("BUS02 | ", "BUS03 | "))
                and "estudio" not in name.casefold() and "estúdio" not in name.casefold()
                for name in selected):
         raise ValueError("Objetos fora do ônibus no inventário de exportação")

@@ -86,6 +86,23 @@ for (let t = 0; t < 0.5; t += dt) { // cai 4 m/s andando para frente
 check('queda sem pitch', Math.abs(graus(r.pitchExtra)) < 0.3, `pitch=${graus(r.pitchExtra).toFixed(2)}°`);
 r = passoFovPitch(e, { alvo: [500, 0, 500], dt, contexto: 'pe' });
 check('teleporte neutro', r.fovExtra === 0 && r.pitchExtra === 0 && r.velocidade === 0);
+// teleporte vertical (restore Alta↔Baixa, mesmo XZ) também zera: sem
+// isso dy envenenava a janela e suprimia o pitch da ladeira seguinte
+e = criarEstadoFovPitch(); reta(e, 5, 3, 0);
+const antesVertical = e.ultimoAlvo;
+r = passoFovPitch(e, { alvo: [antesVertical[0], antesVertical[1] + 70, 0], dt, contexto: 'pe' });
+check('teleporte vertical neutro sem envenenar janela',
+  r.fovExtra === 0 && r.pitchExtra === 0 && r.velocidade === 0
+    && e.dyJanela === 0 && e.velVertical === 0,
+  `fov=${r.fovExtra} dyJanela=${e.dyJanela} velVertical=${e.velVertical}`);
+r = reta(e, 5, 3, 0.20);
+check('ladeira depois do teleporte vertical inclina', graus(r.pitchExtra) > 2,
+  `pitch=${graus(r.pitchExtra).toFixed(2)}° inclinacao=${r.inclinacao.toFixed(3)}`);
+// queda rápida real (20 m/s) não é teleporte: kick preservado
+e = criarEstadoFovPitch(); reta(e, 5, 3, 0);
+const antesQueda = e.ultimoAlvo;
+r = passoFovPitch(e, { alvo: [antesQueda[0] + 5 * dt, antesQueda[1] - 20 * dt, 0], dt, contexto: 'pe' });
+check('queda rápida não zera o kick', r.fovExtra > 2, `fov=${r.fovExtra.toFixed(2)}`);
 e = criarEstadoFovPitch(); reta(e, 22, 6, 0.15, 'veiculo');
 for (let t = 0; t < 4; t += dt) r = passoFovPitch(e, { alvo: e.ultimoAlvo, dt, contexto: 'neutro' });
 check('neutro fecha kick e pitch', r.fovExtra === 0 && Math.abs(graus(r.pitchExtra)) < 0.05,
@@ -98,7 +115,20 @@ reiniciarFovPitch(e);
 r = passoFovPitch(e, { alvo: [0, 0, 0], dt, contexto: 'pe' });
 check('reiniciar neutro', r.fovExtra === 0 && r.pitchExtra === 0);
 
-// 6) integração: cameraModos real (three) — FOV base do usuário respeitado,
+// 6) alvo inválido não envenena: NaN não amostra nem grava ultimoAlvo
+{
+  const eNaN = criarEstadoFovPitch();
+  reta(eNaN, 5.0, 2);
+  const rNaN = passoFovPitch(eNaN, { alvo: [NaN, 0, 0], dt, contexto: 'pe' });
+  check('alvo NaN saída finita',
+    [rNaN.fovExtra, rNaN.pitchExtra, rNaN.velocidade].every(Number.isFinite),
+    `fov=${rNaN.fovExtra} vel=${rNaN.velocidade}`);
+  const rDepois = reta(eNaN, 5.0, 2);
+  check('passo válido depois do NaN recupera kick', rDepois.fovExtra > 3.2,
+    `extra=${rDepois.fovExtra.toFixed(2)}`);
+}
+
+// 7) integração: cameraModos real (three) — FOV base do usuário respeitado,
 // teto total, pitch de ladeira sem realimentar. Na VM sem three pula.
 try {
   const THREE = await import('three');
@@ -132,8 +162,39 @@ try {
   console.log(`integração: fov=${JSON.stringify(snap.fov)}`);
 } catch (err) {
   if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
-  console.log('integração pulada (sem three)');
+  console.log('BOAS-PULADO: integração pulada (sem three)');
 }
+
+// parâmetros inválidos não divergem: tau negativo punha a velocidade
+// negativa correndo, ganho/delta absurdos o FOV extra em 1e308, e
+// contexto parcial apagava os demais campos (NaN).
+{
+  const eInv = criarEstadoFovPitch(); let rInv;
+  for (let i = 0; i < 120; i++) rInv = passoFovPitch(eInv,
+    { alvo: [i * 5 * dt, i * 5 * dt * 0.2, 0], dt, contexto: 'pe',
+      parametros: { pe: { velInicio: 5, velCheia: 5, ganhoFov: 1e308,
+          tauAbre: -0.7, tauFecha: 0, ganhoPitch: 1e308, pitchMax: 1e308,
+          velPitchMin: 2.5, velPitchCheia: 2.5 },
+        tauVelocidade: -0.3, tauInclinacao: 0, tauPitch: -0.45,
+        inclinacaoMax: 1e308 },
+      fatorMira: 1, fovMiraDelta: 1e308 });
+  check('parâmetros inválidos: FOV/pitch finitos e limitados',
+    [rInv.fovExtra, rInv.pitchExtra, rInv.velocidade,
+      rInv.inclinacao].every(Number.isFinite)
+      && rInv.velocidade > 0 && Math.abs(rInv.fovExtra) <= 30
+      && Math.abs(rInv.pitchExtra) <= 0.5,
+    `fov=${rInv.fovExtra} pitch=${rInv.pitchExtra} vel=${rInv.velocidade}`);
+  const eParcial = criarEstadoFovPitch();
+  for (let i = 0; i < 120; i++) rInv = passoFovPitch(eParcial,
+    { alvo: [i * 5 * dt, 0, 0], dt, contexto: 'pe',
+      parametros: { pe: { ganhoFov: 5 } } });
+  check('contexto parcial mantém os demais campos',
+    Number.isFinite(rInv.fovExtra) && rInv.fovExtra > 3.5 && rInv.fovExtra <= 5,
+    `fov=${rInv.fovExtra}`);
+}
+
+check('opções null = padrão', JSON.stringify(passoFovPitch(criarEstadoFovPitch(), null))
+  === JSON.stringify(passoFovPitch(criarEstadoFovPitch(), {})));
 
 console.log(`test-camera-fov-pitch ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

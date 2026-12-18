@@ -1,0 +1,366 @@
+{
+ "offsets": {
+  "way-158089951-seg-0|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.65,
+   "amostras": 5,
+   "amostras_validas": 3,
+   "fracao_valida": 0.6
+  },
+  "way-158089951-seg-0|right": {
+   "status": "measured",
+   "offset_m": 5.15,
+   "borda_interna_m": 4.1,
+   "offset_p25_m": 5.15,
+   "offset_p75_m": 5.15,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-1|left": {
+   "status": "measured",
+   "offset_m": 4.95,
+   "borda_interna_m": 3.9,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.95,
+   "amostras": 23,
+   "amostras_validas": 23,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-1|right": {
+   "status": "measured",
+   "offset_m": 5.3,
+   "borda_interna_m": 4.25,
+   "offset_p25_m": 5.25,
+   "offset_p75_m": 5.35,
+   "amostras": 23,
+   "amostras_validas": 22,
+   "fracao_valida": 0.957
+  },
+  "way-158089951-seg-2|left": {
+   "status": "measured",
+   "offset_m": 4.75,
+   "borda_interna_m": 3.7,
+   "offset_p25_m": 4.65,
+   "offset_p75_m": 4.75,
+   "amostras": 25,
+   "amostras_validas": 25,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-2|right": {
+   "status": "measured",
+   "offset_m": 5.45,
+   "borda_interna_m": 4.4,
+   "offset_p25_m": 5.45,
+   "offset_p75_m": 5.55,
+   "amostras": 25,
+   "amostras_validas": 25,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-3|left": {
+   "status": "measured",
+   "offset_m": 4.35,
+   "borda_interna_m": 3.3,
+   "offset_p25_m": 4.35,
+   "offset_p75_m": 4.35,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-158089951-seg-3|right": {
+   "status": "measured",
+   "offset_m": 5.85,
+   "borda_interna_m": 4.8,
+   "offset_p25_m": 5.85,
+   "offset_p75_m": 5.85,
+   "amostras": 5,
+   "amostras_validas": 4,
+   "fracao_valida": 0.8
+  },
+  "way-231091546-seg-0|left": {
+   "status": "measured",
+   "offset_m": 6.05,
+   "borda_interna_m": 5.0,
+   "offset_p25_m": 6.05,
+   "offset_p75_m": 6.15,
+   "amostras": 20,
+   "amostras_validas": 20,
+   "fracao_valida": 1.0
+  },
+  "way-231091546-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.15,
+   "borda_interna_m": 3.1,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 4.15,
+   "amostras": 20,
+   "amostras_validas": 18,
+   "fracao_valida": 0.9
+  },
+  "way-231091546-seg-1|left": {
+   "status": "unmeasured",
+   "offset_m": 2.75,
+   "borda_interna_m": null,
+   "amostras": 5,
+   "amostras_validas": 1,
+   "fracao_valida": 0.2,
+   "motivo": "faixa walkable >=0,9 m insuficiente nos perfis"
+  },
+  "way-231091546-seg-1|right": {
+   "status": "measured",
+   "offset_m": 4.15,
+   "borda_interna_m": 3.1,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 5.45,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-3|left": {
+   "status": "measured",
+   "offset_m": 5.55,
+   "borda_interna_m": 4.5,
+   "offset_p25_m": 5.55,
+   "offset_p75_m": 5.65,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-3|right": {
+   "status": "measured",
+   "offset_m": 4.65,
+   "borda_interna_m": 3.6,
+   "offset_p25_m": 4.65,
+   "offset_p75_m": 4.75,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-4|left": {
+   "status": "measured",
+   "offset_m": 7.1,
+   "borda_interna_m": 6.15,
+   "offset_p25_m": 5.95,
+   "offset_p75_m": 8.25,
+   "amostras": 5,
+   "amostras_validas": 2,
+   "fracao_valida": 0.4
+  },
+  "way-231091547-seg-4|right": {
+   "status": "unmeasured",
+   "offset_m": 2.75,
+   "borda_interna_m": null,
+   "amostras": 5,
+   "amostras_validas": 1,
+   "fracao_valida": 0.2,
+   "motivo": "faixa walkable >=0,9 m insuficiente nos perfis"
+  },
+  "way-231091547-seg-5|left": {
+   "status": "measured",
+   "offset_m": 5.55,
+   "borda_interna_m": 4.5,
+   "offset_p25_m": 5.45,
+   "offset_p75_m": 5.55,
+   "amostras": 24,
+   "amostras_validas": 24,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-5|right": {
+   "status": "measured",
+   "offset_m": 4.65,
+   "borda_interna_m": 3.6,
+   "offset_p25_m": 4.55,
+   "offset_p75_m": 4.65,
+   "amostras": 24,
+   "amostras_validas": 24,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-6|left": {
+   "status": "measured",
+   "offset_m": 5.35,
+   "borda_interna_m": 4.3,
+   "offset_p25_m": 5.35,
+   "offset_p75_m": 5.35,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-231091547-seg-6|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 5.25,
+   "amostras": 5,
+   "amostras_validas": 3,
+   "fracao_valida": 0.6
+  },
+  "way-231091558-seg-0|left": {
+   "status": "measured",
+   "offset_m": 3.15,
+   "borda_interna_m": 2.1,
+   "offset_p25_m": 3.05,
+   "offset_p75_m": 3.15,
+   "amostras": 21,
+   "amostras_validas": 19,
+   "fracao_valida": 0.905
+  },
+  "way-231091558-seg-0|right": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.15,
+   "amostras": 21,
+   "amostras_validas": 20,
+   "fracao_valida": 0.952
+  },
+  "way-30968017-seg-0|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 5.05,
+   "offset_p75_m": 5.35,
+   "amostras": 6,
+   "amostras_validas": 6,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.85,
+   "amostras": 6,
+   "amostras_validas": 6,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-1|left": {
+   "status": "measured",
+   "offset_m": 5.15,
+   "borda_interna_m": 4.1,
+   "offset_p25_m": 4.95,
+   "offset_p75_m": 5.45,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-1|right": {
+   "status": "measured",
+   "offset_m": 4.85,
+   "borda_interna_m": 3.8,
+   "offset_p25_m": 4.85,
+   "offset_p75_m": 4.85,
+   "amostras": 5,
+   "amostras_validas": 5,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-2|left": {
+   "status": "measured",
+   "offset_m": 5.05,
+   "borda_interna_m": 4.0,
+   "offset_p25_m": 4.75,
+   "offset_p75_m": 5.25,
+   "amostras": 13,
+   "amostras_validas": 13,
+   "fracao_valida": 1.0
+  },
+  "way-30968017-seg-2|right": {
+   "status": "measured",
+   "offset_m": 4.95,
+   "borda_interna_m": 3.9,
+   "offset_p25_m": 4.95,
+   "offset_p75_m": 4.95,
+   "amostras": 13,
+   "amostras_validas": 12,
+   "fracao_valida": 0.923
+  },
+  "way-741297294-seg-0|left": {
+   "status": "measured",
+   "offset_m": 2.15,
+   "borda_interna_m": 1.1,
+   "offset_p25_m": 2.05,
+   "offset_p75_m": 2.15,
+   "amostras": 20,
+   "amostras_validas": 19,
+   "fracao_valida": 0.95
+  },
+  "way-741297294-seg-0|right": {
+   "status": "measured",
+   "offset_m": 4.05,
+   "borda_interna_m": 3.0,
+   "offset_p25_m": 4.05,
+   "offset_p75_m": 4.15,
+   "amostras": 20,
+   "amostras_validas": 19,
+   "fracao_valida": 0.95
+  }
+ },
+ "stats": {
+  "nodes": 63,
+  "edges": 63,
+  "corner_links": 18,
+  "crossings_declared": 10,
+  "components_before_crossings": 11,
+  "components_after_crossings": 1,
+  "corner_links_rejected_unsupported": 49,
+  "omitted_unmeasured_sides": [
+   "way-231091546-seg-1|left",
+   "way-231091547-seg-4|right"
+  ],
+  "dropped_unsupported_corners": [
+   "corner:way-231091547-seg-4:left:to"
+  ]
+ },
+ "validation": {
+  "erros": [],
+  "avisos": [
+   "offset nao medido em 2 lados (cadeia omitida sem parada)",
+   "rede viária terrain_review",
+   "suporte pendente: não promover sem auditoria por nó",
+   "10 travessias declaradas candidatas (approved=false): zebra/rampas/suporte pendentes"
+  ],
+  "componentes": 1,
+  "paradas_todas_alcancaveis": true,
+  "paradas_alcancaveis": {
+   "candidata-way-158089951-seg-2": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-231091547-seg-5": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-158089951-seg-1": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ],
+   "candidata-way-231091558-seg-0": [
+    "candidata-way-158089951-seg-2",
+    "candidata-way-231091547-seg-5",
+    "candidata-way-158089951-seg-1",
+    "candidata-way-231091558-seg-0"
+   ]
+  }
+ },
+ "measured_sides": 28,
+ "total_sides": 30,
+ "fallback_nodes": 0,
+ "_proveniencia_migracao": {
+  "status": "relatorio_fora_do_public_onda5_D8",
+  "rede_atual_no_momento_da_migracao": {
+   "file": "prototypes/threejs-water-lab/public/data/sidewalk-network.json",
+   "sha256": "0d49a70edc840f29a4ee5d709b459d16d111f0ed62d66c057e8cde15a1753c97"
+  },
+  "nota": "relatório sem consumidor de runtime; não é gate vigente — regenerar contra a rede atual antes de usar"
+ }
+}

@@ -41,8 +41,36 @@ export const PARAMETROS_LEAN = Object.freeze({
 });
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const suave = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt / tau));
+
+// Parâmetros inválidos (tau ≤ 0, rampa invertida, mola negativa)
+// divergiam o EMA — strafe para a direita inclina para a esquerda —
+// ou faziam o dip crescer sem fim: faixa + padrão declarado, igual
+// ao cameraChaseCore/cameraMiraCore.
+function parametrosValidos(parametros = {}) {
+  const bruto = { ...PARAMETROS_LEAN, ...(parametros ?? {}) };
+  const faixa = (chave, lo, hi) =>
+    clamp(finito(bruto[chave], PARAMETROS_LEAN[chave]), lo, hi);
+  const P = {
+    velLateralInicio: faixa('velLateralInicio', 0, 30),
+    velLateralCheia: faixa('velLateralCheia', 0, 30),
+    rollMax: faixa('rollMax', 0, 0.5),
+    fatorRollTerceira: faixa('fatorRollTerceira', 0, 2),
+    deslocLateralMax: faixa('deslocLateralMax', 0, 1),
+    ombroMax: faixa('ombroMax', 0, 2),
+    tauVelLateral: faixa('tauVelLateral', 0.01, 10),
+    tauLean: faixa('tauLean', 0.01, 10),
+    impulsoEntrar: faixa('impulsoEntrar', 0, 5),
+    impulsoSair: faixa('impulsoSair', 0, 5),
+    rigidezDip: faixa('rigidezDip', 1, 1000),
+    amortecimentoDip: faixa('amortecimentoDip', 0, 100),
+  };
+  if (P.velLateralCheia <= P.velLateralInicio)
+    P.velLateralCheia = P.velLateralInicio + 0.1;
+  return P;
+}
 
 export function criarEstadoLean() {
   return { ultimoAlvo: null, velLateral: 0, lean: 0,
@@ -77,12 +105,37 @@ const SAIDA = (estado, contexto, P = PARAMETROS_LEAN) => {
 // (top-down/menu: lean decai, dip termina a mola sem aplicar).
 // `veiculoOcupado` é observado em todos os contextos para a
 // transição ser detectada uma única vez, no quadro em que acontece.
-export function passoLean(estado, { alvo, yaw = 0, dt, contexto = 'pe',
-  veiculoOcupado = false, leanAtivo = true, dipAtivo = true,
-  parametros = {} } = {}) {
+export function passoLean(estado, opcoes = {}) {
+  const { alvo, yaw = 0, dt, contexto = 'pe',
+    veiculoOcupado: veiculoOcupadoBruto = false,
+    leanAtivo: leanAtivoBruto = true, dipAtivo: dipAtivoBruto = true,
+    parametros = {} } = opcoes ?? {}; // null = padrão
+  let veiculoOcupado = veiculoOcupadoBruto;
+  let leanAtivo = leanAtivoBruto, dipAtivo = dipAtivoBruto;
+  // Fronteira booleana estrita: 'false' (URL/save) e truthy — virava
+  // transicao 'entrar' fantasma com dip e ligava lean/dip desligados.
+  veiculoOcupado = veiculoOcupado === true;
+  leanAtivo = leanAtivo === true;
+  dipAtivo = dipAtivo === true;
+  if (typeof estado.ocupadoAnterior !== 'boolean')
+    estado.ocupadoAnterior = null;
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
-  if (passo <= 0 || !alvo) return SAIDA(estado, contexto);
-  const P = { ...PARAMETROS_LEAN, ...parametros };
+  // Estado envenenado se recupera p/ neutro; alvo/yaw inválidos não
+  // amostram nem gravam ultimoAlvo (antes um único NaN matava o
+  // lean pelo resto da sessão, igual ao chase auto).
+  estado.velLateral = clamp(finito(estado.velLateral, 0), -60, 60);
+  estado.lean = clamp(finito(estado.lean, 0), -1, 1);
+  estado.dip = clamp(finito(estado.dip, 0), -0.5, 0.5);
+  estado.dipVel = clamp(finito(estado.dipVel, 0), -5, 5);
+  if (!Array.isArray(estado.ultimoAlvo)
+    || ![estado.ultimoAlvo[0], estado.ultimoAlvo[1], estado.ultimoAlvo[2]]
+      .every(Number.isFinite))
+    estado.ultimoAlvo = null;
+  const alvoOk = Array.isArray(alvo)
+    && [alvo[0], alvo[1], alvo[2]].every(Number.isFinite)
+    && Number.isFinite(yaw);
+  const P = parametrosValidos(parametros);
+  if (passo <= 0 || !alvoOk) return SAIDA(estado, contexto, P);
 
   // Transição de ocupação: dispara o dip (sem empilhar) e pula a
   // amostragem de velocidade deste quadro (placePlayer teleporta).
@@ -108,7 +161,11 @@ export function passoLean(estado, { alvo, yaw = 0, dt, contexto = 'pe',
     const dx = alvo[0] - estado.ultimoAlvo[0];
     const dz = alvo[2] - estado.ultimoAlvo[2];
     const distH = Math.hypot(dx, dz);
-    if (distH / passo > 30) { // teleporte/respawn
+    const dy = alvo[1] - estado.ultimoAlvo[1];
+    // Mesma régua do bob/FOV/impacto: |dy|/dt > 40 é teleporte
+    // (restore Alta↔Baixa no mesmo XZ mantinha lean fantasma do
+    // strafe); queda real (≤40 m/s) não zera.
+    if (distH / passo > 30 || Math.abs(dy) / passo > 40) { // teleporte/respawn
       estado.velLateral = 0; estado.lean = 0;
     } else {
       const velLat = (dx / passo) * Math.cos(yaw) - (dz / passo) * Math.sin(yaw);

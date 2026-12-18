@@ -30,8 +30,15 @@ Y de suporte do role que cobriu) e `y_corrections` (|dy| > 0,05 m,
 com antes/depois) como evidência p/ a regeneração da slice; a slice
 vigente NÃO é tocada aqui e segue `terrain_review`.
 """
-import hashlib, json, sys
+import argparse, hashlib, json, os, sys
 from pathlib import Path
+
+try:
+    from tools.runtime.ground_decimate import coordenada_valida
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # import direto do módulo, sem pacote
+    from ground_decimate import coordenada_valida
+    from json_estrito import carregar_json_estrito
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = "world/areas/mvp-centro-lacerda/production.json"
@@ -53,8 +60,16 @@ def sha256(path):
 def indexed_triangles(mesh):
     """Malha oficial indexada -> triângulos runtime (X, Z_blender, -Y_blender)."""
     p, idx = mesh["positions"], mesh["indices"]
-    if len(idx) % 3 or max(idx, default=-1) >= len(p) // 3:
-        raise ValueError(f"indices inválidos em {mesh.get('name')}")
+    # Índice negativo embrulharia p/ o último vértice (triângulo inventado
+    # que a auditoria de suporte aprovaria); bool/float/str idem fora.
+    # Coordenada NaN/inf/absurda sumia no recorte sem nomear o defeito,
+    # bool virava 1 m e str lançava TypeError opaco no clip.
+    if (not isinstance(p, list) or not isinstance(idx, list)
+            or len(p) % 3 or len(idx) % 3
+            or any(not coordenada_valida(c) for c in p)
+            or any(type(j) is not int or j < 0 or j >= len(p) // 3
+                   for j in idx)):
+        raise ValueError(f"positions/indices inválidos em {mesh.get('name')}")
     for i in range(0, len(idx), 3):
         yield tuple((p[3*j], p[3*j+1], -p[3*j+2]) for j in idx[i:i+3])
 
@@ -89,10 +104,22 @@ def to_legacy_mesh(name, role, tris):
     return {"name": name, "role": role,
             "positions": [c for v in verts for c in v], "indices": indices}
 
+def _ler_doc(path):
+    """Documento pelo parser estrito SSOT, raiz objeto exigida.
+
+    Com json.loads cru, chave duplicada fazia a última vencer: um
+    official_surfaces com source_sha256 errado e depois o certo passava
+    no gate de proveniência e gravava o sidecar de fonte trocada
+    (sonda 18/12); raiz não-objeto lançava AttributeError opaco."""
+    doc = carregar_json_estrito(path.read_text(encoding="utf8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"raiz não-objeto em {path}")
+    return doc
+
 def extract(root=ROOT, write=True):
-    contract = json.loads((root/CONTRACT).read_text(encoding="utf8"))
+    contract = _ler_doc(root/CONTRACT)
     src = contract["world_source"]
-    official = json.loads((root/contract["staging"]["surfaces"]).read_text(encoding="utf8"))
+    official = _ler_doc(root/contract["staging"]["surfaces"])
     errors = []
     if official.get("source") != src["file"]:
         errors.append(f"official.source={official.get('source')!r} != {src['file']!r}")
@@ -103,7 +130,7 @@ def extract(root=ROOT, write=True):
         errors.append("sha256 do .blend em disco != production world_source.sha256")
     if errors:
         return {"ok": False, "errors": errors}
-    public = json.loads((root/PUBLIC_SLICE).read_text(encoding="utf8"))
+    public = _ler_doc(root/PUBLIC_SLICE)
     bounds = public["bounds"]
     by_role = {role: [] for role in ROLES}
     for mesh in official["meshes"]:
@@ -161,7 +188,8 @@ def extract(root=ROOT, write=True):
         result["errors"] = [f"sem suporte B30: {m}" for m in audit["missing"]]
         return result
     if write:
-        payload = {"source": src["file"], "source_sha256": src["sha256"],
+        payload = {"source": src["file"], "source_file": src["file"],
+                   "source_sha256": src["sha256"],
                    "revision": src["revision"], "scene": src.get("scene"),
                    "coordinates": official.get("coordinates"),
                    "circuit_bounds": bounds, "audit": audit,
@@ -176,12 +204,33 @@ def extract(root=ROOT, write=True):
                    "meshes": [to_legacy_mesh(f"CIRCUIT | {role} | recorte {src['revision']}",
                                              role, by_role[role])
                               for role in ROLES if by_role[role]]}
-        (root/SIDECAR).write_text(json.dumps(payload, ensure_ascii=False,
-                                             separators=(",", ":")), encoding="utf8")
+        # Escrita atômica (tmp+replace, como regenerate_slice_surfaces):
+        # truncar o sidecar versionado no lugar deixava arquivo pela
+        # metade se o processo morresse no meio da gravação.
+        tmp = root / (SIDECAR + ".tmp-extrair")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False,
+                                  separators=(",", ":"),
+                                  allow_nan=False), encoding="utf8")
+        os.replace(tmp, root/SIDECAR)
         result["sidecar"] = SIDECAR
     return result
 
-if __name__ == "__main__":
-    result = extract(write="--check" not in sys.argv)
+def main(argv=None):
+    # Argumento estrito: "--chek" (typo de --check) ou qualquer
+    # desconhecido escrevia o sidecar versionado em vez de só conferir
+    # ("--check" not in sys.argv, sonda 18/12). Desconhecido/repetido
+    # sai 2 sem escrever, como nos geradores JS.
+    ap = argparse.ArgumentParser(
+        description="Extrai circuit_surfaces.json do export B30.")
+    ap.add_argument("--check", action="store_true",
+                    help="só audita, não escreve o sidecar")
+    args = ap.parse_args(argv)
+    if (argv if argv is not None else sys.argv[1:]).count("--check") > 1:
+        ap.error("--check repetido")
+    result = extract(write=not args.check)
     print(json.dumps(result, ensure_ascii=False, indent=1))
-    sys.exit(0 if result["ok"] else 1)
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

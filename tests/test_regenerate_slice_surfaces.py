@@ -1,4 +1,4 @@
-import hashlib, json, sys, tempfile, unittest
+import hashlib, json, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.runtime import regenerate_slice_surfaces as R
@@ -69,6 +69,23 @@ class TestRegenerateSliceSurfaces(unittest.TestCase):
         self.assertEqual(R.ped_phase_seconds([[0, 0, 0], [3, 0, 0]])[0], 12)
         with self.assertRaises(ValueError):
             R.ped_phase_seconds([[0, 0, 0], [0, 0, 0]])
+
+    def test_convert_mesh_rejeita_bool_e_coordenada_absurda(self):
+        base = {"name": "x", "role": "road",
+                "positions": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+                "indices": [0, 1, 2]}
+        for mesh in (
+                {**base, "indices": [True, 1, 2]},
+                {**base, "positions": [True, 0, 0, 1, 0, 0, 0, 1, 0]},
+                {**base, "positions": [1e308, 0, 0, 1, 0, 0, 0, 1, 0]},
+                {**base, "positions": [50000.1, 0, 0, 1, 0, 0, 0, 1, 0]}):
+            with self.assertRaises(ValueError):
+                R.convert_mesh(mesh, "R30B.30")
+        # Teto exato da régua SSOT segue válido; travessia bool não vira 1 m.
+        teto = {**base, "positions": [50000, 0, 0, 1, 0, 0, 0, 1, 0]}
+        self.assertEqual(R.convert_mesh(teto, "R30B.30")["positions"][0], 50000)
+        with self.assertRaises(ValueError):
+            R.ped_phase_seconds([[True, 0, 0], [11, 0, 0]])
 
     def test_regenerate_dimensions_ped_phase(self):
         with tempfile.TemporaryDirectory() as td:
@@ -152,6 +169,67 @@ class TestRegenerateSliceSurfaces(unittest.TestCase):
             self.assertFalse(out["ok"])
             self.assertIn("esperada 1 fase ped", out["errors"][0])
             self.assertEqual((root / R.PUBLIC_SLICE).read_bytes(), before)
+
+
+    def test_fontes_fora_do_parser_estrito_reprovam_sem_escrever(self):
+        # Chave duplicada (approved true -> false) fazia a última vencer
+        # no json.loads cru e aprovava; NaN copiado saía literal na
+        # slice gerada; raiz lista lançava TypeError opaco.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); fixture(root)
+            before = (root / R.PUBLIC_SLICE).read_bytes()
+            side = (root / R.SIDECAR).read_text()
+            (root / R.SIDECAR).write_text(side.replace(
+                '"approved": false', '"approved": true, "approved": false'))
+            with self.assertRaisesRegex(ValueError, "duplicada"):
+                R.regenerate(root=root)
+            self.assertEqual((root / R.PUBLIC_SLICE).read_bytes(), before)
+            fixture(root)
+            pub = json.loads((root / R.PUBLIC_SLICE).read_text())
+            pub["extra"] = float("nan")
+            (root / R.PUBLIC_SLICE).write_text(json.dumps(pub))
+            before = (root / R.PUBLIC_SLICE).read_bytes()
+            with self.assertRaisesRegex(ValueError, "constante JSON inválida"):
+                R.regenerate(root=root)
+            self.assertEqual((root / R.PUBLIC_SLICE).read_bytes(), before)
+            fixture(root)
+            (root / R.CONTRACT).write_text("[]")
+            with self.assertRaisesRegex(ValueError, "raiz não-objeto"):
+                R.regenerate(root=root)
+            # Fonte sã segue regenerando candidata terrain_review.
+            fixture(root)
+            out = R.regenerate(root=root, write=False)
+            self.assertTrue(out["ok"], out)
+            self.assertEqual(out["status"], "terrain_review")
+
+
+    def test_cli_argumento_quebrado_nao_escreve(self):
+        # "--chek" (typo) regenerava/escrevia as slices versionadas com
+        # rc 0 ("--check" not in sys.argv). CLI em tmp (ROOT do script
+        # copiado = tmp), saída sentinela: quebrado/repetido sai 2 sem
+        # tocar, --check confere sem escrever, sem argumento escreve.
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); fixture(root)
+            dest = root / "tools/runtime"; dest.mkdir(parents=True)
+            for nome in ("regenerate_slice_surfaces.py",
+                         "ground_decimate.py", "json_estrito.py"):
+                shutil.copy(repo / "tools/runtime" / nome, dest / nome)
+            script = str(dest / "regenerate_slice_surfaces.py")
+            antes = (root / R.PUBLIC_SLICE).read_bytes()
+            for argv in (["--chek"], ["--check", "--check"], ["extra"]):
+                proc = subprocess.run([sys.executable, script, *argv],
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2, (argv, proc.stderr))
+                self.assertEqual((root / R.PUBLIC_SLICE).read_bytes(), antes)
+            proc = subprocess.run([sys.executable, script, "--check"],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual((root / R.PUBLIC_SLICE).read_bytes(), antes)
+            proc = subprocess.run([sys.executable, script],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotEqual((root / R.PUBLIC_SLICE).read_bytes(), antes)
 
 
 if __name__ == "__main__":

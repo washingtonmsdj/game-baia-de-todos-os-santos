@@ -22,7 +22,20 @@ export const CANDIDATE_SHORE_FOAM = Object.freeze({
 });
 
 const QUALITY = { off: 0, low: 0.55, medium: 0.85, high: 1 };
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+// Vocabulário de qualidade (SSOT): quality vem do dado
+// (world.foam_quality) sem validação rio acima. Fora do vocabulário
+// vale 'off' declarado — sem isso o núcleo zerava a intensidade mas
+// o adaptador injetava o shader mesmo assim (alpha *= 0, halo
+// invisível) e o runtime cedia a faixa interna da água p/ esse halo
+// morto: espuma sumia dos dois lados. Só chave própria:
+// 'constructor'/'__proto__' herdados não são qualidade.
+export function shoreFoamQuality(quality) {
+  return Object.hasOwn(QUALITY, quality) ? quality : 'off';
+}
+// NaN vira 0 declarado (mesma régua de wake/som-agua): clamp de NaN
+// é NaN e a intensidade envenenava o uniforme do shader.
+const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -36,8 +49,18 @@ export function validateShoreFoam(doc) {
   }
   if (finite(doc.widthM) && doc.widthM > 30) errors.push('widthM acima de 30 m não é margem');
   if (finite(doc.strength) && doc.strength > 1) errors.push('strength deve ser <= 1');
+  // Tetos de sanidade como width/strength: sem eles, speed/scale
+  // absurdos do dado (world.shore_foam) passavam no gate e o produto
+  // tempo×speed / xz×scale estourava p/ Infinity/NaN no shader
+  // (intensidade/força NaN, alpha envenenado no halo).
+  if (finite(doc.speed) && doc.speed > 5) errors.push('speed acima de 5 ciclos/s não é pulso de margem');
+  if (finite(doc.scale) && doc.scale > 10) errors.push('scale acima de 10/m não é padrão de margem');
+  if (finite(doc.maxDepthM) && doc.maxDepthM > 5) errors.push('maxDepthM acima de 5 m não é fundo raso');
+  // Por índice: some() pula buraco de array esparso e cor [, ,]
+  // aprovava no gate, chegando undefined no uniforme do halo.
   if (!Array.isArray(doc.color) || doc.color.length !== 3
-      || doc.color.some((c) => !finite(c) || c < 0 || c > 1)) {
+      || [0, 1, 2].some((i) => !finite(doc.color[i])
+        || doc.color[i] < 0 || doc.color[i] > 1)) {
     errors.push('color deve ser [r,g,b] em 0..1');
   }
   return { ok: errors.length === 0, errors };
@@ -61,13 +84,15 @@ export function foamPattern(x, z, t = 0, scale = CANDIDATE_SHORE_FOAM.scale) {
 // - depthM: proxy quando não há distância (fundo raso = perto da margem);
 // - seco (depthM<=0 com distância ausente) e fundo demais = zero;
 // - pulso: crista que viaja em direção à margem e quebra nela.
-export function shoreFoamIntensity({
-  distanceToShoreM = null, depthM = null, time = 0,
-  sunElevationDeg = 55, underwaterBlend = 0,
-  quality = 'medium', config = CANDIDATE_SHORE_FOAM,
-} = {}) {
-  const q = QUALITY[quality];
-  if (!q || !validateShoreFoam(config).ok || !finite(time)) return 0;
+export function shoreFoamIntensity(entrada) {
+  const {
+    distanceToShoreM = null, depthM = null, time = 0,
+    sunElevationDeg = 55, underwaterBlend = 0,
+    quality = 'medium', config = CANDIDATE_SHORE_FOAM,
+  } = entrada ?? {};
+  const q = QUALITY[shoreFoamQuality(quality)];
+  if (!q || !validateShoreFoam(config).ok || !finite(time)
+    || !finite(sunElevationDeg)) return 0;
 
   let band; // 1 na margem, 0 fora da faixa
   let travel; // 0 na margem, 1 na borda externa (p/ fase do pulso)
@@ -85,23 +110,34 @@ export function shoreFoamIntensity({
 
   // Crista chegando: fase anda da borda externa p/ a margem; perto da
   // margem a espuma persiste (resíduo), longe só aparece na crista.
-  const phase = ((time * config.speed - travel) % 1 + 1) % 1;
+  // Tempo finito absurdo × speed válido no gate (5) transborda p/
+  // Infinity e Infinity % 1 = NaN apagava a espuma inteira (resíduo
+  // incluso), divergindo do adaptador, que já cai p/ fase 0 no
+  // uniforme: produto quebrado vale fase 0 aqui também.
+  const ciclos = time * config.speed;
+  const phase = (((finite(ciclos) ? ciclos : 0) - travel) % 1 + 1) % 1;
   const crest = Math.exp(-Math.pow((phase - 0.82) / 0.16, 2));
   const residue = 0.45 * band * band;
   const pulse = clamp01(residue + crest * (0.35 + 0.65 * band));
 
   const sun = smooth((sunElevationDeg + 4) / 34); // noite: espuma some
-  const view = 1 - 0.75 * clamp01(underwaterBlend); // submerso vê pouco
+  // Blend inválido = superfície (0), como nos núcleos irmãos — NaN
+  // aqui envenenava a intensidade inteira.
+  const view = 1 - 0.75 * clamp01(finite(underwaterBlend) ? underwaterBlend : 0);
   return clamp01(band * pulse * sun * view * q * config.strength);
 }
 
 // Amostra completa p/ CPU/smoke: intensidade × padrão no ponto.
-export function sampleShoreFoam({ x = 0, z = 0, y = null, ...opts } = {}) {
+export function sampleShoreFoam(entrada) {
+  const { x = 0, z = 0, y = null, ...opts } = entrada ?? {};
   const config = opts.config ?? CANDIDATE_SHORE_FOAM;
   const waterLevel = opts.waterLevel ?? 0.35;
   const depthM = opts.depthM ?? (finite(y) ? waterLevel - y : null);
   const intensity = shoreFoamIntensity({ ...opts, depthM, config });
   if (intensity <= 0) return 0;
-  const pattern = foamPattern(x, z, (opts.time ?? 0) * config.speed, config.scale);
+  // Mesma régua da fase: tempo×speed quebrado vale fase 0 no padrão,
+  // não padrão zerado por Infinity fora do domínio do foamPattern.
+  const ciclos = (opts.time ?? 0) * config.speed;
+  const pattern = foamPattern(x, z, finite(ciclos) ? ciclos : 0, config.scale);
   return clamp01(intensity * (0.35 + 0.65 * pattern));
 }

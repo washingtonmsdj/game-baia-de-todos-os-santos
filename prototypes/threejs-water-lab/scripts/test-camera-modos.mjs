@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createTopDownCamera, createPlayerAvatar } from '../src/cameraTopDown.js';
-import { criarCameraModos, resolverTerceiraPessoa, modoPorNome, MODOS, PARAMETROS_TP } from '../src/cameraModos.js';
+import { criarCameraModos, resolverTerceiraPessoa, PARAMETROS_TP } from '../src/cameraModos.js';
+import { modoPorNome, MODOS } from '../src/cameraVocabulario.js';
 let ok = 0, bad = 0; const check = (n, c) => { c ? ok++ : bad++; console.log(c ? 'ok' : 'FAIL', n); };
 const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
 
@@ -31,6 +32,30 @@ const chao = resolverTerceiraPessoa({ alvo: [0, 0.2, 0], yaw: 0, pitch: 0.4, dis
 check('olhando para cima, chão encurta a câmera', chao.colidiu && chao.pos[1] >= 0);
 const encostado = resolverTerceiraPessoa({ ...base, yaw: 0, pitch: 0, ombro: 0.55, raycast: (o, d) => (d[0] > 0.9 ? 0.2 : null) });
 check('parede ao lado reduz o ombro', encostado.ombro < 0.55 && encostado.ombro >= 0);
+// hit além do alcance pedido não é obstrução provada: antes o ombro
+// virava hit-margem (~99,7 m) e a câmera teleportava para longe.
+const hitAlem = resolverTerceiraPessoa({ ...base, pitch: 0, raycast: () => 100 });
+check('hit além do alcance: ombro/distância intactos, sem colisão fingida',
+  near(hitAlem.ombro, 0.55) && near(hitAlem.distancia, 3.4) && !hitAlem.colidiu
+  && hitAlem.pos.every(Number.isFinite));
+const hitNegativo = resolverTerceiraPessoa({ ...base, pitch: 0, raycast: () => -5 });
+check('hit negativo: ignorado, câmera no lugar normal',
+  near(hitNegativo.ombro, 0.55) && near(hitNegativo.distancia, 3.4)
+  && !hitNegativo.colidiu);
+// Raycast que lanca (mundo quebrado) ou nao-funcao nao derruba o
+// resolver: sem obstrucao provada, camera no lugar normal.
+for (const rayRuim of [() => { throw new Error('rapier quebrou'); }, 'false']) {
+  const semProva = resolverTerceiraPessoa({ ...base, pitch: 0, raycast: rayRuim });
+  check('raycast que lanca/nao-funcao: sem colisao fingida, posicao sa',
+    near(semProva.ombro, 0.55) && near(semProva.distancia, 3.4)
+    && !semProva.colidiu && semProva.pos.every(Number.isFinite));
+}
+const absurdo = resolverTerceiraPessoa({ alvo: [1e308, 0, 0], yaw: 1e308,
+  pitch: 1e308, distancia: 1e308, ombro: 1e308, alturaPivo: 1e308,
+  margem: NaN, distanciaMinColisao: 1e308, raycast: () => 0.01 });
+check('entrada absurda: posição/distância finitas e limitadas',
+  absurdo.pos.every(Number.isFinite) && absurdo.distancia <= 100
+  && Math.abs(absurdo.ombro) <= 5);
 
 // 2) máquina de modos
 const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
@@ -97,6 +122,8 @@ check('sem parede, a câmera volta devagar e chega à distância normal', logo <
 }
 // 5) nomes e erros
 check('aliases de ?camera=', modoPorNome('tp') === 'terceira-pessoa' && modoPorNome('FP') === 'primeira-pessoa' && modoPorNome('td') === 'top-down' && modoPorNome('x') === 'top-down');
+check('?camera=constructor/__proto__ cai no padrao (sem heranca de prototipo)', modoPorNome('constructor') === 'top-down' && modoPorNome('__proto__') === 'top-down' && modoPorNome('constructor', null) === null);
+check('modo so texto aparado; padrao na mesma regua, null sentinela', modoPorNome(' tp ') === 'terceira-pessoa' && modoPorNome({ toString: () => 'tp' }) === 'top-down' && modoPorNome(Object.create(null)) === 'top-down' && modoPorNome('x', ' fp ') === 'primeira-pessoa' && modoPorNome('x', 'lixo') === 'top-down' && modoPorNome('x', Object.create(null)) === 'top-down' && modoPorNome('x', null) === null);
 let lancou = false; try { cam.set('cinema'); } catch { lancou = true; } check('modo desconhecido lança erro', lancou);
 // 6) veiculo: avatar some no top-down dirigindo; blend velho nao salta ao sair
 {
@@ -113,5 +140,190 @@ let lancou = false; try { cam.set('cinema'); } catch { lancou = true; } check('m
   check('entrar no carro limpa blend da 3a pessoa', m5.snapshot().emTransicao === false);
   check('snapshot expoe active do top-down', m5.snapshot().active === false);
   check('altura padrao do top-down legivel (44 m)', t4.snapshot().height === 44);
+}
+// 7) dispose terminal: handler enfileirado/update tardio nao ressuscita
+{
+  const ouvDom = {}, ouvGlobal = {};
+  const dom = { addEventListener: (t, f) => { ouvDom[t] = f; },
+    removeEventListener: () => {}, ownerDocument: null };
+  dom.ownerDocument = { pointerLockElement: dom };
+  const addOriginal = globalThis.addEventListener;
+  globalThis.addEventListener = (t, f) => { ouvGlobal[t] = f; };
+  const c5 = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  c5.rotation.order = 'YXZ';
+  let zooms = 0;
+  const t5 = createTopDownCamera({ camera: c5, domElement: dom,
+    onZoom: () => { zooms++; } });
+  const av5 = createPlayerAvatar(new THREE.Scene());
+  const cap5 = createPlayerAvatar(new THREE.Scene(), { tipo: 'capsula' });
+  const m6 = criarCameraModos({ camera: c5, topDown: t5, avatar: av5,
+    domElement: dom });
+  globalThis.addEventListener = addOriginal;
+  m6.set('top-down', [0, 5, 0]); m6.update(1 / 60, [0, 5, 0]);
+  const alturaAntes = t5.snapshot().height;
+  t5.dispose(); t5.dispose();
+  ouvDom.wheel({ deltaY: 500, preventDefault: () => {} });
+  check('top-down: wheel enfileirado apos dispose nao zooma nem salva',
+    t5.snapshot().height === alturaAntes && zooms === 0);
+  const posAntes = c5.position.clone();
+  check('top-down: update/toggle tardios nao movem a camera',
+    t5.update(1 / 60, [50, 5, 50]) === false
+    && t5.toggle([50, 5, 50]) === 'top-down'
+    && c5.position.equals(posAntes));
+  m6.set('terceira-pessoa', [0, 5, 0]);
+  for (let i = 0; i < 30; i++) m6.update(1 / 60, [0, 5, 0]);
+  const ladoAntes = m6.ladoOmbro, distAntes = m6.snapshot().distancia;
+  m6.dispose(); m6.dispose();
+  ouvGlobal.keydown({ code: 'KeyV', repeat: false });
+  ouvDom.wheel({ deltaY: 500, preventDefault: () => {} });
+  const posModos = c5.position.clone();
+  check('modos: V/wheel enfileirados apos dispose nao atuam',
+    m6.ladoOmbro === ladoAntes && m6.snapshot().distancia === distAntes);
+  check('modos: update/set tardios nao movem nem trocam modo',
+    m6.update(1 / 60, [50, 5, 50]) === false
+    && m6.set('primeira-pessoa', [50, 5, 50]) === 'terceira-pessoa'
+    && c5.position.equals(posModos));
+  av5.update([1, 5, 1], true); cap5.update([1, 5, 1], true);
+  av5.dispose(); cap5.dispose();
+  av5.update([9, 5, 9], true); cap5.update([9, 5, 9], true);
+  check('avatar articulado/capsula: update tardio nao ressuscita',
+    !av5.object.visible && !cap5.object.visible
+    && av5.object.position.x === 1 && cap5.object.position.x === 1);
+}
+// 8) alvo finito absurdo nao amostra (finito nao basta)
+{
+  const c6 = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  c6.rotation.order = 'YXZ'; c6.position.set(0, 2, 10);
+  const t6 = createTopDownCamera({ camera: c6, domElement: null });
+  t6.toggle([0, 0, 0]);
+  t6.update(1 / 60, [0, 0, 0]);
+  const posSadia = c6.position.clone();
+  check('top-down: alvo 1e308 nao move a camera nem o target',
+    t6.update(1 / 60, [1e308, 0, 0]) === false
+    && c6.position.equals(posSadia)
+    && t6.snapshot().target.every(Number.isFinite));
+  check('top-down: altura absurda idem, alvo no teto segue valido',
+    t6.update(1 / 60, [0, 1e308, 0]) === false
+    && t6.update(1 / 60, [50000, 5000, -50000]) === true
+    && t6.snapshot().target.every(Number.isFinite));
+  // toggle com alvo absurdo nao grava target envenenado: o update
+  // seguinte com alvo sao enquadra perto dele, sem lerp de 1e306.
+  const c7 = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  c7.rotation.order = 'YXZ'; c7.position.set(0, 2, 10);
+  const t7 = createTopDownCamera({ camera: c7, domElement: null });
+  t7.toggle([1e308, 0, 0]);
+  t7.update(1 / 60, [0, 0, 0]);
+  check('top-down: toggle absurdo + alvo sao = camera perto do alvo',
+    Math.abs(c7.position.x) < 100 && Math.abs(c7.position.z) < 100
+    && t7.snapshot().target.every(Number.isFinite));
+}
+{
+  // Avatar: yaw forçado absurdo no 1º quadro gravava heading 1e308
+  // sem volta; posição absurda punha o grupo a 1e308 m (articulado
+  // e cápsula, mesma régua da câmera 50 km/5 km).
+  const avAbs = createPlayerAvatar(new THREE.Scene());
+  avAbs.update([0, 0, 0], true, 1 / 60, { yawForcado: 1e308 });
+  check('avatar: yaw absurdo não envenena o rumo',
+    Math.abs(avAbs.object.rotation.y) <= Math.PI
+    && Number.isFinite(avAbs.snapshot().rumoGraus));
+  for (let i = 0; i < 120; i++) avAbs.update([0, 0, 0], true, 1 / 60, { yawForcado: 0 });
+  check('avatar: rumo recupera p/ o yaw são',
+    Math.abs(Math.abs(avAbs.object.rotation.y) - Math.PI) < 0.01);
+  avAbs.update([1e308, 1e308, -1e308], true, 1 / 60, {});
+  check('avatar: posição absurda não amostra',
+    avAbs.object.position.toArray().every((v) => Math.abs(v) <= 50000));
+  const capAbs = createPlayerAvatar(new THREE.Scene(), { tipo: 'capsula' });
+  capAbs.update([0, 0, 0], true, 1 / 60);
+  capAbs.update([1e308, 0, 0], true, 1 / 60);
+  check('cápsula: posição absurda não amostra',
+    capAbs.object.position.x === 0);
+  // Opções null = padrão declarado nas duas fronteiras do avatar:
+  // criar lançava na desestruturação e o update do articulado lia
+  // .velocidade de null (a cápsula já ignorava opções).
+  const avNull = createPlayerAvatar(new THREE.Scene(), null);
+  avNull.update([3, 0, 4], true, 1 / 60, null);
+  check('avatar: opções null criam articulado e atualizam no padrão',
+    avNull.snapshot().fonte === 'procedural'
+    && avNull.object.visible && avNull.object.position.x === 3
+    && avNull.object.position.z === 4);
+}
+{
+  // Quadro inválido na 3ª pessoa não envenena o estado: dt NaN ou
+  // alvo com Y NaN/absurdo punha alvoSuave[1] em NaN p/ sempre e a
+  // câmera caía p/ o pivô no chão (y≈1,6) sem recuperar nos quadros
+  // válidos seguintes. Zoom/setDistancia NaN idem na distância.
+  const c8 = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  c8.rotation.order = 'YXZ';
+  const t8 = createTopDownCamera({ camera: c8, domElement: null });
+  const m8 = criarCameraModos({ camera: c8, topDown: t8 });
+  m8.set('terceira-pessoa', [10, 68, 80]);
+  for (let i = 0; i < 90; i++) m8.update(1 / 60, [10, 68, 80]);
+  const ySao = c8.position.y;
+  m8.update(NaN, [10, 68, 80]);
+  m8.update(1 / 60, [10, NaN, 80]);
+  m8.update(1 / 60, [10, 1e308, 80]);
+  m8.update(-1, [10, 68, 80]);
+  for (let i = 0; i < 120; i++) m8.update(1 / 60, [10, 68, 80]);
+  check('3ª pessoa: dt/alvo inválidos não derrubam a câmera p/ o chão',
+    near(c8.position.y, ySao, 0.05)
+    && c8.position.toArray().every(Number.isFinite));
+  const distAntes = m8.snapshot().distancia;
+  m8.zoom(NaN); m8.setDistancia(NaN); m8.setDistancia(Infinity);
+  check('zoom/setDistancia não-finitos preservam a distância',
+    m8.snapshot().distancia === distAntes
+    && Number.isFinite(m8.zoom(0)));
+}
+{
+  // Roda: deltaMode muda a unidade por navegador (Chrome pixels
+  // ~100/notch, Firefox linhas 3/notch, pagina 1/notch). Ler o
+  // deltaY cru fazia 1 notch valer +11,6% no Chrome e +0,33% no
+  // Firefox — zoom morto nos dois modos. Normalizado, o notch de
+  // linha/pagina zooma na mesma ordem do de pixel; pixel segue exato.
+  const domFalso = () => {
+    const ouv = {};
+    return { ouv, addEventListener: (t, f) => { ouv[t] = f; },
+      removeEventListener: () => {}, ownerDocument: null };
+  };
+  const alturaAposRoda = (deltaY, deltaMode) => {
+    const dom = domFalso();
+    const c = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+    c.rotation.order = 'YXZ';
+    const t = createTopDownCamera({ camera: c, domElement: dom });
+    t.toggle([0, 0, 0]);
+    dom.ouv.wheel({ deltaY, deltaMode, preventDefault: () => {} });
+    const h = t.snapshot().height; t.dispose(); return h;
+  };
+  check('top-down: notch pixel segue exato (100px = +11,6%)',
+    near(alturaAposRoda(100, 0), 44 * Math.exp(0.11), 0.06));
+  check('top-down: notch linha (Firefox) zooma como notch, nao 0,33%',
+    near(alturaAposRoda(3, 1), 44 * Math.exp(0.132), 0.06)
+    && near(alturaAposRoda(-3, 1), 44 * Math.exp(-0.132), 0.06));
+  check('top-down: notch pagina zooma (clamp segura o teto)',
+    alturaAposRoda(1, 2) > 44 && alturaAposRoda(-1, 2) === 24);
+  // Delta finito gigante saturava p/ Infinity no exp() e o clamp de
+  // estado quebrado resetava a altura p/ 44 em vez do teto de 150.
+  check('top-down: roda gigante satura nos limites, sem resetar p/ 44',
+    alturaAposRoda(1e308, 2) === 150 && alturaAposRoda(-1e308, 2) === 24
+    && alturaAposRoda(1e6, 0) === 150);
+  const distanciaAposRoda = (deltaY, deltaMode) => {
+    const dom = domFalso();
+    dom.ownerDocument = { pointerLockElement: dom };
+    const c = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+    c.rotation.order = 'YXZ';
+    const t = createTopDownCamera({ camera: c, domElement: null });
+    const m = criarCameraModos({ camera: c, topDown: t, domElement: dom });
+    m.set('terceira-pessoa', [0, 5, 0]);
+    const antes = m.snapshot().distancia;
+    dom.ouv.wheel({ deltaY, deltaMode, preventDefault: () => {} });
+    const depois = m.snapshot().distancia;
+    m.dispose(); t.dispose(); return [antes, depois];
+  };
+  const [dAntes, dLinha] = distanciaAposRoda(3, 1);
+  const [, dPixel] = distanciaAposRoda(100, 0);
+  check('3ª pessoa: notch linha zooma como notch pixel',
+    dLinha > dAntes * 1.1 && near(dPixel, dAntes * Math.exp(0.11), 0.02));
+  check('3ª pessoa: roda gigante satura nos limites da distância',
+    distanciaAposRoda(1e308, 2)[1] === PARAMETROS_TP.distanciaMax
+    && distanciaAposRoda(-1e308, 2)[1] === PARAMETROS_TP.distanciaMin);
 }
 console.log(`${ok}/${ok + bad}`); process.exit(bad ? 1 : 0);

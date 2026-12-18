@@ -124,5 +124,12 @@ class CurbAuthoringTest(unittest.TestCase):
         self.assertTrue(erros)
 
 
+    def test_entrada_json_estrito(self):
+        for txt in (b'{"approved":true,"approved":false}',
+                    b'{"curb_m":NaN}', b'{"curb_m":1e999}', b'[]'):
+            with self.assertRaises(ValueError):
+                ca._ler_doc_objeto(txt, "rede de calçada")
+        self.assertEqual(ca._ler_doc_objeto(b'{"a":1}', "rede"), {"a": 1})
+
 if __name__ == "__main__":
     unittest.main()

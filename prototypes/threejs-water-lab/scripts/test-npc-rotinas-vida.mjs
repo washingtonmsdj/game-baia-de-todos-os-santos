@@ -4,7 +4,7 @@
 // a proxima parada — ciclo completo de pelo menos 2 paradas por NPC.
 import {readFileSync} from 'node:fs';
 import {GrafoNPC,NPCGrafo} from '../src/simulation/npcGrafo.js';
-import {criarRotinasNPC,RotinaNPC,resolverPoisRotina} from '../src/simulation/npcRotinas.js';
+import {criarRotinasNPC,RotinaNPC,resolverPoisRotina,poisRotinaDeMarcos} from '../src/simulation/npcRotinas.js';
 let ok=0,fail=0;const check=(nome,cond,extra='')=>{cond?ok++:fail++;console.log(cond?'ok':'FALHOU',nome,extra);};
 const doc=JSON.parse(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
 const graph=new GrafoNPC(doc);
@@ -35,5 +35,54 @@ for(const def of criado.rotinas){
   check(`rotina ${def.papel} sem teleporte`,maxStep<=0.2,`maxStep=${maxStep.toFixed(3)}`);
   check(`rotina ${def.papel} dwell com atividade`,atividades.every(a=>/:.+:[\d.]+s$/.test(a)));
 }
+
+// Regressoes varredura trafego/pedestres: quantidade/teto invalidos e
+// def vazia nao viram ok silencioso nem crash em undefined.
+for(const q of [NaN,0,-1,2.5]){
+  const r=criarRotinasNPC(graph,q);
+  check('quantidade rotinas invalida recusada '+q,!r.ok&&/quantidade-rotinas-invalida/.test(r.motivo));
+}
+check('teto POI NaN rejeita nomeado',
+  resolverPoisRotina(graph,undefined,NaN).rejeitados.every(r=>/max-distancia-invalida/.test(r.motivo)));
+let lancou='';try{new RotinaNPC({papel:'x',passos:[]});}catch(e){lancou=e.message;}
+check('RotinaNPC vazia recusa nomeada',/rotina-npc-invalida:passos/.test(lancou));
+lancou='';try{new RotinaNPC({papel:'x',passos:[{poi:'a',atividade:'y',dwell_s:5}],indiceInicial:99});}catch(e){lancou=e.message;}
+check('RotinaNPC indice fora recusa nomeada',/rotina-npc-invalida:indiceInicial/.test(lancou));
+check('marco duplicado nao sobrescreve POI em silencio',
+  /poi-duplicado-marcos:praca-cairu/.test(poisRotinaDeMarcos({marcos:[
+    {id:'praca-cairu',position:[0,0,0]},{id:'praca-cairu',position:[999,0,999]},
+    {id:'mercado-modelo',position:[0,0,0]},{id:'elevador-lacerda',position:[0,0,0]}]}).motivo??''));
+check('POI esparso [x,,z] rejeita nomeado (every pulava o buraco, delta_y NaN)',
+  resolverPoisRotina(graph,[{id:'x',label:'x',position:[-110,, -103]}])
+    .rejeitados[0]?.motivo==='poi-posicao-invalida');
+lancou='';try{new RotinaNPC({papel:'x',passos:[
+  {poi:'a',atividade:'y',dwell_s:5},,{poi:'b',atividade:'z',dwell_s:5}]});}
+catch(e){lancou=e.message;}
+check('RotinaNPC passos esparsos recusa nomeada (some pulava o buraco)',
+  /rotina-npc-invalida:passos/.test(lancou));
+check('marco esparso [x,,z] conta ausente, nao POI com y undefined',
+  /poi-ausente-marcos:praca-cairu/.test(poisRotinaDeMarcos({marcos:[
+    {id:'praca-cairu',position:[0,,0]},
+    {id:'mercado-modelo',position:[0,0,0]},
+    {id:'elevador-lacerda',position:[0,0,0]}]}).motivo??''));
+const marcosValidos=[
+  {id:'praca-cairu',position:[0,0,0]},
+  {id:'mercado-modelo',position:[0,0,0]},
+  {id:'elevador-lacerda',position:[0,0,0]}];
+for(const loaded of ['false',0,1,[],null,false]){
+  const r=poisRotinaDeMarcos({loaded,marcos:marcosValidos});
+  check('loaded coagido nao vira rotina '+JSON.stringify(loaded),
+    r.pois.length===0&&/marcosDoc invalido/.test(r.motivo??''));
+}
+check('loaded true e documento cru sem loaded seguem aceitos',
+  poisRotinaDeMarcos({loaded:true,marcos:marcosValidos}).pois.length===3&&
+  poisRotinaDeMarcos({marcos:marcosValidos}).pois.length===3);
+check('marco com posicao absurda conta ausente, nao POI a 1e308',
+  /poi-ausente-marcos:praca-cairu/.test(poisRotinaDeMarcos({loaded:true,marcos:[
+    {id:'praca-cairu',position:[1e308,0,0]},
+    ...marcosValidos.slice(1)]}).motivo??''));
+check('POI absurdo rejeita nomeado sem distancia Infinity',
+  resolverPoisRotina(graph,[{id:'x',label:'x',position:[1e308,0,0]}])
+    .rejeitados[0]?.motivo==='poi-posicao-invalida');
 console.log(`\n${ok}/${ok+fail} checks`);
 process.exit(fail?1:0);

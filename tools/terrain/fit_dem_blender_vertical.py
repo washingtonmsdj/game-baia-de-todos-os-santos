@@ -14,26 +14,108 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
+import sys
 from collections import defaultdict
 from pathlib import Path
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
-def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+
+def load_json(path: Path) -> dict:
+    # Parser estrito SSOT: "quality":"weak","quality":"candidate" fazia
+    # a última vencer no json.loads cru e aprovava fit fraco; raiz
+    # lista lançava AttributeError em vez de reprovar nomeado (sonda
+    # 18/12, idem em analyze_vertical_domains, que reusa este loader).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def numero_finito(valor) -> bool:
+    return isinstance(valor, (int, float)) and not isinstance(valor, bool) \
+        and math.isfinite(valor)
+
+
+def validar_fit_xy(fit_report: dict) -> dict:
+    """Gate do fit XY compartilhado pelos dois fits verticais."""
+    if fit_report.get("quality") not in {"candidate", "strong_candidate"}:
+        raise SystemExit("fit XY precisa ser candidate/strong_candidate antes do fit vertical")
+    robust_xy = fit_report.get("robust_fit")
+    if not isinstance(robust_xy, dict) or not robust_xy:
+        raise SystemExit("georef_fit.json não contém robust_fit")
+    scale = robust_xy.get("scale_blender_units_per_meter")
+    if not numero_finito(scale) or scale <= 0:
+        raise SystemExit("robust_fit.scale_blender_units_per_meter precisa ser número finito > 0")
+    if not numero_finito(robust_xy.get("rotation_epsg3857_to_blender_deg")):
+        raise SystemExit("robust_fit.rotation_epsg3857_to_blender_deg precisa ser número finito")
+    translation = robust_xy.get("translation_blender")
+    if not isinstance(translation, (list, tuple)) or len(translation) != 2 \
+            or not all(numero_finito(valor) for valor in translation):
+        raise SystemExit("robust_fit.translation_blender precisa ser [x, y] de números finitos")
+    return robust_xy
+
+
+def flatten_samples(samples: dict, robust_xy: dict) -> list[dict]:
+    objects = samples.get("objects", [])
+    if not isinstance(objects, list):
+        raise SystemExit("samples.objects precisa ser lista")
+    flattened = []
+    for obj in objects:
+        if not isinstance(obj, dict):
+            raise SystemExit("samples.objects precisa ser lista de objetos")
+        points = obj.get("points_world", [])
+        if not isinstance(points, list):
+            raise SystemExit("samples.objects[].points_world precisa ser lista")
+        for point in points:
+            if not isinstance(point, (list, tuple)):
+                raise SystemExit("samples.objects[].points_world precisa ser lista de pontos")
+            if len(point) < 3:
+                continue
+            if not all(numero_finito(valor) for valor in point[:3]):
+                raise SystemExit("ponto de samples com coordenada não-numérica/não-finita")
+            epsg_xy = inverse_xy((float(point[0]), float(point[1])), robust_xy)
+            flattened.append({
+                "object_name": obj.get("object_name"),
+                "blender_xyz": [float(point[0]), float(point[1]), float(point[2])],
+                "epsg3857_xy": [epsg_xy[0], epsg_xy[1]],
+                "blender_z": float(point[2]),
+            })
+    return flattened
 
 
 def inverse_xy(blender_xy: tuple[float, float], fit: dict) -> tuple[float, float]:
+    if not numero_finito(fit.get("scale_blender_units_per_meter")) \
+            or fit["scale_blender_units_per_meter"] <= 0:
+        raise ValueError("scale_blender_units_per_meter precisa ser número finito > 0")
     scale = float(fit["scale_blender_units_per_meter"])
-    if scale <= 0:
-        raise ValueError("scale_blender_units_per_meter precisa ser > 0")
+    if not numero_finito(fit.get("rotation_epsg3857_to_blender_deg")):
+        raise ValueError("rotation_epsg3857_to_blender_deg precisa ser número finito")
     theta = math.radians(float(fit["rotation_epsg3857_to_blender_deg"]))
-    tx, ty = [float(value) for value in fit["translation_blender"]]
+    translation = fit.get("translation_blender")
+    if not isinstance(translation, (list, tuple)) or len(translation) != 2 \
+            or not all(numero_finito(value) for value in translation) \
+            or not all(numero_finito(value) for value in blender_xy[:2]):
+        raise ValueError("translation_blender e ponto precisam ser números finitos")
+    tx, ty = [float(value) for value in translation]
     bx = float(blender_xy[0]) - tx
     by = float(blender_xy[1]) - ty
     c, s = math.cos(theta), math.sin(theta)
@@ -205,35 +287,31 @@ def main() -> int:
     parser.add_argument("--top-outliers", type=int, default=200)
     args = parser.parse_args()
 
-    try:
-        import rasterio  # type: ignore
-    except ImportError as exc:
-        raise SystemExit("fit_dem_blender_vertical.py requer `rasterio` para amostrar o DEM.") from exc
+    # Limiares e entradas validados antes do rasterio: --residual-floor
+    # inf suprimia todo outlier do fit robusto, e entrada inválida
+    # reprova nomeada mesmo sem a dependência instalada (sonda 18/12).
+    if args.min_points < 2:
+        raise SystemExit("--min-points precisa ser >= 2")
+    if not math.isfinite(args.residual_floor) or args.residual_floor < 0:
+        raise SystemExit("--residual-floor precisa ser finito >= 0")
+    if not math.isfinite(args.mad_multiplier) or args.mad_multiplier < 0:
+        raise SystemExit("--mad-multiplier precisa ser finito >= 0")
+    if args.top_outliers < 0:
+        raise SystemExit("--top-outliers precisa ser >= 0")
 
     samples = load_json(args.samples)
     fit_report = load_json(args.fit)
     if samples.get("schema") != "bay-of-all-saints/blender-terrain-samples-v1":
         raise SystemExit("arquivo --samples inválido")
-    robust_xy = fit_report.get("robust_fit")
-    if not robust_xy:
-        raise SystemExit("georef_fit.json não contém robust_fit")
-    if fit_report.get("quality") not in {"candidate", "strong_candidate"}:
-        raise SystemExit("fit XY precisa ser candidate/strong_candidate antes do fit vertical")
-
-    flattened = []
-    for obj in samples.get("objects", []):
-        for point in obj.get("points_world", []):
-            if len(point) < 3:
-                continue
-            epsg_xy = inverse_xy((float(point[0]), float(point[1])), robust_xy)
-            flattened.append({
-                "object_name": obj.get("object_name"),
-                "blender_xyz": [float(point[0]), float(point[1]), float(point[2])],
-                "epsg3857_xy": [epsg_xy[0], epsg_xy[1]],
-                "blender_z": float(point[2]),
-            })
+    robust_xy = validar_fit_xy(fit_report)
+    flattened = flatten_samples(samples, robust_xy)
     if len(flattened) < args.min_points:
         raise SystemExit(f"amostras de terreno insuficientes antes do DEM: {len(flattened)}")
+
+    try:
+        import rasterio  # type: ignore
+    except ImportError as exc:
+        raise SystemExit("fit_dem_blender_vertical.py requer `rasterio` para amostrar o DEM.") from exc
 
     with rasterio.open(args.dem) as dataset:
         epsg = dataset.crs.to_epsg() if dataset.crs else None
@@ -326,7 +404,7 @@ def main() -> int:
         ],
     }
     write_json(args.output, payload)
-    print(json.dumps({"quality": result_quality, **payload["summary"], **robust, "scale_ratio_vertical_to_horizontal": scale_ratio}, ensure_ascii=False, indent=2))
+    print(json.dumps({"quality": result_quality, **payload["summary"], **robust, "scale_ratio_vertical_to_horizontal": scale_ratio}, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

@@ -9,8 +9,17 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 TRANSPORT_LAYERS = {"roads", "pedestrian", "steps"}
 LINEAR_REVIEW_LAYERS = TRANSPORT_LAYERS | {"coastline", "waterfront", "retaining_walls", "earthworks", "cliffs", "railways"}
@@ -21,12 +30,25 @@ SUPPORTED_STRUCTURE_SCHEMAS = {
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "features" duplicado fazia a última vencer
+    # no json.loads cru e escondia prédio aberto da auditoria (rc 0);
+    # coordenada NaN crashava opaco na grade espacial e raiz lista
+    # lançava AttributeError em vez de reprovar nomeado (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def euclidean(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -113,7 +135,7 @@ def endpoint_identity(endpoint: dict) -> tuple:
 
 
 def spatial_near_misses(endpoints: list[dict], tolerance_m: float) -> tuple[list[dict], list[dict]]:
-    if tolerance_m <= 0:
+    if not math.isfinite(tolerance_m) or tolerance_m <= 0:
         return [], []
     cell_size = tolerance_m
     grid: dict[tuple[int, int, str], list[int]] = defaultdict(list)
@@ -219,6 +241,14 @@ def main() -> int:
     parser.add_argument("--boundary-margin-m", type=float, default=15.0)
     parser.add_argument("--near-miss-m", type=float, default=1.5)
     args = parser.parse_args()
+
+    # Limiar inf/nan/negativo classificava endpoint errado e ainda
+    # gravava Infinity/NaN literal no relatório (JSON que o runtime
+    # rejeita); reprova nomeado antes de ler/gravar (sonda 18/12).
+    for nome, valor in (("--boundary-margin-m", args.boundary_margin_m),
+                        ("--near-miss-m", args.near_miss_m)):
+        if not math.isfinite(valor) or valor < 0:
+            raise SystemExit(f"limiar inválido {nome}: {valor!r} (finito >= 0)")
 
     structure = load_json(args.structure)
     if structure.get("schema") not in SUPPORTED_STRUCTURE_SCHEMAS:

@@ -8,15 +8,15 @@ Estas instruções se aplicam a todo o repositório.
 - Documentação, relatórios, commits de projeto e handoffs: português.
 - Identificadores de código existentes podem permanecer em inglês ou manter nomes históricos por compatibilidade.
 
-## Estado atual (17/12/2026, consolidado até 16/12)
+## Estado atual (17/12/2026, ondas de integração sobre a consolidação até 16/12)
 
 O projeto é um **vertical slice urbano avançado e jogável em protótipo**, com
 runtime em Three.js, física Rapier e build Vite em
 `prototypes/threejs-water-lab/`, concentrado no corredor Cidade Alta /
 Elevador Lacerda / Praça Cairu / Mercado Modelo / Cidade Baixa / waterfront.
 A fonte viva do estado é a primeira seção de `docs/PROJECT_STATUS.md`
-(consolidação de 17/12/2026); seções antigas desse arquivo e handoffs de
-outubro–novembro são histórico, não estado atual, quando a consolidação do
+(ondas de 17/12/2026); seções antigas desse arquivo e handoffs de
+outubro–novembro são histórico, não estado atual, quando a seção do
 topo disser outra coisa.
 
 Estados de aprovação que nenhuma edição documental ou gate automático altera:
@@ -43,9 +43,9 @@ ordem:
    integração onde ela ainda não existe;
 5. fechar o gate humano das candidatas (ruas rev. 10, costa, performance),
    sem promovê-las só por gates automáticos;
-6. decidir formalmente o papel do Three.js (laboratório, engine do MVP web
-   ou engine do produto) e medir performance/boot no build canônico, com
-   janela em foco e hardware-alvo declarado;
+6. medir performance/boot no build canônico, com janela em foco e
+   hardware-alvo declarado (o papel inicial do Three.js já foi decidido
+   em 17/12 — decisão D3 parcial, abaixo; a engine definitiva segue aberta);
 7. só depois expandir Salvador em grande escala e investir em arte pesada.
 
 Isso não aposenta a fidelidade estrutural: ela continua sendo a regra de
@@ -87,7 +87,9 @@ O jogo jogável de hoje vive em `prototypes/threejs-water-lab/`:
   `world/areas/mvp-centro-lacerda/production.json`. Sem ele, a tela mostra o
   erro de pacote ausente — `npm run check` verde não prova que o jogo abre.
 - Simulação e contratos devem permanecer o mais independentes possível do
-  renderizador, enquanto o papel formal do Three.js não é decidido.
+  renderizador: decisão D3 parcial de 17/12 fixa o Three.js como engine
+  inicial (máximo do motor, água e céu como pauta de qualidade), com
+  núcleos puros agnósticos para não travar uma engine futura.
 - Não declarar sistema "não conectado" sem conferir o `main.js` atual, nem
   aplicar patch de ligação antigo sem verificar se ele já foi aplicado.
 - Medição de FPS/performance só vale com a janela do jogo em foco e
@@ -98,7 +100,7 @@ O jogo jogável de hoje vive em `prototypes/threejs-water-lab/`:
 
 Leia, nesta ordem:
 
-1. `docs/PROJECT_STATUS.md` (primeira seção, consolidação de 17/12/2026);
+1. `docs/PROJECT_STATUS.md` (primeira seção, ondas de 17/12/2026);
 2. `prototypes/threejs-water-lab/README.md` (como rodar, controles,
    parâmetros opt-in e validação);
 3. `docs/BUILD_CANONICO.md` — registro do build canônico v0 candidato
@@ -215,11 +217,12 @@ Detalhes e critérios estão em `docs/GAMEPLAY_FIDELITY_POLICY.md`.
 
 ## Engine e interoperabilidade
 
-O Three.js (com Rapier e Vite) é a engine **de fato** do protótipo jogável
-atual, mas o papel formal dele ainda não está decidido: laboratório de
-runtime, engine do MVP web ou engine do produto. Não apresentar essa decisão
-como tomada, nem introduzir dependência estrutural desnecessária de outra
-engine (Godot, Unity, Unreal) nesta fase.
+Decisão D3 parcial de Ordax em 17/12/2026: o jogo é **inicialmente para
+Three.js** (com Rapier e Vite), usando o máximo do motor — água e céu são
+pauta principal de qualidade. Uma engine melhor é hipótese futura, quando
+houver hardware para isso; a decisão definitiva continua aberta. Não
+introduzir dependência estrutural desnecessária de outra engine (Godot,
+Unity, Unreal) nesta fase, nem acoplar os núcleos puros ao Three.js.
 
 Manter:
 
@@ -232,11 +235,12 @@ Manter:
 - mundo divisível em setores;
 - exportação interoperável quando apropriada.
 
-A decisão formal sobre a engine será feita a partir do vertical slice já
-existente — build canônico, loop provado, navegação, tráfego, streaming e
+A decisão definitiva sobre a engine será feita a partir do vertical slice
+já existente — build canônico, loop provado, navegação, tráfego, streaming e
 performance medidos —, não por preferência abstrata. Até lá, investimento
 pesado que só vale numa das hipóteses (ex.: avatar animado definitivo, mira)
-deve ser sinalizado como aposta, não como caminho fechado.
+deve ser sinalizado como aposta, não como caminho fechado; investimento em
+água/céu no Three.js é pauta decidida (D3 parcial), não aposta.
 
 ## Pipeline estrutural obrigatório
 
@@ -353,6 +357,8 @@ python tools/references/validate_registry.py --root .
 cd prototypes/threejs-water-lab
 npm run check        # validate + build
 ```
+
+PR/push tocando o lab dispara a CI de JS (`.github/workflows/validate-runtime.yml`: check + testes rápidos + pesados em shards + manifesto); smoke/prova/passe novo exige entrada em `prototypes/threejs-water-lab/scripts/manifesto-smokes.json`, senão o validador reprova.
 
 `npm run check` verde valida estrutura e build; não prova que o jogo abre
 sem o pacote de runtime nem substitui smoke vivo. Quando a alteração tocar

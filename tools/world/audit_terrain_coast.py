@@ -16,6 +16,11 @@ o mapa terrain_coast_map.png (só com Pillow).
 
     python3 tools/world/audit_terrain_coast.py --root .
     python3 tools/world/audit_terrain_coast.py --root . --network artifacts/authored-streets/mvp-network.json
+
+Dependências pinadas em tools/requirements-pipeline.txt. Sem scipy
+(cKDTree) a auditoria declara a degradação no relatório (seções
+água/orla/cobertura não medidas) e avisa em stderr; com --strict-deps
+reprova antes de medir. Nunca degradar em silêncio.
 """
 import argparse
 import collections
@@ -26,19 +31,57 @@ import sys
 
 import numpy as np
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
 SURFACES = "prototypes/threejs-water-lab/public/data/official_surfaces.json"
 GLB = "prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb"
 OUT_DIR = "docs/reports/terrain"
 COAST_Y_MAX = 10.0          # borda abaixo disso é orla (a cidade baixa fica em ~7 m)
 
 
+def _ler_doc_objeto(path):
+    # json.load cru aceitava chave duplicada (a última vence: "meshes"
+    # duplicado trocava a malha auditada em silêncio) e NaN (saía
+    # literal no relatório, JSON que o runtime rejeita); raiz lista
+    # lançava TypeError opaco (sonda 18/12). Parser estrito SSOT.
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = carregar_json_estrito(f.read())
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
+
+
+def _malha(doc, role, path):
+    meshes = doc.get("meshes")
+    if not isinstance(meshes, list) or not all(
+            isinstance(m, dict) for m in meshes):
+        raise SystemExit(f"entrada inválida {path}: meshes não é lista de objetos")
+    for m in meshes:
+        if m.get("role") == role:
+            return m
+    raise SystemExit(f"entrada inválida {path}: sem malha role={role!r}")
+
+
 def read_glb(path):
     with open(path, "rb") as f:
         f.read(12)
         ln, _ = struct.unpack("<II", f.read(8))
-        j = json.loads(f.read(ln))
+        try:
+            j = carregar_json_estrito(f.read(ln))
+        except ValueError as exc:
+            raise SystemExit(f"entrada inválida {path}: {exc}") from exc
         ln2, _ = struct.unpack("<II", f.read(8))
         blob = f.read(ln2)
+    if not isinstance(j, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz do GLB não é objeto")
     return j, blob
 
 
@@ -119,9 +162,8 @@ def audit_cover_dz(j, blob, network_path):
     from scipy.spatial import cKDTree  # noqa: F401  (confere dependência)
     nodes = glb_nodes(j, blob, "MVP | terreno corrigido")
     P, I = nodes[0][1], nodes[0][2]
-    with open(network_path) as f:
-        d = json.load(f)
-    g = next(m for m in d["meshes"] if m["role"] == "ground")
+    d = _ler_doc_objeto(network_path)
+    g = _malha(d, "ground", network_path)
     Q = np.array(g["positions"], float).reshape(-1, 3)
     J = np.array(g["indices"], int).reshape(-1, 3)
     cs = 2.0
@@ -179,15 +221,33 @@ def make_map(path, water_P, water_I, bd_water, coast_mid):
     im.save(path)
 
 
+def _scipy_disponivel():
+    try:
+        from scipy.spatial import cKDTree  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".")
     ap.add_argument("--network", default=None, help="mvp-network.json (análise de cobertura x cota; lenta)")
+    ap.add_argument("--strict-deps", action="store_true",
+                    help="reprova se scipy estiver ausente (sem a flag, "
+                         "declara a degradação no relatório)")
     a = ap.parse_args(argv)
+    scipy_ok = _scipy_disponivel()
+    if not scipy_ok:
+        msg = ("AVISO: scipy ausente — seções água/orla/cobertura não "
+               "medidas; instalar tools/requirements-pipeline.txt")
+        if a.strict_deps:
+            raise SystemExit(msg + " (--strict-deps)")
+        print(msg, file=sys.stderr)
     root = a.root
-    with open(os.path.join(root, SURFACES)) as f:
-        surf = json.load(f)
-    m0 = next(m for m in surf["meshes"] if m.get("role") == "terrain")
+    surfaces_path = os.path.join(root, SURFACES)
+    surf = _ler_doc_objeto(surfaces_path)
+    m0 = _malha(surf, "terrain", surfaces_path)
     P = np.array(m0["positions"], float).reshape(-1, 3)
     P[:, 2] *= -1                                    # official_surfaces declara z = +Y Blender; runtime usa -Y
     I = np.array(m0["indices"], int).reshape(-1, 3)
@@ -198,6 +258,10 @@ def main(argv=None):
                       for lo, hi in ((0, 15), (15, 30), (30, 45), (45, 60), (60, 75), (75, 91))]
     rep["lascas"] = {"altura_menor_5cm": int((h < 0.05).sum()), "altura_menor_2cm": int((h < 0.02).sum())}
     rep["cota_minima_m"] = round(float(P[:, 1].min()), 2)
+    if not scipy_ok:
+        rep["degradacao"] = ("scipy/cKDTree ausente: agua, orla_x_agua, "
+                             "orla_x_cais, mapa e cobertura_autoral_x_cota "
+                             "não medidos nesta execução")
 
     segs = boundary_edges(P, I)
     mid = (segs[:, 0] + segs[:, 1]) / 2
@@ -206,12 +270,16 @@ def main(argv=None):
     rep["perimetro_aberto"] = {"comprimento_m": round(float(ln.sum()), 0),
                                "orla_cota_baixa_m": round(float(ln[coast].sum()), 0),
                                "corte_da_exportacao_cota_alta_m": round(float(ln[~coast].sum()), 0),
-                               "cota_orla_m": [round(float(mid[coast, 1].min()), 1), round(float(mid[coast, 1].max()), 1)]}
+                               # terreno todo em cota alta não tem orla:
+                               # min/max de vazio crashava a auditoria
+                               "cota_orla_m": ([round(float(mid[coast, 1].min()), 1),
+                                                round(float(mid[coast, 1].max()), 1)]
+                                               if coast.any() else None)}
 
     j, blob = read_glb(os.path.join(root, GLB))
     water = glb_nodes(j, blob, "BAÍA DE TODOS-OS-SANTOS")
     cais = glb_nodes(j, blob, "CAIS | contenção")
-    if water and coast.any():
+    if water and coast.any() and scipy_ok:
         from scipy.spatial import cKDTree
         wP, wI = water[0][1], water[0][2]
         shore, bdw = water_shoreline(wP, wI)
@@ -236,18 +304,26 @@ def main(argv=None):
             make_map(os.path.join(root, OUT_DIR, "terrain_coast_map.png"), wP, wI, bdw, mid[coast])
         except ImportError:
             rep["mapa"] = "Pillow ausente: mapa não gerado"
-    if a.network:
+    if a.network and scipy_ok:
         rep["cobertura_autoral_x_cota"] = audit_cover_dz(j, blob, os.path.join(root, a.network))
+    elif a.network:
+        rep["cobertura_autoral_x_cota"] = "não medida: scipy ausente (degradação declarada)"
     rep["leitura"] = [
         "orla: o terreno exportado termina num corte reto da exportação, não na linha de costa; a água do GLB tem contorno próprio",
         "faces de escarpa (declive alto) existem no terreno visual do GLB; o recorte sob a rede só deve apagar terreno na mesma superfície",
     ]
+    # Serializa antes de escrever: valor não-finito computado reprova
+    # nomeado sem gravar relatório parcial nem NaN/Infinity literal.
+    try:
+        texto = json.dumps(rep, ensure_ascii=False, indent=1,
+                           allow_nan=False) + "\n"
+    except ValueError as exc:
+        raise SystemExit(f"relatório inválido: {exc}") from exc
     os.makedirs(os.path.join(root, OUT_DIR), exist_ok=True)
     out = os.path.join(root, OUT_DIR, "terrain_coast_audit.json")
-    with open(out, "w") as f:
-        json.dump(rep, f, ensure_ascii=False, indent=1)
-        f.write("\n")
-    print(json.dumps(rep, ensure_ascii=False, indent=1))
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(texto)
+    print(texto, end="")
     return 0
 
 

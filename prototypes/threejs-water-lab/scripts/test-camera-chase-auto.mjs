@@ -75,6 +75,15 @@ console.log(`ângulo ponto 7m à frente R6: ${anguloAte(0).toFixed(1)}° -> ${an
 e = criarEstadoChaseAuto(); reta(e, 5, 3);
 r = passoChaseAuto(e, { alvo: [500, 0, 500], yaw: 0, dt });
 check('teleporte neutro', r.fatorZoom === 1 && r.ombroExtra === 0 && r.velocidade === 0);
+// teleporte vertical no mesmo XZ (restore Alta↔Baixa) idem; queda
+// real de 20 m/s correndo não zera o zoom.
+e = criarEstadoChaseAuto(); reta(e, 5, 3);
+r = passoChaseAuto(e, { alvo: [e.ultimoAlvo[0], 70, 0], yaw: 0, dt });
+check('teleporte vertical neutro', r.fatorZoom === 1 && r.velocidade === 0,
+  `fator=${r.fatorZoom} vel=${r.velocidade}`);
+e = criarEstadoChaseAuto(); reta(e, 5, 3);
+r = passoChaseAuto(e, { alvo: [e.ultimoAlvo[0] + 5 * dt, -20 * dt, 0], yaw: 0, dt });
+check('queda real não zera zoom', r.fatorZoom > 1.4, `fator=${r.fatorZoom}`);
 e = criarEstadoChaseAuto();
 for (let t = 0; t < 4; t += 0.25) r = passoChaseAuto(e, { alvo: [5 * t, 0, 0], yaw: t * 0.5, dt: 0.25 });
 check('dt=0,25 estável', Number.isFinite(r.fatorZoom) && r.fatorZoom > 1.2 && Math.abs(r.ombroExtra) <= 0.45,
@@ -106,8 +115,23 @@ try {
   console.log(`integração: chase=${JSON.stringify(snap.chase)} efetiva=${snap.distanciaEfetiva}m manual=${snap.distancia}m`);
 } catch (err) {
   if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
-  console.log('integração pulada (sem three)');
+  console.log('BOAS-PULADO: integração pulada (sem three)');
 }
+
+// 10) alvo/yaw/parametros invalidos nao envenenam o estado
+{
+  const e2 = criarEstadoChaseAuto(); reta(e2, 5, 2);
+  let r2 = passoChaseAuto(e2, { alvo: [NaN, 0, 0], yaw: NaN, dt });
+  check('alvo NaN mantem saida finita',
+    [r2.fatorZoom, r2.ombroExtra].every(Number.isFinite), JSON.stringify(r2));
+  r2 = passoChaseAuto(e2, { alvo: [e2.ultimoAlvo[0] + 5 * dt, 0, 0], yaw: 0, dt,
+    parametros: { tauAfasta: NaN, velCheia: 1, velInicio: 9 } });
+  check('passo valido depois do NaN segue finito',
+    [r2.fatorZoom, r2.ombroExtra, r2.velocidade].every(Number.isFinite),
+    JSON.stringify(r2));
+}
+check('opções null = padrão', JSON.stringify(passoChaseAuto(criarEstadoChaseAuto(), null))
+  === JSON.stringify(passoChaseAuto(criarEstadoChaseAuto(), {})));
 
 console.log(`test-camera-chase-auto ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

@@ -32,6 +32,18 @@ check('top-down FPS baixo: antecipacao nao estoura', tdBaixoFps.atrasoCamera<tdB
 check('antecipacao tem teto 11 m a 44 m de altura', antecipacaoTopDown({x:30,z:0},44).length()<=11+1e-9);
 check('antecipacao tem teto proporcional a altura (24 m -> 6,24 m)', antecipacaoTopDown({x:30,z:0},24).length()<=6.24+1e-9);
 check('antecipacao zero parado/devagar (zona morta)', antecipacaoTopDown({x:0.2,z:0},44).length()===0);
+// Entrada invalida/extrema nao envenena o centro da vista: NaN de
+// velocidade/tempo devolvia vetor NaN e velocidade diagonal extrema
+// transbordava o length p/ Infinity (antecipacao zerada/NaN).
+check('antecipacao invalida e zero declarado, nunca NaN',
+  antecipacaoTopDown({x:NaN,z:0},44).length()===0
+  && antecipacaoTopDown(null,44).length()===0
+  && antecipacaoTopDown({x:10,z:0},44,NaN).length()===0
+  && antecipacaoTopDown({x:10,z:0},NaN).length()===0);
+const extrema=antecipacaoTopDown({x:1.5e308,z:1.5e308},44);
+check('antecipacao extrema satura no teto na direcao certa',
+  Math.abs(extrema.length()-11)<1e-9 && extrema.x>0 && extrema.z>0
+  && Math.abs(extrema.x-extrema.z)<1e-9);
 // parar: antecipacao encolhe suave, sem salto de volta
 {
   const camera=new THREE.PerspectiveCamera(68,1.6,.08,1100);
@@ -44,6 +56,35 @@ check('antecipacao zero parado/devagar (zona morta)', antecipacaoTopDown({x:0.2,
   const depois=Math.hypot(...top.snapshot().antecipacao);
   console.log(`  parar de 50 km/h: antecipacao ${r2(antes)} -> ${r2(depois)} m em 2 s, maior passo do centro ${r2(maiorSalto)} m/quadro`);
   check('parar: antecipacao some suave (sem salto)', depois<0.2 && maiorSalto<0.5);
+}
+
+// alvo invalido nao envenena: um quadro NaN matava target/velSuave/
+// antecipacao e a camera nunca voltava, mesmo com alvo valido depois
+{
+  const camera=new THREE.PerspectiveCamera(68,1.6,.08,1100);
+  camera.position.set(0,69,85);
+  const top=createTopDownCamera({camera,domElement:null});
+  top.toggle([0,68,0]);
+  for(let i=0;i<60;i++) top.update(1/60,[0,68,0]);
+  const antes=camera.position.toArray();
+  check('quadro com alvo NaN nao move nem envenena',
+    top.update(1/60,[NaN,68,0])===false
+    && camera.position.toArray().every((v,i)=>v===antes[i])
+    && top.snapshot().target.every(Number.isFinite));
+  check('alvo Infinity idem', top.update(1/60,[Infinity,68,0])===false
+    && top.snapshot().velocidadeAlvo===0);
+  for(let i=0;i<120;i++) top.update(1/60,[10,68,10]);
+  check('alvo valido depois retoma o enquadramento',
+    camera.position.toArray().every(Number.isFinite)
+    && Math.hypot(top.snapshot().target[0]-10,top.snapshot().target[2]-10)<0.5);
+  // toggle com alvo invalido nao grava NaN no estado
+  const cam2=new THREE.PerspectiveCamera(68,1.6,.08,1100);
+  const top2=createTopDownCamera({camera:cam2,domElement:null});
+  top2.toggle([NaN,NaN,NaN]);
+  for(let i=0;i<60;i++) top2.update(1/60,[5,68,5]);
+  check('toggle com alvo NaN nao envenena a sessao',
+    cam2.position.toArray().every(Number.isFinite)
+    && top2.snapshot().target.every(Number.isFinite));
 }
 
 // --- chase cam: carro em curva de raio constante ---
@@ -59,7 +100,7 @@ function simChase(v,R,dt=1/60,segundos=14){
     const a=1-Math.exp(-dt*10);
     camAntes=[camAntes[0]+(desAntes[0]-camAntes[0])*a,camAntes[1]+(desAntes[1]-camAntes[1])*a];
     // depois: cameraChase novo (heading suavizado + distancia/antecipacao por velocidade)
-    const carro=criarVeiculo({x:px,y:0,z:pz,heading:h}); carro.velocidade=v;
+    const carro=criarVeiculo({x:px,y:0,z:pz,heading:h,comprimento:5,largura:2,altura:1.5}); carro.velocidade=v;
     const chase=cameraChase(carro,8.5,3.2,{headingCam,dt}); headingCam=chase.headingCam;
     if(!camDepois)camDepois=[chase.pos[0],chase.pos[2]];
     camDepois=[camDepois[0]+(chase.pos[0]-camDepois[0])*a,camDepois[1]+(chase.pos[2]-camDepois[1])*a];
@@ -79,9 +120,9 @@ for(const [v,R] of [[8,25],[14,35],[20,60],[14,20]]){
 check('chase 50 km/h curva R35: erro de vista cai >25%', simChase(14,35).depois < simChase(14,35).antes*0.75);
 check('chase curva fechada R20: erro nao piora', simChase(14,20).depois < simChase(14,20).antes);
 {
-  const parado=criarVeiculo({x:0,y:0,z:0,heading:0});
-  const rapido=criarVeiculo({x:0,y:0,z:0,heading:0}); rapido.velocidade=24;
-  const re=criarVeiculo({x:0,y:0,z:0,heading:0}); re.velocidade=-6;
+  const parado=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5});
+  const rapido=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5}); rapido.velocidade=24;
+  const re=criarVeiculo({x:0,y:0,z:0,heading:0,comprimento:5,largura:2,altura:1.5}); re.velocidade=-6;
   const c0=cameraChase(parado), c1=cameraChase(rapido), c2=cameraChase(re);
   console.log(`  distancia chase: parado ${r2(c0.distancia)} m, 86 km/h ${r2(c1.distancia)} m; antecipacao re ${r2(c2.antecipacao)} m`);
   check('chase afasta com a velocidade (8,5 -> 12,5 m)', c0.distancia===8.5 && c1.distancia>12.4);

@@ -11,9 +11,18 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 
 def sha256_file(path: Path) -> str:
@@ -25,10 +34,38 @@ def sha256_file(path: Path) -> str:
 
 
 def normalize_crs(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _numero_finito(value) -> float | None:
+    """Número de verdade finito (sem bool/texto); senão None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numero = float(value)
+    except OverflowError:
+        return None
+    return numero if math.isfinite(numero) else None
+
+
+def _campo_numero(value, nome: str):
+    """Campo presente do gdalinfo: finito ou reprovação nomeada."""
     if value is None:
         return None
-    text = str(value).strip()
-    return text or None
+    numero = _numero_finito(value)
+    if numero is None:
+        raise ValueError(f"gdalinfo: {nome} não é número finito: {value!r}")
+    return numero
+
+
+def _vetor_numerico(value, tamanho: int, nome: str) -> list:
+    if value is None:
+        return [None] * tamanho
+    if not isinstance(value, list) or len(value) != tamanho:
+        raise ValueError(f"gdalinfo: {nome} não é lista de {tamanho} números")
+    return [_campo_numero(item, nome) for item in value]
 
 
 def rasterio_statistics(dataset) -> dict | None:
@@ -79,7 +116,9 @@ def from_rasterio(path: Path, statistics: bool = False) -> dict | None:
             "band_count": dataset.count,
             "dtype": list(dataset.dtypes),
             "crs": normalize_crs(dataset.crs),
-            "nodata": list(dataset.nodatavals),
+            # nodata NaN do rasterio vira null declarado: NaN literal no
+            # relatório é JSON que o runtime rejeita.
+            "nodata": [_numero_finito(v) for v in dataset.nodatavals],
             "bounds": {"left": bounds.left, "bottom": bounds.bottom, "right": bounds.right, "top": bounds.top},
             "pixel_size": {"x": abs(transform.a), "y": abs(transform.e)},
             "transform": [transform.a, transform.b, transform.c, transform.d, transform.e, transform.f],
@@ -89,16 +128,25 @@ def from_rasterio(path: Path, statistics: bool = False) -> dict | None:
 
 
 def gdal_band_statistics(band: dict) -> dict | None:
+    if not isinstance(band, dict):
+        raise ValueError("gdalinfo: banda não é objeto")
     metadata = band.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise ValueError("gdalinfo: metadata da banda não é objeto")
     flat = {}
     for value in metadata.values():
         if isinstance(value, dict):
             flat.update(value)
     def number(key):
-        try:
-            return float(flat[key]) if key in flat else None
-        except (TypeError, ValueError):
+        if key not in flat or isinstance(flat[key], bool):
             return None
+        try:
+            numero = float(flat[key])
+        except (TypeError, ValueError, OverflowError):
+            return None
+        # "nan"/"inf" em texto passavam pelo float() e saíam literais
+        # no relatório; estatística não-finita é ausência declarada.
+        return numero if math.isfinite(numero) else None
     minimum = number("STATISTICS_MINIMUM")
     maximum = number("STATISTICS_MAXIMUM")
     mean = number("STATISTICS_MEAN")
@@ -109,23 +157,46 @@ def gdal_band_statistics(band: dict) -> dict | None:
 
 
 def parse_gdalinfo_json(data: dict) -> dict:
-    size = data.get("size") or [None, None]
-    geo = data.get("geoTransform") or [None] * 6
+    # Estrutura presente mas quebrada reprova nomeada: size curto,
+    # bands não-lista ou geoTransform texto crashavam com
+    # IndexError/AttributeError/TypeError opacos, e bounds/stats
+    # NaN atravessavam para o relatório (sonda 18/12). Campo ausente
+    # segue null declarado, como antes.
+    if not isinstance(data, dict):
+        raise ValueError("gdalinfo: raiz não é objeto")
+    size_bruto = data.get("size")
+    if size_bruto is None:
+        size = [None, None]
+    elif (not isinstance(size_bruto, list) or len(size_bruto) != 2
+          or any(isinstance(v, bool) or not isinstance(v, int) or v < 0
+                 for v in size_bruto)):
+        raise ValueError(f"gdalinfo: size inválido: {size_bruto!r}")
+    else:
+        size = size_bruto
+    geo = _vetor_numerico(data.get("geoTransform"), 6, "geoTransform")
     corners = data.get("cornerCoordinates") or {}
-    lower_left = corners.get("lowerLeft") or [None, None]
-    upper_right = corners.get("upperRight") or [None, None]
+    if not isinstance(corners, dict):
+        raise ValueError("gdalinfo: cornerCoordinates não é objeto")
+    lower_left = _vetor_numerico(corners.get("lowerLeft"), 2, "lowerLeft")
+    upper_right = _vetor_numerico(corners.get("upperRight"), 2, "upperRight")
     bands = data.get("bands") or []
+    if not isinstance(bands, list) or any(not isinstance(b, dict) for b in bands):
+        raise ValueError("gdalinfo: bands não é lista de objetos")
     coord = data.get("coordinateSystem") or {}
-    wkt = coord.get("wkt")
+    if not isinstance(coord, dict):
+        raise ValueError("gdalinfo: coordinateSystem não é objeto")
+    driver = data.get("driverShortName") or data.get("driverLongName")
     return {
         "backend": "gdalinfo",
-        "driver": ((data.get("driverShortName") or data.get("driverLongName"))),
+        "driver": driver if isinstance(driver, str) and driver else None,
         "width": size[0],
         "height": size[1],
         "band_count": len(bands),
-        "dtype": [band.get("type") for band in bands],
-        "crs": normalize_crs(wkt),
-        "nodata": [band.get("noDataValue") for band in bands],
+        "dtype": [band.get("type") if isinstance(band.get("type"), str) else None
+                  for band in bands],
+        "crs": normalize_crs(coord.get("wkt")),
+        "nodata": [_campo_numero(band.get("noDataValue"), "noDataValue")
+                   for band in bands],
         "bounds": {
             "left": lower_left[0],
             "bottom": lower_left[1],
@@ -133,13 +204,12 @@ def parse_gdalinfo_json(data: dict) -> dict:
             "top": upper_right[1],
         },
         "pixel_size": {
-            "x": abs(geo[1]) if len(geo) >= 6 and geo[1] is not None else None,
-            "y": abs(geo[5]) if len(geo) >= 6 and geo[5] is not None else None,
+            "x": abs(geo[1]) if geo[1] is not None else None,
+            "y": abs(geo[5]) if geo[5] is not None else None,
         },
-        "transform": geo[:6],
+        "transform": geo,
         "vertical_statistics": gdal_band_statistics(bands[0]) if bands else None,
     }
-
 
 def from_gdal(path: Path, statistics: bool = False) -> dict | None:
     executable = shutil.which("gdalinfo")
@@ -149,20 +219,35 @@ def from_gdal(path: Path, statistics: bool = False) -> dict | None:
     if statistics:
         command.append("-stats")
     command.append(str(path))
-    proc = subprocess.run(command, check=True, capture_output=True, text=True)
-    return parse_gdalinfo_json(json.loads(proc.stdout))
+    proc = subprocess.run(command, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit(
+            f"gdalinfo falhou (rc={proc.returncode}): {proc.stderr.strip()[:200]}")
+    # Parser estrito SSOT: chave duplicada fazia a última vencer
+    # (driver trocado em silêncio) e NaN/Infinity saíam literais no
+    # relatório de proveniência (sonda 18/12).
+    try:
+        return parse_gdalinfo_json(carregar_json_estrito(proc.stdout))
+    except ValueError as exc:
+        raise SystemExit(f"saída do gdalinfo inválida: {exc}") from exc
 
 
 def projected_extent(meta: dict) -> dict | None:
-    bounds = meta.get("bounds") or {}
-    try:
-        width = float(bounds["right"]) - float(bounds["left"])
-        height = float(bounds["top"]) - float(bounds["bottom"])
-    except (KeyError, TypeError, ValueError):
+    bounds = meta.get("bounds") if isinstance(meta, dict) else None
+    if not isinstance(bounds, dict):
         return None
-    if width < 0 or height < 0:
+    # Só número de verdade finito: texto/bool coagidos pelo float()
+    # inventavam extensão, e bound inf gerava área inf (sonda 18/12).
+    valores = [_numero_finito(bounds.get(k))
+               for k in ("left", "bottom", "right", "top")]
+    if any(v is None for v in valores):
         return None
-    return {"width_m_projected": width, "height_m_projected": height, "area_m2_projected": width * height}
+    left, bottom, right, top = valores
+    width, height = right - left, top - bottom
+    area = width * height
+    if width < 0 or height < 0 or not math.isfinite(area):
+        return None
+    return {"width_m_projected": width, "height_m_projected": height, "area_m2_projected": area}
 
 
 def audit(path: Path, statistics: bool = False) -> dict:
@@ -218,13 +303,21 @@ def main() -> int:
     if not args.dem.is_file():
         raise SystemExit(f"DEM não encontrado: {args.dem}")
     payload = audit(args.dem, statistics=args.statistics)
+    # Serializa antes de escrever, sem NaN/Infinity literais: valor
+    # não-finito do backend reprova nomeado sem gravar parcial.
+    try:
+        texto = json.dumps(payload, ensure_ascii=False, indent=2,
+                           allow_nan=False) + "\n"
+        resumo = json.dumps({
+            "source": payload["source"],
+            "metadata": payload["metadata"],
+            "projected_extent": payload["projected_extent"],
+        }, ensure_ascii=False, indent=2, allow_nan=False)
+    except ValueError as exc:
+        raise SystemExit(f"auditoria com valor não-finito: {exc}") from exc
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({
-        "source": payload["source"],
-        "metadata": payload["metadata"],
-        "projected_extent": payload["projected_extent"],
-    }, ensure_ascii=False, indent=2))
+    args.output.write_text(texto, encoding="utf-8")
+    print(resumo)
     for warning in payload["warnings"]:
         print(f"WARNING: {warning}")
     return 0

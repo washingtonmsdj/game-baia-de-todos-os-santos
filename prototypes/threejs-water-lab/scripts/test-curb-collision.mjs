@@ -1,8 +1,9 @@
 // Teste da colisão do meio-fio autoral no runtime.
 // Uso: node scripts/test-curb-collision.mjs [curb-authoring.json]
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {validarCurbAuthoring, aplicarCurbCollision, criarMeshesCurb}
+import {validarCurbAuthoring, aplicarCurbCollision, criarMeshesCurb,
+  carregarCurbAuthoring}
   from '../src/curbCollision.js';
 import {partitionCollision} from '../src/lateralCollision.js';
 import {createSupportIndex} from '../src/supportIndex.js';
@@ -77,11 +78,13 @@ const vis = criarMeshesCurb(fakeTHREE, sintetico);
 check('visual renderiza tudo', vis.renderizadas === 3 &&
   vis.grupo.children.length === 3 &&
   vis.grupo.children[0].userData.collision === 'lateral');
+check('opções null caem no padrão, sem lançar',
+  criarMeshesCurb(fakeTHREE, sintetico, null).renderizadas === 3);
 
-// Dado real gerado no PC, quando presente ao lado do prototipo.
+// Dado real versionado (ou caminho passado por argv): ausência reprova.
 const caminho = process.argv[2] ?? fileURLToPath(new URL(
   '../public/data/curb-authoring.json', import.meta.url));
-if (existsSync(caminho)) {
+{
   const doc = JSON.parse(readFileSync(caminho, 'utf8'));
   const vr = validarCurbAuthoring(doc);
   const real = aplicarCurbCollision({surfaces: []}, doc);
@@ -94,8 +97,126 @@ if (existsSync(caminho)) {
     JSON.stringify(pr.stats));
   check('dado real candidate', real.resumo.approved === false &&
     real.resumo.triangles === 152);
-} else {
-  console.log(`(sem dado real em ${caminho}; so sintetico)`);
+}
+
+check('mesh nula/meshes não-array reprovam sem lançar',
+  !validarCurbAuthoring({schema: 'boas/curb-authoring-v1', meshes: [null]}).ok &&
+  !validarCurbAuthoring({schema: 'boas/curb-authoring-v1', meshes: 42}).ok);
+
+{
+  // Identidade sem régua: 1/'1' e true/'true' validavam e colidiam
+  // no nome da malha visual/snapshot; id objeto idem, e role sem
+  // protótipo lançava TypeError no template do próprio erro.
+  for (const [a, b] of [[1, '1'], [true, 'true'], [{}, 'x'], ['', 'x']]) {
+    const d = structuredClone(sintetico);
+    d.meshes[0].id = a; d.meshes[1].id = b;
+    const vi = validarCurbAuthoring(d);
+    check(`id inválido ${JSON.stringify(a)}/${JSON.stringify(b)} reprova nomeado`,
+      !vi.ok && vi.erros.some(e => e.includes('mesh inválida/duplicada')),
+      vi.erros.join(';'));
+  }
+  const semProto = structuredClone(sintetico);
+  semProto.meshes[0].id = Object.create(null);
+  semProto.meshes[1].role = Object.create(null);
+  semProto.meshes[2].collision = Object.create(null);
+  let vsp = null, lancou = null;
+  try { vsp = validarCurbAuthoring(semProto); } catch (e) { lancou = e; }
+  check('id/role/collision sem protótipo reprovam sem lançar',
+    !lancou && !vsp.ok &&
+    vsp.erros.some(e => e.includes('mesh inválida/duplicada: object')) &&
+    vsp.erros.some(e => e.includes('role desconhecido')) &&
+    vsp.erros.some(e => e.includes('collision divergente')),
+    lancou?.message ?? vsp?.erros.join(';'));
+  const ref = structuredClone(sintetico);
+  ref.meshes[0].edge = 1; ref.meshes[2].crossing = {};
+  check('referência edge/crossing não-texto reprova nomeada',
+    validarCurbAuthoring(ref).erros
+      .filter(e => e.includes('referência inválida')).length === 2);
+  check('identidade/referência de texto seguem válidas',
+    validarCurbAuthoring(sintetico).ok);
+}
+
+{
+  const degenerado = structuredClone(sintetico);
+  degenerado.meshes[0].quad = [[1,1,1],[1,1,1],[1,1,1],[1,1,1]];
+  const vd = validarCurbAuthoring(degenerado);
+  check('quad degenerado (vértices iguais) reprova nomeado',
+    !vd.ok && vd.erros.some(e => e.includes('quad degenerado')), vd.erros.join(';'));
+  const colinear = structuredClone(sintetico);
+  colinear.meshes[1].quad = [[0,0,0],[1,0,0],[2,0,0],[3,0,0]];
+  check('quad colinear reprova nomeado',
+    validarCurbAuthoring(colinear).erros.some(e => e.includes('quad degenerado')));
+  // Bow-tie (vértices fora da ordem do perímetro): área dos dois
+  // triângulos é grande, mas a triangulação cobre uma cunha em
+  // dobro e deixa outra sem laje. Côncavo/torcido seguem válidos.
+  const bowtie = structuredClone(sintetico);
+  bowtie.meshes[1].quad = [[0,0,0],[2,0,2],[0,0,2],[2,0,0]];
+  check('quad bow-tie reprova nomeado',
+    validarCurbAuthoring(bowtie).erros.some(e => e.includes('quad degenerado')));
+  const concavo = structuredClone(sintetico);
+  concavo.meshes[1].quad = [[0,0,0],[2,0,1],[0,0,2],[0.5,0,1]];
+  const torcido = structuredClone(sintetico);
+  torcido.meshes[1].quad = [[0,0,0],[2,1,0],[2,0,2],[0,1,2]];
+  check('quad côncavo/torcido segue válido',
+    validarCurbAuthoring(concavo).ok && validarCurbAuthoring(torcido).ok);
+}
+
+{
+  // Coordenada finita absurda: área Infinity não é degenerada e o quad
+  // virava posição Float32 Infinity no visual/colisor.
+  const absurdo = structuredClone(sintetico);
+  absurdo.meshes[0].quad = [[0,0,0],[1e308,0,0],[1e308,0,1],[0,0,1]];
+  const va = validarCurbAuthoring(absurdo);
+  check('quad com coordenada absurda reprova nomeado',
+    !va.ok && va.erros.some(e => e.includes('quad inválido')), va.erros.join(';'));
+  const teto = structuredClone(sintetico);
+  teto.meshes[0].quad = [[50000,0,0],[50000,0,1],[49999,0,1],[49999,0,0]];
+  check('quad no teto exato de 50 km segue válido',
+    validarCurbAuthoring(teto).ok);
+}
+
+{
+  // Array esparso: every() pula o buraco e o quad com vértice faltando
+  // lançava TypeError na área em vez de reprovar nomeado.
+  const esparso = structuredClone(sintetico);
+  const q = esparso.meshes[0].quad;
+  esparso.meshes[0].quad = [q[0], , q[2], q[3]];
+  const ve = validarCurbAuthoring(esparso);
+  check('quad esparso reprova nomeado sem lançar',
+    !ve.ok && ve.erros.some(e => e.includes('quad inválido')),
+    ve.erros.join(';'));
+  const ponto = structuredClone(sintetico);
+  ponto.meshes[0].quad[0] = [0, , 0];
+  check('ponto esparso reprova nomeado sem lançar',
+    validarCurbAuthoring(ponto).erros.some(e => e.includes('quad inválido')));
+}
+
+{
+  // ok coagido truthy com 404 carregava do corpo do erro.
+  for (const okv of ['false', 1, []]) {
+    let erro = null;
+    try {
+      await carregarCurbAuthoring(async () =>
+        ({ok: okv, status: 404, text: async () => JSON.stringify(sintetico)}));
+    } catch (e) { erro = e; }
+    check('carregar 404 ok=' + JSON.stringify(okv) + ' rejeita',
+      /404/.test(erro?.message ?? ''), erro?.message);
+  }
+  const doc = await carregarCurbAuthoring(async () =>
+    ({ok: true, status: 200, text: async () => JSON.stringify(sintetico)}));
+  check('carregar ok=true segue carregando', doc.meshes.length === 3);
+  // Chave duplicada lavava approved/collision no res.json() cru.
+  let erroDup = null;
+  try {
+    await carregarCurbAuthoring(async () => ({ok: true, status: 200,
+      text: async () => '{"schema":"boas/curb-authoring-v1",'
+        + '"approved":false,"approved":true,"source_sha256":"abc","meshes":['
+        + '{"id":"c1","role":"curb","collision":"ground","collision":"lateral",'
+        + '"quad":[[0,0,0],[10,0,0],[10,0.15,0],[0,0.15,0]]}]}'}));
+  } catch (e) { erroDup = e; }
+  check('carregar chave duplicada reprova nomeada',
+    /chave JSON duplicada: "approved"/.test(erroDup?.message ?? ''),
+    erroDup?.message);
 }
 
 console.log(`${ok}/${ok + fail} testes`);

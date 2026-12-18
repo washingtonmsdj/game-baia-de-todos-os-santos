@@ -25,6 +25,11 @@ Uso:
 """
 import argparse, hashlib, json, math, pathlib, re, struct, sys
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/runtime
+    from json_estrito import carregar_json_estrito  # noqa: E402
+
 SCHEMA = 'boas/marcos-v1'
 # id, rotulo, kind, padrao de nome, prefixos de grupo no GLB (antes do '|')
 # Prefixos medidos no GLB B30 em 2026-12-13: MERCADO 389 objetos
@@ -49,6 +54,15 @@ MARCOS = [
 
 def sha256(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+def _doc_objeto(texto, fonte):
+    # Parser estrito SSOT: chave duplicada fazia a ultima fonte vencer
+    # em silencio e NaN/Infinity virava posicao de marco, gerando
+    # marcos.json que o JSON.parse do runtime rejeita (sonda 18/12).
+    doc = carregar_json_estrito(texto)
+    if not isinstance(doc, dict):
+        raise ValueError(f'{fonte}: raiz nao e objeto JSON')
+    return doc
 
 # --- matriz 4x4 coluna-maior (glTF) ---
 def mat_identidade():
@@ -95,7 +109,7 @@ def ler_glb_json(p):
         clen, ctype = struct.unpack('<I4s', head[12:20])
         if ctype != b'JSON':
             raise ValueError(f'{p}: primeiro chunk nao e JSON')
-        return json.loads(f.read(clen))
+        return _doc_objeto(f.read(clen), p)
 
 def nos_mundo(js):
     """(indice, node, matriz_mundo) para todo no alcancavel da cena."""
@@ -179,7 +193,7 @@ def osm_por_local(root):
     loc = root/'world/areas/mvp-centro-lacerda/locations.json'
     if not loc.exists():
         return {}, None
-    d = json.loads(loc.read_text(encoding='utf-8'))
+    d = _doc_objeto(loc.read_text(encoding='utf-8'), loc)
     mapa = {}
     for l in d.get('locations', []):
         osm = l.get('osm') or {}
@@ -198,7 +212,7 @@ def _listas_de_dicts(obj):
             yield from _listas_de_dicts(v)
 
 def marcos_da_foundation(found_path, osm_mapa=None):
-    d = json.loads(found_path.read_text(encoding='utf-8'))
+    d = _doc_objeto(found_path.read_text(encoding='utf-8'), found_path)
     osm_mapa = osm_mapa or {}
     por_osm = {v: k for k, v in osm_mapa.items()}
     achados = {}
@@ -298,7 +312,7 @@ def main():
     out = pathlib.Path(args.out) if args.out else \
         root/'prototypes/threejs-water-lab/public/data/marcos.json'
     doc = gerar(root)
-    texto = json.dumps(doc, ensure_ascii=False, indent=2) + '\n'
+    texto = json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
     if args.check:
         atual = out.read_text(encoding='utf-8') if out.exists() else None
         if atual != texto:

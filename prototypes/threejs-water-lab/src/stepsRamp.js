@@ -11,6 +11,8 @@
 // (isso enterraria/flutuaria as pontas): a rampa sai íngreme e o
 // relatório marca `climbable:false` para correção autoral (patamar,
 // switchback ou rampa de verdade), nunca snap fictício.
+import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+
 export const STEPS_ROLES = new Set(['steps', 'escada', 'stairs']);
 export const MAX_SLOPE_DEG = 45; // = maxSlopeClimb do controlador Rapier
 
@@ -61,20 +63,40 @@ function fitRampPlane(treadVertices) {
 
 export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
   const p = mesh?.positions || [], idx = mesh?.indices || [];
+  // Limite de subida fora do domínio (Infinity/NaN/negativo) não
+  // autoriza escada íngreme: nunca subível, rampa ainda colide.
+  const limiteSubidaDeg = Number.isFinite(maxSlopeDeg) &&
+    maxSlopeDeg >= 0 && maxSlopeDeg <= 90 ? maxSlopeDeg : -1;
+  // Fronteira do dado: índice negativo/fracionário/fora da malha e
+  // vértice NaN/absurdo (1e308) passavam — a área XZ virava NaN (não
+  // é < 1e-8), o triângulo entrava na rampa com posição NaN e o
+  // report ainda dizia climbable:true rumo ao trimesh do Rapier.
+  // Triângulo inválido sai inteiro (ajuste e saída), contado no
+  // report; teto de coordenada é o SSOT de 50 km.
+  const trianguloValido = (ids) => ids.every(k =>
+    Number.isInteger(k) && k >= 0 && k * 3 + 2 < p.length &&
+    [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]].every(v =>
+      Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M));
+  let invalidTrianglesRemoved = 0;
   // Ajuste só sobre vértices de piso (triângulo não-degenerado em XZ):
   // incluir espelhos enviesaria o plano para baixo nas pontas.
   const treadVertices = [];
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const ids = [idx[i], idx[i + 1], idx[i + 2]];
-    if (ids.some(k => k * 3 + 2 >= p.length)) continue;
+    if (!trianguloValido(ids)) { invalidTrianglesRemoved++; continue; }
     const [ax, az, bx, bz, cx, cz] = ids.flatMap(k => [p[k * 3], p[k * 3 + 2]]);
     if (Math.abs((bz - cz) * (ax - cx) + (cx - bx) * (az - cz)) < 1e-8) continue;
     for (const k of ids) treadVertices.push(p[k * 3], p[k * 3 + 1], p[k * 3 + 2]);
   }
   const plane = fitRampPlane(treadVertices);
   const report = {
+    // id da mesh no report: sem ele o snapshot/smoke nao nomeia a escada
+    // nao-subivel (C7) e reports do mesmo setor se sobrescreviam por
+    // posicao no mapa do urbanWorld.
+    id: mesh?.id ?? mesh?.sourceObject ?? null,
     role: mesh?.role || 'steps', inputTriangles: Math.floor(idx.length / 3),
-    riserTrianglesRemoved: 0, rampTriangles: 0, slopeDeg: null,
+    riserTrianglesRemoved: 0, invalidTrianglesRemoved,
+    rampTriangles: 0, slopeDeg: null,
     climbable: false, maxDeviation: null, heightRange: null,
   };
   if (!plane) return { mesh: null, report: { ...report, error: 'footprint-degenerado' } };
@@ -94,7 +116,7 @@ export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
   };
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const [ia, ib, ic] = [idx[i], idx[i + 1], idx[i + 2]];
-    if ([ia, ib, ic].some(k => k * 3 + 2 >= p.length)) continue;
+    if (!trianguloValido([ia, ib, ic])) continue; // já contado no ajuste
     const ax = p[ia * 3], az = p[ia * 3 + 2], bx = p[ib * 3], bz = p[ib * 3 + 2], cx = p[ic * 3], cz = p[ic * 3 + 2];
     const areaXZ = Math.abs((bz - cz) * (ax - cx) + (cx - bx) * (az - cz));
     if (areaXZ < 1e-8) { report.riserTrianglesRemoved++; continue; } // espelho vertical
@@ -102,7 +124,7 @@ export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
     report.rampTriangles++;
   }
   Object.assign(report, {
-    slopeDeg, climbable: slopeDeg <= maxSlopeDeg && report.rampTriangles > 0,
+    slopeDeg, climbable: slopeDeg <= limiteSubidaDeg && report.rampTriangles > 0,
     deviationOk: maxDeviation <= 0.24, // acima: patamar/switchback, rampa única não serve
     maxDeviation, heightRange: report.rampTriangles ? [minY, maxY] : null,
   });

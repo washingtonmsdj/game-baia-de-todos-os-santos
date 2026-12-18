@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -56,6 +60,63 @@ class DEMBlenderVerticalFitTests(unittest.TestCase):
         fit = {"scale_z_blender_units_per_dem_meter": 1.0, "rms_residual_blender_units": 0.2}
         self.assertEqual(MODULE.quality(fit, 300, 1.0), "strong_candidate")
         self.assertEqual(MODULE.quality(fit, 300, 3.0), "insufficient")
+
+    def test_cli_reprova_entrada_e_limiares_invalidos_sem_escrever(self):
+        script = ROOT / "tools/terrain/fit_dem_blender_vertical.py"
+        samples = json.dumps({
+            "schema": "bay-of-all-saints/blender-terrain-samples-v1",
+            "objects": [{"object_name": "terrain",
+                         "points_world": [[float(i), 0.0, float(i)] for i in range(60)]}],
+        })
+        fit = json.dumps({
+            "quality": "candidate",
+            "robust_fit": {"scale_blender_units_per_meter": 1.0,
+                           "rotation_epsg3857_to_blender_deg": 0.0,
+                           "translation_blender": [0.0, 0.0]},
+        })
+        casos = [
+            # quality duplicada: a última vencia e aprovava fit fraco
+            (samples, '{"quality":"weak","quality":"candidate","robust_fit":{'
+                      '"scale_blender_units_per_meter":1,'
+                      '"rotation_epsg3857_to_blender_deg":0,'
+                      '"translation_blender":[0,0]}}', []),
+            ("[]", fit, []),
+            (samples.replace("0.0, 0.0, 0.0", "NaN, 0.0, 0.0", 1), fit, []),
+            (samples, fit.replace('"scale_blender_units_per_meter": 1.0',
+                                  '"scale_blender_units_per_meter": true'), []),
+            (samples, fit, ["--residual-floor", "inf"]),
+            (samples, fit, ["--mad-multiplier", "nan"]),
+            (samples, fit, ["--min-points", "1"]),
+            (samples, fit, ["--top-outliers", "-1"]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            amostras, ajuste, saida = base / "samples.json", base / "fit.json", base / "out.json"
+            for texto_samples, texto_fit, extras in casos:
+                amostras.write_text(texto_samples, encoding="utf-8")
+                ajuste.write_text(texto_fit, encoding="utf-8")
+                saida.write_text("sentinela", encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(script), "--samples", str(amostras),
+                     "--fit", str(ajuste), "--dem", str(base / "x.tif"),
+                     "--output", str(saida), *extras],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, extras)
+                self.assertNotIn("Traceback", proc.stderr, extras)
+                self.assertEqual(saida.read_text(encoding="utf-8"), "sentinela", extras)
+            # Entrada sã passa da fronteira (para no rasterio ausente ou
+            # no DEM inexistente, nunca em reprovação da entrada).
+            amostras.write_text(samples, encoding="utf-8")
+            ajuste.write_text(fit, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), "--samples", str(amostras),
+                 "--fit", str(ajuste), "--dem", str(base / "x.tif"),
+                 "--output", str(saida)],
+                capture_output=True, text=True,
+            )
+            self.assertNotIn("entrada inválida", proc.stderr)
+            self.assertNotIn("fit XY precisa", proc.stderr)
 
 
 if __name__ == "__main__":

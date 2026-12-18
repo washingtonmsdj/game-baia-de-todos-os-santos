@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +21,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from inspect_capture import inspect
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/aleph
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 PINNED_ALEPH_COMMIT = "d24c61507481a91a0dd6afac4f97626a4e5ea780"
 AREA_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -101,10 +109,15 @@ def run_capture(command: list[str]) -> dict:
     if not stdout:
         raise RuntimeError("Aleph não retornou o JSON esperado no stdout.")
     try:
-        result = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("Saída --json do Aleph não pôde ser interpretada.") from exc
-    if not isinstance(result, dict) or not result.get("folder"):
+        # Parser estrito SSOT: "folder" duplicado fazia a última pasta
+        # vencer em silêncio e NaN atravessava para o relatório de
+        # proveniência como literal que o JSON.parse rejeita (sonda 18/12).
+        result = carregar_json_estrito(stdout)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Saída --json do Aleph não pôde ser interpretada: {exc}") from exc
+    folder = result.get("folder") if isinstance(result, dict) else None
+    if not isinstance(folder, str) or not folder.strip():
         raise RuntimeError("Resultado do Aleph não contém a pasta da captura.")
     return result
 
@@ -127,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             "aleph_commit": args.aleph_commit,
             "command": command,
             "report": str(report_dir / "source_summary.json"),
-        }, ensure_ascii=False, indent=2))
+        }, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
 
     capture_parent.mkdir(parents=True, exist_ok=True)
@@ -149,19 +162,20 @@ def main(argv: list[str] | None = None) -> int:
     }
     summary["capture_result"] = result
 
+    # Serializa antes de escrever: não-finito computado reprova sem
+    # gravar relatório parcial nem apagar o anterior.
+    payload = json.dumps(summary, ensure_ascii=False, indent=2,
+                         allow_nan=False) + "\n"
     report_dir.mkdir(parents=True, exist_ok=True)
     report_path = report_dir / "source_summary.json"
-    report_path.write_text(
-        json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    report_path.write_text(payload, encoding="utf-8")
 
     print(json.dumps({
         "area_id": args.area_id,
         "capture_folder": str(folder),
         "report": str(report_path),
         "status": result.get("status"),
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

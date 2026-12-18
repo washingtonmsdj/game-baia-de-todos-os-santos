@@ -20,6 +20,8 @@
 // - mesh inválida é rejeitada com relatório, nunca vira collider quebrado;
 // - sem camada lateral declarada, o runtime declara ausência — não finge
 //   parede a partir do visual.
+import { COORD_MAX_M, malhaPlanaDegenerada } from './geometriaQuadCore.mjs';
+
 export const LATERAL_ROLES = new Set([
   'lateral_collision', 'collision_lateral', 'wall_collision', 'parede',
 ]);
@@ -33,17 +35,37 @@ export function isLateralRole(role) {
 function validateMesh(mesh) {
   const errors = [];
   const p = mesh?.positions, idx = mesh?.indices;
+  // Conferência por índice: every() pula buraco de array esparso, e
+  // vértice faltando fora dos índices aprovava com bounds NaN (o
+  // triângulo são supria a área) rumo ao trimesh do Rapier.
+  const todos = (lista, ok) => {
+    for (let i = 0; i < lista.length; i++) if (!ok(lista[i])) return false;
+    return true;
+  };
   if (!Array.isArray(p) || p.length < 9 || p.length % 3 !== 0) {
     errors.push('positions ausente ou não múltiplo de 3');
-  } else if (!p.every(Number.isFinite)) {
+  } else if (!todos(p, Number.isFinite)) {
     errors.push('positions com valor não finito');
+  } else if (!todos(p, v => Math.abs(v) <= COORD_MAX_M)) {
+    // Finito absurdo (1e308) passava: bounds astronômicos e Float32
+    // Infinity no trimesh do Rapier — parede/chão quebrado declarado
+    // válido. Teto é o SSOT de 50 km das redes/cidade/meio-fio.
+    errors.push(`positions fora do teto de coordenada (${COORD_MAX_M} m)`);
   }
   if (!Array.isArray(idx) || idx.length < 3 || idx.length % 3 !== 0) {
     errors.push('indices ausente ou não múltiplo de 3');
   } else if (Array.isArray(p)) {
     const max = p.length / 3 - 1;
-    if (!idx.every(k => Number.isInteger(k) && k >= 0 && k <= max)) {
+    if (!todos(idx, k => Number.isInteger(k) && k >= 0 && k <= max)) {
       errors.push('indices fora do intervalo de vértices');
+    } else if (!errors.length) {
+      // Mesh inteiramente degenerada (vértices iguais/colineares)
+      // passava e virava collider de área zero: nem parede nem chão,
+      // mas contada como camada presente. Régua única do
+      // geometriaQuadCore (triângulo degenerado ao lado de triângulo
+      // real segue válido: área total decide).
+      if (malhaPlanaDegenerada(p, idx))
+        errors.push('geometria degenerada (área zero)');
     }
   }
   return errors;
@@ -80,8 +102,22 @@ export function partitionCollision(config) {
     if (!report.ok) return;
     (isLateralRole(mesh.role) || origin === 'lateralCollision' ? lateral : ground).push(mesh);
   };
-  for (const mesh of config?.surfaces || []) take(mesh, 'surfaces');
-  for (const mesh of config?.lateralCollision || []) {
+  // Lista malformada no config (objeto/string do dado) lançava
+  // TypeError de iterável — ou iterava os caracteres da string como
+  // meshes — em vez de rejeitar nomeado como mesh inválida. Quem
+  // chama no boot (jogador/mundo) caía inteiro por dado quebrado.
+  const lista = (chave) => {
+    const valor = config?.[chave];
+    if (valor === undefined) return [];
+    if (Array.isArray(valor)) return valor;
+    reports.push({
+      id: chave, role: null, origin: chave, triangles: 0, bounds: null,
+      ok: false, errors: [`${chave} deve ser lista de meshes`],
+    });
+    return [];
+  };
+  for (const mesh of lista('surfaces')) take(mesh, 'surfaces');
+  for (const mesh of lista('lateralCollision')) {
     // Na camada própria o role é obrigatório e explícito: sem role não
     // há como distinguir parede autoral de visual vazado para o runtime.
     if (!isLateralRole(mesh?.role)) {
@@ -102,7 +138,9 @@ export function partitionCollision(config) {
       lateralTriangles: lateral.reduce((s, m) => s + m.indices.length / 3, 0),
       rejected: reports.filter(r => !r.ok).length,
       // Ausência declarada: runtime sem camada lateral não tem parede.
-      lateralDeclared: Array.isArray(config?.lateralCollision),
+      // Presente mas malformada conta declarada (e rejeitada acima),
+      // não ausência — o aviso de "não declarada" seria mentira dupla.
+      lateralDeclared: config?.lateralCollision !== undefined,
     },
   };
 }

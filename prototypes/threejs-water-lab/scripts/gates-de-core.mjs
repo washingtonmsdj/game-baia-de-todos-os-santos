@@ -1,13 +1,12 @@
 // Gates D (performance/streaming) e E (agua) — avaliacao pura, sem browser.
 // Engine-neutro: recebe amostras do snapshot() e devolve veredito + motivos.
 // Nao inventa numero: campo ausente vira falha nomeada, nao zero silencioso.
-export const GATE_D_DEFAULTS = Object.freeze({
-  minFpsMedian: 24,        // piso sustentado no PC do dono (teto do render e 30)
-  maxCalls: 600,           // teto inicial a calibrar com baseline real
-  maxTriangles: 2_500_000, // teto inicial a calibrar com baseline real
-  maxFrameMsP95: 50,       // teto de render e 30 FPS (~33 ms); p95 acima = hitch
-  minSamples: 5,
-});
+// Tetos do gate D vêm do orçamento de runtime v1 (nº 15, Fase A):
+// orcamento-runtime-core.mjs / docs/PERFORMANCE_BUDGET.md. Piso de gate
+// (24 FPS, p95 50 ms) != alvo de aceite (30 FPS, p95 40 ms) enquanto o
+// alvo não calibra na primeira medição do PC — um teto só, uma fonte só.
+import { tetosGateD } from './orcamento-runtime-core.mjs';
+export const GATE_D_DEFAULTS = Object.freeze(tetosGateD());
 export const GATE_E_DEFAULTS = Object.freeze({
   waterLevel: 0.35,        // contrato de agua do projeto
   levelTolerance: 0.001,

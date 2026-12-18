@@ -117,7 +117,7 @@ for (const [i, s] of ex.entries()) {
     const t0 = t;
     while (t - t0 < dur) { player.keys.clear(); for (const k of keys) player.keys.add(k); player.update(1 / 60); const w = passoAgua(st, t, player.keys); physics.world.step(); t += 1 / 60;
       const y = player.feet[1]; minY = Math.min(minY, y); maxY = Math.max(maxY, y); modos[w.mode] = (modos[w.mode] || 0) + 1; }
-    fasesOut.push({ fase: nome, modo: classifyPlayer({ feetY: player.feet[1], groundY: coast.sample(player.feet[0], player.feet[2]), surfaceY: 0.35, overWater: true }), y: +player.feet[1].toFixed(2) });
+    fasesOut.push({ fase: nome, modo: classifyPlayer({ feetY: player.feet[1], groundY: coast.sample(player.feet[0], player.feet[2], 0.35 + 0.75), surfaceY: 0.35, overWater: true }), y: +player.feet[1].toFixed(2) });
   }
   out.mergulho = { ponto: [sx, sz], fundo_y: +bed.toFixed(2), y_min_pes: +minY.toFixed(2), y_max_pes: +maxY.toFixed(2), acima_do_fundo: minY > bed, fases: fasesOut, modos, quedas: player.falls };
 }

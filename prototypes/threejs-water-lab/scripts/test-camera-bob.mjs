@@ -11,10 +11,17 @@ const graus = (rad) => rad * 57.2958;
 function reta(estado, vel, seg, { grade = 0, contexto = 'pe', ...opts } = {}) {
   let r, x = estado.ultimoAlvo?.[0] ?? 0, y = estado.ultimoAlvo?.[1] ?? 0;
   let bobMin = 1, bobMax = -1, latMax = 0, rollMax = 0, maiorPasso = 0, ant = 0;
-  const fase0 = estado.fase;
+  let faseAnt = Number.isFinite(estado.fase)
+    ? ((estado.fase % (4 * Math.PI)) + 4 * Math.PI) % (4 * Math.PI) : 0;
+  let ciclos = 0;
   for (let t = 0; t < seg; t += dt) {
     x += vel * dt; y += vel * grade * dt;
     r = passoBob(estado, { alvo: [x, y, 0], dt, contexto, ...opts });
+    // fase faz wrap em 4π: acumula o delta curto entre quadros
+    let dFase = r.fase - faseAnt;
+    if (dFase < -2 * Math.PI) dFase += 4 * Math.PI;
+    if (dFase > 2 * Math.PI) dFase -= 4 * Math.PI;
+    ciclos += dFase / (2 * Math.PI); faseAnt = r.fase;
     if (t > seg - 2) {
       bobMin = Math.min(bobMin, r.bobY); bobMax = Math.max(bobMax, r.bobY);
       latMax = Math.max(latMax, Math.abs(r.lateral));
@@ -22,7 +29,7 @@ function reta(estado, vel, seg, { grade = 0, contexto = 'pe', ...opts } = {}) {
     }
     maiorPasso = Math.max(maiorPasso, Math.abs(r.deslocamentoY - ant)); ant = r.deslocamentoY;
   }
-  return { r, bobMin, bobMax, latMax, rollMax, maiorPasso, ciclos: (estado.fase - fase0) / (2 * Math.PI) };
+  return { r, bobMin, bobMax, latMax, rollMax, maiorPasso, ciclos };
 }
 
 // 1) andar (3,8) sem bob; correr (5,0) amplitude/frequência calibradas
@@ -122,7 +129,20 @@ reiniciarBob(e);
 r = passoBob(e, { alvo: [0, 0, 0], dt, contexto: 'pe' });
 check('reiniciar neutro', r.envelope === 0 && r.dip === 0 && r.deslocamentoY === 0);
 
-// 6) integração: cameraModos real (three) — 1ª pessoa correndo balança,
+// 6) alvo inválido não envenena: NaN não amostra nem grava ultimoAlvo
+{
+  const eNaN = criarEstadoBob();
+  reta(eNaN, 5, 1);
+  const rNaN = passoBob(eNaN, { alvo: [NaN, 0, 0], dt, contexto: 'pe' });
+  check('alvo NaN saída finita',
+    [rNaN.deslocamentoY, rNaN.envelope, rNaN.velocidade].every(Number.isFinite),
+    `dy=${rNaN.deslocamentoY} envelope=${rNaN.envelope}`);
+  const rDepois = reta(eNaN, 5, 1);
+  check('passo válido depois do NaN recupera envelope', rDepois.r.envelope > 0.9,
+    `envelope=${rDepois.r.envelope.toFixed(2)}`);
+}
+
+// 7) integração: cameraModos real (three) — 1ª pessoa correndo balança,
 // pouso mergulha, desligado não mexe. Na VM sem three pula.
 try {
   const THREE = await import('three');
@@ -171,8 +191,64 @@ try {
   console.log(`integração: bob=${JSON.stringify(snap.bob)}`);
 } catch (err) {
   if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
-  console.log('integração pulada (sem three)');
+  console.log('BOAS-PULADO: integração pulada (sem three)');
 }
+
+// parâmetros inválidos não divergem: comprimentoPasso 0 punha a fase
+// em Infinity e o bob em NaN; tau/mola negativos invertiam o EMA e
+// faziam o dip crescer sem fim.
+{
+  const eInv = criarEstadoBob(); let rInv;
+  for (let i = 0; i < 60; i++) rInv = passoBob(eInv, { alvo: [i * 5 * dt, 0, 0], dt,
+    contexto: 'pe', parametros: { tauEnvelopeSobe: -0.35, velInicio: 5,
+      velCheia: 5, comprimentoPasso: 0, ampVertical: 1e308 } });
+  check('parâmetros inválidos: bob finito',
+    [rInv.deslocamentoY, rInv.bobY, rInv.lateral, rInv.roll, rInv.fase,
+      rInv.envelope].every(Number.isFinite)
+      && Math.abs(rInv.bobY) <= 0.5 && rInv.envelope >= 0 && rInv.envelope <= 1,
+    `bobY=${rInv.bobY} fase=${rInv.fase} envelope=${rInv.envelope}`);
+  const eDip = criarEstadoBob(); eDip.dip = -0.05;
+  for (let i = 0; i < 60; i++) rInv = passoBob(eDip, { alvo: [0, 0, 0], dt,
+    contexto: 'pe', parametros: { rigidezDip: -95, amortecimentoDip: -11 } });
+  check('parâmetros inválidos: dip recupera',
+    Number.isFinite(rInv.dip) && Math.abs(rInv.dip) < 0.05,
+    `dip=${rInv.dip}`);
+}
+
+// 'false' (URL/save) nao liga bob/dip declarados desligados.
+{
+  const e = criarEstadoBob(); let r;
+  for (let i = 0; i < 120; i++) r = passoBob(e,
+    { alvo: [i * 5 * dt, 0, 0], dt, contexto: 'pe',
+      bobAtivo: 'false', dipAtivo: 'false' });
+  check("'false' nao liga bob", r.envelope === 0 && r.bobY === 0,
+    `envelope=${r.envelope} bobY=${r.bobY}`);
+}
+
+// fase absurda não congela o bob: 1e308 + passo = 1e308, o
+// deslocamento ficava fixo correndo. Wrap em 4π (período completo:
+// lateral/roll usam fase/2, wrap em 2π inverteria o lado).
+{
+  const eFase = criarEstadoBob();
+  eFase.fase = 3 * Math.PI; eFase.envelope = 1;
+  const rLado = passoBob(eFase, { alvo: [0, 0, 0], dt: 0, contexto: 'pe' });
+  check('wrap 4π preserva o lado lateral', rLado.lateral < -0.013
+    && rLado.fase >= 0 && rLado.fase < 4 * Math.PI,
+    `lateral=${rLado.lateral} fase=${rLado.fase}`);
+  for (const faseAbsurda of [1e308, -1e308]) {
+    const eAbs = criarEstadoBob();
+    eAbs.fase = faseAbsurda;
+    const sAbs = reta(eAbs, 5.0, 4);
+    check(`fase ${faseAbsurda} volta a oscilar`,
+      eAbs.fase >= 0 && eAbs.fase < 4 * Math.PI
+        && sAbs.bobMax > 0.015 && sAbs.bobMin < -0.015 && sAbs.ciclos > 8,
+      `fase=${eAbs.fase} faixa=${sAbs.bobMin}..${sAbs.bobMax} ciclos=${sAbs.ciclos}`);
+  }
+}
+
+// opções null valem o padrão declarado, sem lançar na desestruturação.
+check('opções null = padrão', JSON.stringify(passoBob(criarEstadoBob(), null))
+  === JSON.stringify(passoBob(criarEstadoBob(), {})));
 
 console.log(`test-camera-bob ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

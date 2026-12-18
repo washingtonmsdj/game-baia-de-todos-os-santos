@@ -1,15 +1,23 @@
 """B54: reimpõe plataformas viárias após hard-boundary B53, com âncoras fixas na costura."""
-import json,math
+import json,math,os,sys
 from pathlib import Path
 import numpy as np
+
+try:
+    from tools.terrain.contrato_costeiro_b51 import ler_vias_contrato_b51
+    from tools.terrain.refine_coastal_seam_b53 import ler_controles
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0,os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.terrain.contrato_costeiro_b51 import ler_vias_contrato_b51  # noqa: E402
+    from tools.terrain.refine_coastal_seam_b53 import ler_controles  # noqa: E402
 
 root=Path(__file__).resolve().parents[2]
 d=np.load(root/"artifacts/waterfront/coastal_integrated_surface_b53.npz")
 gx=d["gx"].copy();gy=d["gy"].copy();H=d["H"].copy();mask=d["mask"].copy()
 surface=d["surface"].copy();under=d["underwater"].copy();waymap=d["waymap"].copy()
-contract=json.loads((root/"world/areas/mvp-centro-lacerda/coastal-gameplay-b51.json").read_text(encoding="utf8"))
-seam=json.loads((root/"artifacts/waterfront/coastal_seam_controls_b52.json").read_text(encoding="utf8"))
-ctrl={(float(r["x"]),float(r["y"])):float(r["z"]) for r in seam["rows"]}
+vias=ler_vias_contrato_b51(root/"world/areas/mvp-centro-lacerda/coastal-gameplay-b51.json")
+ctrl=ler_controles(root/"artifacts/waterfront/coastal_seam_controls_b52.json")
 step=2.0;ny,nx=H.shape;X,Y=np.meshgrid(gx,gy)
 boundary=-284.0
 
@@ -29,7 +37,7 @@ def node(key,xy,zval):
         zbase_list.append(float(zval))
     return lookup[key]
 
-for rec in contract["roads"]:
+for rec in vias:
     pts=np.asarray(rec["blender_xy"],dtype=float);wid=int(rec["osm_way_id"])
     limit=.45 if rec["role"]=="walkable" else .18
     for k,(aa,bb) in enumerate(zip(pts,pts[1:])):
@@ -147,6 +155,7 @@ meta={
  "max_boundary_residual_before_final_lock_m":max(boundary_residuals,default=0.0),
  "final_boundary_error_m":0.0
 }
+texto=json.dumps(meta,ensure_ascii=False,indent=2,allow_nan=False)+"\n"
 np.savez_compressed(root/"artifacts/waterfront/coastal_integrated_surface_b54.npz",gx=gx,gy=gy,H=H2,mask=mask,surface=surface,underwater=under,waymap=waymap)
-(root/"artifacts/waterfront/coastal_integrated_surface_b54.json").write_text(json.dumps(meta,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
-print(json.dumps(meta,ensure_ascii=False))
+(root/"artifacts/waterfront/coastal_integrated_surface_b54.json").write_text(texto,encoding="utf8")
+print(json.dumps(meta,ensure_ascii=False,allow_nan=False))

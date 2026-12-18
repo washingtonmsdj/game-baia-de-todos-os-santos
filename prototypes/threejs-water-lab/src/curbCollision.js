@@ -14,7 +14,8 @@
 // subir o meio-fio a pé é passo, não parede — a face lateral impede
 // atravessar a laje por dentro/por baixo e a rampa dá a subida suave
 // na travessia. Visual simples acompanha a colisão: sem laje invisível.
-const finite3 = p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+import {quadDegenerado, pontosValidos3} from './geometriaQuadCore.mjs';
+import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 const ROLES = new Set(['curb', 'walkable', 'curb-ramp']);
 
 export function validarCurbAuthoring(doc) {
@@ -24,21 +25,41 @@ export function validarCurbAuthoring(doc) {
   if (!doc?.source_sha256) avisos.push('sem source_sha256 (proveniência da rede)');
   const ids = new Set();
   let curbs = 0, slabs = 0, ramps = 0;
-  for (const m of doc?.meshes ?? []) {
-    if (!m.id || ids.has(m.id)) erros.push(`mesh inválida/duplicada: ${m.id}`);
-    ids.add(m.id);
-    if (!ROLES.has(m.role)) { erros.push(`role desconhecido: ${m.id} ${m.role}`); continue; }
+  if (doc?.meshes !== undefined && !Array.isArray(doc.meshes))
+    erros.push('meshes deve ser array');
+  // Identidade é texto não-vazio único (mesma régua das travessias):
+  // id 1/'1' e true/'true' validavam e colidiam no nome da malha
+  // visual/snapshot, id objeto idem; referência edge/crossing
+  // declarada fora de texto viajava crua no quadMesh. Rótulo seguro:
+  // id/role/collision sem protótipo lançava no template do erro.
+  const idValido = (id) => typeof id === 'string' && id.length > 0;
+  const rotulo = (id) => idValido(id) ? id : typeof id;
+  let meshesVistas = 0;
+  for (const m of Array.isArray(doc?.meshes) ? doc.meshes : []) {
+    meshesVistas++;
+    if (!m || typeof m !== 'object') { erros.push('mesh inválida: não-objeto'); continue; }
+    if (!idValido(m.id) || ids.has(m.id))
+      erros.push(`mesh inválida/duplicada: ${rotulo(m.id)}`);
+    if (idValido(m.id)) ids.add(m.id);
+    if ((m.edge != null && !idValido(m.edge)) ||
+        (m.crossing != null && !idValido(m.crossing)))
+      erros.push(`referência inválida: ${rotulo(m.id)}`);
+    if (!ROLES.has(m.role)) { erros.push(`role desconhecido: ${rotulo(m.id)} ${rotulo(m.role)}`); continue; }
     if (m.role === 'curb') curbs++;
     else if (m.role === 'walkable') slabs++;
     else ramps++;
-    if (!Array.isArray(m.quad) || m.quad.length !== 4 || !m.quad.every(finite3))
-      erros.push(`quad inválido: ${m.id}`);
+    if (!Array.isArray(m.quad) || m.quad.length !== 4 || !pontosValidos3(m.quad))
+      erros.push(`quad inválido: ${rotulo(m.id)}`);
+    // Quad de área zero (vértices iguais/colineares) passava e virava
+    // collider sem suporte/parede fantasma: degenerado reprova.
+    else if (quadDegenerado(m.quad))
+      erros.push(`quad degenerado: ${rotulo(m.id)}`);
     const esperado = m.role === 'curb' ? 'lateral' : 'ground';
     if (m.collision !== esperado)
-      erros.push(`collision divergente: ${m.id} ${m.collision} != ${esperado}`);
-    if (m.approved === true) avisos.push(`mesh aprovada no dado: ${m.id}`);
+      erros.push(`collision divergente: ${rotulo(m.id)} ${rotulo(m.collision)} != ${esperado}`);
+    if (m.approved === true) avisos.push(`mesh aprovada no dado: ${rotulo(m.id)}`);
   }
-  if (!ids.size) erros.push('nenhuma mesh de meio-fio');
+  if (!meshesVistas) erros.push('nenhuma mesh de meio-fio');
   if (doc?.approved === true) avisos.push('documento aprovado no dado');
   return {ok: erros.length === 0, erros, avisos, meshes: ids.size,
     curbs, slabs, ramps};
@@ -83,8 +104,11 @@ export function aplicarCurbCollision(config, doc) {
 
 export async function carregarCurbAuthoring(fetchFn, url = '/data/curb-authoring.json') {
   const res = await fetchFn(url);
-  if (!res?.ok) throw new Error(`curb-authoring HTTP ${res?.status ?? '?'}`);
-  const doc = await res.json();
+  if (res?.ok !== true) throw new Error(`curb-authoring HTTP ${res?.status ?? '?'}`);
+  // Parser estrito SSOT: res.json() cru fazia a última chave duplicada
+  // vencer ("approved":false,"approved":true promovia a candidata e
+  // "collision":"ground","collision":"lateral" lavava a divergência).
+  const doc = parseJsonEstrito(await res.text());
   const v = validarCurbAuthoring(doc);
   if (!v.ok) throw new Error(v.erros.join('; '));
   return doc;
@@ -96,12 +120,15 @@ export async function carregarCurbAuthoring(fetchFn, url = '/data/curb-authoring
 export function criarMeshesCurb(THREE, doc, opcoes = {}) {
   const v = validarCurbAuthoring(doc);
   if (!v.ok) throw new Error(v.erros.join('; '));
+  // Opções não-objeto (null de save/config) caem no padrão, sem lançar.
+  const opts = opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes)
+    ? opcoes : {};
   const grupo = new THREE.Group();
   grupo.name = 'curb-authoring';
-  const matSlab = opcoes.slabMaterial ?? new THREE.MeshBasicMaterial({
+  const matSlab = opts.slabMaterial ?? new THREE.MeshBasicMaterial({
     color: 0xb8b4a8, polygonOffset: true,
     polygonOffsetFactor: -1, polygonOffsetUnits: -1});
-  const matCurb = opcoes.curbMaterial ?? new THREE.MeshBasicMaterial({
+  const matCurb = opts.curbMaterial ?? new THREE.MeshBasicMaterial({
     color: 0x6e6a60, side: THREE.DoubleSide ?? 2});
   let renderizadas = 0;
   for (const m of doc.meshes) {

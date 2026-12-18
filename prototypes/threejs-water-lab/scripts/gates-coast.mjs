@@ -2,10 +2,19 @@
 import fs from 'fs';
 import { createCoast, createMeshSampler } from '../src/coastCore.mjs';
 import { aplicarCostaColisao } from '../src/coastRuntime.js';
+import { parseJsonEstrito } from './gerar-notices.mjs';
 const root = process.argv[2];
-const doc = (()=>{const d=root+'/data/coast/setores/';const g=JSON.parse(fs.readFileSync(d+'global.json'));const meshes=[];for(const e of g.setores){const s=JSON.parse(fs.readFileSync(d+e.file));for(const m of s.meshes)meshes.push({...m,setor:s.id});}return {...g,meshes};})();
+if (!root || process.argv.length > 3) {
+  console.error('uso: node scripts/gates-coast.mjs <raiz-com-data/>');
+  process.exit(2);
+}
+// Parser estrito SSOT: com JSON.parse cru, chave duplicada fazia a
+// última vencer (ex.: "rota_encontrada":false,"rota_encontrada":true
+// lavava o gate do barco) e overflow virava Infinity silencioso.
+const lerJson = (caminho) => parseJsonEstrito(fs.readFileSync(caminho, 'utf8'));
+const doc = (()=>{const d=root+'/data/coast/setores/';const g=lerJson(d+'global.json');const meshes=[];for(const e of g.setores){const s=lerJson(d+e.file);for(const m of s.meshes)meshes.push({...m,setor:s.id});}return {...g,meshes};})();
 const coast = createCoast(doc);
-const surf = JSON.parse(fs.readFileSync(root + '/data/official_surfaces.json'));
+const surf = lerJson(root + '/data/official_surfaces.json');
 const surfaces = surf.meshes.map((m) => { const p = Float32Array.from(m.positions); for (let i = 2; i < p.length; i += 3) p[i] = -p[i]; return { name: m.name, role: m.role, positions: Array.from(p), indices: m.indices }; });
 const { config, relatorio } = aplicarCostaColisao({ surfaces, lateralCollision: [] }, coast);
 const terrColl = createMeshSampler(config.surfaces.filter((s) => s.role === 'terrain'));
@@ -64,10 +73,17 @@ g.barco_rota = { encontrada: doc.boat.rota_encontrada, spawn_livre: doc.boat.spa
 }
 // 10) margem do shader: nenhuma borda no meio d'água (cada polilinha encosta em terra/estrutura)
 {
-  const e = JSON.parse(fs.readFileSync(root + '/data/coast/shore-edge.json'));
+  const e = lerJson(root + '/data/coast/shore-edge.json');
   let n = 0, soltos = 0;
   for (const pl of e.polylines) for (const [x, z] of pl) { n++; const near = [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].some(([dx, dz]) => !coast.isWater(x + dx, z + dz)); const struct = (coast.sample(x, z) ?? -99) > doc.water_level_m - 2.0; if (!near && !struct) soltos++; }
   g.margem_sem_listra = { pontos: n, pontos_soltos_no_mar: soltos, ok: soltos === 0 };
 }
-g.resumo = Object.fromEntries(Object.entries(g).filter(([, v]) => v && typeof v === 'object' && 'ok' in v).map(([k, v]) => [k, v.ok]));
+g.resumo = Object.fromEntries(Object.entries(g).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v) && 'ok' in v).map(([k, v]) => [k, v.ok]));
+// As saídas são lista (gate 6): fora do resumo, saída íngreme/seca
+// passava com resumo todo verde. Sem saída nenhuma também reprova.
+g.resumo.saidas = g.saidas.length > 0 && g.saidas.every((s) => s.ok === true);
 console.log(JSON.stringify(g, null, 1));
+// Gate duro reprova no exit code: antes imprimia ok:false e saía
+// rc 0, então qualquer chamador por exit code (CI/human gate)
+// lia "gates verdes" com gate vermelho no relatório (sonda 18/12).
+if (!Object.values(g.resumo).every((ok) => ok === true)) process.exitCode = 1;

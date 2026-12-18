@@ -15,9 +15,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
+import sys
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 
 SUPPORTED_REFERENCE_SCHEMAS = {
@@ -40,12 +49,26 @@ REFERENCE_LAYER_EXPECTED_SCENE_CATEGORIES = {
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "schema" duplicado fazia a última vencer no
+    # json.loads cru e aprovava auditoria/referência de schema não
+    # suportado; bounds/meters_per_blender_unit NaN suprimiam a flag de
+    # offset (comparação com NaN é falsa) e saíam literais no relatório,
+    # e raiz lista lançava AttributeError (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def bounds_from_xy(points: list[list[float]]) -> dict | None:
@@ -241,6 +264,15 @@ def main() -> int:
     parser.add_argument("--size-review-ratio", type=float, default=0.25)
     args = parser.parse_args()
 
+    # Limiar inf/nan/negativo desliga a triagem em silêncio (offset de
+    # 100 m sem flag) e grava Infinity/NaN literal no relatório.
+    for nome, valor in (
+        ("--offset-review-m", args.offset_review_m),
+        ("--size-review-ratio", args.size_review_ratio),
+    ):
+        if not math.isfinite(valor) or valor < 0:
+            raise SystemExit(f"{nome} precisa ser finito >= 0")
+
     scene = load_json(args.scene_audit)
     reference = load_json(args.reference)
     if scene.get("schema") != "bay-of-all-saints/blender-structural-scene-audit-v2":
@@ -248,10 +280,15 @@ def main() -> int:
     if reference.get("schema") not in SUPPORTED_REFERENCE_SCHEMAS:
         raise SystemExit("schema de structural reference não suportado")
 
-    meters_per_unit = (reference.get("fit_summary") or {}).get("meters_per_blender_unit")
+    fit_summary = reference.get("fit_summary") or {}
+    if not isinstance(fit_summary, dict):
+        raise SystemExit("fit_summary inválido")
+    meters_per_unit = fit_summary.get("meters_per_blender_unit")
     if meters_per_unit is not None:
+        if isinstance(meters_per_unit, bool) or not isinstance(meters_per_unit, (int, float)):
+            raise SystemExit("meters_per_blender_unit inválido")
         meters_per_unit = float(meters_per_unit)
-        if meters_per_unit <= 0:
+        if not math.isfinite(meters_per_unit) or meters_per_unit <= 0:
             raise SystemExit("meters_per_blender_unit inválido")
 
     scene_by_id = aggregate_scene_by_osm(scene)
@@ -341,7 +378,7 @@ def main() -> int:
         ],
     }
     write_json(args.output, payload)
-    print(json.dumps(payload["summary"], ensure_ascii=False, indent=2))
+    print(json.dumps(payload["summary"], ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

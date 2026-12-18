@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -103,6 +107,70 @@ class SceneReferenceAlignmentTests(unittest.TestCase):
         conflict, reasons = MODULE.binding_conflict(aggregate, candidates, 3.0)
         self.assertTrue(conflict)
         self.assertGreaterEqual(len(reasons), 2)
+
+
+class SceneReferenceAlignmentCliTests(unittest.TestCase):
+    # Sonda 18/12: schema duplicado aprovava auditoria não suportada,
+    # bounds/meters NaN e limiar inf/nan suprimiam a flag de offset de
+    # 100 m e gravavam NaN/Infinity literal; raiz lista lançava
+    # AttributeError. Entrada inválida reprova sem escrever.
+    SCENE = (
+        '{"schema":"bay-of-all-saints/blender-structural-scene-audit-v2",'
+        '"objects":[{"name":"A","osm_ids":[1],"categories":["buildings"],'
+        '"bounds":{"min":[100,0],"max":[110,10]}}]}'
+    )
+    REFERENCE = (
+        '{"schema":"bay-of-all-saints/blender-structure-reference-v1",'
+        '"fit_summary":{"meters_per_blender_unit":1},'
+        '"features":[{"osm_id":1,"layer":"buildings",'
+        '"blender_xy":[[0,0],[10,10]]}]}'
+    )
+
+    def run_cli(self, scene, reference, extra=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "scene.json").write_text(scene, encoding="utf-8")
+            (base / "reference.json").write_text(reference, encoding="utf-8")
+            output = base / "out.json"
+            output.write_text("sentinela", encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools/world/compare_scene_reference_alignment.py"),
+                    "--scene-audit", str(base / "scene.json"),
+                    "--reference", str(base / "reference.json"),
+                    "--output", str(output),
+                    *extra,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            return proc, output.read_text(encoding="utf-8")
+
+    def test_entrada_valida_sinaliza_offset(self):
+        proc, written = self.run_cli(self.SCENE, self.REFERENCE)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(written)
+        self.assertEqual(payload["summary"]["review_items"], 1)
+        self.assertEqual(payload["summary"]["max_center_offset_m"], 100.0)
+
+    def test_entrada_quebrada_reprova_sem_escrever(self):
+        cases = [
+            ('{"schema":"x","schema":"bay-of-all-saints/blender-structural-scene-audit-v2","objects":[]}', self.REFERENCE, ()),
+            (self.SCENE.replace("[100,0]", "[NaN,0]"), self.REFERENCE, ()),
+            ("[]", self.REFERENCE, ()),
+            (self.SCENE, self.REFERENCE.replace(":1}", ":NaN}"), ()),
+            (self.SCENE, self.REFERENCE.replace(":1}", ":true}"), ()),
+            (self.SCENE, self.REFERENCE, ("--offset-review-m", "inf")),
+            (self.SCENE, self.REFERENCE, ("--offset-review-m", "nan")),
+            (self.SCENE, self.REFERENCE, ("--size-review-ratio", "-1")),
+        ]
+        for scene, reference, extra in cases:
+            with self.subTest(scene=scene[:40], extra=extra):
+                proc, written = self.run_cli(scene, reference, extra)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual(written, "sentinela")
 
 
 if __name__ == "__main__":

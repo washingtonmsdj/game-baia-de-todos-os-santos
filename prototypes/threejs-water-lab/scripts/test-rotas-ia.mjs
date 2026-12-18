@@ -96,7 +96,7 @@ const configBase = {
   ],
 };
 const rodar = (routes, segundos = 60) => {
-  const sim = new UrbanSimulation({ ...configBase, routes }, 4.8);
+  const sim = new UrbanSimulation({ ...configBase, routes },{comprimento:4.8,largura:2.05});
   for (let i = 0; i < segundos * 60; i++) sim.update(1 / 60, null);
   return sim.snapshot();
 };

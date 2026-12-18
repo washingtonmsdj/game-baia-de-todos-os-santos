@@ -28,7 +28,7 @@ const novaSim = () => new UrbanSimulation({
   crossing: { points: rede.crossings[0].points },
   phases: fasesReais, routes: fixture.routes, viagens,
   planejarProximaViagem: ({ carId, origem, sequencia }) => planejarProximaViagemIa(rede, { carId, origem, sequencia }),
-}, 4.8);
+},{comprimento:4.8,largura:2.05});
 const porNaRota = (car, s) => { car.s = s; Object.assign(car, car.route.at(s)); };
 const isolar = (sim, manter) => {
   sim.cars.forEach((c) => { if (!manter.includes(c)) { c.estadoViagem = 'sem-destino'; c.p = [1000 + c.id * 20, 0, 1000]; c.speed = 0; } });

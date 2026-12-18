@@ -10,8 +10,17 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
+import sys
 from pathlib import Path
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/terrain
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 DEFAULT_LAYERS = {"roads", "pedestrian"}
 SUPPORTED_STRUCTURE_SCHEMAS = {
@@ -21,12 +30,24 @@ SUPPORTED_STRUCTURE_SCHEMAS = {
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Parser estrito SSOT: "schema" duplicado fazia a última vencer no
+    # json.loads cru e aprovava schema não suportado; raiz lista lançava
+    # AttributeError em vez de reprovar nomeado (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
 
 
 def write_json(path: Path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -168,19 +189,33 @@ def main() -> int:
     parser.add_argument("--max-samples-per-feature", type=int, default=5000)
     args = parser.parse_args()
 
-    if args.spacing_m <= 0:
-        raise SystemExit("--spacing-m deve ser > 0")
-    if args.grade_review <= 0 or args.jump_review_m <= 0:
-        raise SystemExit("thresholds de revisão devem ser > 0")
+    # Limiar não-finito passava no <= 0: grade/jump inf suprimiam toda
+    # flag (salto de 100 m sem revisão) e saíam literais no relatório;
+    # spacing nan crashava opaco no densify (sonda 18/12).
+    if not math.isfinite(args.spacing_m) or args.spacing_m <= 0:
+        raise SystemExit("--spacing-m deve ser finito e > 0")
+    if (
+        not math.isfinite(args.grade_review)
+        or not math.isfinite(args.jump_review_m)
+        or args.grade_review <= 0
+        or args.jump_review_m <= 0
+    ):
+        raise SystemExit("thresholds de revisão devem ser finitos e > 0")
+    if args.max_samples_per_feature < 2:
+        raise SystemExit("--max-samples-per-feature deve ser >= 2")
+
+    structure = load_json(args.structure)
+    if structure.get("schema") not in SUPPORTED_STRUCTURE_SCHEMAS:
+        raise SystemExit("--structure possui schema estrutural não suportado")
+    if not isinstance(structure.get("features"), list) or not all(
+        isinstance(feature, dict) for feature in structure["features"]
+    ):
+        raise SystemExit("--structure: features deve ser lista de objetos")
 
     try:
         import rasterio  # type: ignore
     except ImportError as exc:
         raise SystemExit("audit_road_profiles.py requer `rasterio` para amostrar o DEM.") from exc
-
-    structure = load_json(args.structure)
-    if structure.get("schema") not in SUPPORTED_STRUCTURE_SCHEMAS:
-        raise SystemExit("--structure possui schema estrutural não suportado")
 
     layers = set(DEFAULT_LAYERS)
     if args.include_steps:
@@ -268,7 +303,7 @@ def main() -> int:
         ],
     }
     write_json(args.output, payload)
-    print(json.dumps(payload["summary"], ensure_ascii=False, indent=2))
+    print(json.dumps(payload["summary"], ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

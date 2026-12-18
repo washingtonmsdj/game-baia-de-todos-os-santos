@@ -3,35 +3,23 @@
 // quem consome recebe {fonte, grafo, pares, resumo} e anda igual.
 // Grafo real candidato (approved=false) NÃO vira aprovado por ser usado;
 // a fonte e o motivo de qualquer fallback ficam declarados no resumo.
-import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano} from './npcGrafo.js';
+import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,posicaoValida,
+  regraControleTravessia,CUSTO_ARESTA_MAX_M,componentesPedonais,
+  accessBloqueiaRotaNPC} from './npcGrafo.js';
+export {componentesPedonais};
 import {resolverSpawnsAutorais} from './spawnNpcAutoral.js';
+import {mensagemDeErro} from '../erroCore.mjs';
 
 const PARES_SLICE=[
   {origem:'calcada-a-10m',destino:'calcada-b-10m'},
   {origem:'calcada-b-10m',destino:'calcada-a-10m'},
 ];
 
-// Componentes conexos ignorando aresta bloqueada (mesma regra do GrafoNPC).
-export function componentesPedonais(grafo){
-  const adj=new Map((grafo?.nodes??[]).map(n=>[n.id,[]]));
-  for(const e of grafo?.edges??[]){
-    if(e.access==='blocked'||!adj.has(e.from)||!adj.has(e.to))continue;
-    adj.get(e.from).push(e.to);
-    if(e.bidirectional!==false)adj.get(e.to).push(e.from);
-  }
-  const visto=new Set(),componentes=[];
-  for(const id of adj.keys()){
-    if(visto.has(id))continue;
-    const comp=[],fila=[id];visto.add(id);
-    while(fila.length){
-      const atual=fila.pop();comp.push(atual);
-      for(const viz of adj.get(atual))if(!visto.has(viz)){visto.add(viz);fila.push(viz);}
-    }
-    componentes.push(comp.sort());
-  }
-  return componentes.sort((a,b)=>b.length-a.length||a[0].localeCompare(b[0]));
-}
-
+// Componentes sobre arestas roteaveis: fonte unica em npcGrafo.js
+// (componentesPedonais, reexportada acima) — sem excluir
+// do_not_cross, bolso pendurado so nela inflava a maior componente,
+// furava o gate minComponente da fonte real e o resumo declarava
+// alcance que o NPC nao anda.
 // Dijkstra sobre a adjacência do GrafoNPC: distância (m) de uma origem a todos.
 function distancias(graph,origem){
   const dist=new Map([[origem,0]]),abertos=new Set([origem]);
@@ -60,6 +48,9 @@ const maisDistante=(dist,permitidos)=>{
 // alternando sentido. Sem spawn inventado: só nó real do grafo exportado.
 export function escolherParesReais(grafo,quantidade=6,minCostM=30){
   const componentes=componentesPedonais(grafo);
+  if(!Number.isInteger(quantidade)||quantidade<1||!Number.isFinite(minCostM)||minCostM<0)
+    return {pares:[],componente:componentes[0]??[],componentes:componentes.length,
+      motivo:'parametros-pares-invalidos:'+quantidade+'/'+minCostM};
   const maior=componentes[0]??[];
   if(maior.length<2)return {pares:[],componente:maior,componentes:componentes.length};
   const graph=new GrafoNPC(grafo);
@@ -94,13 +85,28 @@ export function escolherParesReais(grafo,quantidade=6,minCostM=30){
 
 // Decide a fonte. Real só entra válido, com componente utilizável e rota
 // longa o bastante; qualquer falha cai para o slice COM motivo declarado.
-export function prepararFontePedonal({real=null,config,quantidade=6,minComponente=20,minCostM=30}={}){
+export function prepararFontePedonal(opcoes={}){
+  let {real=null,config,quantidade=6,minComponente=20,minCostM=30}=opcoes??{};
   const fallback=motivo=>{
     const grafo=grafoDoSliceUrbano(config);
     return {fonte:'slice-urbano',motivo,grafo,
       pares:Array.from({length:quantidade},(_,i)=>PARES_SLICE[i%2]),
       resumo:{fonte:'slice-urbano',motivo,nodes:grafo.nodes.length,edges:grafo.edges.length,approved:false}};
   };
+  // Quantidade invalida gerava 0 pares e o UrbanSimulation quebrava no
+  // par undefined (i%0); cai para o slice na quantidade padrao, declarado.
+  if(!Number.isInteger(quantidade)||quantidade<1){
+    quantidade=6;return fallback('quantidade-pedonal-invalida: usando 6 pares do slice');}
+  // Gates com parametro fora do dominio furavam em silencio:
+  // minComponente NaN fazia componente.length<NaN ser falso e um
+  // componente de 2 nos entrava como real-drapeado furando o minimo
+  // declarado (negativo/fracionario/string/boolean coagiam igual);
+  // minCostM invalido era recusado em escolherParesReais, mas o
+  // motivo aqui virava "sem rota >= NaN (diametro undefined)".
+  // Fail-closed nomeado, como a quantidade e os gates de spawn.
+  if(!Number.isInteger(minComponente)||minComponente<0||
+     !Number.isFinite(minCostM)||minCostM<0)
+    return fallback(`parametros-pedonal-invalidos:minComponente=${minComponente}/minCostM=${minCostM}`);
   if(!real)return fallback('grafo real não carregado');
   const v=validarGrafoNPC(real);
   if(!v.ok)return fallback(`grafo real inválido: ${v.erros[0]}`);
@@ -109,7 +115,7 @@ export function prepararFontePedonal({real=null,config,quantidade=6,minComponent
   // fica no resumo e o diâmetro entra como fallback declarado.
   let autoral=null;
   try{autoral=resolverSpawnsAutorais({grafo:real,config,quantidade});}
-  catch(e){autoral={pares:[],resumo:{fonte:'sem-autoral',motivo:String(e?.message??e),aceitos:0,rejeitados:0,spawns:[]}};}
+  catch(e){autoral={pares:[],resumo:{fonte:'sem-autoral',motivo:mensagemDeErro(e),aceitos:0,rejeitados:0,spawns:[]}};}
   if(autoral.pares.length){
     const comps=componentesPedonais(real);
     return {fonte:'real-drapeado',motivo:null,grafo:real,pares:autoral.pares,
@@ -141,13 +147,56 @@ export function aplicarOverlayCostura(doc,overlay){
   const recusado=motivo=>({doc,resumo:{aplicada:false,motivo}});
   if(!overlay||overlay.schema!=='boas/pedestrian-stitch-overlay-v1')
     return recusado('overlay ausente ou schema desconhecido');
-  const ids=new Set(doc.nodes.map(n=>n.id));
-  const existentes=new Set(doc.edges.map(e=>e.id));
+  if(!Array.isArray(doc?.nodes)||!Array.isArray(doc?.edges))
+    return recusado('grafo base sem nodes/edges');
+  if(!Array.isArray(overlay.edges))return recusado('overlay sem lista de arestas');
+  const nodes=new Map(doc.nodes.map(n=>[n?.id,n]));
+  const existentes=new Set(doc.edges.map(e=>e?.id));
   const novas=[];
-  for(const e of overlay.edges??[]){
-    if(!ids.has(e.from)||!ids.has(e.to))return recusado(`endpoint ausente: ${e.id}`);
+  for(const e of overlay.edges){
+    if(!e||!nodes.has(e.from)||!nodes.has(e.to))return recusado(`endpoint ausente: ${e?.id}`);
     if(existentes.has(e.id))return recusado(`aresta já existe: ${e.id}`);
-    if(!(e.points?.length>=2))return recusado(`sem polyline drapeada: ${e.id}`);
+    existentes.add(e.id);
+    // Costura que nao roteia nao funde componente: access
+    // blocked/restricted e travessia do_not_cross passavam no
+    // validarGrafoNPC (aviso, nao erro) e o resumo declarava
+    // aplicada:true com componentes intactos e rota null nos dois
+    // sentidos — a mesma regua de componentesPedonais/GrafoNPC.
+    if(accessBloqueiaRotaNPC(e.access)||
+        regraControleTravessia(e).rule==='do_not_cross')
+      return recusado(`costura fora da rota NPC: ${e.id}`);
+    // A polyline é a prova de suporte da costura, não enfeite: só o
+    // length dela era conferido, então points:'ab', ponto absurdo,
+    // polyline longe dos endpoints ou degenerada fundia componentes
+    // sem suporte algum. Pontos válidos (teto SSOT do grafo),
+    // endpoints em XZ junto aos nós (Y drapeado difere do Y do nó no
+    // dado vigente), comprimento real positivo dentro do teto e
+    // length_m declarado coerente com a geometria.
+    const pontos=e.points;
+    // Por índice: every pula buraco de lista esparsa e o comprimento
+    // lançava TypeError em vez de recusar nomeado.
+    let pontosOk=Array.isArray(pontos)&&pontos.length>=2;
+    if(pontosOk)for(let i=0;i<pontos.length;i++)
+      if(!posicaoValida(pontos[i])){pontosOk=false;break;}
+    if(!pontosOk)
+      return recusado(`sem polyline drapeada: ${e.id}`);
+    const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+    const de=nodes.get(e.from).position,para=nodes.get(e.to).position;
+    const primeiro=pontos[0],ultimo=pontos[pontos.length-1];
+    const junto=(a,b)=>posicaoValida(a)&&posicaoValida(b)&&distXZ(a,b)<=1;
+    if(!((junto(primeiro,de)&&junto(ultimo,para))||
+         (junto(primeiro,para)&&junto(ultimo,de))))
+      return recusado(`polyline drapeada fora dos endpoints: ${e.id}`);
+    let comprimento=0;
+    for(let i=1;i<pontos.length;i++)
+      comprimento+=Math.hypot(pontos[i][0]-pontos[i-1][0],
+        pontos[i][1]-pontos[i-1][1],pontos[i][2]-pontos[i-1][2]);
+    if(!(comprimento>0)||comprimento>CUSTO_ARESTA_MAX_M)
+      return recusado(`polyline drapeada com comprimento inválido: ${e.id}`);
+    if(e.length_m!=null&&(!Number.isFinite(e.length_m)||e.length_m<=0||
+        e.length_m>CUSTO_ARESTA_MAX_M||
+        Math.abs(e.length_m-comprimento)>Math.max(1,comprimento*0.2)))
+      return recusado(`length_m da costura incoerente com a polyline: ${e.id}`);
     novas.push(e);
   }
   if(!novas.length)return recusado('overlay sem arestas');
@@ -166,7 +215,9 @@ export function aplicarOverlayCostura(doc,overlay){
 export async function carregarGrafoPedonalReal(fetchFn,url='/world/pedestrian-runtime.json'){
   try{
     const resp=await fetchFn(url);
-    if(!resp?.ok)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
+    // ok so vale booleano true: 'false'/1/[] (truthy) carregavam o
+    // grafo de uma resposta HTTP de erro com JSON valido.
+    if(resp?.ok!==true)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
     let doc=await resp.json();
     const v=validarGrafoNPC(doc);
     if(!v.ok)return {doc:null,resumo:{loaded:false,url,error:v.erros[0]}};
@@ -175,13 +226,13 @@ export async function carregarGrafoPedonalReal(fetchFn,url='/world/pedestrian-ru
       const overlayUrl=url.replace(/pedestrian-runtime\.json$/,'pedestrian-stitch-overlay.json');
       if(overlayUrl!==url){
         const oresp=await fetchFn(overlayUrl);
-        if(oresp?.ok){const r=aplicarOverlayCostura(doc,await oresp.json());doc=r.doc;costura=r.resumo;}
+        if(oresp?.ok===true){const r=aplicarOverlayCostura(doc,await oresp.json());doc=r.doc;costura=r.resumo;}
         else costura={aplicada:false,motivo:`overlay HTTP ${oresp?.status??'sem resposta'}`};
       }
-    }catch(e){costura={aplicada:false,motivo:String(e?.message??e)};}
+    }catch(e){costura={aplicada:false,motivo:mensagemDeErro(e)};}
     return {doc,resumo:{loaded:true,url,nodes:doc.nodes.length,edges:doc.edges.length,
       approved:doc.approved===true,source_status:doc.source_status??null,costura}};
   }catch(error){
-    return {doc:null,resumo:{loaded:false,url,error:String(error?.message??error)}};
+    return {doc:null,resumo:{loaded:false,url,error:mensagemDeErro(error)}};
   }
 }

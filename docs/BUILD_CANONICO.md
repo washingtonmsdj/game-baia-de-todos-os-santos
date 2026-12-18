@@ -14,6 +14,96 @@ Registro legível por máquina deste congelamento:
 uma **nova versão** (v1, v2, …) com registro novo; nunca editar o JSON de um
 congelamento passado.
 
+## Estado nas ondas 2–5 (17/12/2026, patch local)
+
+As ondas 2–5 trabalharam sobre esta v0 **sem alterar sua configuração
+congelada e sem aprová-la**: o JSON acima continua `approved=false`, ruas
+rev. 10, costa e performance continuam candidatas e o slice continua em
+`terrain_review`. O trabalho acumulado está como patch local na branch
+`vm/onda-2`, sobre o commit `9ccb01a` da onda 1, ainda sem commit nem
+publicação — mais de 250 arquivos no `git status` na observação desta
+edição. Publicar esse lote depende de janela combinada com Ordax (decisão
+D8); até lá, reproduzir o estado fora da VM continua pendente.
+
+O que as ondas mudaram em volta do canônico, sem mudar a URL:
+
+- **Onda 2:** smoke canônico fail-closed (`npm run smoke:canonico`, com
+  pré-voo que reprova nomeando o pacote de runtime ausente), missão
+  Lacerda → Mercado, contrato de travessias da rede autoral, streaming de
+  ruas e costa e colisão da câmera do veículo. `npm run check` verde ao
+  fechar a onda.
+- **Onda 3:** integração no `main.js` (streaming, timeout de boot,
+  autostart somente-leitura), save/objetivo em fonte única, vocabulário
+  único de câmera, correções de veículo e de água/barco/nado, pipeline
+  reproduzível na VM, licenças/créditos com gate fail-closed, CI de JS com
+  manifesto de smokes, roteiro do gate humano
+  ([`GATE_HUMANO_RUAS_COSTA.md`](GATE_HUMANO_RUAS_COSTA.md)) e passe de
+  documentação de segunda camada.
+- **Onda 4:** fechamento da integração pendente (etapas e aborto de
+  prefetch no boot, `storageDaSessao`, watchdog e estados do menu, save
+  semântico), correções de jogador, dados/proveniência, áudio/vida visual,
+  janelas da cidade, HUD e veículo, e núcleos de tráfego e pedestres sobre
+  a rede autoral provados headless — núcleo provado não é fiação no
+  canônico provada; a limitação declarada abaixo continua valendo até o
+  smoke vivo afirmar a fonte de navegação.
+- **Onda 5 e rodadas paralelas:** segundo integrador do `main.js` (céu,
+  áudio, veículo, save), lote provado com `npm run check` verde registrado
+  em 17/12 às 16:53 (build com 96 módulos), orçamento de streaming medido
+  de forma declarada (montagem separada de fetch, bytes sem metadado como
+  `null` nomeado, avaliação fail-closed), e a fila de água/céu em Three.js
+  aplicada em núcleos puros com testes: dispersão física e slope map,
+  campo de profundidade, cais molhado/caústica, reflexo planar e wake na
+  água; núcleo do céu, Sky Preetham, IBL, fog direcional, nuvens, sombra
+  de uma cascata desligada por padrão, ciclo do dia opt-in e tiers de
+  qualidade no céu. Nada disso promove candidata; aceite visual e
+  medição em GPU real continuam pendentes no PC de Ordax. **Exceção
+  registrada (C10): o céu liga por padrão** (`ceu!=0`), então a URL
+  canônica v0 hoje roda com Preetham+IBL+fog direcional+nuvens que não
+  existiam no registro congelado — ver v0.1 candidata abaixo.
+
+Decisão D3 parcial registrada em 17/12: o jogo é inicialmente para
+Three.js, usando o máximo do motor — água e céu são pauta principal de
+qualidade — com núcleos puros agnósticos de engine para não travar uma
+engine futura. Isso não aprova a v0 nem muda a configuração acima.
+
+## v0.1 candidata — céu ligado por padrão (C10, `approved=false`)
+
+Registro declarativo, **sem aprovar nada e sem editar o JSON da v0**:
+desde as rodadas de água/céu, a mesma URL canônica v0 executa com o céu
+novo ligado por padrão. Visual e custo diferem do congelamento v0;
+qualquer medição nova do canônico vale para esta v0.1 candidata até
+Ordax aprovar/rejeitar formalmente (decisão D2).
+
+Flags do céu (tabela completa no README do protótipo):
+
+| Flag | Padrão na URL canônica | Efeito |
+|---|---|---|
+| `ceu` | ligado (`ceu=0` desliga) | Sky Preetham + fog direcional; `ceu=0` volta ao gradiente legado (A/B, fora do canônico) |
+| `ibl` | ligado (`ibl=0` desliga) | IBL/PMREM do domo; tier médio da qualidade adaptativa também desliga |
+| `nuvens` | ligado (`nuvens=0` desliga) | nuvens fbm 2D por clima |
+| `hora` | ausente (hora do clima `dia`) | hora inicial do céu/ciclo |
+| `ciclo` | desligado (`ciclo=1` liga) | ciclo do dia jogável; fora do canônico até decisão de duração/início |
+| `velocidade` | `1` (só com `ciclo=1`) | velocidade do ciclo |
+| `tonemap` | `aces` | curva `aces`/`agx`/`neutro` (A/B) |
+| `ceuSpike` | desligado | spike `csm2`/`atlas`/`hillaire`, opt-in de medição |
+| `raios` | desligado (`raios=1` liga) | god rays falsos + lente molhada (candidato) |
+| `sombra` | desligado (`sombra=1` liga) | sombra real do sol, 1 cascata (candidata, sem medição no PC) |
+| `avatar` | `articulado` (`avatar=capsula` é A/B) | avatar procedural do jogador |
+| `streaming` | ligado (`streaming=0` é carga total) | streaming por setor de ruas/costa autorais |
+
+O smoke canônico afirma o estado efetivo em `configEfetiva.resolvido.ceu`:
+`optIn` e `enabled` verdadeiros, `erro` vazio, `ibl.ativo` verdadeiro sem
+`ibl.erro`, e `cicloOptIn` falso. Céu degradado para o legado ou IBL
+inativo (inclusive por queda de tier) reprova nomeando o campo — medir
+um céu diferente do declarado em silêncio é o defeito que o C10 fecha.
+Na mesma régua, o smoke afirma os demais defaults da tabela acima
+(nuvens ativas, `toneMapping=aces`, spike e sombra desligados, `raios`
+desligado, streaming ligado, avatar `articulado`) e confere a URL bruta
+(`urlSearch`) exata, sem parâmetro duplicado — inverter um padrão ou
+duplicar parâmetro reprova nomeando o campo, não mede outro build.
+Flags extras na URL (`ceu=1`, `ciclo=1`, …) continuam fora da URL
+canônica: `buildCanonico` vira `null`, como qualquer parâmetro extra.
+
 ## URL canônica v0
 
 Sessão humana:
@@ -55,17 +145,19 @@ erro de pacote ausente — ver Limitações.
 Fora da v0, com motivo: `viagem=1` (muda o comportamento dos carros, sem
 evidência de overlap/vermelho sob viagens); `npc=real` (alternativa, não
 complemento); `curbs=1`/`crossings=1` (inertes com ruas autorais carregadas —
-incluí-los fingiria cobertura); `rede=0`, `orla=0`, `vida=0`, `instancing=0`,
+incluí-los fingiria cobertura); `rede=0`, `vida=0`, `instancing=0`,
 `luzvida`, `crepusculo=1`, `topdown=0`, `bootTimeoutMs` (fallbacks, ajustes e
 diagnóstico de laboratório). Ônibus Torino/Integra fica fora até haver
 evidência de ligação ao slice.
 
 ## Limitações declaradas
 
-- **Tráfego e NPC ainda fora da rede autoral.** `traffic=1` força tráfego
-  sobre o slice em `terrain_review` (gate de prova, não aprovação do terreno)
-  e `npc=calcada` usa a rede de calçada; nenhum dos dois consome a rede
-  autoral rev. 10 como fonte de navegação.
+- **Tráfego e NPC ainda fora da rede autoral no canônico.** `traffic=1`
+  força tráfego sobre o slice em `terrain_review` (gate de prova, não
+  aprovação do terreno) e `npc=calcada` usa a rede de calçada. As ondas 4–5
+  entregaram núcleos de tráfego e pedestres sobre a rede autoral provados
+  headless, mas isso não prova fiação nem fonte de navegação na sessão
+  canônica; a limitação só cai com o smoke vivo afirmando a fonte.
 - **Combinação não é soma das partes.** Com `ruas=1`, as meshes de crossings
   (zebra/rampas, inclusive o crossings implícito de `npc=calcada`) e a colisão
   de meio-fio autoral não entram (`main.js`: ambos exigem `!ruasDoc`).
@@ -112,19 +204,22 @@ exige perfil limpo:
 `prototypes/threejs-water-lab/src/main.js`) expõe:
 
 - `buildCanonico`: `'v0'` só quando a URL bate exatamente com os parâmetros
-  canônicos acima (admitindo `autostart` extra); qualquer outro parâmetro
-  extra, ausente ou divergente resulta `null`;
+  canônicos acima (admitindo só `autostart=1` extra, sem parâmetro
+  duplicado); qualquer outro parâmetro extra, ausente, divergente ou
+  duplicado resulta `null`;
 - `approved: false` e os `parametros` brutos da URL;
-- `resolvido`: opt-in × carregado/fallback de ruas (com `fonte`), costa, orla
-  procedural, água, tráfego (com `terrainReview`), viagens, veículo, NPC (com
+- `resolvido`: opt-in × carregado/fallback de ruas (com `fonte`), costa,
+  água, tráfego (com `terrainReview`), viagens, veículo, NPC (com
   `fontePedonal`), curbs, crossings, áudio, câmera inicial/atual, clima
   efetivo, vida visual, instancing e autostart.
 
-O smoke canônico (tarefa seguinte da fila) deve afirmar fail-closed sobre esse
-bloco e os resumos existentes: ruas `loaded=true` e `fonte='rede'`, costa
-`loaded=true`, água ligada, `trafficGate.enabled=true` com `terrainReview`
-declarado, veículo ligado, fonte pedonal de calçada, câmera inicial em
-terceira pessoa, clima `dia`, zero fallback, zero erro de console.
+O smoke canônico entregue na onda 2 (`npm run smoke:canonico`) afirma
+fail-closed sobre esse bloco e os resumos existentes: ruas `loaded=true` e
+`fonte='rede'`, costa `loaded=true`, água ligada, `trafficGate.enabled=true`
+com `terrainReview` declarado, veículo ligado, fonte pedonal de calçada,
+câmera inicial em terceira pessoa, clima `dia`, zero fallback, zero erro de
+console. O pré-voo sem pacote de runtime já reprova nomeando a ausência; o
+positivo vivo continua pendente do pacote e do PC.
 
 ## Hashes e proveniência
 
@@ -159,3 +254,16 @@ aprovação formal da v0.
 | Versão | Data | Commit base | Estado | Motivo |
 |---|---|---|---|---|
 | v0 | 17/12/2026 | `50eb540` + edições locais de 17/12 não commitadas | candidato, aprovação formal pendente | Primeira configuração única de avaliação do vertical slice (onda 1, tarefa 1) |
+
+## Régua de performance (nº 15)
+
+A performance desta v0 é medida contra o orçamento de runtime v1 em [`PERFORMANCE_BUDGET.md`](PERFORMANCE_BUDGET.md) (espelho `reports/perf/orcamento-runtime-v1.json`), com `npm run bench:canonico` no lab — sem alterar a configuração congelada acima nem aprovar candidata alguma.
+
+## Pré-condição de publicação (nº 16)
+
+Nenhum artefato deste build pode ser declarado "build público" sem
+`node prototypes/threejs-water-lab/scripts/validar-licencas-build.mjs`
+verde (fail-closed; `--comercial` para release comercial). Em 17/12/2026
+ele reprova: LICENSE raiz ausente (decisão D4) e citação exata da
+ortoimagem nula (fonte primária pendente). Gate verde não é parecer
+jurídico nem promove candidata alguma.

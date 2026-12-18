@@ -7,7 +7,7 @@ import sys
 _here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _here)
 sys.path.insert(0, os.path.join(_here, "..", "tools", "runtime"))
-from shore_edge import build_shore_edge, distance_to_polylines  # noqa: E402
+from shore_edge import build_shore_edge, distance_to_polylines, main  # noqa: E402
 
 passed = 0
 
@@ -93,5 +93,97 @@ ok("roles+max_x mantém só a borda oeste", out6 is not None
    and all(p[0] <= -240 for line in out6["polylines"] for p in line))
 out7, _ = build_shore_edge(doc, roles={"road"})
 ok("role sem contorno -> None", out7 is None)
+
+# Índice inválido não inventa margem: negativo embrulhava p/ o fim da
+# tabela (-2 virava o vértice 2 e gerava contorno), bool virava 1,
+# float lançava TypeError e indices: [] virava triangle soup.
+parede = [[-275, -2, 260], [-275, 7.25, 260],
+          [-275, 7.25, 350], [-275, -2, 350]]
+for nome, idx in (("negativo", [0, 1, -2]),
+                  ("bool", [0, True, 2]),
+                  ("float", [0, 1.0, 2]),
+                  ("vazio declarado", []),
+                  ("ilegível", "012")):
+    doc_idx = {"surfaces": [{"role": "terrain", "positions": parede,
+                             "indices": idx}]}
+    out_idx, _ = build_shore_edge(doc_idx)
+    ok(f"índice {nome} -> None sem inventar margem", out_idx is None)
+# Caminho válido intacto: faces aninhadas e índices inteiros geram.
+doc_faces = {"surfaces": [{"role": "terrain", "positions": parede,
+                           "indices": [[0, 1, 2], [0, 2, 3]]}]}
+out_faces, stats_faces = build_shore_edge(doc_faces)
+ok("faces aninhadas válidas geram contorno",
+   out_faces is not None and stats_faces["total_length_m"] == 90.0)
+
+# Role casa por token, não substring: 'roadside_building'/'notterrain'
+# contêm 'road'/'terrain' mas não são chão; compostos e nome longo são.
+for role in ("roadside_building", "notterrain", "building_collision"):
+    doc_role = {"surfaces": [{"role": role, "positions": parede,
+                              "indices": [0, 1, 2, 0, 2, 3]}]}
+    out_role, _ = build_shore_edge(doc_role)
+    ok(f"role {role} -> None sem inventar margem", out_role is None)
+for role in ("road_driveable", "curb_top", "ground-cell",
+             "CAIS | contenção"):
+    doc_role = {"surfaces": [{"role": role, "positions": parede,
+                              "indices": [0, 1, 2, 0, 2, 3]}]}
+    out_role, stats_role = build_shore_edge(doc_role)
+    ok(f"role {role} segue gerando contorno",
+       out_role is not None and stats_role["total_length_m"] == 90.0)
+
+# Parâmetro não-finito/bool não gera candidato: water_level NaN saía no
+# JSON e simplify_tol_m NaN colapsava a polilinha nos extremos.
+doc_ok = {"surfaces": [{"role": "terrain", "positions": parede,
+                        "indices": [0, 1, 2, 0, 2, 3]}]}
+for nome, kw in (("water_level nan", {"water_level": float("nan")}),
+                 ("water_level inf", {"water_level": float("inf")}),
+                 ("water_level bool", {"water_level": True}),
+                 ("simplify_tol_m nan", {"simplify_tol_m": float("nan")}),
+                 ("contour_y nan", {"contour_y": float("nan")}),
+                 ("min_line_m inf", {"min_line_m": float("inf")}),
+                 ("max_x nan", {"max_x": float("nan")})):
+    out_kw, stats_kw = build_shore_edge(doc_ok, **kw)
+    ok(f"{nome} -> None nomeado",
+       out_kw is None and "parâmetro inválido" in stats_kw["reason"])
+out_kw, _ = build_shore_edge(doc_ok, water_level=0, max_x=-240)
+ok("parâmetro inteiro válido segue gerando", out_kw is not None)
+
+# CLI lê a fonte pelo parser estrito SSOT: chave duplicada fazia a
+# última vencer ("surfaces":[] depois superfícies gerava a candidata)
+# e NaN em coordenada caía no "sem contorno" genérico.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+import tempfile  # noqa: E402
+
+surf = json.dumps(doc_ok)
+for nome, texto in (
+        ("surfaces duplicada",
+         '{"surfaces":[],"surfaces":'
+         + json.dumps(doc_ok["surfaces"]) + "}"),
+        ("source duplicada", '{"source":"falso","source":"real",'
+         + surf[1:]),
+        ("coordenada NaN", surf.replace("-275", "NaN", 1)),
+        ("coordenada overflow", surf.replace("-275", "1e999", 1))):
+    with tempfile.TemporaryDirectory() as tmp:
+        entrada = os.path.join(tmp, "surfaces.json")
+        saida = os.path.join(tmp, "shore-edge.json")
+        with open(entrada, "w", encoding="utf-8") as f:
+            f.write(texto)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["--surfaces", entrada, "--out", saida])
+        ok(f"CLI {nome} -> rc 1 nomeado, nada escrito",
+           rc == 1 and not os.path.exists(saida)
+           and "entrada inválida" in buf.getvalue())
+with tempfile.TemporaryDirectory() as tmp:
+    entrada = os.path.join(tmp, "surfaces.json")
+    saida = os.path.join(tmp, "shore-edge.json")
+    with open(entrada, "w", encoding="utf-8") as f:
+        f.write(surf)
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = main(["--surfaces", entrada, "--out", saida])
+    ok("CLI fonte sã segue gerando candidata approved=false",
+       rc == 0 and os.path.exists(saida)
+       and json.load(open(saida, encoding="utf-8"))["approved"] is False)
 
 print(f"\n{passed}/{passed} verdes")

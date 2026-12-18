@@ -1,7 +1,7 @@
 // Bay of All Saints — costa autoral no runtime (adaptador Three.js).
 // Opt-in ?costa=1 enquanto a costa for candidata (approved:false).
 //
-// O que muda com a costa ligada, tudo a partir de public/data/coast/coast.json
+// O que muda com a costa ligada, tudo a partir de public/data/coast/setores/ (global.json + sector_*.json com bytes/sha256 conferidos)
 // (tools/world/build_coast.py, fonte única = coastline OSM):
 //   - terreno sobre o mar sai (visual dos setores e colisão role terrain);
 //   - parede de cais, fundo candidato, decks dos píeres B56, passarela do
@@ -13,40 +13,141 @@
 //   - o oceano visual estende até a costa e a margem do shader recebe só
 //     bordas reais (coast/shore-edge.json) — interface de dado, sem tocar o
 //     shader.
-import { createCoast } from './coastCore.mjs';
+import { createCoast, COAST_MESH_KINDS } from './coastCore.mjs';
+import { criarControladorSetores, STREAMING_PADRAO, SETOR_COORD_MAX_M, idSetorValido, setoresStreamingValidos } from './runtime/sectorStreamingCore.mjs';
+import { arquivoRelativoPacoteValido } from './runtime/assetsCore.mjs';
+import { mensagemDeErro } from './erroCore.mjs';
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
 
-export async function carregarCosta(fetchFn, url = '/data/coast/coast.json') {
-  try {
-    const r = await fetchFn(url);
-    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return { costa: null, erro: `HTTP ${r.status}` };
-    const coast = createCoast(await r.json());
-    return coast.ok ? { costa: coast, erro: null } : { costa: null, erro: coast.problems.join('; ') };
-  } catch (e) { return { costa: null, erro: String(e?.message ?? e) }; }
+// Bounds de setor da costa: metadados do global quando existirem
+// (build_coast.py passa a emitir bounds_xz/bytes/sha256); senão derivados
+// do id i_j na grade origem [-512,-768], 256 m — mesma grade das ruas,
+// confirmada em build_coast.py split_sectors. Derivação é declarada
+// (boundsDerivados) no resumo, nunca fingida como metadado da fonte.
+export const COSTA_GRADE = Object.freeze({origemXz: [-512, -768], tamanhoM: 256});
+// Mesmo teto do controlador de setores (SSOT): bounds finitos absurdos
+// (±1e308) passavam aqui e o controlador lançava na montagem do visual,
+// em vez do fallback declarado p/ merge global.
+const boundsValidos = b => Array.isArray(b) && b.length === 4 &&
+  b.every(v => Number.isFinite(v) && Math.abs(v) <= SETOR_COORD_MAX_M) &&
+  b[0] <= b[2] && b[1] <= b[3];
+export function boundsSetorCosta(entrada, glob = {}) {
+  // Bounds declarados malformados (NaN/invertidos) não viram bounds:
+  // null declarado e o streaming visual cai p/ merge global.
+  if (boundsValidos(entrada?.bounds_xz))
+    return {bounds_xz: [...entrada.bounds_xz], derivado: false};
+  if (entrada?.bounds_xz !== undefined)
+    return {bounds_xz: null, derivado: false};
+  const m = /^(-?\d+)_(-?\d+)$/.exec(String(entrada?.id ?? ''));
+  if (!m) return {bounds_xz: null, derivado: false};
+  // Global não-objeto (null) cai na grade declarada, sem lançar.
+  const g = glob && typeof glob === 'object' ? glob : {};
+  const origem = g.origin_xz || g.origem_xz || COSTA_GRADE.origemXz;
+  const tamanho = g.sector_size_m ?? g.tamanho_m ?? COSTA_GRADE.tamanhoM;
+  if (!Array.isArray(origem) || origem.length < 2 ||
+      !Number.isFinite(origem[0]) || !Number.isFinite(origem[1]) ||
+      !Number.isFinite(tamanho) || tamanho <= 0)
+    return {bounds_xz: null, derivado: false};
+  const i = Number(m[1]), j = Number(m[2]);
+  // Origem/tamanho/id absurdos geravam bounds ±1e308/Infinity derivados:
+  // derivado só vale se passar na mesma régua do declarado.
+  const derivados = [origem[0] + i * tamanho, origem[1] + j * tamanho,
+    origem[0] + (i + 1) * tamanho, origem[1] + (j + 1) * tamanho];
+  return boundsValidos(derivados)
+    ? {bounds_xz: derivados, derivado: true}
+    : {bounds_xz: null, derivado: false};
 }
 
 // Pacote por setores (mesma grade de 256 m da rede de ruas): global.json +
-// sector_i_j.json. Hoje carrega todos no boot (como as ruas); a união dos
-// setores é a malha exata (triângulo inteiro por setor, sem trinca).
-export async function carregarCostaSetores(fetchFn, base = '/data/coast/setores/') {
+// sector_i_j.json. A união dos setores é a malha exata (triângulo inteiro
+// por setor, sem trinca).
+//
+// Streaming (onda 2 nº 9, D-9.2 ⭐): colisão/sampler/isWater/boat ficam
+// RESIDENTES (setores somam ~900 KB; nado/mergulho/barco nunca encontram
+// buraco) — por isso o download continua total e declarado em bytesBoot;
+// o que streama é o VISUAL por setor (draw calls/memória de GPU), via
+// criarObjetoCosta(THREE, costa, {streaming:true, posicaoInicial}).
+// Sem streaming, objeto mesclado global como hoje.
+export async function carregarCostaSetores(fetchFn, base = '/data/coast/setores/', opcoes = {}) {
   try {
     const r = await fetchFn(base + 'global.json');
-    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return { costa: null, erro: `HTTP ${r.status}` };
-    const glob = await r.json();
+    if (r?.ok !== true || !(r.headers.get('content-type') || '').includes('json')) return { costa: null, erro: `HTTP ${r?.status}` };
+    const bufGlobal = await r.arrayBuffer();
+    const glob = parseJsonEstrito(new TextDecoder().decode(bufGlobal)); // duplicada lava approved/setores
+    const manifestoBytes = bufGlobal.byteLength;
     const meshes = [];
-    const setores = await Promise.all((glob.setores || []).map(async (e) => {
+    if (!Array.isArray(glob.setores) || !glob.setores.length)
+      throw new Error('global.json sem setores');
+    // Setor duplicado duplicava malhas de colisão/sampler e quebrava o
+    // controlador visual (id repetido) só na montagem: reprova na carga.
+    const idsManifestos = new Set();
+    for (const e of glob.setores) {
+      if (!idSetorValido(e?.id) || idsManifestos.has(e.id) || !arquivoRelativoPacoteValido(e.file))
+        throw new Error('global.json: setor inválido/duplicado: ' + (e?.id ?? null));
+      idsManifestos.add(e.id);
+    }
+    const hashVerificado = Boolean(globalThis.crypto?.subtle);
+    const setores = await Promise.all(glob.setores.map(async (e) => {
+      if (!Number.isInteger(e.bytes) || e.bytes < 0 || !/^[0-9a-f]{64}$/.test(e.sha256 || ''))
+        throw new Error(`${e.file}: manifesto sem bytes/sha256 (regenerar build_coast.py)`);
       const rs = await fetchFn(base + e.file);
-      if (!rs.ok) throw new Error(`${e.file}: HTTP ${rs.status}`);
-      const s = await rs.json();
+      if (rs?.ok !== true) throw new Error(`${e.file}: HTTP ${rs?.status}`);
+      const buf = await rs.arrayBuffer();
+      if (buf.byteLength !== e.bytes)
+        throw new Error(`${e.file}: tamanho divergente (${buf.byteLength} != ${e.bytes})`);
+      if (hashVerificado) {
+        const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))]
+          .map(b => b.toString(16).padStart(2, '0')).join('');
+        if (h !== e.sha256) throw new Error(`${e.file}: sha256 divergente`);
+      }
+      const s = parseJsonEstrito(new TextDecoder().decode(buf));
+      // meshes vazio também reprova: o gerador só emite setor com
+      // triângulo, e setor vazio residente declarava prontoEm no ponto
+      // sem visual/colisão nenhum (outro setor supria o doc.meshes) —
+      // mesma régua do manifesto das ruas autorais.
+      if (s?.id !== e.id || !Array.isArray(s.meshes) || !s.meshes.length)
+        throw new Error(`${e.file}: setor divergente/sem malhas (${s?.id ?? null}, esperado ${e.id})`);
+      // bounds do arquivo do setor (quando presentes e válidos) vencem
+      // a derivação; malformados viram null declarado, nunca bounds NaN.
+      const bounds = s.bounds_xz !== undefined
+        ? (boundsValidos(s.bounds_xz)
+            ? {bounds_xz: [...s.bounds_xz], derivado: false}
+            : {bounds_xz: null, derivado: false})
+        : boundsSetorCosta(e, glob);
       for (const m of s.meshes) meshes.push({ ...m, setor: s.id });
-      return s.id;
+      return {id: s.id, bounds_xz: bounds.bounds_xz, boundsDerivado: bounds.derivado,
+        bytes: e.bytes, sha256: e.sha256, hashVerificado,
+        triangulos: e.triangulos ?? null, draw_calls_mesclado: e.draw_calls_mesclado ?? null};
     }));
     const coast = createCoast({ ...glob, meshes });
-    return coast.ok ? { costa: coast, erro: null, setores } : { costa: null, erro: coast.problems.join('; ') };
-  } catch (e) { return { costa: null, erro: String(e?.message ?? e) }; }
+    if (!coast.ok) return { costa: null, erro: coast.problems.join('; ') };
+    coast.setoresInfo = setores;
+    coast.boundsDerivados = setores.some(s => s.boundsDerivado);
+    const bytesSetores = setores.reduce((a, x) => a + x.bytes, 0);
+    coast.resumoStreaming = {
+      // Régua declarada D-9.2 (R4): costa fora do orçamento de redução
+      // do boot — download total ~900 KB por colisão residente; o número
+      // real vai registrado, não escondido.
+      bytesBoot: manifestoBytes + bytesSetores,
+      manifestoBytes, bytesSetores,
+      colisaoResidente: true,
+      motivo: 'colisão/sampler residentes (~900 KB); streaming é do visual por setor',
+      boundsDerivados: coast.boundsDerivados,
+      setores: setores.length,
+      approved: false, hashVerificado,
+      ...(hashVerificado ? {} : {aviso: 'WebCrypto ausente: só bytes conferidos'}),
+    };
+    return { costa: coast, erro: null, setores: setores.map(s => s.id), setoresInfo: setores,
+      boundsDerivados: coast.boundsDerivados, resumoStreaming: coast.resumoStreaming };
+  } catch (e) { return { costa: null, erro: mensagemDeErro(e) }; }
 }
 
-const GROUND_KINDS = new Set(['seabed', 'pier_deck', 'gangway_deck', 'quay_exit_ramp']);
-const LATERAL_KINDS = new Set(['quay_wall', 'data_limit_wall', 'pier_piles', 'quay_exit_side']);
+// Camadas derivadas do vocabulário SSOT do núcleo (coastCore): kind
+// novo entra lá uma vez, não em listas paralelas que divergem.
+const kindsDaCamada = (camada) => new Set(Object.entries(COAST_MESH_KINDS)
+  .filter(([, c]) => c.camada === camada).map(([kind]) => kind));
+const GROUND_KINDS = kindsDaCamada('chao');
+const LATERAL_KINDS = kindsDaCamada('lateral');
 
 // Colisão: terreno sobre o mar sai; chão e paredes da costa entram.
 export function aplicarCostaColisao(config, coast) {
@@ -91,50 +192,133 @@ const MATERIAIS = {
   FOAM: { color: 0xf4f8f8, roughness: 0.6, transparent: true, opacity: 0.55, depthWrite: false },
 };
 
-export function criarObjetoCosta(THREE, coast) {
+// Visual da costa. Sem streaming: merge por material de todos os setores
+// (~5 draws; medido na GTX 750). Com streaming (onda 2 nº 9): merge por
+// material DENTRO de cada setor residente (a chave de lote ganha o setor:
+// todos|material|tipo -> <setor>|material|tipo), controlador monta/
+// desmonta subgrupos por distância; materiais compartilhados, geometria
+// por setor descartada na descarga, espuma segue por setor com
+// renderOrder=2. Teto orçado: +10 draws vs. hoje nas vistas waterfront
+// (medir no PC). Colisão/sampler não passam por aqui: residentes.
+export function criarObjetoCosta(THREE, coast, opcoes = {}) {
   const grupo = new THREE.Group();
   grupo.name = 'COSTA | autoral candidata';
   const mats = new Map();
-  // mescla por material (todos os setores): 36k triângulos estáticos custam
-  // menos que 52 draw calls; medido na GTX 750: pixels idênticos, -36 a -44 draws/vista.
-  const lotes = new Map();
-  for (const m of coast.doc.meshes) {
-    const key = `todos|${m.material}|${m.kind === 'foam_strip' ? 'foam' : 'solido'}`;
-    if (!lotes.has(key)) lotes.set(key, []);
-    lotes.get(key).push(m);
-  }
-  let triangulos = 0;
-  for (const [key, lista] of lotes) {
-    const [setor, material, tipo] = key.split('|');
-    const def = MATERIAIS[material] || { color: 0x888888 };
-    if (!mats.has(material)) {
+  const materialDe = (material, tipo) => {
+    const chave = material + '|' + tipo;
+    if (!mats.has(chave)) {
+      const def = MATERIAIS[material] || { color: 0x888888 };
       const mat = new THREE.MeshStandardMaterial({ ...def, side: tipo === 'foam' ? THREE.FrontSide : THREE.DoubleSide });
       mat.name = material === 'FOAM' ? 'COSTA | FOAM | pé do cais' : `COSTA | ${material}`;
-      mats.set(material, mat);
+      mats.set(chave, mat);
     }
-    let nv = 0, ni = 0;
-    for (const m of lista) { nv += m.positions.length; ni += m.indices.length; }
-    const pos = new Float32Array(nv), idx = new Uint32Array(ni);
-    let ov = 0, oi = 0;
-    for (const m of lista) {
-      pos.set(m.positions, ov);
-      const base = ov / 3;
-      for (let i = 0; i < m.indices.length; i++) idx[oi + i] = m.indices[i] + base;
-      ov += m.positions.length; oi += m.indices.length;
+    return mats.get(chave);
+  };
+
+  function montarLotes(setorId, meshes) {
+    const sub = new THREE.Group();
+    sub.name = 'COSTA | ' + (setorId ? 'setor ' + setorId : 'todos os setores');
+    sub.userData = {setor: setorId, approved: false, triangulos: 0};
+    const lotes = new Map();
+    for (const m of meshes) {
+      const key = `${setorId ?? 'todos'}|${m.material}|${m.kind === 'foam_strip' ? 'foam' : 'solido'}`;
+      if (!lotes.has(key)) lotes.set(key, []);
+      lotes.get(key).push(m);
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, mats.get(material));
-    mesh.name = tipo === 'foam' ? `COSTA | FOAM | setor ${setor}` : `COSTA | ${material} | setor ${setor}`;
-    mesh.userData = { setores: [...new Set(lista.map((m) => m.setor))], kinds: [...new Set(lista.map((m) => m.kind))], status: 'candidate', approved: false };
-    if (tipo === 'foam') mesh.renderOrder = 2;
-    mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-    grupo.add(mesh);
-    triangulos += ni / 3;
+    for (const [key, lista] of lotes) {
+      const [setor, material, tipo] = key.split('|');
+      let nv = 0, ni = 0;
+      for (const m of lista) { nv += m.positions.length; ni += m.indices.length; }
+      const pos = new Float32Array(nv), idx = new Uint32Array(ni);
+      let ov = 0, oi = 0;
+      for (const m of lista) {
+        pos.set(m.positions, ov);
+        const base = ov / 3;
+        for (let i = 0; i < m.indices.length; i++) idx[oi + i] = m.indices[i] + base;
+        ov += m.positions.length; oi += m.indices.length;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, materialDe(material, tipo));
+      mesh.name = tipo === 'foam' ? `COSTA | FOAM | setor ${setor}` : `COSTA | ${material} | setor ${setor}`;
+      mesh.userData = { setores: [...new Set(lista.map((m) => m.setor))], kinds: [...new Set(lista.map((m) => m.kind))], status: 'candidate', approved: false };
+      if (tipo === 'foam') mesh.renderOrder = 2;
+      mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+      sub.add(mesh);
+      sub.userData.triangulos += ni / 3;
+    }
+    return sub;
   }
-  grupo.userData.stats = { drawCalls: grupo.children.length, materiais: mats.size, triangulos };
+
+  const stats = { drawCalls: 0, materiais: 0, triangulos: 0, setoresResidentes: [] };
+  grupo.userData.stats = stats;
+  grupo.userData.approved = false;
+  const atualizarStats = () => {
+    stats.drawCalls = 0; stats.triangulos = 0; stats.setoresResidentes = [];
+    for (const sub of grupo.children) {
+      stats.drawCalls += sub.children.length;
+      stats.triangulos += sub.userData.triangulos || 0;
+      if (sub.userData.setor) stats.setoresResidentes.push(sub.userData.setor);
+    }
+    stats.materiais = mats.size;
+  };
+
+  // Opções não-objeto (null de save/config) caem no padrão, sem lançar.
+  const opts = opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes)
+    ? opcoes : {};
+  // Contrato inteiro do controlador (SSOT): esparso/duplicado/bytes
+  // absurdos caem no merge global declarado, não lançam na montagem.
+  const streamingAtivo = opts.streaming === true && opts.posicaoInicial != null &&
+    setoresStreamingValidos(coast.setoresInfo);
+  if (!streamingAtivo) {
+    grupo.add(montarLotes(null, coast.doc.meshes));
+    atualizarStats();
+    grupo.userData.streaming = {ativo: false,
+      motivo: opts.streaming === true ? 'sem posicaoInicial/setoresInfo: merge global declarado'
+        : 'streaming visual desligado: merge global (comportamento atual)',
+      colisaoResidente: true, boundsDerivados: Boolean(coast.boundsDerivados),
+      stats: () => ({ativo: false, drawCalls: stats.drawCalls, colisaoResidente: true})};
+    return grupo;
+  }
+
+  const malhasPorSetor = new Map();
+  for (const m of coast.doc.meshes) {
+    if (!malhasPorSetor.has(m.setor)) malhasPorSetor.set(m.setor, []);
+    malhasPorSetor.get(m.setor).push(m);
+  }
+  const subgrupos = new Map();
+  const controlador = criarControladorSetores({
+    setores: coast.setoresInfo,
+    raioCargaM: opts.raioCargaM ?? STREAMING_PADRAO.raioCargaM,
+    raioDescargaM: opts.raioDescargaM ?? STREAMING_PADRAO.raioDescargaM,
+    concorrencia: opts.concorrencia ?? STREAMING_PADRAO.concorrencia,
+    permanenciaMinimaMs: opts.permanenciaMinimaMs ?? STREAMING_PADRAO.permanenciaMinimaMs,
+    // Recurso já residente (colisão/sampler): "carregar" só monta o
+    // visual do setor; descarregar dispõe a geometria. Sem fetch novo.
+    carregar: async (setor) => montarLotes(setor.id, malhasPorSetor.get(setor.id) || []),
+    descarregar: (setor, sub) => { for (const mesh of sub.children) mesh.geometry.dispose(); },
+    onCarregado: (setor, sub) => { subgrupos.set(setor.id, sub); grupo.add(sub); atualizarStats(); },
+    onDescarregado: (setor) => {
+      const sub = subgrupos.get(setor.id);
+      if (sub) { subgrupos.delete(setor.id); grupo.remove(sub); }
+      atualizarStats();
+    },
+  });
+  controlador.update(opts.posicaoInicial);
+  atualizarStats();
+  grupo.userData.streaming = {
+    ativo: true, controlador, colisaoResidente: true,
+    boundsDerivados: Boolean(coast.boundsDerivados),
+    update: pos => controlador.update(pos),
+    ensureReadyAt: (pos, opts) => controlador.ensureReadyAt(pos, opts),
+    prontoEm: pos => controlador.prontoEm(pos),
+    stats: () => ({ativo: true, ...controlador.stats(), drawCalls: stats.drawCalls,
+      triangulosResidentes: stats.triangulos, colisaoResidente: true,
+      boundsDerivados: Boolean(coast.boundsDerivados), approved: false}),
+  };
   return grupo;
 }
 

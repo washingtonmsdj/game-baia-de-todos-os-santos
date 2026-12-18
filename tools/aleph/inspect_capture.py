@@ -15,11 +15,19 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/aleph
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
 
 EXPECTED_FORMAT = "aleph-python"
 KNOWN_FORMAT_VERSION = 3
@@ -75,10 +83,12 @@ def haversine(a: tuple[float, float], b: tuple[float, float]) -> float:
 def validate_bounds(value) -> tuple[float, float, float, float]:
     if not isinstance(value, list) or len(value) != 4:
         raise ValueError("manifest.bounds deve conter [south, west, north, east].")
-    try:
-        south, west, north, east = map(float, value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("manifest.bounds contém valores inválidos.") from exc
+    # bool/texto coagidos por float() inventavam coordenada (True -> 1.0,
+    # "-38.6" -> -38.6) num resumo de proveniência; só número de verdade.
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(v) for v in value):
+        raise ValueError("manifest.bounds contém valores inválidos.")
+    south, west, north, east = map(float, value)
     if not (-90 <= south <= north <= 90 and -180 <= west <= east <= 180):
         raise ValueError("manifest.bounds está fora dos limites WGS84 esperados.")
     return south, west, north, east
@@ -121,9 +131,13 @@ def inspect(folder: Path) -> dict:
 
     raw = manifest_path.read_bytes()
     try:
-        manifest = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("manifest.json não contém JSON válido.") from exc
+        # Parser estrito SSOT: chave duplicada fazia a última vencer —
+        # "stages" repetido apagava o estágio satellite/streetview e a
+        # política PROIBIDO_PRODUCAO sumia do resumo; NaN em options/grid
+        # saía literal no JSON de saída (sonda 18/12).
+        manifest = carregar_json_estrito(raw)
+    except ValueError as exc:
+        raise ValueError(f"manifest.json inválido: {exc}") from exc
     if not isinstance(manifest, dict):
         raise ValueError("manifest.json deve conter um objeto JSON na raiz.")
 
@@ -239,7 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[aleph-inspect] erro: {exc}", file=sys.stderr)
         return 2
 
-    payload = json.dumps(summary, ensure_ascii=False, indent=2) + "\n"
+    payload = json.dumps(summary, ensure_ascii=False, indent=2,
+                         allow_nan=False) + "\n"
     if args.output:
         output = args.output.expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)

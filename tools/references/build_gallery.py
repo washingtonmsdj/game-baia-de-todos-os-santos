@@ -10,15 +10,37 @@ import argparse
 import html
 import json
 import os
+import sys
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
-USABLE_USAGE = {"PRODUCAO_APROVADA", "REFERENCIA_INTERNA"}
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.references.validate_registry import load_json, midia_producao_licenciada, validar_area
 ACTIVE_CANDIDATE_STATUS = {"candidate", "accepted"}
 
 
-def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def url_segura(url) -> str | None:
+    """Só http/https com host vira href. Manifesto é dado: esquema
+    javascript:/data: escapado continua clicável e executaria no
+    navegador de quem abre a galeria local."""
+    if not isinstance(url, str) or not url:
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return None
+    return url
+
+
+def caminho_no_acervo(media_root: Path, logical: str) -> Path | None:
+    """logical_path é dado do manifesto: absoluto ou com ../ não pode
+    embutir arquivo de fora do acervo na galeria."""
+    if not logical:
+        return None
+    candidato = (media_root / logical).resolve()
+    raiz = media_root.resolve()
+    if candidato != raiz and raiz not in candidato.parents:
+        return None
+    return candidato
 
 
 def h(value) -> str:
@@ -45,13 +67,23 @@ def candidate_coverage(item: dict):
 def render_media_card(item: dict, local_view: str, primary: bool, media_root: Path, output_dir: Path) -> str:
     storage = item.get("storage") or {}
     logical = storage.get("logical_path") or ""
-    file_path = media_root / logical
-    exists = file_path.is_file()
+    file_path = caminho_no_acervo(media_root, logical)
+    exists = file_path is not None and file_path.is_file()
     src = file_uri_relative(file_path, output_dir) if exists else ""
     provenance = item.get("provenance") or {}
-    source_url = provenance.get("source_url")
-    image = f'<img src="{h(src)}" loading="lazy" alt="{h(item.get("media_id"))}">' if exists else '<div class="missing-file">arquivo local ausente</div>'
-    source = f'<a href="{h(source_url)}" target="_blank" rel="noreferrer">fonte</a>' if source_url else "sem URL de fonte"
+    source_url = url_segura(provenance.get("source_url"))
+    if exists:
+        image = f'<img src="{h(src)}" loading="lazy" alt="{h(item.get("media_id"))}">'
+    elif logical and file_path is None:
+        image = '<div class="missing-file">caminho fora do acervo recusado</div>'
+    else:
+        image = '<div class="missing-file">arquivo local ausente</div>'
+    if source_url:
+        source = f'<a href="{h(source_url)}" target="_blank" rel="noreferrer">fonte</a>'
+    elif provenance.get("source_url"):
+        source = "URL de fonte recusada (esquema não http/https)"
+    else:
+        source = "sem URL de fonte"
     secondary = "principal" if primary else "cobertura adicional"
     return f"""
       <article class="card media-card">
@@ -70,7 +102,19 @@ def render_media_card(item: dict, local_view: str, primary: bool, media_root: Pa
 
 def render_candidate_card(item: dict, local_view: str, primary: bool) -> str:
     secondary = "principal" if primary else "cobertura adicional"
-    notes = " ".join(item.get("notes", []))
+    notas_brutas = item.get("notes")
+    if isinstance(notas_brutas, list):
+        notes = " ".join(str(nota) for nota in notas_brutas)
+    elif isinstance(notas_brutas, str):
+        notes = notas_brutas
+    else:
+        notes = ""
+    page_url = url_segura(item.get("page_url"))
+    link = (
+        f'<a href="{h(page_url)}" target="_blank" rel="noreferrer">abrir no Wikimedia Commons</a>'
+        if page_url
+        else "URL da página recusada (esquema não http/https)"
+    )
     return f"""
       <article class="card candidate-card">
         <div class="candidate-preview">candidato</div>
@@ -80,22 +124,28 @@ def render_candidate_card(item: dict, local_view: str, primary: bool) -> str:
           <small>ID: {h(item.get('candidate_id'))}</small>
           <small>Licença esperada: {h(item.get('expected_license') or 'verificar via API')}</small>
           <small>{h(notes)}</small>
-          <a href="{h(item.get('page_url'))}" target="_blank" rel="noreferrer">abrir no Wikimedia Commons</a>
+          {link}
         </div>
       </article>
     """
 
 
 def build_gallery(repo_root: Path, area: str, media_root: Path, output: Path, include_candidates: bool = True) -> dict:
+    validar_area(area)
     repo_root = repo_root.resolve()
     media_root = media_root.resolve()
     output = output.resolve()
     area_dir = repo_root / "world" / "areas" / area
-    area_data = load_json(area_dir / "area.json")
-    locations = load_json(area_dir / "locations.json").get("locations", [])
-    media = load_json(area_dir / "media-manifest.json").get("media", [])
-    candidates_path = area_dir / "reference-candidates.json"
-    candidates = load_json(candidates_path).get("candidates", []) if include_candidates and candidates_path.is_file() else []
+    # Parser estrito SSOT (load_json do validador): duplicada/NaN
+    # reprova nomeada, nunca a última chave vencendo em silêncio.
+    try:
+        area_data = load_json(area_dir / "area.json")
+        locations = load_json(area_dir / "locations.json").get("locations", [])
+        media = load_json(area_dir / "media-manifest.json").get("media", [])
+        candidates_path = area_dir / "reference-candidates.json"
+        candidates = load_json(candidates_path).get("candidates", []) if include_candidates and candidates_path.is_file() else []
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
     media_by_location: dict[str, list[tuple[dict, str, bool]]] = {}
     for item in media:
@@ -118,7 +168,10 @@ def build_gallery(repo_root: Path, area: str, media_root: Path, output: Path, in
         local_media = media_by_location.get(lid, [])
         available_views = {
             view for item, view, _ in local_media
-            if item.get("usage_class") in USABLE_USAGE and (item.get("provenance") or {}).get("license_status") in {"verified", "pending"}
+            if midia_producao_licenciada(item)
+            or (item.get("usage_class") == "REFERENCIA_INTERNA"
+                and isinstance(item.get("provenance"), dict)
+                and item["provenance"].get("license_status") in {"verified", "pending"})
         }
         required_views = set(loc.get("required_views", []))
         missing_views = sorted(required_views - available_views)

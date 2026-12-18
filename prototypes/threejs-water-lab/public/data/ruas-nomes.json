@@ -7,12 +7,12 @@
  "sources": [
   {
    "file": "public/data/road_graph.json",
-   "sha256": "5da6660088ebcbf067adfcb768dad4776334d8bee5ce6aa7ecef4ffe826bdf7b",
+   "sha256": "67a46eb43601a545e7ebfb9592c17cf593cdcffbd5f81e7ab52e5ae131e8c826",
    "status": "candidate"
   },
   {
    "file": "public/data/authored-streets/network/global.json",
-   "sha256": "fc9c9676abec908b9e8d31022b6ef26ade92726e664b15477b20704ee76968d2",
+   "sha256": "78ad4924c91eb63470c25c19abf72beb22287c96e0dc6cb01cda4493c3a38a8a",
    "id": "mvp-network"
   }
  ],

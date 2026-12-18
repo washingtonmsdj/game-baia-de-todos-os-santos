@@ -23,6 +23,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import authored_streets as st  # noqa: E402
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
 SLICE = st.INPUTS["urban_slice"]
 AUTHORED = st.DEFAULT_OUTPUT
 
@@ -136,18 +143,35 @@ def summarize(cuts, step):
     return out
 
 
+def _ler_doc_objeto(path):
+    # Parser estrito SSOT: chave duplicada fazia a última vencer em
+    # silêncio, NaN atravessava a medição e raiz lista lançava
+    # TypeError opaco (sonda 18/12).
+    with open(path, encoding="utf-8") as f:
+        texto = f.read()
+    try:
+        doc = carregar_json_estrito(texto)
+    except ValueError as exc:
+        raise SystemExit(f"entrada inválida {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada inválida {path}: raiz não é objeto")
+    return doc
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=".")
     ap.add_argument("--step", type=float, default=2.0)
     ap.add_argument("--output")
     a = ap.parse_args(argv)
+    # step 0/negativo prendia o laço de cortes para sempre; inf/nan
+    # aprovava auditoria vazia com rc 0 (sonda 18/12).
+    if not math.isfinite(a.step) or a.step <= 0:
+        raise SystemExit(f"--step inválido: {a.step!r} (finito > 0)")
     sp = os.path.join(a.root, SLICE)
     ap_ = os.path.join(a.root, AUTHORED)
-    with open(sp, encoding="utf-8") as f:
-        sl = json.load(f)
-    with open(ap_, encoding="utf-8") as f:
-        au = json.load(f)
+    sl = _ler_doc_objeto(sp)
+    au = _ler_doc_objeto(ap_)
     surf = {s["role"]: s for s in sl["surfaces"]}
     before_road = [surf["road"]]
     before_curb = [surf[r] for r in ("curb", "walkable") if r in surf]
@@ -178,7 +202,8 @@ def main(argv=None):
                   "summary": summarize(after, a.step)},
         "cuts": {"before": before, "after": after},
     }
-    txt = json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    txt = json.dumps(report, ensure_ascii=False, indent=1, sort_keys=True,
+                     allow_nan=False) + "\n"
     if a.output:
         path = os.path.join(a.root, a.output)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -186,7 +211,8 @@ def main(argv=None):
             f.write(txt)
         print("gravado", a.output)
     print(json.dumps({"before": report["before"]["summary"]["overall"],
-                      "after": report["after"]["summary"]["overall"]}, ensure_ascii=False, indent=1))
+                      "after": report["after"]["summary"]["overall"]}, ensure_ascii=False, indent=1,
+                     allow_nan=False))
     return 0
 
 
