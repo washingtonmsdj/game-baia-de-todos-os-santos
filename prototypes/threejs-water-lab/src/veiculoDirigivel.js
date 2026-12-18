@@ -58,10 +58,15 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   // lancavam na criacao (ou spawn com undefined no snapshot) em vez
   // de cair na projecao declarada da rota chile. loaded so vale
   // booleano true, mesma regua das demais fronteiras.
-  const lerResumo=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
-  const resumoRede=lerResumo(roadNetwork,'resumo');
-  const dado=lerResumo(resumoRede,'loaded')===true
-    ?spawnVeiculoDoDado({spawns:{vehicle:lerResumo(resumoRede,'vehicleSpawn')}})
+  const lerCampo=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
+  // Array.isArray cru lanca em proxy revogado: lista de trafego,
+  // direcao de carro IA e posicao de restore revogados derrubavam
+  // update/saida/batida/restore em vez do sem-contato/fallback
+  // declarado — mesma regua dos nucleos de colisao/camera.
+  const ehArray=(valor)=>{try{return Array.isArray(valor);}catch{return false;}};
+  const resumoRede=lerCampo(roadNetwork,'resumo');
+  const dado=lerCampo(resumoRede,'loaded')===true
+    ?spawnVeiculoDoDado({spawns:{vehicle:lerCampo(resumoRede,'vehicleSpawn')}})
     :null;
   let spawn,spawnSource,spawnEdge=null,spawnLane=null;
   if(dado) {
@@ -149,12 +154,42 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   // Fronteira do trafego (mesma regua booleana estrita das demais):
   // trafficEnabled 'false'/1/[] truthy ligava colisao/saida/batida
-  // com o trafego declarado desligado, e simulation.cars nao-array
-  // (troca de streaming/toggle) lancava no update/sair enquanto o
-  // nucleo de colisao ja tratava sem-lista como sem contato provado.
+  // com o trafego declarado desligado, e simulation.cars nao-array,
+  // ilegivel ou revogado (troca de streaming/toggle) lancava no
+  // update/sair/restore enquanto o nucleo de colisao ja tratava
+  // sem-lista como sem contato provado.
   const trafegoAtivo=trafficEnabled===true;
-  const carrosIA=()=>trafegoAtivo&&Array.isArray(simulation.cars)
-    ?simulation.cars:[];
+  const carrosIA=()=>{
+    if(!trafegoAtivo)return[];
+    const carros=lerCampo(simulation,'cars');
+    return ehArray(carros)?carros:[];
+  };
+  // Mesma fronteira p/ os pedestres do atropelamento: a leitura crua
+  // (simulation.pedestrians) era o elo restante — getter hostil/
+  // revogado na troca de simulacao lancava em todo update dirigindo,
+  // enquanto cars ja valia sem contato provado. Sem lista provada,
+  // sem pedestre provado (o detector ja tratava lista quebrada).
+  const pedestresIA=()=>{
+    const pedestres=lerCampo(simulation,'pedestrians');
+    return ehArray(pedestres)?pedestres:[];
+  };
+  // Fronteira do jogador (mesma regua da simulacao): feet/supported
+  // crus eram o elo restante — getter hostil em feet lancava no
+  // entrar/snapshot/nearPlayer e supported que lanca (ou getter
+  // hostil) derrubava o sair com o jogador preso dentro, enquanto
+  // 'false' coagido provava chao e liberava a saida sem suporte.
+  // Pes fotografados campo a campo (o nucleo podeEntrar ja reprova
+  // coordenada invalida); chao so com true de verdade, sem prova
+  // vale saida-sem-chao declarado, nunca excecao.
+  const pesJogador=()=>{
+    const pes=lerCampo(player,'feet');
+    return [lerCampo(pes,0),lerCampo(pes,1),lerCampo(pes,2)];
+  };
+  const chaoSuportado=(x,z)=>{
+    const fn=lerCampo(player,'supported');
+    if(typeof fn!=='function')return false;
+    try{return fn.call(player,x,z)===true;}catch{return false;}
+  };
   function contatosEm(x,y,z,heading){
     return contatosEnvelope({x,y,z,heading,comprimento,largura,altura,
       obstaculosIndexados:obstaculosAtuais(),
@@ -172,7 +207,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     const atropelamento=passoDetectorAtropelamento(detectorAtropelamento,{
       carro:{p:[state.pos.x,state.pos.y,state.pos.z],heading:state.heading,
         velocidade},
-      pedestres:simulation.pedestrians??[]});
+      pedestres:pedestresIA()});
     if(!atropelamento)return;
     ultimoAtropelamento={...atropelamento,quandoMs:performance.now()};
     if(!batidaPendente)batidaPendente={velocidade:atropelamento.velocidade,
@@ -194,8 +229,19 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   // depender de o main passar o resumo a cada subpasso. Chamado em
   // toda transicao de ocupacao/posicao e no fim do update; sair/
   // restaurar desocupado limpa (resumo null).
+  // Callback da simulacao quebrado nao derruba transicao/quadro/
+  // dispose: getter hostil ou definirVeiculoJogador que lanca
+  // lancava o erro cru depois do estado ja comprometido (entrar
+  // ocupado sem {ok}, update no meio do frame) e no dispose
+  // impedia ate o scene.remove da mesh. Sem callback provado,
+  // segue sem registrar declarado — mesma regua do podeInteragir.
+  function definirNaSimulacao(resumo){
+    const fn=lerCampo(simulation,'definirVeiculoJogador');
+    if(typeof fn!=='function')return;
+    try{fn.call(simulation,resumo);}catch{/* declarado */}
+  }
   function registrarNaSimulacao(){
-    simulation.definirVeiculoJogador?.(resumoParaNPC());
+    definirNaSimulacao(resumoParaNPC());
   }
   // Grounding pitch/roll (prep-14 fatia B): só a mesh inclina; pos.y do
   // estado (save/cápsula/câmera) não muda. Sem dt = snap (spawn/restore/
@@ -230,13 +276,21 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   // do menu/pausa/nadando), e opcoes null lancava TypeError em vez do
   // contrato {ok,motivo} — mesma regua estrita do podeInteragirFn.
   let ultimaRestauracao=null;
+  // Fotografia isolada: retorno do restore e snapshot devolviam o
+  // objeto interno (e o array posicao) por referencia — quem
+  // mutava o retorno/snapshot adulterava o diagnostico guardado e
+  // o snapshot seguinte mentia ok/motivo/posicao. Copia rasa dos
+  // campos primitivos + posicao fatiada; null segue null.
+  const fotoUltimaRestauracao=()=>ultimaRestauracao
+    ?{...ultimaRestauracao,posicao:ultimaRestauracao.posicao.slice()}
+    :null;
   function limparTransicao(){keys.clear();passoDetectorAtropelamento(detectorAtropelamento,{ativo:false});limparColisao();zerarEstadoCamera();}
   function entrarVeiculo(opcoes={}) {
     const forcar=opcoes?.forcar===true;
     if(disposed)return{ok:false,motivo:'descartado'};
     if(state.ocupado)return{ok:true,motivo:'ja-ocupado'};
     if(!forcar&&!interacaoPermitida()){lastBlock='interacao-bloqueada';return{ok:false,motivo:'interacao-bloqueada'};}
-    const pes=player.feet;
+    const pes=pesJogador();
     if(Math.abs(state.pos.y-pes[1])>DELTA_Y_ENTRADA_MAX_M){lastBlock='altura-diferente';return{ok:false,motivo:'altura-diferente'};}
     if(!podeEntrar(state,pes,RAIO_ENTRAR_VEICULO)){lastBlock='longe-do-carro';return{ok:false,motivo:'longe-do-carro'};}
     // Parede entre jogador e carro (V5): raio 2D+deltaY nao bastam.
@@ -255,7 +309,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   // depois de achar ponto valido; cercado = continua dentro, com motivo.
   function validarPontoSaida(ponto) {
     const [x,,z]=ponto;
-    if(!player.supported(x,z))return{ok:false,motivo:'saida-sem-chao'};
+    if(!chaoSuportado(x,z))return{ok:false,motivo:'saida-sem-chao'};
     // Y amostrado do ponto; sampleGround da pista autoral nao cobre
     // calcada suportada — ai vale o Y do carro (diferenca lateral
     // pequena), nunca prender o jogador por falta de amostra.
@@ -268,9 +322,11 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
         return{ok:false,motivo:'saida-em-obstaculo'};
     }
     for(const car of carrosIA()) {
-      const direction=Array.isArray(car.direction)?car.direction
+      const directionBruta=lerCampo(car,'direction');
+      const direction=ehArray(directionBruta)?directionBruta
         :[Math.sin(state.heading),0,Math.cos(state.heading)];
-      const contato=contatoCarroPedestre({p:car.p,direction,comprimento,largura},[x,y,z]);
+      const contato=contatoCarroPedestre(
+        {p:lerCampo(car,'p'),direction,comprimento,largura},[x,y,z]);
       if(contato?.dentro)return{ok:false,motivo:'saida-em-trafego'};
     }
     return{ok:true,posicao:[x,y,z]};
@@ -307,14 +363,15 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
       overlapIaAntes=new Set();batidaPendente=null;bloqueiosContados=new Map();
       lastBlock=motivo;syncMesh();registrarNaSimulacao();
       ultimaRestauracao={ok:false,motivo,fallback:'spawn',posicao:spawn.slice(0,3)};
-      return{...ultimaRestauracao};
+      return fotoUltimaRestauracao();
     };
     // slice(0,3).every pula buraco: posicao esparsa/incompleta
     // ([5], new Array(3)) passava, x/z viravam undefined e, com
     // sampler devolvendo chao, o estado nascia envenenado sem
     // contato nenhum (contatosEnvelope devolve {}). Finito absurdo
     // idem: x=1e308 entrava cru. Densa + tetos SSOT do veiculoCore.
-    const [x,ySalvo,z]=Array.isArray(posicao)?posicao:[];
+    const [x,ySalvo,z]=ehArray(posicao)
+      ?[lerCampo(posicao,0),lerCampo(posicao,1),lerCampo(posicao,2)]:[];
     if(![x,z].every(c=>Number.isFinite(c)&&Math.abs(c)<=VEICULO_LIMITES.coordMaxM)
       ||!Number.isFinite(ySalvo)||Math.abs(ySalvo)>VEICULO_LIMITES.alturaMaxM)
       return falhar('restore-posicao-invalida');
@@ -338,7 +395,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     overlapIaAntes=new Set();batidaPendente=null;bloqueiosContados=new Map();
     lastBlock=null;syncMesh();registrarNaSimulacao();
     ultimaRestauracao={ok:true,motivo:null,fallback:null,posicao:[x,y,z]};
-    return{...ultimaRestauracao};
+    return fotoUltimaRestauracao();
   }
   // Handlers nomeados + guarda disposed: evento ja enfileirado quando o
   // dispose roda nao pode entrar/sair nem preventDefault pela instancia
@@ -482,16 +539,21 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
       if(batidasNesteQuadro.has(chave))continue;
       batidasNesteQuadro.add(chave);
       if(!overlapIaAgora.has(chave)||overlapIaAntes.has(chave))continue;
-      const dirBruta=Array.isArray(car.direction)?[car.direction[0],car.direction[2]]
-        :[state.pos.x-car.p[0],state.pos.z-car.p[2]];
+      const directionBruta=lerCampo(car,'direction');
+      const posicaoCarro=lerCampo(car,'p');
+      const dirBruta=ehArray(directionBruta)
+        ?[lerCampo(directionBruta,0),lerCampo(directionBruta,2)]
+        :[state.pos.x-lerCampo(posicaoCarro,0),
+          state.pos.z-lerCampo(posicaoCarro,2)];
       const dl=Math.hypot(dirBruta[0],dirBruta[1]);
       // Speed coagida/absurda ('5', Infinity, 1e308) virava evento e
       // snapshot com velocidade inventada/infinita: sem prova de
       // velocidade real vale parado, mesmo teto SSOT do detector de
       // batida a pe (velMax da config do veiculoCore).
-      const velocidade=Number.isFinite(car.speed)
-        &&Math.abs(car.speed)<=VEICULO_LIMITES.config.velMax[1]
-        ?Math.abs(car.speed):0;
+      const speedBruta=lerCampo(car,'speed');
+      const velocidade=Number.isFinite(speedBruta)
+        &&Math.abs(speedBruta)<=VEICULO_LIMITES.config.velMax[1]
+        ?Math.abs(speedBruta):0;
       const evento={velocidade,
         direcao:dl>0.001?[dirBruta[0]/dl,dirBruta[1]/dl]:null,
         carroId:identidade,quandoMs:performance.now()};
@@ -573,7 +635,7 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     desligarOuvinte(documento,'visibilitychange',aoBlur);
     keys.clear();batidaPendente=null;
     // NPC nao pode seguir cedendo p/ um carro que nao existe mais.
-    if(state.ocupado)simulation.definirVeiculoJogador?.(null);
+    if(state.ocupado)definirNaSimulacao(null);
     scene.remove(mesh);
     const descartados=new Set();
     mesh.traverse(o=>{
@@ -583,7 +645,10 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     });
   }
   function snapshot() {
-    return {enabled:true,disposed,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,batidasRecebidas,atropelamentos:detectorAtropelamento.eventos,ultimoAtropelamento:snapshotDetectorAtropelamento(detectorAtropelamento).ultimoEvento,ultimaBatidaRecebida:ultimaBatida?{velocidade:Math.round(ultimaBatida.velocidade*100)/100,direcao:ultimaBatida.direcao?ultimaBatida.direcao.map(v=>Math.round(v*1000)/1000):null,carroId:ultimaBatida.carroId}:null,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),interacaoPermitida:interacaoPermitida(),ultimaRestauracao,dimensoesM:[largura,altura,comprimento],distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,grounding:groundingAtual?{pitchGraus:Math.round(groundingAtual.pitch*57.2958*100)/100,rollGraus:Math.round(groundingAtual.roll*57.2958*100)/100,apoiosValidos:groundingAtual.apoiosValidos,fonteApoios:'sintetico',yVisual:Math.round(groundingAtual.yVisual*1000)/1000}:null,mesh:{fonte:'placeholder',fallback:true,motivo:'mesh-oficial-nao-ligada-prep14-fatia-c',estercoVisual:true},colisao:{envelopeM:[largura,comprimento],insetM:PARAMETROS_COLISAO_VEICULO.insetM,ultimoTipo:colisaoUltimo.tipo,profundidadeM:Math.round(colisaoUltimo.profundidade*1000)/1000,normal:colisaoUltimo.normal?colisaoUltimo.normal.map(v=>Math.round(v*1000)/1000):null,deslizando:colisaoUltimo.deslizando,subpassos:colisaoUltimo.subpassos},chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000,colisao:{...colisaoChase}}};
+    const pes=pesJogador();
+    const distJogador=Number.isFinite(pes[0])&&Number.isFinite(pes[2])
+      ?Math.hypot(state.pos.x-pes[0],state.pos.z-pes[2]):null;
+    return {enabled:true,disposed,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,batidasRecebidas,atropelamentos:detectorAtropelamento.eventos,ultimoAtropelamento:snapshotDetectorAtropelamento(detectorAtropelamento).ultimoEvento,ultimaBatidaRecebida:ultimaBatida?{velocidade:Math.round(ultimaBatida.velocidade*100)/100,direcao:ultimaBatida.direcao?ultimaBatida.direcao.map(v=>Math.round(v*1000)/1000):null,carroId:ultimaBatida.carroId}:null,nearPlayer:podeEntrar(state,pes,RAIO_ENTRAR_VEICULO),interacaoPermitida:interacaoPermitida(),ultimaRestauracao:fotoUltimaRestauracao(),dimensoesM:[largura,altura,comprimento],distanciaJogadorM:distJogador==null?null:Math.round(distJogador*10)/10,dicaEntrada:!state.ocupado&&distJogador!=null&&distJogador<=9,grounding:groundingAtual?{pitchGraus:Math.round(groundingAtual.pitch*57.2958*100)/100,rollGraus:Math.round(groundingAtual.roll*57.2958*100)/100,apoiosValidos:groundingAtual.apoiosValidos,fonteApoios:'sintetico',yVisual:Math.round(groundingAtual.yVisual*1000)/1000}:null,mesh:{fonte:'placeholder',fallback:true,motivo:'mesh-oficial-nao-ligada-prep14-fatia-c',estercoVisual:true},colisao:{envelopeM:[largura,comprimento],insetM:PARAMETROS_COLISAO_VEICULO.insetM,ultimoTipo:colisaoUltimo.tipo,profundidadeM:Math.round(colisaoUltimo.profundidade*1000)/1000,normal:colisaoUltimo.normal?colisaoUltimo.normal.map(v=>Math.round(v*1000)/1000):null,deslizando:colisaoUltimo.deslizando,subpassos:colisaoUltimo.subpassos},chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000,colisao:{...colisaoChase}}};
   }
-  return {mesh,state,spawn,entrar:entrarVeiculo,sair:sairVeiculo,restaurar,definirPodeInteragir,update,syncCamera,reset,dispose,snapshot,consumirBatidaRecebida,resumoParaNPC,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
+  return {mesh,state,spawn,entrar:entrarVeiculo,sair:sairVeiculo,restaurar,definirPodeInteragir,update,syncCamera,reset,dispose,snapshot,consumirBatidaRecebida,resumoParaNPC,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,pesJogador(),RAIO_ENTRAR_VEICULO);}};
 }

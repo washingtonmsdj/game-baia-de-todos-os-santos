@@ -30,13 +30,22 @@ const escrever = (obj, chave, valor) => {
 };
 const finito = (v) => typeof v === 'number' && Number.isFinite(v);
 // Lista fotografada por índice: não-array vale o padrão declarado,
-// elemento ilegível vale ausente, vizinho são segue valendo.
+// elemento ilegível vale ausente, vizinho são segue valendo. Teto de
+// contagem (mesma régua das listas irmãs do céu/espuma): esparsa com
+// length de dezenas de milhões (dado corrompido/hostil em
+// hideObjects/autoExcludeNames/material) travava a criação/update
+// fotografando buraco — acima do teto vale o padrão declarado, como
+// lista ilegível, nunca truncar em silêncio fingindo cobertura.
+// Lista real tem ordens de magnitude menos itens em qualquer tier
+// (GTX 750 é piso, não teto).
+const ITENS_REFLEXO_MAX = 1_000_000;
 const listaFoto = (valor, padrao) => {
   try {
     if (!Array.isArray(valor)) return padrao;
     const foto = [];
     const total = lerCampoEspuma(valor, 'length');
-    if (!Number.isInteger(total) || total < 0) return padrao;
+    if (!Number.isInteger(total) || total < 0
+      || total > ITENS_REFLEXO_MAX) return padrao;
     for (let i = 0; i < total; i++) {
       const item = lerCampoEspuma(valor, i);
       if (item !== CAMPO_ILEGIVEL_ESPUMA) foto.push(item);
@@ -555,6 +564,17 @@ export function createPlanarReflection(entrada) {
       hidden.forEach((o) => { escrever(o, 'visible', false); });
       setRenderTarget.call(renderer, target);
       render.call(renderer, scene, virtualCamera);
+    } catch {
+      // Passe que lança (contexto perdido/driver) não derruba o
+      // frame do runtime a cada gate devido nem segue amostrando
+      // a textura velha com força cheia: falha declarada como os
+      // demais ramos (força 0, skipped contado, retorno false).
+      // O próximo passe devido tenta de novo — recuperação do
+      // contexto religa sem recriar o controlador, em qualquer
+      // tier (GTX 750 é piso, não teto).
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
     } finally {
       try { setRenderTarget.call(renderer, previousTarget); } catch { /* restaura o que der */ }
       hidden.forEach((o, i) => { escrever(o, 'visible', visibility[i]); });

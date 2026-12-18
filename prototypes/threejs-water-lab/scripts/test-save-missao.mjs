@@ -92,6 +92,14 @@ t('ler detalhado/gravar/limpar; ausente != presente-invalido (C5)', () => {
   assert.deepEqual(lerSaveMissaoDetalhado(storage),
     { save: null, descartado: true, motivo: 'json-invalido' },
     'duplicada reprova nomeada, sem fabricar progresso');
+  // Save gigante (campo desconhecido perpetuado) nao e parseado
+  // inteiro na criacao do menu (~2,6 s com 5 MB de lixo): acima
+  // do teto do storage e descarte declarado, como JSON invalido.
+  mem.set(SAVE_MISSAO_KEY, JSON.stringify({ versao: 2, etapaId: 'juncao',
+    concluidas: ['olhar'], posicao: [0, 60, 0], lixo: 'x'.repeat(300000) }));
+  assert.deepEqual(lerSaveMissaoDetalhado(storage),
+    { save: null, descartado: true, motivo: 'json-invalido' },
+    'save gigante reprova sem congelar o menu');
   mem.set(SAVE_MISSAO_KEY, JSON.stringify({ versao: 9 }));
   assert.deepEqual(lerSaveMissaoDetalhado(storage),
     { save: null, descartado: true, motivo: 'schema-invalido' });
@@ -99,6 +107,14 @@ t('ler detalhado/gravar/limpar; ausente != presente-invalido (C5)', () => {
   assert.equal(limparSaveMissao(storage), true);
   assert.equal(lerSaveMissaoDetalhado(storage).save, null);
   assert.equal(lerSaveMissaoDetalhado(null).descartado, false);
+  // Storage ilegivel nao e ausencia nem descarte: quem rele o
+  // disco no Continuar (outra aba) nao pode tratar getItem que
+  // lanca como chave limpa e apagar o save ja lido.
+  assert.deepEqual(lerSaveMissaoDetalhado(
+    { getItem: () => { throw new Error('storage quebrado'); } }),
+    { save: null, descartado: false, motivo: 'storage-ilegivel' });
+  assert.deepEqual(lerSaveMissaoDetalhado({ getItem: 'false' }),
+    { save: null, descartado: false, motivo: 'storage-ilegivel' });
   // Somente-leitura (autostart C4): sem setItem/removeItem, false
   // honesto em vez de sucesso sem escrita.
   const leitura = { getItem: (k) => mem.get(k) ?? null };
@@ -606,6 +622,47 @@ t('tutorial curto salva no retorno (sequencia sem descida)', () => {
     checkpoint: { etapaId: 'retorno', posicao: [20, 0, 0] } });
   assert.equal(curta.etapaId, 'retorno',
     'checkpoint desambigua curta x completa sem etapaId explicita');
+  // Checkpoint ausente ou ainda na etapa concluida nao desambigua:
+  // vermelho sem o evento so e legitimo na curta, entao a
+  // coerencia sinal/eventos deriva o retorno — derivar 'lacerda'
+  // rejeitava o autosave curto inteiro (vermelho na descida sem
+  // evento). Com o evento, a evidencia e da completa e a
+  // derivacao canonica segue valendo.
+  for (const checkpoint of [null,
+    { etapaId: 'sinal', posicao: [20, 0, 0] }])
+    assert.equal(montarSaveMissao({
+      concluidas: ['olhar', 'juncao', 'sinal'], posicao: [20, 0, 0],
+      duracaoMs: 300, sinal: 'vermelho', checkpoint })?.etapaId,
+    'retorno', 'vermelho sem evento desambigua a curta sem checkpoint');
+  assert.equal(montarSaveMissao({
+    concluidas: ['olhar', 'sinal'], posicao: [20, 0, 0],
+    sinal: 'vermelho', checkpoint: null })?.etapaId, 'retorno',
+  'curta sem Juncao idem');
+  // Completa sem Juncao sem checkpoint desambiguador: derivar pela
+  // posicao na sequencia com Juncao repetia a etapa concluida
+  // ('sinal'/'lacerda') e o autosave inteiro voltava null, embora
+  // a proxima fosse inequivoca (mercado/retorno) ou a preferencia
+  // canonica pela completa decidisse (lacerda x retorno curto).
+  for (const checkpoint of [null,
+    { etapaId: 'lacerda', posicao: [20, 0, 0] }])
+    assert.equal(montarSaveMissao({
+      concluidas: ['olhar', 'sinal', 'lacerda'], posicao: [20, 0, 0],
+      sinal: 'verde', checkpoint })?.etapaId, 'mercado',
+    'sem Juncao apos a descida deriva mercado sem checkpoint');
+  assert.equal(montarSaveMissao({
+    concluidas: ['olhar', 'sinal', 'lacerda', 'mercado'],
+    posicao: [20, 0, 0], sinal: 'verde', duracaoMs: 1000,
+    entregaAtivaMs: 500, checkpoint: null })?.etapaId, 'retorno',
+  'sem Juncao apos a entrega deriva retorno sem checkpoint');
+  assert.equal(montarSaveMissao({
+    concluidas: ['olhar', 'sinal'], posicao: [20, 0, 0],
+    sinal: 'verde', checkpoint: null })?.etapaId, 'lacerda',
+  'sem Juncao apos o sinal prefere a descida, como o prefixo com Juncao');
+  assert.equal(montarSaveMissao({
+    concluidas: ['olhar', 'juncao', 'sinal'], posicao: [20, 0, 0],
+    sinal: 'vermelho', eventos: { vermelhos: 1 },
+    checkpoint: null })?.etapaId, 'lacerda',
+  'vermelho com evento segue derivando a descida');
   assert.ok(resumoSaveMissao(curta).texto.includes('Volte ao Início'),
     'cartao do menu aceita a mesma sequencia');
   // Sem Juncao ou sem Sinal no dado, idem (etapas omitidas no meio).

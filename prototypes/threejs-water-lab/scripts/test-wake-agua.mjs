@@ -268,6 +268,21 @@ test('carimbo futuro não mantém wake ativo; estado/snapshot malformado é vazi
   assert.deepEqual(amostrarWake(0, -10,
     { ...semBarco, historico: [...noTeto, [0, -10, tempo, 1]] },
     tempo, 1), { espuma: 0, turbidez: 0 });
+  // Escalares absurdos no snapshot manual: o setter GPU clampa
+  // velocidade ±9/alcance ≤64/raio ≤50 km nos uniformes, mas o
+  // espelho CPU lia os crus e divergia (alcance 1e308 dobrava a
+  // turbidez, velocidade 1e308 esticava o λ). Amostra absurda =
+  // amostra no teto do domínio, exata.
+  const noTetoEscalar = {
+    ...snap,
+    barco: { ...snap.barco, velocidade: 9, alcanceM: 64 },
+    centro: { ...snap.centro, raioM: 50000 },
+  };
+  assert.deepEqual(amostrarWake(0, -20, {
+    ...snap,
+    barco: { ...snap.barco, velocidade: 1e308, alcanceM: 1e308 },
+    centro: { ...snap.centro, raioM: 1e308 },
+  }, tempo, 1), amostrarWake(0, -20, noTetoEscalar, tempo, 1));
   // Caminho válido inalterado.
   assert.ok(amostrarWake(0, -12, snap, tempo, 1).turbidez > 0.15);
 });

@@ -17,6 +17,19 @@
 //   CPU/long-frames/escala — GPU da VM não é o piso (GTX 750, PC focado);
 // - fallback declarado, buildCanonico != 'v0', approved != false e, em
 //   aceite, janela sem foco/oculta reprovam mesmo com FPS bonito.
+import { PIXEL_RATIO_MIN } from '../src/pixelRatioAtual.js';
+import { ESCALAS_QUALIDADE, FRAME_MS_MIN } from '../src/qualidadeAdaptativa.js';
+
+// Degraus da escala medida, derivados do SSOT do produtor: a
+// escala do snapshot adaptativo só assume ESCALAS_QUALIDADE
+// (hoje 1/0,85/0,7) — abaixo do menor degrau E entre degraus
+// (0,99/0,71) é medição impossível, não qualidade degradada:
+// faixa contínua aprovava escala que o produtor nunca emite
+// pelo teto "min" do aceite calibrado. Derivar (não copiar os
+// degraus) faz um tier futuro alargar o domínio sozinho, em
+// qualquer hardware: GTX 750 é piso de referência, não teto.
+const ESCALA_QUALIDADE_MIN = Math.min(...ESCALAS_QUALIDADE);
+const escalaDoProdutor = (v) => ESCALAS_QUALIDADE.includes(v);
 
 const teto = (valor, origem, calibrado, nota = null) =>
   ({ valor, origem, calibrado, ...(nota ? { nota } : {}) });
@@ -153,7 +166,8 @@ const fotografarTeto = (bruto) => {
 
 // Domínio físico de cada teto (mesma família dos tetos de sanidade
 // do qualidadeAdaptativa/pixelRatioAtual: FPS <= 1000, pixelRatio
-// <= 4): teto finito fora do domínio é régua quebrada — fpsMedianoMin
+// entre PIXEL_RATIO_MIN e 4): teto finito fora do domínio é régua
+// quebrada — fpsMedianoMin
 // negativo, frameMsP95Max 1e308 ou escalaQualidadeMin -1 aprovavam
 // medição péssima em aceite, e maxCalls 1e308 no gate D anulava o
 // teto. [min, max, minExclusivo]; tetos generosos p/ v2 calibrar,
@@ -167,7 +181,7 @@ const DOMINIO_TETO = {
   escala: [0, 1, true],
   bytes: [0, 1e12, true],
   bootMs: [0, 600_000, true],
-  pixelRatio: [0, 4, true],
+  pixelRatio: [PIXEL_RATIO_MIN, 4, false],
 };
 const valorNoDominio = (valor, [min, max, minExclusivo]) => finito(valor)
   && valor <= max && (minExclusivo ? valor > min : valor >= min);
@@ -382,8 +396,16 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
     // reprova nomeado nos dois modos, mesmo com teto não calibrado.
     // Sem isto, valor negativo passava em todo teto "max" e o aceite
     // aprovava com frameMsP95/calls/chunk negativos.
-    if (faixa && (valor < faixa.min || (faixa.minExclusivo && valor === faixa.min) || valor > faixa.max)) {
-      falhas.push(`${rotulo}: valor impossível ${valor} (esperado ${faixa.minExclusivo ? '>' : '>='} ${faixa.min}${faixa.max !== Infinity ? ` e <= ${faixa.max}` : ''})`);
+    // Contagem (calls/triângulos/bytes) fracionária é a mesma
+    // medição impossível do drawsExtras/gate D: produtor conta
+    // inteiro, e 450,5 calls aprovava o aceite em silêncio.
+    if (faixa && (valor < faixa.min || (faixa.minExclusivo && valor === faixa.min) || valor > faixa.max
+      || (faixa.contagem && !Number.isInteger(valor))
+      || (faixa.valores && !faixa.valores.includes(valor)))) {
+      const esperado = faixa.valores
+        ? `um de ${faixa.valores.join('/')}`
+        : `${faixa.minExclusivo ? '>' : '>='} ${faixa.min}${faixa.max !== Infinity ? ` e <= ${faixa.max}` : ''}`;
+      falhas.push(`${rotulo}: valor impossível ${valor} (esperado ${esperado})`);
       return;
     }
     if (!t || t.valor === null || t.valor === undefined) {
@@ -420,24 +442,49 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
     if (cenaDef.canonica !== true && cena.buildCanonico !== undefined && cena.buildCanonico !== null)
       avisos.push(`cena ${nomeEco}: variante declarada com buildCanonico=${textoSeguro(cena.buildCanonico)} (esperado null)`);
     const t = orc.tetosCena;
-    // Medição acima do domínio físico (DOMINIO_TETO, a mesma
+    // Medição fora do domínio físico (DOMINIO_TETO, a mesma
     // régua dos tetos) é impossível, não só estouro de teto:
-    // FPS 1e308 aprovava pelo "min", e frame/cpu/boot/chunk/
+    // FPS 1e308 aprovava pelo "min", frame/cpu/boot/chunk/
     // bytes/calls 1e308 aprovavam o aceite com teto não
-    // calibrado/sem teto (só aviso). Domínios generosos p/
+    // calibrado/sem teto (só aviso) e pixelRatioFinal 1e-308
+    // aprovava pelo "max", embora o produtor nunca aplique
+    // abaixo de PIXEL_RATIO_MIN. Idem escalaQualidadeFinal fora
+    // dos degraus de ESCALAS_QUALIDADE (1e-308/0,5 abaixo do
+    // menor; 0,99/0,71 entre degraus): a faixa contínua
+    // aprovava no aceite calibrado escala que o produtor nunca
+    // emite, fingindo medição sã.
+    // Domínios generosos p/
     // qualquer jogador/hardware (escalável; GTX 750 é piso,
     // não teto) — valor são acima do teto segue aviso/falha
     // conforme calibração, como antes.
-    conferir(`cena ${nomeEco} fpsMediano`, cena.fpsMediano, t.fpsMedianoMin, 'min', 'fpsMedianoMin', { min: 0, max: DOMINIO_TETO.fps[1] });
-    conferir(`cena ${nomeEco} frameMsP95`, cena.frameMsP95, t.frameMsP95Max, 'max', 'frameMsP95Max', { min: 0, max: DOMINIO_TETO.ms[1] });
+    // FPS mediano zerado é cena sem medida, não FPS baixo: o
+    // produtor só publica 0 antes da 1ª janela de 1 s (ou parado
+    // no menu/pausa); depois disso frames/frameSeconds é sempre
+    // > 0. Era o elo restante dos zerados abaixo — domínio
+    // >= 0 aprovava o aceite (ok:true) com fpsMediano 0 em todas
+    // as cenas, só aviso do teto não calibrado, fingindo cena
+    // desenhada (calls/frame sãos ao lado) sem FPS medido atrás.
+    // FPS positivo baixo segue só estourando o teto "min" como
+    // antes (aviso/falha conforme calibração): é sanidade do
+    // dado, não piso de qualidade novo — GTX 750 é piso, não teto.
+    conferir(`cena ${nomeEco} fpsMediano`, cena.fpsMediano, t.fpsMedianoMin, 'min', 'fpsMedianoMin', { min: 0, minExclusivo: true, max: DOMINIO_TETO.fps[1] });
+    conferir(`cena ${nomeEco} frameMsP95`, cena.frameMsP95, t.frameMsP95Max, 'max', 'frameMsP95Max', { min: FRAME_MS_MIN, max: DOMINIO_TETO.ms[1] });
     conferir(`cena ${nomeEco} cpuMsP95`, cena.cpuMsP95, t.cpuMsP95Max, 'max', 'cpuMsP95Max', { min: 0, max: DOMINIO_TETO.ms[1] });
-    conferir(`cena ${nomeEco} callsMax`, cena.callsMax, cenaDef.callsMax, 'max', 'callsMax', { min: 0, max: DOMINIO_TETO.calls[1] });
-    conferir(`cena ${nomeEco} triangulosMax`, cena.triangulosMax, t.triangulosMax, 'max', 'triangulosMax', { min: 0, max: DOMINIO_TETO.triangulos[1] });
+    // Máximo zerado de calls/triângulos é cena sem nada desenhado
+    // (mesma régua do gate D: maior <= 0 reprova) — domínio >= 0
+    // aprovava o aceite calibrado com a cena vazia fingindo
+    // medição, pois zero passa em todo teto "max". Amostra
+    // individual zerada na agregação segue possível; o máximo da
+    // cena medida, não. Idem boot/chunk zerados abaixo: duração/
+    // bytes do produtor nunca são 0. cpuMsP95/longFramesPct
+    // zerados seguem legítimos (custo sub-ms, nenhum long frame).
+    conferir(`cena ${nomeEco} callsMax`, cena.callsMax, cenaDef.callsMax, 'max', 'callsMax', { min: 0, minExclusivo: true, max: DOMINIO_TETO.calls[1], contagem: true });
+    conferir(`cena ${nomeEco} triangulosMax`, cena.triangulosMax, t.triangulosMax, 'max', 'triangulosMax', { min: 0, minExclusivo: true, max: DOMINIO_TETO.triangulos[1], contagem: true });
     conferir(`cena ${nomeEco} longFramesPct`, cena.longFramesPct, t.longFramesPctMax, 'max', 'longFramesPctMax', { min: 0, max: 100 });
-    conferir(`cena ${nomeEco} escalaQualidadeFinal`, cena.escalaQualidadeFinal, t.escalaQualidadeMin, 'min', 'escalaQualidadeMin', { min: 0, max: 1, minExclusivo: true });
+    conferir(`cena ${nomeEco} escalaQualidadeFinal`, cena.escalaQualidadeFinal, t.escalaQualidadeMin, 'min', 'escalaQualidadeMin', { min: ESCALA_QUALIDADE_MIN, max: DOMINIO_TETO.escala[1], valores: ESCALAS_QUALIDADE });
     conferir(`cena ${nomeEco} pixelRatioFinal`, cena.pixelRatioFinal,
       { valor: orc.pixelRatioMax, origem: 'hardware-alvo', calibrado: true },
-      'max', 'pixelRatioFinal', { min: 0, max: DOMINIO_TETO.pixelRatio[1], minExclusivo: true });
+      'max', 'pixelRatioFinal', { min: DOMINIO_TETO.pixelRatio[0], max: DOMINIO_TETO.pixelRatio[1] });
     porCena[nome] = { ok: falhas.length === falhasAntes };
   }
   for (const nome of m.nomesCenas) {
@@ -450,15 +497,15 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
   } else {
     // duracaoMs da medição é o p95 das repetições (teto é p95); p50 vai
     // registrado à parte no relatório do bench.
-    conferir('boot duracaoMs (p95)', m.boot.duracaoMs, orc.boot.duracaoMsMax, 'max', 'bootDuracao', { min: 0, max: DOMINIO_TETO.bootMs[1] });
-    conferir('boot bytesAteJogavel', m.boot.bytesAteJogavel, orc.boot.bytesAteJogavelMax, 'max', 'bootBytes', { min: 0, max: DOMINIO_TETO.bytes[1] });
+    conferir('boot duracaoMs (p95)', m.boot.duracaoMs, orc.boot.duracaoMsMax, 'max', 'bootDuracao', { min: 0, minExclusivo: true, max: DOMINIO_TETO.bootMs[1] });
+    conferir('boot bytesAteJogavel', m.boot.bytesAteJogavel, orc.boot.bytesAteJogavelMax, 'max', 'bootBytes', { min: 0, minExclusivo: true, max: DOMINIO_TETO.bytes[1], contagem: true });
   }
-  conferir('chunk inicialGzipBytes', m.chunk.inicialGzipBytes, orc.chunk.inicialGzipBytesMax, 'max', 'chunkInicial', { min: 0, max: DOMINIO_TETO.bytes[1] });
+  conferir('chunk inicialGzipBytes', m.chunk.inicialGzipBytes, orc.chunk.inicialGzipBytesMax, 'max', 'chunkInicial', { min: 0, minExclusivo: true, max: DOMINIO_TETO.bytes[1], contagem: true });
   // Rapier sem chunk próprio (pré-Fase C) é registro honesto, não falha:
   // null declarado vira aviso; número acima do teto segue a regra normal.
   if (m.chunk.rapierGzipBytes === null || m.chunk.rapierGzipBytes === undefined)
     avisos.push('chunk rapierGzipBytes: sem chunk próprio ainda (Fase C pendente), só registro');
-  else conferir('chunk rapierGzipBytes', m.chunk.rapierGzipBytes, orc.chunk.rapierGzipBytesMax, 'max', 'chunkRapier', { min: 0, max: DOMINIO_TETO.bytes[1] });
+  else conferir('chunk rapierGzipBytes', m.chunk.rapierGzipBytes, orc.chunk.rapierGzipBytesMax, 'max', 'chunkRapier', { min: 0, minExclusivo: true, max: DOMINIO_TETO.bytes[1], contagem: true });
 
   return {
     ok: falhas.length === 0, falhas, avisos, porCena,
@@ -494,28 +541,89 @@ export function agregarAmostras(amostras) {
     amostra && typeof amostra === 'object'
       ? Object.fromEntries(campos.map((campo) => [campo, ler(amostra, campo)]))
       : {}));
-  const campo = (k) => a.map((s) => s[k]).filter(finito);
+  // Domínio físico por campo (mesma régua do gate D/DOMINIO_TETO):
+  // amostra finita impossível (fps -100/1e308, calls/frame
+  // negativos) era só mais um número na mediana/máximo e sumia —
+  // sonda: fps [-100,30,30,30] agregava mediano 30 e o aceite
+  // aprovava snapshot corrompido como medição. Impossível em
+  // qualquer amostra vale agregado null, que reprova nomeado rio
+  // abaixo; ausente/null segue fora da conta, como antes.
+  // Domínios generosos p/ qualquer jogador/hardware (GTX 750 é
+  // piso, não teto): é sanidade do dado, não teto de qualidade.
+  const contagemAmostra = (teto) => (v) => Number.isInteger(v) && v >= 0 && v <= teto;
+  const DOMINIO_AMOSTRA = {
+    fps: (v) => v >= 0 && v <= DOMINIO_TETO.fps[1],
+    // Piso do produtor (FRAME_MS_MIN): p95 presente abaixo de
+    // 1 ms não vem do perfSnapshot — agregava 0 e o aceite
+    // aprovava pelo teto "max". CPU segue >= 0 (custo sub-ms é
+    // medição legítima); no piso exato segue válido em qualquer
+    // tier/hardware (monitor rápido não é absurdo).
+    frameMsP95: (v) => v >= FRAME_MS_MIN && v <= DOMINIO_TETO.ms[1],
+    cpuMsP95: (v) => v >= 0 && v <= DOMINIO_TETO.ms[1],
+    calls: contagemAmostra(DOMINIO_TETO.calls[1]),
+    triangles: contagemAmostra(DOMINIO_TETO.triangulos[1]),
+    geometries: contagemAmostra(1_000_000),
+    textures: contagemAmostra(1_000_000),
+    programs: contagemAmostra(1_000_000),
+  };
+  const campo = (k) => {
+    const v = a.map((s) => s[k]).filter(finito);
+    const valido = DOMINIO_AMOSTRA[k];
+    return valido && v.some((x) => !valido(x)) ? null : v;
+  };
   // Sem spread: Math.max(...v) estoura a pilha com amostra longa.
   const max = (k) => {
     const v = campo(k);
-    return v.length ? v.reduce((maior, x) => Math.max(maior, x)) : null;
+    return v?.length ? v.reduce((maior, x) => Math.max(maior, x)) : null;
+  };
+  // Escala/pixelRatio finais idem: impossível em qualquer amostra
+  // (escala 2, abaixo do menor degrau ou entre degraus de
+  // ESCALAS_QUALIDADE — 0,99 no meio somia atrás do final são —,
+  // pixelRatio 1e308 ou abaixo de PIXEL_RATIO_MIN no meio da
+  // cena) não some atrás de um último valor são.
+  const finalValido = (k, valido) => {
+    const v = a.map((s) => s[k]).filter(finito);
+    if (v.some((x) => !valido(x))) return null;
+    const ultimo = a[a.length - 1]?.[k];
+    return finito(ultimo) ? ultimo : null;
   };
   const primeira = a[0] ?? {};
   const ultima = a[a.length - 1] ?? {};
-  const dLong = finito(ultima.longFrames) && finito(primeira.longFrames)
-    ? ultima.longFrames - primeira.longFrames : null;
   // Denominador é o total monotônico: `samples` do perfSnapshot é a
   // janela capada (240) e satura — delta dele dava % null ou
   // fabricado alto (48% medido em sonda p/ ~3% real). Gravação
   // antiga sem totalSamples cai p/ samples, declarado pelo campo.
   const chaveTotal = finito(ultima.totalSamples) && finito(primeira.totalSamples)
     ? 'totalSamples' : 'samples';
-  const dSamples = finito(ultima[chaveTotal]) && finito(primeira[chaveTotal])
+  // Contadores do produtor são inteiros >= 0 e monotônicos em
+  // TODAS as amostras, não só nos extremos: reset no meio da cena
+  // (HMR/reload recriando o perfSnapshot) com recuperação acima do
+  // valor inicial fabricava % plausível — sonda: 94 long/100
+  // frames antes do reset + 35/1800 depois saía 3,2% em vez de
+  // ~6,8%, e contadores fracionários/negativos idem (1% fingido).
+  // Amostra sem contador, contador que anda p/ trás ou delta de
+  // long maior que o de amostras (long é subconjunto do total)
+  // vale % null, que reprova nomeado rio abaixo — nunca o delta
+  // dos extremos fingindo a cena inteira. O subconjunto também
+  // vale absoluto em cada amostra com totalSamples: long 1000
+  // em total 100 seguido de 1001 em 10000 é monotônico e o delta
+  // (1/9900) fabricava 0,01% de snapshot corrompido. No fallback
+  // antigo (samples capado) long cumulativo pode passar da janela
+  // legitimamente, então lá só o delta manda, como antes.
+  const contagem = (v) => Number.isSafeInteger(v) && v >= 0;
+  const contadoresValidos = a.length > 0 && a.every((s, i) => (
+    contagem(s.longFrames) && contagem(s[chaveTotal])
+    && (chaveTotal !== 'totalSamples' || s.longFrames <= s.totalSamples)
+    && (i === 0 || (s.longFrames >= a[i - 1].longFrames
+      && s[chaveTotal] >= a[i - 1][chaveTotal]))));
+  const dLong = contadoresValidos
+    ? ultima.longFrames - primeira.longFrames : null;
+  const dSamples = contadoresValidos
     ? ultima[chaveTotal] - primeira[chaveTotal] : null;
   return {
     amostras: a.length,
     fpsMediano: mediana(campo('fps')),
-    fpsMin: campo('fps').length
+    fpsMin: campo('fps')?.length
       ? campo('fps').reduce((menor, x) => Math.min(menor, x)) : null,
     frameMsP95: max('frameMsP95'),
     cpuMsP95: max('cpuMsP95'),
@@ -525,12 +633,18 @@ export function agregarAmostras(amostras) {
     geometriesMax: max('geometries'),
     texturesMax: max('textures'),
     programsMax: max('programs'),
-    // dLong negativo = contador resetado no meio da cena: % negativo
-    // passava no teto em silêncio; vira null (reprova nomeado).
-    longFramesPct: dLong !== null && dLong >= 0 && dSamples > 0 ? (dLong / dSamples) * 100 : null,
-    escalaQualidadeFinal: finito(ultima.escala) ? ultima.escala : null,
-    pixelRatioFinal: finito(ultima.pixelRatio) ? ultima.pixelRatio : null,
-    contextLostAlgum: a.some((s) => s?.contextLost === true),
+    longFramesPct: dLong !== null && dSamples > 0 && dLong <= dSamples
+      ? (dLong / dSamples) * 100 : null,
+    escalaQualidadeFinal: finalValido('escala', escalaDoProdutor),
+    pixelRatioFinal: finalValido('pixelRatio',
+      (v) => v >= DOMINIO_TETO.pixelRatio[0]
+        && v <= DOMINIO_TETO.pixelRatio[1]),
+    // Só false explícito em todas as amostras prova contexto são
+    // (mesma régua estrita do focoSempre e do avaliarOrcamento):
+    // campo ausente/null/coagido ou cena sem amostras virava
+    // contextLost=false inventado no bench e o aceite aprovava
+    // sem o snapshot expor o contexto. Não provado reprova.
+    contextLostAlgum: !(a.length > 0 && a.every((s) => s?.contextLost === false)),
     focoSempre: a.length > 0 && a.every((s) => s?.foco === true && s?.visibilityState === 'visible'),
   };
 }

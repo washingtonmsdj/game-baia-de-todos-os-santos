@@ -8,7 +8,8 @@ import { createServer } from 'node:http';
 import {
   PARAMETROS_CANONICO_V0, QUERY_CANONICA_V0_AUTOMACAO, urlCanonicaAutomacao,
   urlNegativo, VARIANTES_NEGATIVO, avaliarConfigEfetiva, duracoesBoot,
-  decidirExitCode, montarRelatorio, validarArgsSmokeCanonico, validarArgsBenchCanonico,
+  decidirExitCode, montarRelatorio, falhasDeclaradasBench,
+  validarArgsSmokeCanonico, validarArgsBenchCanonico,
   selecionarPaginaAttach, esperarHttpCanonico, buscarJsonComPrazo,
   conectarCdpCanonico,
 } from './smoke-canonico-core.mjs';
@@ -54,19 +55,21 @@ function snapshotValido() {
         vida: { optIn: true, enabled: true, erro: null,
           errosTintSector: 0, erroTintSector: null },
         instancing: { optIn: true },
-        autostart: true,
+        autostart: true, persistencia: 'somente-leitura',
       },
     },
     water: { enabled: true, level: 0.35, heightAtPlayer: 0.4,
-      audio: { enabled: true, state: 'locked', erro: null } },
+      dados: { foundation: { loaded: true, erro: null },
+        shoreEdge: { loaded: true, erro: null }, fetchComSinal: true },
+      audio: { enabled: true, state: 'locked', muted: false, erro: null } },
     visualLife: { enabled: true, clima: 'dia', propsSource: 'rede-autoral-calcadas' },
     carAsset: { url: 'car.glb', loaded: true, fallback: false, reason: null },
-    urbanSlice: { fonte: 'release', release: 'release-sintetica',
-      url: '/world/releases/release-sintetica/urban_slice.json',
-      sha256: 'abc123', bytes: 123, status: 'terrain_review', erro: null },
+    urbanSlice: { fonte: 'release', release: '0123456789abcdef0123',
+      url: '/world/releases/0123456789abcdef0123/urban_slice.json',
+      sha256: 'b'.repeat(64), bytes: 123, status: 'terrain_review', erro: null },
     contextLost: false,
-    release: 'release-sintetica',
-    source: { sha256: 'abc123' },
+    release: '0123456789abcdef0123',
+    source: { sha256: 'a'.repeat(64) },
     omittedAssets: [],
     rotaMissao: { loaded: true, approved: false, status: 'candidate',
       motivo: null, url: '/data/missao-corredor-rota.json' },
@@ -286,13 +289,64 @@ ok('props rotas-corredor e audio em erro reprovam nomeando campo (#9/#11)', () =
     [(s) => { s.configEfetiva.resolvido.audio.estado = 'contexto-fechado'; }, 'resolvido.audio.estado'],
     [(s) => { s.water.audio.state = 'descartado'; }, 'water.audio.state'],
     [(s) => { s.water.audio.state = 'closed'; }, 'water.audio.state'],
+    // Mudo persistido mascarado pelo estado sem gesto: chuva declara
+    // 'aguardando-gesto' e água 'locked' mesmo silenciadas — só o
+    // campo muted denuncia (sonda 18/12: as duas passavam verdes).
+    [(s) => { s.configEfetiva.resolvido.audio.muted = true; }, 'resolvido.audio.muted'],
+    [(s) => { s.configEfetiva.resolvido.audio.estado = 'silenciado'; }, 'resolvido.audio.estado'],
+    [(s) => { s.water.audio.muted = true; }, 'water.audio.muted'],
+    // Estado fora do vocabulário do produtor também reprova: a lista
+    // negra deixava inventado/gigante (chuva) e 'desconhecido' de
+    // contexto ilegível (água) verdes fingindo proveniência.
+    [(s) => { s.configEfetiva.resolvido.audio.estado = 'tocando-inventado'; }, 'resolvido.audio.estado'],
+    [(s) => { s.configEfetiva.resolvido.audio.estado = 'x'.repeat(100000); }, 'resolvido.audio.estado'],
+    [(s) => { s.water.audio.state = 'desconhecido'; }, 'water.audio.state'],
+    [(s) => { s.water.audio.state = 'tocando-inventado'; }, 'water.audio.state'],
   ]) {
     const mudo = variante(mutar);
     assert.equal(mudo.ok, false, campo);
     assert.ok(campos(mudo).includes(campo), campo);
   }
-  // Sem gesto segue aceito nas duas fontes (automação não tem gesto).
+  // Sem gesto segue aceito nas duas fontes (automação não tem gesto);
+  // suspenso/running do vocabulário são idem (pausa/attach focado).
   assert.equal(avaliarConfigEfetiva(snapshotValido(), LIMPO).ok, true);
+  const suspenso = variante((s) => {
+    s.configEfetiva.resolvido.audio.estado = 'suspenso';
+    s.water.audio.state = 'suspended';
+  });
+  assert.equal(suspenso.ok, true, JSON.stringify(suspenso.violacoes));
+  const tocando = variante((s) => {
+    s.configEfetiva.resolvido.audio.estado = 'fora-da-chuva';
+    s.water.audio.state = 'running';
+  });
+  assert.equal(tocando.ok, true, JSON.stringify(tocando.violacoes));
+});
+
+ok('sha fingido, propsSource inventado e persistencia gravando reprovam', () => {
+  // Resíduos da sonda 18/12: source.sha256 só exigia texto não-vazio
+  // ('abc123'/gigante verdes), propsSource aceitava por prefixo
+  // (rede-autoral-inventada verde; produtor só emite os dois valores
+  // exatos) e resolvido.persistencia não era afirmada (localStorage
+  // em autostart e ausente verdes fingindo somente-leitura).
+  for (const [mutar, campo] of [
+    [(s) => { s.source.sha256 = 'abc123'; }, 'source.sha256'],
+    [(s) => { s.source.sha256 = 'a'.repeat(100000); }, 'source.sha256'],
+    [(s) => { s.source.sha256 = 'A'.repeat(64); }, 'source.sha256'],
+    [(s) => { s.visualLife.propsSource = 'rede-autoral-inventada'; }, 'visualLife.propsSource'],
+    [(s) => { s.visualLife.propsSource = 'corredor-autoral-x'; }, 'visualLife.propsSource'],
+    [(s) => { s.configEfetiva.resolvido.persistencia = 'localStorage'; }, 'resolvido.persistencia'],
+    [(s) => { delete s.configEfetiva.resolvido.persistencia; }, 'resolvido.persistencia'],
+  ]) {
+    const r = variante(mutar);
+    assert.equal(r.ok, false, campo);
+    assert.ok(campos(r).includes(campo), campo);
+  }
+  // Controles sãos: corredor autoral exato e sha 64-hex seguem verdes.
+  const corredor = variante((s) => {
+    s.visualLife.propsSource = 'corredor-autoral-calcadas';
+    s.source.sha256 = '0123456789abcdef'.repeat(4);
+  });
+  assert.equal(corredor.ok, true, JSON.stringify(corredor.violacoes));
 });
 
 ok('carro em fallback (ponteiro LFS) reprova nomeando carAsset', () => {
@@ -330,6 +384,28 @@ ok('urban slice em fallback-data reprova nomeando urbanSlice', () => {
   const semSlice = variante((s) => { delete s.urbanSlice; });
   assert.equal(semSlice.ok, false);
   assert.ok(campos(semSlice).includes('urbanSlice.fonte'));
+  // Proveniência fingida com fonte:'release': sha fora do 64-hex do
+  // produtor, slice de outra release, url fora da pasta da release
+  // e release do pacote fora do 20-hex do package_world reprovam
+  // nomeando o campo (sonda 18/12: todos passavam).
+  const fingidos = [
+    [(s) => { s.urbanSlice.sha256 = 'abc123'; }, 'urbanSlice.sha256'],
+    [(s) => { s.urbanSlice.sha256 = 'B'.repeat(64); }, 'urbanSlice.sha256'],
+    [(s) => { s.urbanSlice.release = 'f'.repeat(20); }, 'urbanSlice.release'],
+    [(s) => { s.urbanSlice.url = '/data/urban_slice.json'; }, 'urbanSlice.url'],
+    [(s) => { s.release = 12345; }, 'release'],
+    [(s) => { s.release = 'release-sintetica'; }, 'release'],
+    [(s) => { delete s.release; }, 'release'],
+  ];
+  for (const [mutar, campo] of fingidos) {
+    const v = variante(mutar);
+    assert.equal(v.ok, false, campo);
+    assert.ok(campos(v).includes(campo), campo);
+  }
+  // Eco do obtido gigante truncado: relatório não incha.
+  const gigante = variante((s) => { s.release = 'x'.repeat(100000); });
+  const violacao = gigante.violacoes.find((v) => v.campo === 'release');
+  assert.ok(violacao && String(violacao.obtido).length < 100);
 });
 
 ok('asset omitido do pacote reprova nomeando omittedAssets', () => {
@@ -428,6 +504,23 @@ ok('rede viária em fallback reprova nomeando roadNetwork', () => {
   const semRede = variante((s) => { delete s.roadNetwork; });
   assert.equal(semRede.ok, false);
   assert.ok(campos(semRede).includes('roadNetwork.loaded'));
+  // Coerência fingida: loaded/fonte sãos com erro de validação,
+  // schema inventado e rotas vazias/sem aresta media verde — o
+  // produtor (resumirRedeRuntime/gerarRotasIa) nunca emite isso.
+  for (const [mutar, campo] of [
+    [(s) => { s.roadNetwork.erros = ['grafo desconectado 1/99']; },
+      'roadNetwork.erros'],
+    [(s) => { s.roadNetwork.schema = 'inventado'; }, 'roadNetwork.schema'],
+    [(s) => { s.roadNetwork.rotasIa.rotas = []; },
+      'roadNetwork.rotasIa.rotas'],
+    [(s) => {
+      s.roadNetwork.rotasIa.rotas = [{ id: 'main', arestas: 0, length_m: 0 }];
+    }, 'roadNetwork.rotasIa.rotas'],
+  ]) {
+    const fingida = variante(mutar);
+    assert.equal(fingida.ok, false, campo);
+    assert.ok(campos(fingida).includes(campo), campo);
+  }
   assert.equal(avaliarConfigEfetiva(snapshotValido(), LIMPO).ok, true);
 });
 
@@ -476,6 +569,32 @@ ok('rede de calçada não carregada/aprovada reprova nomeando pedestrianGraph', 
   const semRede = variante((s) => { delete s.pedestrianGraph; });
   assert.equal(semRede.ok, false);
   assert.ok(campos(semRede).includes('pedestrianGraph.loaded'));
+  assert.equal(avaliarConfigEfetiva(snapshotValido(), LIMPO).ok, true);
+});
+
+ok('dados da margem da água em fallback reprova nomeando water.dados', () => {
+  // O snapshot expõe water.dados (foundation/shoreEdge de
+  // createWaterRuntime) justamente p/ distinguir a coastline/borda
+  // do cais carregadas da degradação declarada (404 vira
+  // loaded:false + erro e a margem segue sem coastline/só
+  // coastline, com a água enabled), mas ninguém afirmava: os dois
+  // 404 media verde no canônico com water=1, contra o "zero
+  // fallback" de docs/BUILD_CANONICO.md (mesma régua do
+  // carAsset/urbanSlice/pedestrianGraph).
+  const r = variante((s) => {
+    s.water.dados = { foundation: { loaded: false, erro: 'http-404' },
+      shoreEdge: { loaded: false, erro: 'http-404' }, fetchComSinal: true };
+  });
+  assert.equal(r.ok, false);
+  for (const campo of ['water.dados.foundation.loaded',
+    'water.dados.foundation.erro', 'water.dados.shoreEdge.loaded',
+    'water.dados.shoreEdge.erro']) {
+    assert.ok(campos(r).includes(campo), campo);
+  }
+  const semDados = variante((s) => { delete s.water.dados; });
+  assert.equal(semDados.ok, false);
+  assert.ok(campos(semDados).includes('water.dados.foundation.loaded'));
+  assert.ok(campos(semDados).includes('water.dados.shoreEdge.loaded'));
   assert.equal(avaliarConfigEfetiva(snapshotValido(), LIMPO).ok, true);
 });
 
@@ -586,6 +705,54 @@ ok('exit code: 2 infra, 1 reprovação/console/gate, D só se exigido', () => {
   assert.equal(decidirExitCode({ gates: null }), 1);
 });
 
+ok('bench: violação de configuração e erro de console reprovam o veredito', () => {
+  // O bench coletava consoleErrors e violacoesConfig, mas o veredito
+  // só recebia o filtro de fallback: exceção durante a cena, céu/IBL
+  // degradado, asset omitido e até approved=true saíam no relatório
+  // com exit 0, contra o "reprova configuração" do cabeçalho do bench
+  // (o smoke já reprova console via decidirExitCode).
+  assert.deepEqual(falhasDeclaradasBench([], [], []), []);
+  const falhas = falhasDeclaradasBench([
+    { campo: 'resolvido.ceu.ibl.ativo', motivo: 'IBL inativo' },
+    { campo: 'omittedAssets', motivo: 'asset omitido do pacote' },
+    { campo: 'configEfetiva.approved', motivo: 'smoke nunca aprova candidata' },
+    { campo: 'carAsset.fallback', motivo: 'fallback do asset do carro' },
+  ], ['Uncaught TypeError: boom'], ['carAsset.fallback']);
+  // Fallback já contado no orçamento não duplica; o resto reprova nomeado.
+  assert.equal(falhas.length, 4, JSON.stringify(falhas));
+  assert.ok(falhas.some((f) => f.includes('resolvido.ceu.ibl.ativo')));
+  assert.ok(falhas.some((f) => f.includes('omittedAssets')));
+  assert.ok(falhas.some((f) => f.includes('configEfetiva.approved')));
+  assert.ok(falhas.some((f) => f.includes('console') && f.includes('boom')));
+  assert.ok(!falhas.some((f) => f.includes('carAsset.fallback')));
+  // Configuração não avaliada também não é verde silencioso, e o eco
+  // de console tem teto (conta o resto, não despeja a lista inteira).
+  assert.ok(falhasDeclaradasBench(null, [], [])
+    .some((f) => f.includes('não avaliada')));
+  const muitos = falhasDeclaradasBench([],
+    Array.from({ length: 25 }, (_, i) => `erro-${i}`), []);
+  assert.ok(muitos[0].includes('(+5 outros)'), muitos[0]);
+  assert.ok(!muitos[0].includes('erro-24'), muitos[0]);
+  // Guarda de fiação: o bench liga a régua no veredito e o approved da
+  // medição vem do snapshot, não do false fixo do relatório do bench.
+  const bench = readFileSync(new URL('./bench-canonico.mjs', import.meta.url), 'utf8');
+  assert.ok(bench.includes(
+    'falhasDeclaradasBench(relatorio.violacoesConfig, relatorio.consoleErrors, fallbacks)'));
+  assert.ok(bench.includes('approved: relatorio.configEfetiva?.approved ?? null'));
+  assert.ok(!bench.includes('approved: relatorio.approved,'));
+  // A coleta de console do bench é a mesma régua do smoke: só
+  // exceptionThrown deixava console.error de degradação/recurso 404
+  // (Log.entryAdded nível error) fora do veredito, verde no bench
+  // com o console vermelho que o smoke reprova.
+  for (const arquivo of ['./smoke-canonico.mjs', './bench-canonico.mjs']) {
+    const fonte = readFileSync(new URL(arquivo, import.meta.url), 'utf8');
+    assert.ok(fonte.includes("message.method === 'Log.entryAdded'")
+      && fonte.includes("entry?.level === 'error'")
+      && fonte.includes("send('Log.enable')"),
+    `${arquivo} coleta erro de Log do console, mesma régua nos dois orquestradores`);
+  }
+});
+
 ok('relatório arquivável: schema, approved=false, sem aprovar nada', () => {
   const rel = montarRelatorio({
     url: urlCanonicaAutomacao(5291), perfilLimpo: true, chavesAntesDoBoot: [], chavesAposBoot: [],
@@ -599,7 +766,7 @@ ok('relatório arquivável: schema, approved=false, sem aprovar nada', () => {
   assert.equal(rel.buildCanonico, 'v0');
   assert.equal(rel.approved, false);
   assert.equal(rel.terrainReview, true);
-  assert.equal(rel.dados.sourceSha256, 'abc123');
+  assert.equal(rel.dados.sourceSha256, 'a'.repeat(64));
   assert.equal(rel.boot.etapasMs.cidade, 3000);
   assert.deepEqual(rel.perfilLimpo.chavesAposBoot, []);
   const infra = montarRelatorio({ infraErro: 'pacote de runtime ausente' });
@@ -691,6 +858,9 @@ ok('args do bench: typo/duplicada/modos exclusivos reprovam nomeados', () => {
   assert.deepEqual(validarArgsBenchCanonico(
     ['--aceite', '--attach', '--janela-s', '30', '--warmup-s=5', '--boot-n', '3',
       '--variantes', '--negativo=sem-ruas', '--saida', 'bench.json']), []);
+  // Fronteira do teto segue válida (medição longa legítima).
+  assert.deepEqual(validarArgsBenchCanonico(
+    ['--janela-s', '3600', '--warmup-s', '3600', '--boot-n', '1000']), []);
   for (const [args, trecho] of [
     [['--negativ=sem-ruas'], 'flag desconhecida: --negativ'],
     [['--porta', '5298', '--porta=5299'], 'flag duplicada: --porta'],
@@ -701,6 +871,10 @@ ok('args do bench: typo/duplicada/modos exclusivos reprovam nomeados', () => {
     [['--janela-s', '0'], '--janela-s inválido: 0'],
     [['--warmup-s=-1'], '--warmup-s inválido: -1'],
     [['--boot-n', '1.5'], '--boot-n inválido: 1.5'],
+    // Sem teto, bench pendurava medindo para sempre (sonda 18/12).
+    [['--janela-s', '1e308'], '--janela-s inválido: 1e308'],
+    [['--warmup-s=3601'], '--warmup-s inválido: 3601'],
+    [['--boot-n', '1000000000'], '--boot-n inválido: 1000000000'],
     [['--porta', '5298', '--cdp', '05298'], 'mesma porta'],
     [['solto'], 'argumento inesperado: solto'],
   ]) {

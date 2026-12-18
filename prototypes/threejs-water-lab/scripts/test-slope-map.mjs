@@ -166,6 +166,21 @@ test('getter hostil/mutante nas opções degrada sem apagar o são', () => {
   assert.throws(() => gerarSlopeMap({
     tamanho: 16, semente: { toString() { boom(); } },
   }), /slope-map: semente.*object/);
+  // Texto gigante ecoa só até o teto de diagnóstico (160): a
+  // mensagem nomeada não incha com a opção corrompida.
+  for (const opcoes of [
+    { tamanho: 'x'.repeat(100_000) },
+    { slopeRmsAlvo: 'y'.repeat(100_000) },
+    { semente: 'z'.repeat(100_000) },
+  ]) {
+    assert.throws(() => gerarSlopeMap(opcoes), (erro) => {
+      assert.ok(erro.message.length < 300, `mensagem=${erro.message.length}`);
+      return true;
+    });
+  }
+  // Texto curto segue exato no erro nomeado.
+  assert.throws(() => gerarSlopeMap({ tamanho: 'grande' }),
+    /veio grande$/);
   // Textura: anisotropia/desconhecida hostis não derrubam o são.
   class DataTexture { constructor(dados, w, h, formato) { this.dados = dados; this.userData = {}; } }
   const THREE = { DataTexture, RGBAFormat: 1, RepeatWrapping: 2,

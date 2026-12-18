@@ -13,6 +13,7 @@
 // que falta, em vez de chutar veredito.
 
 import { campoOpcoesCeu } from './ceu-core.mjs';
+import { paramsUrlReais, lerParamUrl } from './clima.js';
 
 export const CEU_SPIKE_SCHEMA = 'boas/ceu-spike-v1';
 export const MODOS_CEU_SPIKE = Object.freeze(['csm2', 'atlas', 'hillaire']);
@@ -29,8 +30,8 @@ export function parseCeuSpike(entrada) {
   // (null-proto) lançava em vez de desligado declarado.
   const params = typeof entrada === 'string'
     ? new URLSearchParams(entrada.startsWith('?') ? entrada.slice(1) : entrada)
-    : (entrada instanceof URLSearchParams ? entrada : null);
-  const valor = params ? params.get('ceuSpike') : null;
+    : paramsUrlReais(entrada);
+  const valor = lerParamUrl(params, 'ceuSpike');
   if (valor == null || valor === '' || valor === '0' || valor === 'off') {
     return { modo: null, recusado: null };
   }
@@ -46,6 +47,13 @@ export function parseCeuSpike(entrada) {
 
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+// Curva que satura: número não-NaN entra no clamp (infinito vale o
+// limite, como 1e308 já valia); NaN/não-número segue o padrão
+// declarado. Sem isso o limite da curva era descontínuo: espessura
+// infinita valia nuvem fina (beer 1) e cos/g infinitos caíam no
+// padrão isotrópico, em vez de saturar.
+const saturar = (v, padrao, min, max) => clamp(
+  typeof v === 'number' && !Number.isNaN(v) ? v : padrao, min, max);
 
 // Domínio do frustum do spike: far da câmera ~1100 (mesmo teto do
 // longe do plano CSM2). Fora dele o split quebrava: longe=1e308
@@ -79,6 +87,8 @@ export function splitsPraticos(perto, longe, cascatas = 2, lambda = 0.5) {
   return breaks;
 }
 
+export const CASTERS_CASCATA_MAX = 1_000_000;
+
 // Plano CSM 2 cascatas: splits, memória dos mapas e draw calls do
 // passe de profundidade SE os casters forem declarados (medição do
 // adaptador/item 6). Sem casters declarados, drawCalls=null — o
@@ -97,9 +107,16 @@ export function planoCsm2(opcoes = {}) {
   // inteiras >= 0, uma por cascata. Lista curta/esparsa, Infinity,
   // fração ou terceira cascata truncada inventavam custo menor que
   // o real ([50] declarava 50 no total, [Infinity, 0] declarava 0)
-  // — medição malformada é sem medição, drawCalls=null.
+  // — medição malformada é sem medição, drawCalls=null. Contagem
+  // absurda idem: [1e308, 1e308] é "inteiro" p/ o JS e a soma
+  // transbordava p/ drawCallsProfundidade Infinity no plano
+  // congelado (JSON null, custo impossível fingindo medição).
+  // Teto = mesmo domínio de calls do renderInfo (1M), generoso
+  // p/ cidade/tier maior em qualquer hardware — GTX 750 é piso,
+  // não teto; acima dele é dado corrompido, não qualidade.
   const castersBrutos = campo('castersPorCascata', null);
-  const contagemCasters = (v) => Number.isInteger(v) && v >= 0;
+  const contagemCasters = (v) => Number.isInteger(v) && v >= 0
+    && v <= CASTERS_CASCATA_MAX;
   // Fotografia única da lista: índice hostil/revogado derrubava o
   // plano e mutante validava uma contagem e publicava outra
   // (Infinity no custo). Ilegível vale sem medição declarada.
@@ -250,8 +267,8 @@ export const ATLAS_LUZ = Object.freeze({
 });
 
 export function faseHenyeyGreenstein(cosTeta, g) {
-  const c = clamp(finito(cosTeta, 0), -1, 1);
-  const gg = clamp(finito(g, 0), -0.95, 0.95);
+  const c = saturar(cosTeta, 0, -1, 1);
+  const gg = saturar(g, 0, -0.95, 0.95);
   const denominador = (1 + gg * gg - 2 * gg * c) ** 1.5;
   return (1 - gg * gg) / Math.max(denominador, 1e-6);
 }
@@ -260,7 +277,7 @@ export function iluminacaoAtlas(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
   const espessura = campoOpcoesCeu(opcoes, 'espessura', 0);
   const cosSol = campoOpcoesCeu(opcoes, 'cosSol', 0);
-  const e = clamp(finito(espessura, 0), 0, 1);
+  const e = saturar(espessura, 0, 0, 1);
   const beer = Math.exp(-ATLAS_LUZ.extincao * e);
   const powder = 1 - Math.exp(-ATLAS_LUZ.extincao * 2 * e);
   const fase = ATLAS_LUZ.misturaLobos * faseHenyeyGreenstein(cosSol, ATLAS_LUZ.gFrente)
@@ -346,9 +363,12 @@ export function avaliarSpike(modo, medicao) {
   if (!MODOS_CEU_SPIKE.includes(modo)) {
     // Só texto ecoa: modo BigInt/circular cru quebrava o JSON do
     // veredito/snapshot inteiro (mesma régua dos demais snapshots).
+    // Texto com o teto de 160 do recusado do parseCeuSpike: modo
+    // inválido de megabytes ecoava cru aqui e inchava o veredito
+    // serializado, mesmo com a flag já capada na entrada.
     return {
       veredito: 'invalido', faltando: ['modo'],
-      modo: typeof modo === 'string' ? modo : null,
+      modo: typeof modo === 'string' ? modo.slice(0, 160) : null,
     };
   }
   // Medição fotografada campo a campo, uma vez: getter hostil

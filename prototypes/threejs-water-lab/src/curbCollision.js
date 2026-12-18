@@ -67,9 +67,14 @@ function validarFoto(doc) {
   // Identidade é texto não-vazio único (mesma régua das travessias):
   // id 1/'1' e true/'true' validavam e colidiam no nome da malha
   // visual/snapshot, id objeto idem; referência edge/crossing
-  // declarada fora de texto viajava crua no quadMesh. Rótulo seguro:
+  // declarada fora de texto viajava crua no quadMesh. Sem teto, id/
+  // edge/crossing de 1 milhão de caracteres aprovavam e ecoavam
+  // inteiros no quadMesh/nome visual a cada serialização — mesmo
+  // teto de 160 dos ecos irmãos (batida/setor; dado real ≤73),
+  // nunca truncado fingindo a peça de mesmo prefixo. Rótulo seguro:
   // id/role/collision sem protótipo lançava no template do erro.
-  const idValido = (id) => typeof id === 'string' && id.length > 0;
+  const idValido = (id) => typeof id === 'string' && id.length > 0 &&
+    id.length <= 160;
   const rotulo = (id) => idValido(id) ? id : typeof id;
   let meshesVistas = 0;
   for (const m of Array.isArray(doc?.meshes) ? doc.meshes : []) {

@@ -47,6 +47,20 @@ test('Fresnel: rasante reflete muito, de cima quase nada', () => {
   assert.ok(fresnelSchlick(0.02) > 0.85);
   assert.ok(fresnelSchlick(1) < 0.03);
   assert.ok(fresnelSchlick(0.3) > fresnelSchlick(0.8));
+  // f0 fora do domínio satura, não inverte a curva: gigante vira
+  // espelho (1 nos dois ângulos), negativo vira f0=0.
+  assert.equal(fresnelSchlick(0, 1e308), 1);
+  assert.equal(fresnelSchlick(1, 1e308), 1);
+  assert.equal(fresnelSchlick(0, -1), 1);
+  assert.equal(fresnelSchlick(1, -1), 0);
+  assert.equal(fresnelSchlick(0.5, 0.02), 0.050625);
+  // Infinito é o limite da curva, não ausência: f0 infinito vira
+  // espelho, cos infinito vale de cima e -infinito vale rasante.
+  assert.equal(fresnelSchlick(0, Infinity), 1);
+  assert.equal(fresnelSchlick(1, Infinity), 1);
+  assert.equal(fresnelSchlick(Infinity, 0.02), 0.02);
+  assert.equal(fresnelSchlick(-Infinity, 0.02), 1);
+  assert.equal(fresnelSchlick(NaN, 0.02), 0);
 });
 
 test('pesos: planar só com qualidade, distância e fora d\'água', () => {
@@ -131,6 +145,10 @@ test('qualidade controla resolução/ritmo; off não renderiza', () => {
   assert.equal(shouldRenderReflection({ frame: 0, quality: 'off', cameraY: 5 }), false);
   assert.equal(shouldRenderReflection({ frame: 0, quality: 'high', cameraY: 0.3 }), false);
   assert.equal(shouldRenderReflection({ frame: 0, quality: 'high', cameraY: 5, underwaterBlend: 0.5 }), false);
+  // Blend infinito satura no submerso total: não liga o passe
+  // planar caro debaixo d'água; -infinito segue superfície.
+  assert.equal(shouldRenderReflection({ frame: 0, quality: 'high', cameraY: 5, underwaterBlend: Infinity }), false);
+  assert.equal(shouldRenderReflection({ frame: 0, quality: 'high', cameraY: 5, underwaterBlend: -Infinity }), true);
 });
 
 // --- fakes do Three ---
@@ -240,6 +258,42 @@ test('passe planar: espelha câmera, esconde água, restaura alvo', () => {
   // alvo descartado (strength voltava a 0,85 com enabled=false).
   assert.equal(controller.snapshot.strength, 0);
   assert.equal(waterMesh.material.uniforms.uReflectionStrength.value, 0);
+});
+
+test('passe que lança não derruba o frame nem amostra textura velha', () => {
+  // Render que lança (contexto perdido) escapava do update a cada
+  // gate devido — derrubando o frame do runtime — e a força seguia
+  // cheia sobre a textura do passe anterior, sem skipped contado.
+  let chamadas = 0;
+  let currentTarget = 'canvas';
+  const waterMesh = { visible: true, material: waterMaterial() };
+  const foam = { visible: true };
+  const controller = createPlanarReflection({
+    THREE: fakeTHREE,
+    renderer: {
+      getRenderTarget: () => currentTarget,
+      setRenderTarget(t) { currentTarget = t; },
+      render() {
+        chamadas++;
+        if (chamadas === 2) throw new Error('contexto-perdido');
+      },
+    },
+    scene: {}, camera: fakeCamera(), waterMesh, hideObjects: [foam],
+    waterLevel: 0.35, quality: 'high',
+  });
+  assert.equal(controller.update(0), true);
+  assert.ok(controller.snapshot.strength > 0);
+  assert.equal(controller.update(1), false, 'falha declarada, sem lançar');
+  assert.equal(controller.snapshot.strength, 0, 'sem força sobre textura velha');
+  assert.equal(controller.snapshot.renders, 1);
+  assert.equal(controller.snapshot.skipped, 1);
+  assert.equal(waterMesh.visible, true, 'visibilidade restaurada');
+  assert.equal(foam.visible, true);
+  assert.equal(currentTarget, 'canvas', 'alvo restaurado');
+  // Recuperação: o próximo passe devido renderiza e religa.
+  assert.equal(controller.update(2), true);
+  assert.ok(controller.snapshot.strength > 0);
+  assert.equal(controller.snapshot.renders, 2);
 });
 
 test('auto-exclusão enxerga material de detalhe em multi-material', () => {
@@ -397,6 +451,12 @@ test('gate temporal: Hz inválido não rende due nem NaN; overflow sem rajada', 
     const gate = stepReflectionTimeGate(0, 1 / 60, { planar: true, updateHz });
     assert.deepEqual(gate, { accS: 0, due: false, intervalS: Infinity }, `hz=${updateHz}`);
   }
+  // planar coagido truthy ('false'/1) não liga o passe: só o
+  // boolean true do preset real rende due.
+  for (const planar of ['false', 'true', 1, {}, []]) {
+    assert.deepEqual(stepReflectionTimeGate(0, 1, { planar, updateHz: 15 }),
+      { accS: 0, due: false, intervalS: Infinity }, `planar=${String(planar)}`);
+  }
   // Válido segue: 15 Hz acumula 4 substeps de 1/60 p/ 1 due só.
   let acc = 0; let dues = 0;
   for (let i = 0; i < 8; i++) {
@@ -457,6 +517,24 @@ test('getter hostil/mutante na entrada vale o padrão do campo, sem lançar', ()
   const mutante = { get distanciaM() { leituras++; return leituras === 1 ? 100 : 0; } };
   assert.equal(reflectionMipBias(mutante), reflectionMipBias({ distanciaM: 100 }));
   assert.equal(leituras, 1);
+  // Config mutante: validar e usar leem a mesma fotografia —
+  // distortion/strength trocados na 2ª leitura não publicam fora
+  // do domínio que o gate aprovou (distortion 1e308 nos pesos).
+  const cfgMutante = () => {
+    let leiturasCfg = 0;
+    const cfg = { ...CANDIDATE_WATER_REFLECTION };
+    Object.defineProperties(cfg, {
+      distortion: { get() { leiturasCfg++; return leiturasCfg === 1 ? 0.035 : 1e308; } },
+      strength: { get() { return leiturasCfg <= 1 ? 0.85 : -5; } },
+    });
+    return cfg;
+  };
+  assert.deepEqual(
+    reflectionWeights({ config: cfgMutante(), quality: 'medium', distanceM: 10 }),
+    reflectionWeights({ quality: 'medium', distanceM: 10 }));
+  assert.deepEqual(
+    sampleAnalyticReflection({ config: cfgMutante(), viewDir: [0, 0.12, 0.99] }),
+    sampleAnalyticReflection({ viewDir: [0, 0.12, 0.99] }));
   // Índice hostil no vec3 não lança.
   const vecHostil = [0, 1, 0];
   Object.defineProperty(vecHostil, '1', { get() { throw new Error('boom'); } });
@@ -498,6 +576,40 @@ test('adaptador: fronteira hostil/mutante degrada, são ao lado segue', () => {
   // hideObjects/autoExcludeNames não-array valem o padrão, sem lançar.
   assert.equal(criar({ hideObjects: 'abc' }).controller.update(0), true);
   assert.equal(criar({ autoExcludeNames: 'passaros' }).controller.update(0), true);
+  // Lista esparsa gigante vale o padrão declarado sem fotografar
+  // buraco (travava a criação por dezenas de segundos): hideObjects
+  // acima do teto não esconde nem o item são no índice 0, e
+  // autoExcludeNames acima do teto volta aos nomes padrão
+  // (passaros segue excluído pelo padrão, não pela lista quebrada).
+  const esparsa = (item) => {
+    const lista = [item];
+    lista.length = 50_000_000;
+    return lista;
+  };
+  const foamGigante = { name: 'foam', visible: true, material: { name: 'espuma' } };
+  let foamDurante = null;
+  const cGigante = criar({
+    hideObjects: esparsa(foamGigante),
+    renderer: {
+      getRenderTarget: () => null, setRenderTarget() {},
+      render() { foamDurante = foamGigante.visible; },
+    },
+  }).controller;
+  assert.equal(cGigante.update(0), true);
+  assert.equal(foamDurante, true, 'lista acima do teto vale padrão []');
+  const passarosGigante = { name: 'passaros', visible: true, material: { name: 'pena' } };
+  let passarosDurante = null;
+  const baseGigante = criar({ autoExcludeNames: esparsa('nome-que-nao-existe') });
+  baseGigante.entrada.scene = {
+    traverse: (fn) => [baseGigante.waterMesh, passarosGigante].forEach(fn),
+  };
+  baseGigante.entrada.renderer.render = () => {
+    passarosDurante = passarosGigante.visible;
+  };
+  const cNomes = createPlanarReflection(baseGigante.entrada);
+  assert.equal(cNomes.update(0), true);
+  assert.equal(passarosDurante, false, 'nomes acima do teto valem o padrão');
+  assert.equal(cNomes.snapshot.excludedObjects, 1);
   // Objeto da cena hostil não derruba o passe nem o são ao lado:
   // passaros segue excluído, fachada segue visível, hostis seguem.
   for (const campoHostil of ['name', 'userData', 'visible', 'material']) {

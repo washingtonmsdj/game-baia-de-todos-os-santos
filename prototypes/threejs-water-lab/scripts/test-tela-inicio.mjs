@@ -304,6 +304,29 @@ t('snapshot do boot malformado nao derruba o menu nem imprime objeto', () => {
   menu4.atualizar();
   assert.equal(menu4.snapshot().estado, 'menu-pronto');
   menu4.dispose();
+
+  // Texto gigante do snapshot (boot antigo/quebrado): o produtor
+  // capa detalhe em 160 e mensagem em 1000 (SSOT bootScreen), mas a
+  // fronteira do menu aceitava texto sem teto e o render escrevia
+  // megabytes no painel de erro a cada tick.
+  const el5 = elementoFalso();
+  const menu5 = createStartScreen(el5, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'erro', etapa: 'e'.repeat(100000),
+      rotulo: 'r'.repeat(100000), detalhe: 'd'.repeat(100000), progresso: 0.05,
+      erro: { titulo: 't'.repeat(100000), dica: 'i'.repeat(100000),
+        mensagem: 'm'.repeat(100000) } }) },
+  });
+  assert.equal(menu5.snapshot().estado, 'erro');
+  assert.ok(el5.filhos.get('[data-menu-erro-titulo]').textContent.length <= 160,
+    'titulo do erro com teto do boot');
+  assert.ok(el5.filhos.get('[data-menu-erro-dica]').textContent.length <= 160,
+    'dica do erro com teto do boot');
+  assert.ok(el5.filhos.get('[data-menu-erro-etapa]').textContent.length <= 340,
+    'etapa+detalhe com teto do boot');
+  assert.equal(el5.filhos.get('[data-menu-erro-mensagem]').textContent.length, 1000,
+    'mensagem do erro com teto do boot');
+  menu5.dispose();
 });
 
 t('retry com onRetry malformado cai no reload; funcao real e chamada', () => {
@@ -412,6 +435,25 @@ t('recorde real: parse, invalido vira null, tempo formatado', () => {
     setItem: (k, v) => memDup.set(k, v) };
   assert.equal(salvarCameraModoMenu(storageDup, 'terceira-pessoa'), true);
   assert.deepEqual(JSON.parse(memDup.get(CAMERA_KEY)), { modo: 'terceira-pessoa' });
+  // Texto gigante nas chaves do cartao (campo desconhecido
+  // perpetuado) nao e parseado inteiro na criacao do menu — a
+  // camera era lida 2x, ~1,4 s por leitura com 5 MB de lixo.
+  // Acima do teto do storage vale null declarado e salvar o modo
+  // grava a forma limpa sem parsear o gigante.
+  const lixo = 'x'.repeat(300000);
+  assert.equal(lerRecordeMenu(dup(JSON.stringify(
+    { pontos: 310, duracaoMs: 245000, lixo }))), null);
+  assert.equal(lerCameraSalvaMenu(dup(JSON.stringify(
+    { modo: 'top-down', alturaTopDown: 44, lixo }))), null);
+  assert.equal(lerResumoMenu(dup(JSON.stringify(
+    { pontos: 310, duracaoMs: 245000, completa: true, lixo }))), null);
+  const memGigante = new Map([[CAMERA_KEY, JSON.stringify(
+    { modo: 'top-down', alturaTopDown: 44, lixo })]]);
+  const storageGigante = { getItem: (k) => memGigante.get(k) ?? null,
+    setItem: (k, v) => memGigante.set(k, v) };
+  assert.equal(salvarCameraModoMenu(storageGigante, 'terceira-pessoa'), true);
+  assert.deepEqual(JSON.parse(memGigante.get(CAMERA_KEY)),
+    { modo: 'terceira-pessoa' }, 'escrita limpa a chave gigante');
 });
 
 t('resumo missao: com recorde e Continuar honesto; sem recorde declara', () => {
@@ -563,6 +605,70 @@ t('save de missao (rodada 3): Continuar retoma, Recomecar apaga', () => {
   el2.filhos.get('[data-menu-jogar]').listeners.click();
   assert.equal(entrada2.modo, 'novo');
   assert.equal(entrada2.save, null);
+});
+
+t('save de outra aba: Continuar relê o disco no clique, sem ressuscitar o velho', () => {
+  const boot = { snapshot: () => ({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 }) };
+  const saveVelho = montarSaveMissao({ concluidas: ['olhar', 'juncao'],
+    posicao: [10, 68, -20], duracaoMs: 90000 });
+  const saveNovo = montarSaveMissao({ concluidas: ['olhar', 'juncao', 'sinal', 'lacerda'],
+    posicao: [120, 7, 0], duracaoMs: 300000, sinal: 'verde' });
+  const montar = (mem, extra = {}) => {
+    const el = elementoFalso();
+    let entrada = null;
+    const menu = createStartScreen(el, { search: '', timer: false, boot,
+      storage: { getItem: (k) => mem.get(k) ?? null,
+        setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k), ...extra },
+      onJogar: (e) => { entrada = e; } });
+    return { el, menu, entrada: () => entrada };
+  };
+  // Outra aba avancou depois da criacao deste menu: o clique
+  // Continuar restaura o save do disco, nao a foto velha (o
+  // autosave seguinte apagava o progresso da outra aba).
+  const mem = new Map([[SAVE_MISSAO_KEY, JSON.stringify(saveVelho)]]);
+  const a = montar(mem);
+  mem.set(SAVE_MISSAO_KEY, JSON.stringify(saveNovo));
+  a.el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(a.entrada().modo, 'continuar');
+  assert.equal(a.entrada().save.etapaId, 'mercado', 'save fresco da outra aba');
+  assert.deepEqual(a.entrada().save.posicao, [120, 7, 0]);
+  // Outra aba recomecou/concluiu e limpou a chave: nao ressuscita
+  // o save velho contra o apagar dela.
+  const mem2 = new Map([[SAVE_MISSAO_KEY, JSON.stringify(saveVelho)]]);
+  const b = montar(mem2);
+  mem2.delete(SAVE_MISSAO_KEY);
+  b.el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(b.entrada().modo, 'novo', 'chave limpa na outra aba vale novo');
+  assert.equal(b.entrada().save, null);
+  // Sem save na criacao e outra aba gravando depois: adota o do
+  // disco em vez de entrar novo e sobrescrever o progresso dela.
+  const mem3 = new Map();
+  const c = montar(mem3);
+  mem3.set(SAVE_MISSAO_KEY, JSON.stringify(saveNovo));
+  c.el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(c.entrada().modo, 'continuar');
+  assert.equal(c.entrada().save.etapaId, 'mercado');
+  // Recomecar explicito NESTA aba vence: outra aba gravando depois
+  // nao desfaz o clique daqui.
+  const mem4 = new Map([[SAVE_MISSAO_KEY, JSON.stringify(saveVelho)]]);
+  const d = montar(mem4);
+  d.el.filhos.get('[data-menu-recomecar]').listeners.click();
+  mem4.set(SAVE_MISSAO_KEY, JSON.stringify(saveNovo));
+  d.el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(d.entrada().modo, 'novo', 'recomecar daqui nao e desfeito');
+  assert.equal(d.entrada().save, null);
+  // Storage ilegivel no clique nao apaga o save ja lido na
+  // criacao: sem prova de ausencia, vale a foto valida.
+  const mem5 = new Map([[SAVE_MISSAO_KEY, JSON.stringify(saveVelho)]]);
+  let ilegivel = false;
+  const e = montar(mem5, { getItem: (k) => {
+    if (ilegivel && k === SAVE_MISSAO_KEY) throw new Error('storage quebrado');
+    return mem5.get(k) ?? null;
+  } });
+  ilegivel = true;
+  e.el.filhos.get('[data-menu-jogar]').listeners.click();
+  assert.equal(e.entrada().modo, 'continuar', 'ilegivel nao vira ausencia');
+  assert.equal(e.entrada().save.etapaId, 'sinal');
 });
 
 t('save ilegivel: descarte declarado, chave limpa; autostart nao limpa (C5)', () => {
@@ -730,6 +836,36 @@ t('opcoes do menu nao congelam campo que so a pausa edita', () => {
   assert.equal(depois.maxFps, 60, 'maxFps salvo preservado');
   assert.equal(depois.sensibilidade, 1.5, 'sensibilidade salva preservada');
   assert.equal(depois.mudo, true, 'mudo salvo preservado');
+  // Outra aba gravando campo DO MENU depois da criacao nao e
+  // revertida pela mexida daqui (mesma fusao da pausa): o vigente
+  // desta aba era foto da criacao e qualidade/bob voltavam ao
+  // valor velho no disco e no aviso.
+  mem.set(SETTINGS_KEY, JSON.stringify({ ...depois,
+    qualidade: 'alta', bobCorrida: false }));
+  el.filhos.get('[data-menu-opcao-clima]').listeners.change({ target: { value: 'crepusculo' } });
+  const fundidas = JSON.parse(mem.get(SETTINGS_KEY));
+  assert.equal(fundidas.clima, 'crepusculo');
+  assert.equal(fundidas.qualidade, 'alta',
+    'qualidade da outra aba sobrevive a mexida daqui');
+  assert.equal(fundidas.bobCorrida, false,
+    'bob da outra aba sobrevive a mexida daqui');
+  assert.equal(menu.snapshot().opcoes.settings.qualidade, 'alta',
+    'vigente adota o campo preservado do disco');
+  // Campo da pausa corrompido/gigante nao acompanha a mexida:
+  // copiado cru, era reescrito p/ sempre ate a quota recusar.
+  // Fora da regua vale ausente (default da pausa); o sao ao lado
+  // segue preservado exato.
+  mem.set(SETTINGS_KEY, JSON.stringify({ fov: 80,
+    maxFps: { lixo: 'x'.repeat(100000) }, sensibilidade: 'x'.repeat(100000),
+    mudo: 'sim', mostrarHud: false }));
+  el.filhos.get('[data-menu-opcao-fov]').listeners.input({ target: { value: '81' } });
+  const limpas = JSON.parse(mem.get(SETTINGS_KEY));
+  assert.equal(limpas.fov, 81);
+  for (const chave of ['maxFps', 'sensibilidade', 'mudo']) {
+    assert.equal(chave in limpas, false, `${chave} corrompido fora do disco`);
+  }
+  assert.equal(limpas.mostrarHud, false, 'mostrarHud sao preservado');
+  assert.ok(mem.get(SETTINGS_KEY).length < 1000, 'lixo nao sobrevive a mexida');
   menu.dispose();
 });
 
@@ -973,6 +1109,39 @@ t('pre-interativo + setas (rodada 7): fila adotada, painel nao fecha, seta naveg
     'Esc pos-entrada nao fecha painel invisivel');
   assert.equal(el.filhos.get('[data-menu-controles]').focou, undefined,
     'seta pos-entrada nao foca acao invisivel');
+
+  // Em erro, o retry e a acao primaria (Jogar desabilitado, foco
+  // nasce nele): fora da lista de acoes, a seta nele era morta, o
+  // ciclo creditos->controles pulava ele e End parava em creditos.
+  // Fora do erro ele mora no painel [hidden] (hidden proprio
+  // false), entao so entra no ciclo com o erro visivel — shim idem.
+  const elErro = elementoFalso();
+  elErro.filhos.get('[data-menu-recomecar]').hidden = true;
+  const menuErro = createStartScreen(elErro, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'erro', etapa: 'cidade', progresso: 0.2,
+      erro: { titulo: 'Falha', dica: 'd', mensagem: 'm' } }) },
+  });
+  const retry = elErro.filhos.get('[data-menu-retry]');
+  const creditosErro = elErro.filhos.get('[data-menu-creditos]');
+  elErro.ownerDocument = { activeElement: retry, body: {} };
+  let preveniuErro = false;
+  elErro.listeners.keydown({ key: 'ArrowDown', target: retry,
+    preventDefault: () => { preveniuErro = true; } });
+  assert.equal(preveniuErro, true, 'seta no retry do erro e do menu');
+  assert.equal(menuErro.snapshot().acessibilidade.focoAtual, 'controles',
+    'seta baixo: retry -> controles (wrap, Jogar desabilitado fora)');
+  elErro.ownerDocument.activeElement = creditosErro;
+  elErro.listeners.keydown({ key: 'ArrowDown', target: creditosErro, preventDefault: () => {} });
+  assert.equal(menuErro.snapshot().acessibilidade.focoAtual, 'retry',
+    'seta baixo: creditos -> retry');
+  elErro.ownerDocument.activeElement = creditosErro;
+  elErro.listeners.keydown({ key: 'End', target: creditosErro, preventDefault: () => {} });
+  assert.equal(menuErro.snapshot().acessibilidade.focoAtual, 'retry',
+    'End vai ao retry, ultima acao visivel do erro');
+  assert.ok(indexShim.includes("erro&&!erro.hidden?['[data-menu-retry]']:[]"),
+    'shim pre-interativo inclui o retry so com o painel de erro visivel');
+  menuErro.dispose();
 });
 
 t('pre-interativo global e consumido na adocao: recriar nao reaplica fila/opcoes', () => {
@@ -1376,6 +1545,35 @@ t('watchdog do menu inline (C3): grafo nao adota -> erro + retry no prazo', () =
     delete globalThis.__ALL_SAINTS_MENU_INTERATIVO__;
     clearTimeout(preAuto.watchdogTimer);
   }
+
+  // T0 do shim fora do contrato (null-proto/string/negativo) vale
+  // sem T0 declarado: cru, o snapshot lancava TypeError na
+  // subtracao ou publicava tempo NaN. T0 sao segue exato.
+  try {
+    for (const t0Ruim of [Object.create(null), 'lixo', -1, NaN, Infinity]) {
+      globalThis.__ALL_SAINTS_MENU_T0__ = t0Ruim;
+      const menuT0 = createStartScreen(elementoFalso(), {
+        search: '', timer: false, agoraPerf: () => 5000,
+        boot: { snapshot: () => ({ status: 'carregando', etapa: 'cidade', progresso: 0.5 }) },
+      });
+      assert.equal(menuT0.snapshot().menuVisivelEmMs, null,
+        'T0 fora do contrato nao entra no snapshot');
+      assert.equal(menuT0.snapshot().tempoVisivelAteInterativoMs, null,
+        'sem T0 nao ha tempo visivel->interativo inventado');
+      menuT0.dispose();
+    }
+    globalThis.__ALL_SAINTS_MENU_T0__ = 1200;
+    const menuT0Sao = createStartScreen(elementoFalso(), {
+      search: '', timer: false, agoraPerf: () => 5000,
+      boot: { snapshot: () => ({ status: 'carregando', etapa: 'cidade', progresso: 0.5 }) },
+    });
+    assert.equal(menuT0Sao.snapshot().menuVisivelEmMs, 1200);
+    assert.equal(menuT0Sao.snapshot().tempoVisivelAteInterativoMs, 3800,
+      'T0 sao segue medindo visivel->interativo exato');
+    menuT0Sao.dispose();
+  } finally {
+    delete globalThis.__ALL_SAINTS_MENU_T0__;
+  }
 });
 
 t('abrir painel foca sem preventScroll: painel rolavel rola ate o controle', () => {
@@ -1512,6 +1710,22 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
   assert.equal(salvarCameraModoMenu(storage, 'terceira-pessoa'), true);
   assert.deepEqual(JSON.parse(mem.get(CAMERA_KEY)), { modo: 'terceira-pessoa' },
     'array corrompido nao vira spread de indices');
+  // Campo desconhecido/corrompido na chave nao e preservado p/
+  // sempre: o spread do objeto inteiro reescrevia 100 KB de lixo
+  // a cada troca de modo, ate a quota recusar e o modo nunca
+  // salvar. So altura/distancia/lado validos acompanham o modo.
+  mem.set(CAMERA_KEY, JSON.stringify({ modo: 'top-down',
+    alturaTopDown: 44.5, distanciaTp: 5, ladoOmbro: -1,
+    lixo: 'x'.repeat(100000) }));
+  assert.equal(salvarCameraModoMenu(storage, 'terceira-pessoa'), true);
+  assert.deepEqual(JSON.parse(mem.get(CAMERA_KEY)),
+    { alturaTopDown: 44.5, distanciaTp: 5, ladoOmbro: -1, modo: 'terceira-pessoa' },
+    'lixo desconhecido fora, campos validos exatos');
+  mem.set(CAMERA_KEY, JSON.stringify({ modo: 'top-down',
+    alturaTopDown: 500, distanciaTp: 1e308, ladoOmbro: 'esquerda' }));
+  assert.equal(salvarCameraModoMenu(storage, 'primeira-pessoa'), true);
+  assert.deepEqual(JSON.parse(mem.get(CAMERA_KEY)), { modo: 'primeira-pessoa' },
+    'campo conhecido fora da regua nao acompanha o modo');
   mem.set(CAMERA_KEY, '{quebrado');
   assert.equal(salvarCameraModoMenu(storage, 'primeira-pessoa'), true,
     'JSON corrompido na chave nao trava o salvar p/ sempre');
@@ -1923,6 +2137,22 @@ t('onJogar que lanca valor ilegivel volta ao menu (sem soft-lock)', () => {
   assert.ok(menu.snapshot().erroEntrada.length > 0, 'erro generico declarado');
   el.filhos.get('[data-menu-jogar]').listeners.click();
   assert.equal(menu.snapshot().estado, 'jogando', 'retry entra');
+  menu.dispose();
+});
+
+t('onJogar que lanca erro gigante ecoa com o teto do boot', () => {
+  const bootPronto = { snapshot: () => ({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 }) };
+  const el = elementoFalso();
+  const menu = createStartScreen(el, { search: '', timer: false, boot: bootPronto,
+    onJogar: () => { throw new Error('x'.repeat(100000)); } });
+  assert.throws(() => el.filhos.get('[data-menu-jogar]').listeners.click());
+  assert.equal(menu.snapshot().estado, 'menu-pronto');
+  assert.equal(menu.snapshot().erroEntrada.length, 1000,
+    'erroEntrada no teto MENSAGEM_ERRO_BOOT_MAX');
+  assert.ok(el.filhos.get('[data-menu-missao-nota]').textContent.length < 1300,
+    'cartao nao ecoa o payload inteiro');
+  assert.ok(el.filhos.get('[data-menu-anuncio]').textContent.length < 1100,
+    'anuncio nao ecoa o payload inteiro');
   menu.dispose();
 });
 
@@ -2516,6 +2746,35 @@ t('proxy revogado e ownerDocument hostil degradam sem derrubar o menu', () => {
   menu.atualizar({ status: 'erro', erro: revogado() });
   assert.equal(menu.snapshot().estado, 'erro', 'erro sao ao lado segue valendo');
   menu.dispose();
+});
+
+t('snapshot e fotografia: mutar eta/save/descarte nao envenena o menu', () => {
+  // eta/save/saveDescartado saiam crus (objetos vivos): consumidor
+  // do snapshot mutando o recebido envenenava o snapshot seguinte
+  // (eta/save com texto/pontos inventados, motivo de descarte
+  // mutado sumindo da nota no proximo montarResumoMenu) — mesma
+  // regua "snapshot e fotografia" ja fechada no boot.
+  const save = montarSaveMissao({ concluidas: ['olhar'], posicao: [10, 68, -20], duracaoMs: 1000 });
+  const mem = new Map([[SAVE_MISSAO_KEY, JSON.stringify(save)]]);
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const menu = createStartScreen(elementoFalso(), { search: '', timer: false, storage,
+    boot: { snapshot: () => ({ status: 'carregando', etapa: 'cidade', rotulo: 'Cidade', progresso: 0.5 }) } });
+  const s1 = menu.snapshot();
+  s1.eta.texto = 'envenenado';
+  s1.missao.save.texto = 'envenenado';
+  s1.missao.save.pontos = 999999;
+  const s2 = menu.snapshot();
+  assert.notEqual(s2.eta.texto, 'envenenado');
+  assert.match(s2.missao.save.texto, /etapa 2/);
+  assert.equal(s2.missao.save.pontos, null);
+  menu.dispose();
+  const mem2 = new Map([[SAVE_MISSAO_KEY, '{quebrado']]);
+  const storage2 = { getItem: (k) => mem2.get(k) ?? null, setItem: (k, v) => mem2.set(k, v), removeItem: (k) => mem2.delete(k) };
+  const menu2 = createStartScreen(elementoFalso(), { search: '', timer: false, storage: storage2,
+    boot: { snapshot: () => ({ status: 'carregando', progresso: 0.1 }) } });
+  menu2.snapshot().missao.saveDescartado.motivo = 'inventado';
+  assert.equal(menu2.snapshot().missao.saveDescartado.motivo, 'json-invalido');
+  menu2.dispose();
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

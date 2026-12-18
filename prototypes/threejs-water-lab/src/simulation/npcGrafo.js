@@ -14,12 +14,25 @@ const ILEGIVEL_GRAFO=Symbol('ilegivel-grafo');
 const lerCampoGrafo=(obj,campo)=>{
   try{return obj?.[campo];}catch{return ILEGIVEL_GRAFO;}
 };
+// Teto de contagem da fotografia (mesma regua das listas irmas de
+// geometria/rede viaria: 1 milhao; real vigente 459 nos, rede autoral
+// 10.672 nos — folga p/ cidade maior em qualquer tier, GTX 750 e
+// piso, nao teto). Sem ele, nodes/edges esparsos de dezenas de
+// milhoes fotografavam buraco a buraco por segundos (sonda: 20M =
+// 3,1 s so em componentesPedonais) travando o boot/fallback.
+// Acima do teto vale null = lista inteira ilegivel/ausente, nunca
+// truncada fingindo cobertura: validar reprova 'nao e lista',
+// componentes nao fundem nada e conflict_lane_ids vira null
+// (conflito desconhecido, cedencia por geometria). SSOT exportado
+// p/ fonte autoral e spawn usarem o mesmo teto.
+export const LISTA_GRAFO_NPC_MAX=1_000_000;
 const itensGrafo=lista=>{
   let ehLista=false;
   try{ehLista=Array.isArray(lista);}catch{ehLista=false;}
   if(!ehLista)return [];
   const tamanho=lerCampoGrafo(lista,'length');
   if(!Number.isInteger(tamanho)||tamanho<0)return [];
+  if(tamanho>LISTA_GRAFO_NPC_MAX)return null;
   const itens=[];
   for(let i=0;i<tamanho;i++){
     const item=lerCampoGrafo(lista,i);
@@ -118,7 +131,9 @@ const fotoSpawn=bruto=>fotoCampos(bruto,['node_id','rate_per_min']);
 const listaFotoGrafo=(valor,fotoItem)=>{
   let ehLista=false;
   try{ehLista=Array.isArray(valor);}catch{return ILEGIVEL_GRAFO;}
-  return ehLista?itensGrafo(valor).map(fotoItem):valor;
+  if(!ehLista)return valor;
+  const itens=itensGrafo(valor);
+  return itens?itens.map(fotoItem):ILEGIVEL_GRAFO;
 };
 const fotoGrafo=bruto=>{
   const foto=fotoCampos(bruto,['schema','coordinate_space','approved',
@@ -138,7 +153,10 @@ const fotoGrafo=bruto=>{
 // roteava como calcada — NPC atravessando a pista sem sinal nem
 // brecha. Mesma familia ja fechada nas fontes autoral/calcada;
 // aqui e o gate SSOT de todas.
-export const KINDS_ARESTA_NPC=['sidewalk','steps','access','corner','crossing'];
+// Congelados: vocabulario exportado mutavel envenenava o gate SSOT
+// (push('road') fazia validarGrafoNPC aprovar e o GrafoNPC rotear
+// NPC pela pista; remover 'crossing' quebrava travessia valida).
+export const KINDS_ARESTA_NPC=Object.freeze(['sidewalk','steps','access','corner','crossing']);
 // Vocabulario de access da aresta (gerador do grafo real,
 // tools/world/build_pedestrian_graph.py: foot/access=no|private vira
 // 'restricted', resto 'candidate'; 'blocked' e o bloqueio declarado
@@ -148,7 +166,7 @@ export const KINDS_ARESTA_NPC=['sidewalk','steps','access','corner','crossing'];
 // vocabulario ('no','private','blockedd') reprova nomeado no gate
 // SSOT em vez de rotear por omissao. Predicado unico p/ todos os
 // consumidores (GrafoNPC, componentes, spawn, fonte autoral).
-export const ACCESS_ARESTA_NPC=['candidate','blocked','restricted'];
+export const ACCESS_ARESTA_NPC=Object.freeze(['candidate','blocked','restricted']);
 export const accessBloqueiaRotaNPC=access=>
   access==='blocked'||access==='restricted';
 
@@ -166,13 +184,13 @@ export const accessBloqueiaRotaNPC=access=>
 // exigir ida-e-volta e gate humano, nao esta regua).
 export function componentesPedonais(grafo){
   const adj=new Map(),duplicados=new Set();
-  for(const n of itensGrafo(lerCampoGrafo(grafo,'nodes'))){
+  for(const n of itensGrafo(lerCampoGrafo(grafo,'nodes'))??[]){
     const id=lerCampoGrafo(n,'id');
     if(typeof id!=='string'||!id||duplicados.has(id))continue;
     if(adj.has(id)){adj.delete(id);duplicados.add(id);continue;}
     adj.set(id,[]);
   }
-  for(const bruto of itensGrafo(lerCampoGrafo(grafo,'edges'))){
+  for(const bruto of itensGrafo(lerCampoGrafo(grafo,'edges'))??[]){
     if(!bruto||typeof bruto!=='object')continue;
     // Fotografia dos campos que a regua le, uma vez cada: ilegivel
     // em access/bidirectional exclui a aresta (fail-closed, nao

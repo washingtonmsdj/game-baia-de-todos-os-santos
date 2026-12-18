@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {DIMENSAO_CARRO_MAX_M} from '../batidaPedestreCore.js';
 
 export const CAR_ASSET_URL='/assets/vehicles/car-v14.glb';
 export const CAR_METADATA_URL='/assets/vehicles/car-v14.json';
@@ -39,9 +40,19 @@ async function loadCarBatches(group,count) {
   try {
     const meta=await fetch(CAR_METADATA_URL);
     if(!meta.ok)throw new Error('HTTP '+meta.status+' em '+CAR_METADATA_URL);
-    dimensionsM=(await meta.json()).dimensions_m;
-    if(!Array.isArray(dimensionsM)||dimensionsM.length!==3||!dimensionsM.every(v=>Number.isFinite(v)&&v>0))
+    const dimensoesBrutas=(await meta.json()).dimensions_m;
+    // Mesmo teto de sanidade do SSOT de dimensoes (simulacao/fisica/
+    // batida): finito>0 sozinho aceitava mm gravado como m (caixa de
+    // 1,6 km) e 1e308 (geometria NaN); every() pulava buraco esparso
+    // ([2,,5] aprovava com altura undefined). Por indice, e so
+    // atribui depois de validar: dimensao invalida nao pode montar
+    // a caixa do catch nem sair publicada como se fosse do asset.
+    if(!Array.isArray(dimensoesBrutas)||dimensoesBrutas.length!==3
+      ||![0,1,2].every(i=>typeof dimensoesBrutas[i]==='number'
+        &&Number.isFinite(dimensoesBrutas[i])&&dimensoesBrutas[i]>0
+        &&dimensoesBrutas[i]<=DIMENSAO_CARRO_MAX_M))
       throw new Error('dimensions_m invalido em '+CAR_METADATA_URL);
+    dimensionsM=[dimensoesBrutas[0],dimensoesBrutas[1],dimensoesBrutas[2]];
     const response=await fetch(CAR_ASSET_URL);
     if(!response.ok)throw new Error('HTTP '+response.status+' em '+CAR_ASSET_URL);
     const buffer=await response.arrayBuffer();

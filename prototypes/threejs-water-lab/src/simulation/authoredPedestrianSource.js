@@ -8,7 +8,8 @@
 // Nada e aprovado por ser usado: approved viaja como esta no documento.
 // Sem Three.js/DOM/fetch — headless-testavel como as fontes irmas.
 import {validarGrafoNPC,GrafoNPC,regraControleTravessia,
-  COORD_MAX_M,posicaoValida,componentesPedonais} from './npcGrafo.js';
+  COORD_MAX_M,posicaoValida,componentesPedonais,
+  LISTA_GRAFO_NPC_MAX} from './npcGrafo.js';
 import {criarRotinasNPC} from './npcRotinas.js';
 import {spawnJogador} from './spawnNpcAutoral.js';
 import {ESPERA_OBSERVACAO_S} from './sidewalkSource.js';
@@ -42,13 +43,17 @@ const lerCampoAutoral=(obj,campo)=>{
 // TypeError na interpolacao e quebrava a serializacao do resumo).
 const rotuloAutoral=v=>typeof v==='string'||Number.isFinite(v)?v:'ilegivel';
 // Lista fotografada por indice: nao-array/revogada vale null, item
-// hostil/buraco vale ausente sem apagar o vizinho sao.
+// hostil/buraco vale ausente sem apagar o vizinho sao. Acima do
+// teto SSOT do grafo vale null inteiro (recusa nomeada/conflito
+// desconhecido), nunca truncada: navigation esparsa gigante
+// fotografava buraco por segundos antes de recusar.
 const itensAutorais=v=>{
   let ehLista=false;
   try{ehLista=Array.isArray(v);}catch{return null;}
   if(!ehLista)return null;
   const tamanho=lerCampoAutoral(v,'length');
-  if(!Number.isSafeInteger(tamanho)||tamanho<0)return null;
+  if(!Number.isSafeInteger(tamanho)||tamanho<0
+    ||tamanho>LISTA_GRAFO_NPC_MAX)return null;
   const itens=[];
   for(let i=0;i<tamanho;i++){
     const item=lerCampoAutoral(v,i);

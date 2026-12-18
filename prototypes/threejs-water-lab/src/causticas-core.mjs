@@ -11,6 +11,12 @@
 // Contrato Bay: nível da água 0,35 m; padrão visual não é colisão/gameplay.
 
 export const CAUSTICS_SCHEMA = 'boas/water-caustics-v1';
+// Máscara de raso (Reddit item 7): cheia até 2,5 m, zero a 3,5 m+.
+// SSOT p/ núcleo, GLSL e seleção de setor — sem ela o setor todo
+// abaixo de 3,5 m registrava material e o fragmento calculava o
+// padrão p/ multiplicar por zero (custo sem visual, pior no piso).
+export const CAUSTICS_RASO_CHEIO_M = 2.5;
+export const CAUSTICS_RASO_ZERO_M = 3.5;
 export const QUALITY_FACTOR = Object.freeze({ off: 0, low: 0.55, medium: 0.85, high: 1 });
 
 // Vocabulário de qualidade (SSOT, mesma régua da espuma): quality vem
@@ -45,6 +51,11 @@ const ehArray = (v) => { try { return Array.isArray(v); } catch { return false; 
 // NaN é NaN e o padrão/fator saíam fora do contrato 0..1.
 const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const smooth = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
+// Número não-NaN satura na curva (mesma régua do submerso): blend
+// submerso infinito é o limite, não ausência — valia superfície
+// (view 0,55) enquanto 1e308 já saturava no blend 1 (view 1).
+const saturacao01 = (v) => (typeof v === 'number' && !Number.isNaN(v)
+  ? Math.min(1, Math.max(0, v)) : 0);
 
 // Candidato (NÃO aprovado): sol quente (corSol do céu, P0 2026-12-18), escala que
 // dá filamento de ~1-3 m no raso. Promover só após passe visual no
@@ -342,11 +353,12 @@ export function causticsIntensity(entrada) {
   // onde o fundo aparece (<2,5 m cheio, some até 3,5 m) — sem
   // passe novo, nos materiais de fundo já registrados. Espelhado
   // no GLSL de causticas-three.mjs.
-  const mascaraRaso = 1 - smooth((depthM - 2.5) / 1.0);
+  const mascaraRaso = 1 - smooth(
+    (depthM - CAUSTICS_RASO_CHEIO_M) / (CAUSTICS_RASO_ZERO_M - CAUSTICS_RASO_CHEIO_M));
   const attenuation = Math.exp(-depthM * (0.22 + config.turbidity));
   const sun = Math.pow(clamp01(Math.sin(sunElevationDeg * Math.PI / 180)), 0.7);
   // Blend inválido = superfície (0), como nos núcleos irmãos.
-  const view = 0.55 + 0.45 * clamp01(Number.isFinite(underwaterBlend) ? underwaterBlend : 0);
+  const view = 0.55 + 0.45 * saturacao01(underwaterBlend);
   // Banda da margem: perto reforça, longe apaga; sem dado, fator 1.
   const shore = shoreCausticsFactor(shoreDistM, config);
   // Parede vertical não recebe a rede do fundo (item 4).

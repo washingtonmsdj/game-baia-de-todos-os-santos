@@ -22,7 +22,7 @@ import {posicaoValidaSave,TETO_DURACAO_SAVE_MS,TETO_DISTANCIA_SAVE_M,
   TETO_EVENTOS_SAVE} from './saveMissao.js';
 import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
-import {gravarStorageConferido} from './dialogoFoco.js';
+import {gravarStorageConferido,parseJsonStorage} from './dialogoFoco.js';
 
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
 // Identidade de marco so vale texto nao-vazio aparado (mesma regua
@@ -56,10 +56,28 @@ export function textoObjetivoMissao(completa){
   return 'Objetivo: siga as etapas do painel do objetivo — o relógio conta e atrasar paga menos.';
 }
 export const RAIO_WAYPOINT_M=10;
+// Passagem ao lado do waypoint (calcada paralela a rota, fora do
+// raio de 10 m): ja passou do plano do waypoint rumo ao proximo
+// e esta a ate 20 m dele = waypoint vencido, nao guia p/ tras.
+export const RAIO_PASSAGEM_WAYPOINT_M=20;
 // Ancora da rota candidata nos marcos atuais (mesma regua do
 // contrato do dado real): extremo a mais de 40 m do sinal/marco/
 // spawn e rota de outro lugar/versao, nao guia desta missao.
 export const TOLERANCIA_ANCORA_ROTA_M=40;
+// Ancora vertical dos extremos de chao (sinal/Mercado/spawn): so
+// o XZ ancorava e rota deslocada inteira em Y (outro datum/
+// versao) montava a completa com waypoint inalcancavel — o
+// nivelOk da chegada/consumo nunca fechava e nao havia fallback.
+// Dado real: dy max. 9,6 m (fim do Mercado x centro do marco);
+// 15 m da margem ao dado e, com as emendas entre trechos, so
+// deixa passar deslocamento dentro da tolerancia de nivel da
+// chegada. A emenda do Lacerda nao ancora no marco (topo
+// y~62,8 x base da chegada y~7,3, ~55 m legitimos), mas ancora
+// no nivel do fim do trecho Mercado: os dois sao chao da Cidade
+// Baixa (dado real difere 0,08 m) e emenda deslocada sozinha
+// (87 m ou -73 m, saltos graduais) montava a completa com a
+// chegada do Lacerda e o 1o waypoint do Mercado inalcancaveis.
+export const TOLERANCIA_ANCORA_Y_ROTA_M=15;
 export const MARGEM_BBOX_MERCADO_M=10;
 export const GIRO_TUTORIAL_RAD=0.5;
 export const ANDAR_TUTORIAL_M=3;
@@ -133,7 +151,11 @@ export function validarRotaMissao(doc){
   // leitura do resumoMarcos. Cada campo e lido uma unica vez
   // (getter mutante nao valida um valor e publica outro).
   const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
-  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  // Metadado na regua unica dos paineis (textoPainel, teto de
+  // 120, mesma de validarMarcos): status/de/para gigantes iam
+  // crus p/ o snapshot do objetivo/main serializado a cada
+  // stats — o validador dos marcos ja truncava, o da rota nao.
+  const texto=textoPainel;
   const trechosDoc=ler(doc,'trechos');
   const trechos={};
   for(const nome of ['lacerda','mercado','retorno']){
@@ -209,7 +231,9 @@ function normalizarRota(rota){
   // presente mas ilegivel nao e contornado pela revalidacao dos
   // trechos: quem declara schema passa pelo validador inteiro.
   const ler=campo=>{try{return rota[campo];}catch{return undefined;}};
-  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
+  // Idem motivo/status da rota nao carregada: motivo gigante
+  // virava omitidasMotivos e rota.motivo crus no snapshot.
+  const texto=textoPainel;
   // loaded presente so vale booleano true (mesma regua dos marcos):
   // 'false'/0/null declarados nao-carregado caiam na revalidacao dos
   // trechos e montavam a missao completa como se tivesse carregado.
@@ -312,21 +336,58 @@ export const tetoPontosRecorde=completaEsperada=>completaEsperada
     +BONUS_VARIAVEIS.sinalVerde+BONUS_VARIAVEIS.prazoCheio
   :PONTOS_ETAPA.olhar+PONTOS_ETAPA.juncao+PONTOS_ETAPA.sinal
     +PONTOS_RETORNO_CURTO+BONUS_CONCLUSAO;
+// Extra/distancia presentes tem que concordar com o modo/pontos
+// (mesma regua extraOk/distanciaOk do resumo): curta nao tem
+// extra, completa sem extra teto e 935 (1035 so com o extra) e
+// com extra o minimo que avaliarRecorde grava e 450 (etapas sem
+// Juncao + extra + conclusao - penalidades no teto, variaveis
+// zeradas). So o teto por modo deixava curta com extra e
+// completa de 1035 "sem extra"/10 "com extra" anunciarem
+// recorde que o produtor nunca produz. Distancia e o inteiro
+// arredondado dentro do teto do save, como no resumo: 1e12/
+// fracionaria no disco viajava crua no snapshot. Ausente segue
+// legado (recorde antigo nao promete o campo).
 const recordeValido=(r,completaEsperada=true)=>r&&typeof r==='object'
   &&!listaDoPainel(r)
   &&Number.isInteger(r.pontos)&&r.pontos>0
   &&r.pontos<=tetoPontosRecorde(completaEsperada)
   &&finito(r.duracaoMs)&&r.duracaoMs>=0&&r.duracaoMs<=24*60*60*1000
   &&(r.completa===completaEsperada
-    ||(r.completa===undefined&&completaEsperada===true));
+    ||(r.completa===undefined&&completaEsperada===true))
+  &&(r.distanciaPercorridaM===undefined
+    ||(Number.isInteger(r.distanciaPercorridaM)
+      &&r.distanciaPercorridaM>=0
+      &&r.distanciaPercorridaM<=TETO_DISTANCIA_SAVE_M))
+  &&(r.extraConcluida===undefined
+    ||(typeof r.extraConcluida==='boolean'
+      &&(completaEsperada
+        ?r.extraConcluida
+          ?r.pontos>=PONTOS_ETAPA.olhar+PONTOS_ETAPA.sinal
+            +PONTOS_ETAPA.lacerda+PONTOS_ETAPA.mercado
+            +PONTOS_ETAPA.retorno+PONTOS_ETAPA['extra-palacio']
+            +BONUS_CONCLUSAO
+            -Object.values(PENALIDADES).reduce((s,p)=>s+p.teto,0)
+          :r.pontos<=tetoPontosRecorde(true)
+            -PONTOS_ETAPA['extra-palacio']
+        :r.extraConcluida===false)));
 export function lerRecorde(storage,completa=true){
   if(completa!==true&&completa!==false)return null;
   // Parser estrito SSOT (mesma regua do save/menu/pausa): chave
   // duplicada fazia a ultima vencer — "pontos":10,"pontos":9999
   // fabricava recorde que nenhum recorde real batia.
-  try{const r=parseJsonEstrito(storage?.getItem?.(
-    completa?RECORDE_KEY:RECORDE_CURTA_KEY)??'null');
-    return recordeValido(r,completa)?r:null;}catch{return null;}
+  try{const r=parseJsonStorage(storage?.getItem?.(
+    completa?RECORDE_KEY:RECORDE_CURTA_KEY));
+    if(!recordeValido(r,completa))return null;
+    // So os campos do contrato voltam (mesma foto de
+    // gravarRecorde): campo desconhecido do disco vazava cru
+    // no snapshot do painel.
+    const foto={pontos:r.pontos,duracaoMs:r.duracaoMs};
+    if(r.distanciaPercorridaM!==undefined)
+      foto.distanciaPercorridaM=r.distanciaPercorridaM;
+    if(r.completa!==undefined)foto.completa=r.completa;
+    if(r.extraConcluida!==undefined)
+      foto.extraConcluida=r.extraConcluida;
+    return foto;}catch{return null;}
 }
 export function gravarRecorde(storage,recorde){
   // Nao grava o que lerRecorde rejeitaria (ex.: sessao >24 h):
@@ -344,16 +405,24 @@ export function gravarRecorde(storage,recorde){
   // mutante validava 935 e gravava 999999 por cima do recorde
   // bom (ilegivel na leitura seguinte), e campo desconhecido
   // hostil/circular derrubava a gravacao inteira. Ilegivel vale
-  // ausente; distancia/extra fora da regua nao viajam.
+  // ausente; distancia fora da regua nao viaja. Extra presente
+  // nao-booleano nao e descartado: sem a declaracao, 1035 (que
+  // so existe com o extra) gravava como legado sem extra e
+  // nenhum recorde real o batia — lerRecorde ja rejeita o
+  // mesmo campo no disco. Nao grava, como completa nao-booleano.
   const completa=campoOpcoesPainel(recorde,'completa',undefined);
   const foto={pontos:campoDadoPainel(recorde,'pontos'),
     duracaoMs:campoDadoPainel(recorde,'duracaoMs')};
   const distancia=campoDadoPainel(recorde,'distanciaPercorridaM');
-  if(finito(distancia)&&distancia>=0&&distancia<=TETO_DISTANCIA_SAVE_M)
+  // Inteiro arredondado do produtor (avaliarRecorde), mesma
+  // regua de leitura: fracionario fora dela nao viaja, em vez
+  // de gravar recorde que lerRecorde rejeitaria inteiro.
+  if(Number.isInteger(distancia)&&distancia>=0
+    &&distancia<=TETO_DISTANCIA_SAVE_M)
     foto.distanciaPercorridaM=distancia;
   if(completa!==undefined)foto.completa=completa;
-  const extra=campoDadoPainel(recorde,'extraConcluida');
-  if(typeof extra==='boolean')foto.extraConcluida=extra;
+  const extra=campoOpcoesPainel(recorde,'extraConcluida',undefined);
+  if(extra!==undefined)foto.extraConcluida=extra;
   // Escrita conferida por releitura (SSOT dialogoFoco, mesma
   // regua do save): setItem que engole sem lancar (ou grava
   // outra coisa) declarava recorde gravado com o velho ainda
@@ -369,7 +438,7 @@ export function gravarRecorde(storage,recorde){
 export function lerResumoMissao(storage){
   // Parser estrito SSOT idem: "pontos":1,"pontos":310 lavava o
   // resumo e a soma coerente anunciava resultado fabricado.
-  try{const r=parseJsonEstrito(storage?.getItem?.(RESUMO_KEY)??'null');
+  try{const r=parseJsonStorage(storage?.getItem?.(RESUMO_KEY));
     // Shape E coerencia do resumo (montarResumo e a unica fonte):
     // componente absurdo/inconsistente do disco anunciava
     // "etapas 1000000000 · variaveis +500 (prazo 0, sem batida
@@ -530,7 +599,32 @@ export function lerResumoMissao(storage){
       &&novoRecordeOk
       &&r.pontos===r.pontosEtapas+r.bonusConclusao
         +(r.completa?bv.total:0)-pen.total;
-    return somaFecha?r:null;}catch{return null;}
+    if(!somaFecha)return null;
+    // So os campos do contrato voltam (mesma foto de
+    // lerRecorde/montarResumo): campo desconhecido do disco —
+    // inclusive dentro de bonusVariaveis/penalidades/eventos —
+    // vazava cru no retorno (sonda: lixo de 1 MB + 100 KB em
+    // cada subobjeto serializava 1,3 MB de "resumo"), inchando
+    // snapshot/log de quem consome o leitor. Ausente segue
+    // ausente: resumo antigo nao promete o campo opcional.
+    const foto={};
+    for(const campo of ['completa','pontos','pontosEtapas',
+      'bonusConclusao','sinalAvaliacao','entregaAtivaMs',
+      'prazoEntregaMs','entregaAtrasada','duracaoMs',
+      'distanciaPercorridaM','extraConcluida','novoRecorde'])
+      if(r[campo]!==undefined)foto[campo]=r[campo];
+    if(bv!==undefined&&bv!==null){
+      foto.bonusVariaveis={prazo:bv.prazo,semBatida:bv.semBatida,
+        semQueda:bv.semQueda,sinalVerde:bv.sinalVerde,total:bv.total};
+      if(bv.atrasada!==undefined)
+        foto.bonusVariaveis.atrasada=bv.atrasada;
+    }else if(r.bonusVariaveis!==undefined)
+      foto.bonusVariaveis=r.bonusVariaveis;
+    foto.penalidades={batida:pen.batida,queda:pen.queda,
+      vermelho:pen.vermelho,total:pen.total};
+    if(ev!==undefined)foto.eventos={batidas:ev.batidas,
+      quedas:ev.quedas,vermelhos:ev.vermelhos};
+    return foto;}catch{return null;}
 }
 
 // Bbox da chegada: gate unico do HUD (bboxMarcoValida) — caixa
@@ -584,12 +678,27 @@ export function extrairEtapas(corredor,rota=null){
   // Mercado/retorno no lugar errado. Extremos tem que ancorar no
   // sinal/marcos/spawn DESTE dado; fora disso, tutorial curto com
   // motivo declarado, sem fallback em linha reta.
-  const ancora=(ponto,marco)=>dist([ponto[0],ponto[2]],[marco.x,marco.z])
-    <=TOLERANCIA_ANCORA_ROTA_M;
+  // Y do marco so ancora dentro da regua de coordenada do HUD
+  // (marco montado fora da extracao com y absurdo nao e
+  // referencia de nivel); sem y valido, vale so o XZ, como antes.
+  const ancora=(ponto,marco)=>
+    dist([ponto[0],ponto[2]],[marco.x,marco.z])
+      <=TOLERANCIA_ANCORA_ROTA_M
+    &&(!finito(marco.y)||Math.abs(marco.y)>COORD_MAX_M
+      ||Math.abs(ponto[1]-marco.y)<=TOLERANCIA_ANCORA_Y_ROTA_M);
+  // Emenda Lacerda/Mercado: XZ no marco e Y no nivel do fim do
+  // trecho Mercado (ancorado no marco dele logo abaixo), nunca
+  // no topo do Lacerda — ver TOLERANCIA_ANCORA_Y_ROTA_M.
+  const yFimMercado=rotaOk.loaded
+    ?rotaOk.trechos.mercado.waypoints.at(-1)[1]:null;
+  const ancoraEmendaLacerda=ponto=>
+    dist([ponto[0],ponto[2]],[lacerda.x,lacerda.z])
+      <=TOLERANCIA_ANCORA_ROTA_M
+    &&Math.abs(ponto[1]-yFimMercado)<=TOLERANCIA_ANCORA_Y_ROTA_M;
   const rotaAncorada=Boolean(inicio&&sinal&&lacerda&&mercado&&rotaOk.loaded
     &&ancora(rotaOk.trechos.lacerda.waypoints[0],sinal)
-    &&ancora(rotaOk.trechos.lacerda.waypoints.at(-1),lacerda)
-    &&ancora(rotaOk.trechos.mercado.waypoints[0],lacerda)
+    &&ancoraEmendaLacerda(rotaOk.trechos.lacerda.waypoints.at(-1))
+    &&ancoraEmendaLacerda(rotaOk.trechos.mercado.waypoints[0])
     &&ancora(rotaOk.trechos.mercado.waypoints.at(-1),mercado)
     &&ancora(rotaOk.trechos.retorno.waypoints[0],mercado)
     &&ancora(rotaOk.trechos.retorno.waypoints.at(-1),inicio));
@@ -607,7 +716,12 @@ export function extrairEtapas(corredor,rota=null){
     omitir('lacerda',motivo);omitir('mercado',motivo);
     omitir('extra-palacio','extra so existe na missao completa');
   }else if(!palacio)omitir('extra-palacio','sem marco Palácio Rio Branco validado');
-  const rotaResumo={loaded:rotaOk.loaded,approved:rotaOk.approved===true,
+  // Approved so vale carregado (mesma regua de resumoMarcos):
+  // rota nao carregada com approved:true no objeto montado fora
+  // do loader publicava a candidata aprovada no snapshot do
+  // objetivo, sem gate nenhum. Carregada e aprovada segue exata.
+  const rotaResumo={loaded:rotaOk.loaded,
+    approved:rotaOk.loaded===true&&rotaOk.approved===true,
     status:rotaOk.status??null,motivo:rotaOk.motivo??null,
     distanciaIdaM:rotaOk.loaded
       ?rotaOk.trechos.lacerda.distanciaM+rotaOk.trechos.mercado.distanciaM:null};
@@ -947,14 +1061,43 @@ export function avancarObjetivo(estado,entrada){
       }
       while(estado.waypointIndice<etapa.waypoints.length){
         const w=etapa.waypoints[estado.waypointIndice];
-        if(dist(p,[w[0],w[2]])<=RAIO_WAYPOINT_M&&nivelOk(w[1])){
+        const distanciaWp=dist(p,[w[0],w[2]]);
+        // So o raio consumia: quem segue pela calcada paralela a
+        // rota (12 m ao lado do no de navigation) passava o
+        // waypoint sem consumir e a guia apontava p/ tras por
+        // mais de 100 m, com distancia de rota crescendo e o
+        // checkpoint preso no inicio do trecho (R voltava tudo),
+        // ate o anti-travamento de 120 m disparar. Passou do
+        // plano do waypoint rumo ao proximo ponto do trecho,
+        // dentro do corredor de passagem e no nivel do
+        // waypoint, o waypoint esta vencido.
+        const proximoWp=etapa.waypoints[estado.waypointIndice+1]??null;
+        const fimPassagem=proximoWp?[proximoWp[0],proximoWp[2]]
+          :(()=>{const fim=fimRotaValido(etapa);
+            return fim?[fim.x,fim.z]
+              :(finito(etapa.destinoFinal?.x)&&finito(etapa.destinoFinal?.z)
+                ?[etapa.destinoFinal.x,etapa.destinoFinal.z]:null);})();
+        const passouAoLado=fimPassagem!==null
+          &&distanciaWp<=RAIO_PASSAGEM_WAYPOINT_M
+          &&(p[0]-w[0])*(fimPassagem[0]-w[0])
+            +(p[1]-w[2])*(fimPassagem[1]-w[2])>0;
+        if((distanciaWp<=RAIO_WAYPOINT_M||passouAoLado)&&nivelOk(w[1])){
           estado.waypointIndice+=1;
           // Checkpoint: ultimo waypoint alcancado da etapa atual —
           // R/reset retoma daqui, nao do spawn (main consome). So
           // nasce dentro da regua do save (posicaoValidaSave):
           // waypoint com y/XZ fora dela rejeitava o save inteiro
-          // no autosave; fora, mantem o checkpoint anterior.
-          if(posicaoValidaSave([w[0],w[1],w[2]]))
+          // no autosave; fora, mantem o checkpoint anterior. Na
+          // passagem ao lado o checkpoint e a posicao do jogador
+          // (chao provado onde ele esta), nao o no da rota.
+          if(passouAoLado&&distanciaWp>RAIO_WAYPOINT_M){
+            const yCheckpoint=[pY,finito(w[1])?w[1]:null]
+              .find(y=>y!==null&&posicaoValidaSave([p[0],y,p[1]]))??null;
+            if(yCheckpoint!==null)
+              estado.checkpoint={etapaId:etapa.id,
+                posicao:[p[0],yCheckpoint,p[1]],
+                waypointIndice:estado.waypointIndice};
+          }else if(posicaoValidaSave([w[0],w[1],w[2]]))
             estado.checkpoint={etapaId:etapa.id,posicao:[w[0],w[1],w[2]],
               waypointIndice:estado.waypointIndice};
         }
@@ -1108,10 +1251,21 @@ export function avancarObjetivo(estado,entrada){
   }:null;
   const concluidasPrincipais=estado.concluidas
     .filter(c=>c.id!=='extra-palacio').length;
+  // Snapshot e fotografia, nao referencia viva do estado (mesma
+  // regua do checkpoint/eventos abaixo): resumo/rota/omitidas/
+  // recompensa/destinoFinal crus deixavam o consumidor mutar o
+  // estado por dentro — resumo envenenado (texto virava null),
+  // rota candidata promovida (approved=true) e omitida/destino
+  // inventados no snapshot seguinte.
+  const resumoFoto=estado.resumo?{...estado.resumo,
+    bonusVariaveis:estado.resumo.bonusVariaveis
+      ?{...estado.resumo.bonusVariaveis}:estado.resumo.bonusVariaveis,
+    penalidades:{...estado.resumo.penalidades},
+    eventos:{...estado.resumo.eventos}}:null;
   return {enabled,visible:visivel===true,concluido,extraPendente,
     extraConcluida:estado.extraConcluida,completa:estado.completa,
     fonte:estado.etapas.length?'marcos-do-dado':null,
-    rota:estado.rota,omitidasMotivos:estado.omitidasMotivos,
+    rota:{...estado.rota},omitidasMotivos:{...estado.omitidasMotivos},
     etapa:atual?{id:atual.id,titulo:atual.titulo,marcoId:atual.marcoId,
       label:atual.label,raioM:waypointInfo?(waypointInfo.raioM??RAIO_WAYPOINT_M):atual.raioM,
       x:alvo?.x??atual.x,y:alvo?.y??atual.y??null,z:alvo?.z??atual.z,
@@ -1123,7 +1277,8 @@ export function avancarObjetivo(estado,entrada){
       // regua que consome o waypoint (nivelOk(w[1])).
       nivelOk:atual.toleranciaYM==null||!finito(alvo?.y??atual.y)||pY===null
         ?null:Math.abs(pY-(alvo?.y??atual.y))<=atual.toleranciaYM,
-      destinoFinal:atual.destinoFinal,waypoint:waypointInfo,
+      destinoFinal:atual.destinoFinal?{...atual.destinoFinal}:null,
+      waypoint:waypointInfo,
       rotaRestante,chegada:atual.chegada,opcional:Boolean(atual.opcional),
       pontos:atual.pontos}:null,
     indice:Math.min(concluidasPrincipais+1,Math.max(estado.totalPrincipal,1)),
@@ -1131,7 +1286,7 @@ export function avancarObjetivo(estado,entrada){
     progresso:estado.totalPrincipal
       ?concluidasPrincipais/estado.totalPrincipal:0,
     concluidas:estado.concluidas.map(c=>c.id),
-    omitidas:estado.omitidas,distanciaM:distanciaRotaM,distanciaTipo,
+    omitidas:[...estado.omitidas],distanciaM:distanciaRotaM,distanciaTipo,
     direcao,rumoAlvoGraus,
     waypointIndice:estado.waypointIndice,
     dica:concluido&&!extraPendente
@@ -1139,8 +1294,11 @@ export function avancarObjetivo(estado,entrada){
         ?'Entrega feita e retorno concluído. Explore a cidade ou aperte O para esconder o objetivo.'
         :'Ida e volta concluídas. Explore o corredor ou aperte O para esconder o objetivo.')
       :dicaDaEtapa(atual,{trafego,sinalPedestre}),
-    missao:{pontos:estado.pontos,ultimaRecompensa:estado.ultimaRecompensa,
-      ultimaPenalidade:estado.ultimaPenalidade,
+    missao:{pontos:estado.pontos,
+      ultimaRecompensa:estado.ultimaRecompensa
+        ?{...estado.ultimaRecompensa}:null,
+      ultimaPenalidade:estado.ultimaPenalidade
+        ?{...estado.ultimaPenalidade}:null,
       bonusConclusao:BONUS_CONCLUSAO,completa:estado.completa,
       eventos:{...estado.eventos},
       penalidades:{...estado.penalidades,total:penalidadeTotal(estado)},
@@ -1148,7 +1306,7 @@ export function avancarObjetivo(estado,entrada){
       checkpoint:estado.checkpoint?{...estado.checkpoint,
         posicao:[...estado.checkpoint.posicao]}:null,
       conflitoAtivo:Boolean(estado.completa&&!estado.principalConcluido),
-      resumo:estado.resumo,
+      resumo:resumoFoto,
       proximaMissao:estado.proximaMissao?{...estado.proximaMissao,
         desbloqueada:concluido}:null},
     distanciaPercorridaM:estado.distanciaPercorridaM,
@@ -1187,7 +1345,15 @@ export function textoResumoMissao(resumo){
   if(!Number.isInteger(pontos)||pontos<0
     ||pontos>tetoPontosRecorde(completa!==false))return null;
   const num=(v,teto)=>Number.isInteger(v)&&v>0&&v<=teto?v:0;
-  const tetoEtapas=Object.values(PONTOS_ETAPA).reduce((s,v)=>s+v,0);
+  // Teto de etapas tambem por modo (mesma regua de
+  // lerResumoMissao): o generico da completa anunciava curta
+  // declarada com "etapas 660", soma das etapas da completa que
+  // o tutorial curto nunca monta (maximo 210 com Juncao+Sinal).
+  // Parcial sem modo segue no teto da completa, como nos pontos.
+  const tetoEtapas=completa===false
+    ?PONTOS_ETAPA.olhar+PONTOS_ETAPA.juncao+PONTOS_ETAPA.sinal
+      +PONTOS_RETORNO_CURTO
+    :Object.values(PONTOS_ETAPA).reduce((s,v)=>s+v,0);
   const tetoPenalidades=Object.values(PENALIDADES)
     .reduce((s,p)=>s+p.teto,0);
   const partes=[`+${pontos} pontos`,
@@ -1208,14 +1374,19 @@ export function textoResumoMissao(resumo){
     +`sem queda ${num(bv.semQueda,BONUS_VARIAVEIS.semQueda)}, sinal ${num(bv.sinalVerde,BONUS_VARIAVEIS.sinalVerde)})`);
   const pen=num(campoDadoPainel(
     campoDadoPainel(resumo,'penalidades'),'total'),tetoPenalidades);
-  if(pen>0)partes.push(`penalidades −${pen}`);
+  // Conflito/extra so existem na completa (mesma regua de
+  // lerResumoMissao: curta grava penalidade zero e extra false):
+  // curta declarada com penalidade/extra anunciava resultado que
+  // montarResumo nunca produz. Parcial sem modo segue anunciando.
+  if(pen>0&&completa!==false)partes.push(`penalidades −${pen}`);
   const tempo=formatarMinutos(campoDadoPainel(resumo,'duracaoMs'));
   if(tempo!==null)partes.push(`tempo ativo ${tempo}`);
   const entregaAtrasada=campoDadoPainel(resumo,'entregaAtrasada');
   if(completa===true&&typeof entregaAtrasada==='boolean')
     partes.push(entregaAtrasada
       ?'entrega atrasada':'entrega no prazo');
-  if(campoDadoPainel(resumo,'extraConcluida')===true)
+  if(completa!==false
+    &&campoDadoPainel(resumo,'extraConcluida')===true)
     partes.push('extra Palácio concluída');
   return partes.join(' · ');
 }
@@ -1233,6 +1404,42 @@ function prefixoConcluidasValido(concluidas,ids){
   for(let i=0;i<total;i++)
     if(campoDadoPainel(concluidas,i)!==ids[i])return false;
   return true;
+}
+// Save da extra pendente (principal completa, etapa extra-palacio)
+// num dado atual sem o marco do Palacio: as concluidas sao TODAS
+// as etapas deste dado e o prefixo estrito rejeitava — o cartao
+// nao pontuava e o Continuar devolvia null, com o autosave
+// seguinte sobrescrevendo o progresso por uma missao nova. A
+// principal esta concluida neste dado tambem; so a extra nao
+// existe nele. Curta/completa com extra seguem no prefixo
+// estrito: concluidas de todas as etapas nao e save que o
+// produtor grave nesses modos (principal concluida limpa).
+function concluidasDoDadoValidas(concluidas,ids,completa){
+  if(prefixoConcluidasValido(concluidas,ids))return true;
+  const total=listaDoPainel(concluidas)
+    ?campoDadoPainel(concluidas,'length'):null;
+  return completa===true&&!ids.includes('extra-palacio')
+    &&total===ids.length&&total>0
+    &&ids.every((id,i)=>campoDadoPainel(concluidas,i)===id);
+}
+// Etapa declarada do save tem que ser a etapa derivada NESTE
+// dado: no ponto de divergencia curta x completa as concluidas
+// sao o mesmo prefixo ([olhar,juncao,sinal]) e so o etapaId
+// distingue retorno curto de descida — ignorado, o cartao
+// prometia retorno 4/4 e o Continuar restaurava a descida (ou
+// prometia a descida 4/6 e restaurava o retorno, pulando a
+// entrega), e a curta vermelha legitima (sem evento) virava
+// incompativel so na completa. Save de outro modo/versao do
+// dado vale incompativel declarado (null), como prefixo que
+// nao casa; ausente/null deriva como validarSaveMissao, e a
+// extra pendente sem Palacio segue a excecao acima.
+function etapaDoSaveCompativel(foto,concluidas,ids,completa){
+  const etapaId=foto.etapaId;
+  if(etapaId===undefined||etapaId===null)return true;
+  if(etapaId===ids[concluidas.length])return true;
+  return etapaId==='extra-palacio'&&completa===true
+    &&!ids.includes('extra-palacio')
+    &&concluidas.length===ids.length;
 }
 // Save fotografado campo a campo, uma unica vez, na fronteira do
 // painel (pontosDoSave/restaurar): getter hostil em concluidas/
@@ -1257,8 +1464,9 @@ function fotografarSaveObjetivo(save,totalEtapas){
   const checkpoint=objeto(campoDadoPainel(save,'checkpoint'),
     ['etapaId','posicao']);
   if(checkpoint)checkpoint.posicao=lista(checkpoint.posicao,3);
-  return {concluidas:lista(campoDadoPainel(save,'concluidas'),
-      totalEtapas-1),
+  return {etapaId:campoDadoPainel(save,'etapaId'),
+    concluidas:lista(campoDadoPainel(save,'concluidas'),
+      totalEtapas),
     eventos:objeto(campoDadoPainel(save,'eventos'),
       ['batidas','quedas','vermelhos']),
     sinal:campoDadoPainel(save,'sinal'),
@@ -1347,6 +1555,11 @@ export function criarObjetivoTutorial(el,opcoes={}){
   const cofre=storage??(typeof localStorage!=='undefined'?localStorage:null);
   let recorde=lerRecorde(cofre,estado.completa),novoRecorde=false;
   let recordePrincipalGravado=false,recordeExtraGravado=false;
+  // Persistencia da conclusao ainda nao provada no disco
+  // (candidato/resumo fotografados): escrita que engole uma vez
+  // queimava a flag e o recorde/resumo se perdiam p/ sempre,
+  // mesmo com o storage voltando nos updates seguintes.
+  let pendenteRecorde=null;
   let ultimo=avancarObjetivo(estado,{visivel});
   const titulo=subelementoDoPainel(el,'[data-objetivo-titulo]');
   const texto=subelementoDoPainel(el,'[data-objetivo-texto]');
@@ -1446,32 +1659,155 @@ export function criarObjetivoTutorial(el,opcoes={}){
         `${cabeca}: ${corpo}. ${dicaTxt}${ruaTxt}`);
     }
   }
-  function avaliarRecorde(){
-    if(ultimo.duracaoMs===null)return;
-    novoRecorde=!recorde||ultimo.missao.pontos>recorde.pontos
-      ||(ultimo.missao.pontos===recorde.pontos
-        &&ultimo.duracaoMs<recorde.duracaoMs);
-    if(novoRecorde){
-      const candidato={pontos:ultimo.missao.pontos,
-        duracaoMs:ultimo.duracaoMs,
-        distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM),
-        completa:ultimo.completa,extraConcluida:ultimo.extraConcluida};
-      // So anuncia/atualiza o recorde que a escrita conferida
-      // prova no disco (mesma regua de gravarRecorde): setItem
-      // que engole sem lancar anunciava "novo recorde!" no
-      // painel e no resumo do menu com o recorde velho (ou
-      // nenhum) ainda no disco — e o recorde fantasma em
-      // memoria bloqueava o proximo da sessao apos o reset.
-      if(gravarRecorde(cofre,candidato))recorde=candidato;
-      else novoRecorde=false;
+  // Avalia e persiste recorde+resumo da conclusao; devolve true
+  // so com os dois provados no disco. Escrita que engole (recorde
+  // ou resumo) deixa o pendente fotografado p/ retentar nos
+  // updates seguintes (1 s ou 10 updates, mesma cadencia do
+  // autosave), sem anunciar novo recorde antes da prova e sem
+  // reescrever o resumo ja provado com o mesmo valor. A extra
+  // substitui o pendente da principal: candidato/resumo dela
+  // superam os da principal na mesma chave.
+  function avaliarRecorde(fase,agoraMs,forcar=false){
+    if(!pendenteRecorde||pendenteRecorde.fase!==fase){
+      if(ultimo.duracaoMs===null)return true;
+      // Recorde relido do disco na avaliacao, fundido pelo melhor
+      // (pontos, depois menor duracao): o lido na criacao do
+      // painel envelhece — outra aba/sessao gravando recorde
+      // melhor no meio da missao era apagada por esta sessao
+      // concluindo com menos, com "novo recorde" anunciado por
+      // cima. Disco ilegivel/ausente mantem o da memoria, como
+      // antes; so recorde de verdade melhor substitui.
+      const doDisco=lerRecorde(cofre,ultimo.completa);
+      if(doDisco&&(!recorde||doDisco.pontos>recorde.pontos
+        ||(doDisco.pontos===recorde.pontos
+          &&doDisco.duracaoMs<recorde.duracaoMs)))
+        recorde=doDisco;
+      const ehNovo=!recorde||ultimo.missao.pontos>recorde.pontos
+        ||(ultimo.missao.pontos===recorde.pontos
+          &&ultimo.duracaoMs<recorde.duracaoMs);
+      pendenteRecorde={fase,completa:ultimo.completa,
+        candidato:ehNovo?{pontos:ultimo.missao.pontos,
+          duracaoMs:ultimo.duracaoMs,
+          distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM),
+          completa:ultimo.completa,
+          extraConcluida:ultimo.extraConcluida}:null,
+        resumo:ultimo.missao.resumo?{...ultimo.missao.resumo,
+          bonusVariaveis:ultimo.missao.resumo.bonusVariaveis
+            ?{...ultimo.missao.resumo.bonusVariaveis}
+            :ultimo.missao.resumo.bonusVariaveis,
+          penalidades:{...ultimo.missao.resumo.penalidades},
+          eventos:{...ultimo.missao.resumo.eventos}}:null,
+        novoRecorde:ehNovo,recordeProvado:!ehNovo,
+        resumoNovoGravado:null,proximaTentativaMs:agoraMs,
+        esperaUpdates:0};
+    }else if(!forcar&&agoraMs<pendenteRecorde.proximaTentativaMs
+      &&pendenteRecorde.esperaUpdates>0){
+      pendenteRecorde.esperaUpdates-=1;
+      return false;
     }
-    if(ultimo.missao.resumo){
-      // Idem recorde/save: escrita conferida por releitura, sem
-      // declarar resumo novo com o velho ainda no disco.
-      gravarStorageConferido(cofre,RESUMO_KEY,JSON.stringify({
-        ...ultimo.missao.resumo,novoRecorde}));
+    const pendente=pendenteRecorde;
+    // Retentativa relê o disco: recorde melhor de outra aba
+    // gravado depois da conclusao nao e apagado pelo candidato
+    // pendente, e candidato ja exato no disco (a escrita caiu,
+    // a releitura e que falhou) conta como provado.
+    const doDisco=lerRecorde(cofre,pendente.completa);
+    if(doDisco&&(!recorde||doDisco.pontos>recorde.pontos
+      ||(doDisco.pontos===recorde.pontos
+        &&doDisco.duracaoMs<recorde.duracaoMs)))
+      recorde=doDisco;
+    if(pendente.candidato&&!pendente.recordeProvado&&doDisco){
+      const c=pendente.candidato;
+      if(doDisco.pontos===c.pontos&&doDisco.duracaoMs===c.duracaoMs
+        &&doDisco.distanciaPercorridaM===c.distanciaPercorridaM
+        &&doDisco.completa===c.completa
+        &&doDisco.extraConcluida===c.extraConcluida){
+        pendente.recordeProvado=true;recorde={...c};
+      }else if(doDisco.pontos>c.pontos
+        ||(doDisco.pontos===c.pontos
+          &&doDisco.duracaoMs<c.duracaoMs)){
+        pendente.candidato=null;pendente.novoRecorde=false;
+        pendente.recordeProvado=true;recorde=doDisco;
+      }
     }
+    // So anuncia/atualiza o recorde que a escrita conferida
+    // prova no disco (mesma regua de gravarRecorde): setItem
+    // que engole sem lancar anunciava "novo recorde!" no
+    // painel e no resumo do menu com o recorde velho (ou
+    // nenhum) ainda no disco — e o recorde fantasma em
+    // memoria bloqueava o proximo da sessao apos o reset.
+    if(pendente.candidato&&!pendente.recordeProvado
+      &&gravarRecorde(cofre,pendente.candidato)){
+      recorde={...pendente.candidato};
+      pendente.recordeProvado=true;
+    }
+    novoRecorde=pendente.novoRecorde&&pendente.recordeProvado;
+    // Idem resumo: escrita conferida por releitura; engolida,
+    // o pendente retenta em vez de declarar resumo novo com o
+    // velho ainda no disco p/ sempre.
+    let resumoProvado=!pendente.resumo;
+    if(pendente.resumo){
+      if(pendente.resumoNovoGravado===novoRecorde)
+        resumoProvado=pendente.recordeProvado;
+      else if(gravarStorageConferido(cofre,RESUMO_KEY,
+        JSON.stringify({...pendente.resumo,novoRecorde}))){
+        pendente.resumoNovoGravado=novoRecorde;
+        resumoProvado=pendente.recordeProvado;
+      }
+    }
+    if(pendente.recordeProvado&&resumoProvado){
+      pendenteRecorde=null;
+      return true;
+    }
+    pendente.proximaTentativaMs=agoraMs+1000;
+    pendente.esperaUpdates=10;
+    return false;
   }
+  // Recorde publicado e fotografia, nao o objeto interno (mesma
+  // regua do snapshot do avancarObjetivo): mutar
+  // snapshot.missao.recorde.pontos envenenava o recorde do
+  // painel p/ sempre (99999 publicado, novoRecorde morto) com o
+  // disco sao — a releitura de avaliarRecorde funde pelo melhor
+  // e nunca rebaixa o envenenado.
+  const fotoRecorde=()=>recorde?{...recorde}:null;
+  // Ultimo publicado tambem e fotografia, nao o objeto que o
+  // renderizar() le: update/snapshot/toggle/restaurar devolviam
+  // o proprio ultimo, entao mutar o retorno (missao.pontos,
+  // etapa.titulo, rota.approved, concluidas) envenenava o
+  // re-render do toggle (O) e o snapshot seguinte sem update
+  // real — rota candidata aparecia approved=true no painel.
+  // Copia campo a campo da forma que avancarObjetivo publica;
+  // campo ausente (ruaAtual/recorde antes do 1o update) segue
+  // ausente.
+  const fotoUltimo=()=>{
+    const copia=o=>o?{...o}:o;
+    const m=ultimo.missao;
+    return {...ultimo,
+      rota:{...ultimo.rota},
+      omitidasMotivos:{...ultimo.omitidasMotivos},
+      etapa:ultimo.etapa?{...ultimo.etapa,
+        destinoFinal:copia(ultimo.etapa.destinoFinal),
+        waypoint:copia(ultimo.etapa.waypoint),
+        rotaRestante:ultimo.etapa.rotaRestante
+          ?ultimo.etapa.rotaRestante.map(p=>[...p])
+          :ultimo.etapa.rotaRestante}:null,
+      concluidas:[...ultimo.concluidas],
+      omitidas:[...ultimo.omitidas],
+      ...(ultimo.ruaAtual!==undefined
+        ?{ruaAtual:copia(ultimo.ruaAtual)}:{}),
+      missao:{...m,
+        ultimaRecompensa:copia(m.ultimaRecompensa),
+        ultimaPenalidade:copia(m.ultimaPenalidade),
+        eventos:{...m.eventos},penalidades:{...m.penalidades},
+        prazo:copia(m.prazo),
+        checkpoint:m.checkpoint?{...m.checkpoint,
+          posicao:[...m.checkpoint.posicao]}:null,
+        resumo:m.resumo?{...m.resumo,
+          bonusVariaveis:copia(m.resumo.bonusVariaveis),
+          penalidades:{...m.resumo.penalidades},
+          eventos:{...m.resumo.eventos}}:null,
+        proximaMissao:copia(m.proximaMissao),
+        ...(m.recorde!==undefined?{recorde:copia(m.recorde)}:{})}};
+  };
   function update(entrada={}){
     entrada=entrada??{};
     // Entrada fotografada campo a campo, uma unica vez: jogador e
@@ -1499,31 +1835,41 @@ export function criarObjetivoTutorial(el,opcoes={}){
     // Invalido vale ausente: o relogio real do painel, como omitido.
     const agoraMs=finito(foto.agoraMs)?foto.agoraMs:Date.now();
     ultimo=avancarObjetivo(estado,{...foto,visivel,agoraMs});
-    if(ultimo.concluido&&!recordePrincipalGravado){
-      recordePrincipalGravado=true;avaliarRecorde();
-    }
+    // Flag so fecha com recorde+resumo provados no disco:
+    // escrita engolida retenta nos updates seguintes, e a
+    // extra concluida substitui o pendente da principal.
+    if(ultimo.concluido&&!ultimo.extraConcluida
+      &&!recordePrincipalGravado)
+      recordePrincipalGravado=avaliarRecorde('principal',agoraMs);
     if(ultimo.extraConcluida&&!recordeExtraGravado){
-      recordeExtraGravado=true;avaliarRecorde();
+      recordeExtraGravado=avaliarRecorde('extra',agoraMs);
+      if(recordeExtraGravado)recordePrincipalGravado=true;
     }
     ultimo={...ultimo,ruaAtual:ruaAtualValida(campoDadoPainel(dados,'ruaAtual')),
-      missao:{...ultimo.missao,recorde,novoRecorde,
+      missao:{...ultimo.missao,recorde:fotoRecorde(),novoRecorde,
         resumo:ultimo.missao.resumo
           ?{...ultimo.missao.resumo,novoRecorde}:null}};
     ultimoAgoraPainel=agoraMs;
     renderizar();
-    return ultimo;
+    return fotoUltimo();
   }
   // Alternar visibilidade so re-renderiza o ultimo snapshot:
   // nao avanca etapa, relogio, distancia nem eventos — isso e
   // do update real do frame da missao.
   const alternarVisibilidade=v=>{visivel=v===true;
-    ultimo={...ultimo,visible:visivel};renderizar();return ultimo;};
+    ultimo={...ultimo,visible:visivel};renderizar();return fotoUltimo();};
   return {corredor:dados,update,
     setVisible:alternarVisibilidade,
     // Sem depender de `this`: toggle desestruturado tambem funciona.
     toggle(){return alternarVisibilidade(!visivel);},
-    reset(){estado=criarEstadoObjetivo(dados,rota);novoRecorde=false;
+    reset(){
+      // Ultima tentativa do pendente antes de zerar a missao:
+      // reset nao apaga recorde/resumo ainda nao provados.
+      if(pendenteRecorde)avaliarRecorde(pendenteRecorde.fase,
+        ultimoAgoraPainel??Date.now(),true);
+      estado=criarEstadoObjetivo(dados,rota);novoRecorde=false;
       recordePrincipalGravado=false;recordeExtraGravado=false;
+      pendenteRecorde=null;
       return update(ultimaEntrada);},
     // Pontos recalculados de um save p/ o cartao do menu, sem restaurar
     // nada: mesma regra de prefixo do restaurar; incompativel -> null
@@ -1532,7 +1878,10 @@ export function criarObjetivoTutorial(el,opcoes={}){
       const ids=estado.etapas.map(e=>e.id);
       const foto=fotografarSaveObjetivo(save,ids.length);
       const concluidas=foto.concluidas;
-      if(!prefixoConcluidasValido(concluidas,ids))return null;
+      if(!concluidasDoDadoValidas(concluidas,ids,estado.completa))
+        return null;
+      if(!etapaDoSaveCompativel(foto,concluidas,ids,estado.completa))
+        return null;
       if(!saveCoerenteSinalEventos(foto,concluidas,
         ids[concluidas.length]))return null;
       const norm=normalizarSaveObjetivo(foto,concluidas,
@@ -1553,9 +1902,17 @@ export function criarObjetivoTutorial(el,opcoes={}){
       const ids=estado.etapas.map(e=>e.id);
       const foto=fotografarSaveObjetivo(save,ids.length);
       const concluidas=foto.concluidas;
-      if(!prefixoConcluidasValido(concluidas,ids))return null;
+      if(!concluidasDoDadoValidas(concluidas,ids,estado.completa))
+        return null;
+      if(!etapaDoSaveCompativel(foto,concluidas,ids,estado.completa))
+        return null;
       if(!saveCoerenteSinalEventos(foto,concluidas,
         ids[concluidas.length]))return null;
+      // Idem reset: ultima tentativa do pendente da sessao
+      // anterior antes de o restore substituir o estado.
+      if(pendenteRecorde)avaliarRecorde(pendenteRecorde.fase,
+        agoraMs,true);
+      pendenteRecorde=null;
       // A entrada anterior e da sessao pre-restore (posicao/agora/
       // eventos de onde o jogador estava antes do teleporte do
       // Continuar): o reset a reaplica e concluiria a etapa
@@ -1641,9 +1998,9 @@ export function criarObjetivoTutorial(el,opcoes={}){
       ultimo=avancarObjetivo(estado,{visivel,agoraMs});
       ultimoAgoraPainel=agoraMs;
       ultimo={...ultimo,ruaAtual:ruaAtualValida(campoDadoPainel(dados,'ruaAtual')),
-        missao:{...ultimo.missao,recorde,novoRecorde}};
-      return ultimo;
+        missao:{...ultimo.missao,recorde:fotoRecorde(),novoRecorde}};
+      return fotoUltimo();
     },
-    checkpoint:()=>ultimo.missao.checkpoint,
-    snapshot:()=>ultimo};
+    checkpoint:()=>fotoUltimo().missao.checkpoint,
+    snapshot:()=>fotoUltimo()};
 }

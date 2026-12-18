@@ -5,6 +5,7 @@ import { criarEstadoBob, passoBob, reiniciarBob } from './cameraBobCore.js';
 import { criarEstadoLean, passoLean, reiniciarLean } from './cameraLeanCore.js';
 import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from './cameraImpactoCore.js';
 import { MODOS, modoPorNome, deltaRodaPixels } from './cameraVocabulario.js';
+import { rotuloValorSeguro } from './erroCore.mjs';
 import { ligarOuvinte, desligarOuvinte, campoEvento, impedirEvento,
   consultarElemento, documentoElemento } from './dialogoFoco.js';
 import { PARAMETROS_MIRA, criarEstadoOmbroMira, passoOmbroMira,
@@ -448,7 +449,10 @@ export function criarCameraModos(opcoes = {}) {
     };
     const modoBruto = lerCamera(bruto, 'mode');
     const ativoBruto = lerCamera(bruto, 'active');
-    return { mode: typeof modoBruto === 'string' ? modoBruto : null,
+    // Modo so vale o vocabulario SSOT (MODOS): texto inventado/
+    // gigante do top-down injetado fingia proveniencia e inchava
+    // o snapshot serializado; fora dele vale null declarado.
+    return { mode: MODOS.includes(modoBruto) ? modoBruto : null,
       active: typeof ativoBruto === 'boolean' ? ativoBruto : null,
       height: numero('height'), heightEfetiva: numero('heightEfetiva'),
       zoomAuto: numero('zoomAuto'),
@@ -719,7 +723,13 @@ export function criarCameraModos(opcoes = {}) {
   function ir(destino, alvo) {
     if (st.disposed) return st.modo;
     const novo = modoPorNome(destino, null);
-    if (!novo || !MODOS.includes(novo)) throw new Error(`modo de câmera desconhecido: ${destino}`);
+    // Eco do destino pela régua SSOT (rotuloValorSeguro, teto de
+    // 160 do diagnóstico): interpolar cru lançava TypeError com
+    // sem-protótipo/Symbol/toString hostil — o erro declarado
+    // virava o erro trocado — e texto gigante (storage/URL)
+    // ecoava inteiro na mensagem.
+    if (!novo || !MODOS.includes(novo)) throw new Error(
+      `modo de câmera desconhecido: ${rotuloValorSeguro(destino).slice(0, 160)}`);
     if (novo === st.modo) return st.modo;
     const antes = st.modo;
     const from = posicaoFotoCamera(), fromQ = quaternionFotoCamera();

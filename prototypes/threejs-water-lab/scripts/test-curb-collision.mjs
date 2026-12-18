@@ -256,5 +256,22 @@ check('mesh nula/meshes não-array reprovam sem lançar',
     aplicarCurbCollision(cfgHostil, sintetico).config.surfaces.length === 3);
 }
 
+{
+  // Identidade sem teto: id/edge/crossing de 100 mil caracteres
+  // aprovavam e ecoavam inteiros no quadMesh/nome visual. Acima de
+  // 160 reprova nomeado sem ecoar; no teto exato segue válido.
+  const gigante = 'x'.repeat(100_000);
+  for (const campo of ['id', 'edge', 'crossing']) {
+    const doc = structuredClone(sintetico);
+    doc.meshes[1][campo] = gigante;
+    const v = validarCurbAuthoring(doc);
+    check(`identidade gigante em ${campo} reprova sem eco`,
+      !v.ok && JSON.stringify(v.erros).length < 1000);
+  }
+  const noTeto = structuredClone(sintetico);
+  noTeto.meshes[1].id = 'y'.repeat(160);
+  check('id no teto exato segue válido', validarCurbAuthoring(noTeto).ok);
+}
+
 console.log(`${ok}/${ok + fail} testes`);
 process.exit(fail ? 1 : 0);

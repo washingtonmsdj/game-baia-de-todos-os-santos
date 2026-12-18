@@ -130,7 +130,11 @@ export function intensidadeRaios(entrada, config = CANDIDATE_RAIOS_LENTE) {
   const profundidadeOlhoM = ler(entrada, 'profundidadeOlhoM') ?? 0;
   const cfg = configOk(config);
   if (!cfg.enabled || cfg.raios.quantidade === 0) return 0;
-  if (!finite(blend) || !finite(elevacaoDeg) || !finite(profundidadeOlhoM)) return 0;
+  // Número não-NaN satura nas curvas (mesma régua do submerso-core):
+  // blend/elevação infinitos apagavam os raios que 1e308 já acendia
+  // cheios; NaN/não-número segue sem raio provado.
+  const numero = (v) => typeof v === 'number' && !Number.isNaN(v);
+  if (!numero(blend) || !numero(elevacaoDeg) || !numero(profundidadeOlhoM)) return 0;
   const sol = suave(cfg.raios.elevacaoMinDeg, cfg.raios.elevacaoMinDeg + 25, elevacaoDeg);
   const fundo = 1 - suave(cfg.raios.profundidadeMaxM * 0.55, cfg.raios.profundidadeMaxM,
     Math.max(0, profundidadeOlhoM));

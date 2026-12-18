@@ -108,6 +108,37 @@ test('clique no fundo e no fechar fecha; clique no cartao nao fecha; botao alter
   assert.equal(help.isOpen(), false);
 });
 
+test('arrastar do cartao e soltar fora nao fecha; gesto inteiro no fundo fecha', () => {
+  // O click do navegador cai no ancestral comum de pressionar/
+  // soltar: arrastar selecao/scrollbar do cartao e soltar fora
+  // gerava click no fundo e fechava a ajuda no meio da leitura.
+  const el = fakeEl();
+  const help = createHelpScreen(el, {});
+  const cartao = { dataset: {} };
+  help.open();
+  el.fire('pointerdown', { target: cartao, button: 0 });
+  el.fire('pointerup', { target: el, button: 0 });
+  el.fire('click', { target: el, button: 0 });
+  assert.equal(help.isOpen(), true, 'arrastar p/ fora mantem aberta');
+  el.fire('pointerdown', { target: el, button: 0 });
+  el.fire('pointerup', { target: cartao, button: 0 });
+  el.fire('click', { target: el, button: 0 });
+  assert.equal(help.isOpen(), true, 'soltar no cartao mantem aberta');
+  el.fire('pointerdown', { target: el, button: 0 });
+  el.fire('pointerup', { target: el, button: 0 });
+  el.fire('click', { target: el, button: 0 });
+  assert.equal(help.isOpen(), false, 'gesto inteiro no fundo fecha');
+  help.open();
+  el.fire('click', { target: el }); // sintetico, sem gesto: fecha
+  assert.equal(help.isOpen(), false);
+  help.open();
+  help.dispose();
+  el.fire('pointerdown', { target: el, button: 0 });
+  el.fire('pointerup', { target: el, button: 0 });
+  el.fire('click', { target: el, button: 0 });
+  assert.equal(help.isOpen(), true, 'dispose terminal p/ gesto enfileirado');
+});
+
 test('setModes atualiza badges sem fechar a tela', () => {
   const el = fakeEl();
   const help = createHelpScreen(el, { modes: {} });
@@ -222,7 +253,8 @@ test('dispose e terminal: H da instancia velha nao alterna junto', () => {
   help.dispose();
   help.dispose(); // idempotente
   assert.equal(help.snapshot().disposed, true);
-  assert.deepEqual(removidos.sort(), ['click', 'click']);
+  assert.deepEqual(removidos.sort(),
+    ['click', 'click', 'click', 'pointercancel', 'pointerdown', 'pointerup']);
   assert.equal(help.close(), true, 'fechado congelado no dispose, sem onToggle novo');
   help.setModes({ vehicle: true });
   assert.equal(help.snapshot().modes.vehicle, undefined);
@@ -397,6 +429,18 @@ test('evento hostil/coagido nao derruba nem engole H/Esc/clique', () => {
     assert.equal(help.isOpen(), false, 'tagName hostil nao derruba o Esc');
     aoTecla(hostil('code'));
     assert.equal(help.isOpen(), false, 'code hostil vale sem acao');
+    // Atalho so pela letra (teclado virtual/layout onde o H mora
+    // noutra posicao): so-code ignorava key sem code.
+    aoTecla({ key: 'h', target: { tagName: 'BODY' } });
+    assert.equal(help.isOpen(), true, 'key h sem code abre a ajuda');
+    aoTecla({ key: 'Escape', target: { tagName: 'BODY' } });
+    assert.equal(help.isOpen(), false, 'key Escape sem code fecha a ajuda');
+    aoTecla({ key: 'H', target: { tagName: 'INPUT' } });
+    assert.equal(help.isOpen(), false, 'H digitado em campo nao alterna');
+    aoTecla({ key: 'H', target: { tagName: 'BODY' } });
+    assert.equal(help.isOpen(), true, 'H maiusculo sem code abre a ajuda');
+    aoTecla({ key: 'Escape', target: { tagName: 'BODY' } });
+    assert.equal(help.isOpen(), false);
     help.open();
     el.fire('click', hostil('target', {}));
     assert.equal(help.isOpen(), true, 'clique com target hostil vale sem acao');

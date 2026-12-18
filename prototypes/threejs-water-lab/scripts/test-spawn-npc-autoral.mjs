@@ -1,6 +1,7 @@
 // Teste puro: node scripts/test-spawn-npc-autoral.mjs
 import assert from 'node:assert/strict';
 import { resolverSpawnsAutorais, entradasAutorais, spawnJogador } from '../src/simulation/spawnNpcAutoral.js';
+import { LISTA_GRAFO_NPC_MAX } from '../src/simulation/npcGrafo.js';
 
 let n = 0; const ok = (nome, fn) => { fn(); n++; console.log('ok', nome); };
 
@@ -289,5 +290,19 @@ ok('getter hostil/mutante no spawn autoral degrada sem derrubar o são ao lado',
   const simbolo=resolverSpawnsAutorais({grafo,config:{...config,
     spawns:{npc:[{node_id:Symbol('x')}]}}});
   assert.match(simbolo.rejeitados[0].motivo,/inexistente no grafo: \(ilegível\)/);
+});
+ok('lista do grafo acima do teto rejeita sem fotografar buraco', () => {
+  // nodes esparso gigante fotografava buraco por segundos (20M =
+  // 4,9 s) antes de rejeitar; acima do teto a lista inteira vale
+  // ausente, nunca truncada fingindo o no sao do indice 0.
+  const gigante = new Array(LISTA_GRAFO_NPC_MAX + 1);
+  gigante[0] = nodes[0];
+  const r = resolverSpawnsAutorais({ grafo: { ...grafo, nodes: gigante },
+    config: { ...config, spawns: { npc: [{ node_id: 'perto-0' }] } } });
+  assert.equal(r.aceitos.length, 0);
+  assert.match(r.rejeitados[0].motivo, /inexistente no grafo: perto-0/);
+  const sao = resolverSpawnsAutorais({ grafo,
+    config: { ...config, spawns: { npc: [{ node_id: 'perto-0' }] } } });
+  assert.equal(sao.aceitos.length, 1);
 });
 console.log(`test-spawn-npc-autoral ${n}/${n} OK`);

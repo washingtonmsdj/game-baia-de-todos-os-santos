@@ -114,10 +114,73 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
   const vf = avaliarOrcamentoStreaming(frac);
   ok(!vf.ok && vf.falhas.some((f) => f.includes('ruas drawsExtras: medição impossível')),
     'drawsExtras fracionário reprova nomeado');
+  // Bytes também são contagem: fracionário em boot/baseline/
+  // residentes aprovava ok:true, mesma régua do drawsExtras.
+  const fracBytes = boa();
+  fracBytes.ruas.bytesBoot = 10_000_000.5;
+  fracBytes.ruas.bytesResidentes = 9_000_000.5;
+  fracBytes.costa.bytesBoot = 915_000.5;
+  fracBytes.costa.bytesResidentes = 400_000.5;
+  const vfb = avaliarOrcamentoStreaming(fracBytes);
+  ok(!vfb.ok && vfb.falhas.filter((f) => f.includes('medição impossível')).length === 4,
+    'bytes fracionários reprovam nomeados: ' + vfb.falhas.join('; '));
+  const fracBaseline = boa();
+  fracBaseline.ruas.bytesBootBaseline = 45_000_000.5;
+  ok(!avaliarOrcamentoStreaming(fracBaseline).ok,
+    'baseline fracionário reprova nomeado');
   const piso = boa();
   piso.ruas.drawsExtras = -1_000_000;
   ok(avaliarOrcamentoStreaming(piso).ok,
     'drawsExtras no piso do domínio segue ganho válido');
+  // Bytes zerados = nada carregado/residente: zero passa em todo
+  // teto "max" e a redução vira 100% — medição vazia aprovava
+  // ok:true (mesma régua do calls/boot/chunk zerados do
+  // orçamento de runtime). drawsExtras/montagem zerados seguem
+  // legítimos e o menor byte positivo segue medição sã.
+  const zerada = {
+    ruas: { bytesBoot: 0, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 0, drawsExtras: 0, montagemMsP95: 0 },
+    costa: { bytesBoot: 0, bytesResidentes: 0,
+      drawsExtras: 0, montagemMsP95: 0 },
+  };
+  const vz = avaliarOrcamentoStreaming(zerada);
+  ok(!vz.ok && vz.falhas.length === 4 &&
+    vz.falhas.every((f) => f.includes('medição impossível')) &&
+    !vz.falhas.some((f) => f.includes('drawsExtras') || f.includes('montagem')),
+    'bytes zerados reprovam nomeados, draws/montagem zerados não: ' +
+    vz.falhas.join('; '));
+  const minima = {
+    ruas: { bytesBoot: 1, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 1, drawsExtras: 0, montagemMsP95: 0 },
+    costa: { bytesBoot: 1, bytesResidentes: 1,
+      drawsExtras: 0, montagemMsP95: 0 },
+  };
+  ok(avaliarOrcamentoStreaming(minima).ok,
+    'menor byte positivo com draws/montagem zerados segue válido');
+  // Medição acima do domínio físico (bytes 1e12, ms 10000, draws
+  // 1e6 — mesma régua do orçamento de runtime) é impossível, não
+  // estouro de teto não calibrado: 1e308 em tudo saía ok:true só
+  // com avisos, snapshot corrompido fingindo medição de aceite.
+  const impossivel = {
+    ruas: { bytesBoot: 1e308, bytesBootBaseline: 1e308,
+      bytesResidentes: 1e308, drawsExtras: 1e308, montagemMsP95: 1e308 },
+    costa: { bytesBoot: 1e308, bytesResidentes: 1e308,
+      drawsExtras: 1_000_001, montagemMsP95: 10_001 },
+  };
+  const vi = avaliarOrcamentoStreaming(impossivel);
+  ok(!vi.ok && vi.falhas.length === 8 &&
+    vi.falhas.every((f) => f.includes('medição impossível')),
+    'medição 1e308 reprova nomeada nos 8 campos: ' + vi.falhas.join('; '));
+  // Fronteira exata do domínio segue medição sã: estoura o teto
+  // não calibrado como aviso, sem reprovar como impossível.
+  const fronteira = boa();
+  fronteira.ruas.bytesResidentes = 1e12;
+  fronteira.ruas.montagemMsP95 = 10_000;
+  fronteira.costa.drawsExtras = 1_000_000;
+  const vfr = avaliarOrcamentoStreaming(fronteira);
+  ok(vfr.ok && vfr.avisos.length === 3 &&
+    !vfr.falhas.some((f) => f.includes('impossível')),
+    'fronteira do domínio é aviso de teto, não impossível: ' + JSON.stringify(vfr));
 }
 
 // Redução negativa (boot pior que o baseline) é medição legítima:
@@ -238,6 +301,16 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
     med.ruas.drawsExtras === 20 && med.costa.drawsExtras === null &&
     med.costa.bytesBoot === 915_000,
     'stats hostil/mutante: fallback são, ilegível null: ' + JSON.stringify(med));
+  // Origem gigante ecoava crua na falha (1 MB = veredito de
+  // 1 MB): teto de 160 no eco, mesma régua do orçamento de
+  // runtime; origem curta segue exata e a decisão não muda.
+  const rOrigem = avaliarOrcamentoStreaming(boa,
+    { ...ORCAMENTO_STREAMING, bytesResidentesRuasMax: {
+      valor: 0, origem: 'x'.repeat(100_000), calibrado: true } });
+  ok(!rOrigem.ok && rOrigem.falhas.length === 1 &&
+    rOrigem.falhas[0].length < 300 &&
+    rOrigem.falhas[0].includes('x'.repeat(160)),
+    'origem gigante trunca no eco: ' + rOrigem.falhas[0]?.length);
 }
 
 console.log(`test-streaming-orcamento: ${n} OK`);

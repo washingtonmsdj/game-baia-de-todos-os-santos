@@ -54,8 +54,12 @@ assert.equal(simLargo.carrosSobrepostos(a,b),true);
 // Faixas estreitas: limiar é a largura injetada; sem injeção, null.
 const lane=(id,x,width_m)=>({id,width_m,speed_m_s:8,
   points:[[x,0,0],[x,0,50]]});
+// Extremos no depart/join das faixas (gate do adaptador): fim da
+// faixa de origem -> inicio da faixa de destino.
+const xFaixa={A:0,B:10,C:20};
 const conn=(id,from_lane,to_lane)=>({id,from_lane,to_lane,
-  points:[[0,0,50],[0,0,60]],depart_before_end_m:0,join_after_start_m:0});
+  points:[[xFaixa[from_lane],0,50],[xFaixa[to_lane],0,0]],
+  depart_before_end_m:0,join_after_start_m:0});
 const doc={approved:false,road_network:{role:'traffic',
   lanes:[lane('A',0,2.5),lane('B',10,1.8),lane('C',20,3.2)],
   connectors:[conn('AB','A','B'),conn('BA','B','A'),

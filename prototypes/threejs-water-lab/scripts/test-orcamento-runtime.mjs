@@ -135,6 +135,53 @@ ok('agregarAmostras: medianas/máximos/long-frames honestos', () => {
   assert.equal(c.fpsMediano, 30); assert.equal(c.callsMax, 430);
   assert.equal(c.longFramesPct, 1); assert.equal(c.escalaQualidadeFinal, 1);
   assert.equal(agregarAmostras([]).fpsMediano, null);
+  // Amostra finita impossível não some na mediana/máximo: fps
+  // -100/1e308 entre sãos agregava mediano 30 e o aceite
+  // aprovava snapshot corrompido. Impossível vale agregado
+  // null (reprova nomeado rio abaixo); são segue exato.
+  const com = (campo, valor) => amostras.map((s, i) => (
+    i === 0 ? { ...s, [campo]: valor } : s));
+  assert.equal(agregarAmostras(com('fps', -100)).fpsMediano, null);
+  assert.equal(agregarAmostras(com('fps', 1e308)).fpsMin, null);
+  assert.equal(agregarAmostras(com('calls', -5)).callsMax, null);
+  assert.equal(agregarAmostras(com('calls', 400.5)).callsMediano, null);
+  assert.equal(agregarAmostras(com('frameMsP95', -5)).frameMsP95, null);
+  // Piso do produtor (FRAME_MS_MIN): p95 presente abaixo de
+  // 1 ms não vem do perfSnapshot — agregava 0 e o aceite
+  // aprovava pelo teto "max". No piso exato segue válido em
+  // qualquer tier (monitor rápido); CPU 0 segue legítima.
+  assert.equal(agregarAmostras(com('frameMsP95', 0)).frameMsP95, null);
+  assert.equal(agregarAmostras(com('frameMsP95', 0.999)).frameMsP95, null);
+  assert.equal(agregarAmostras(
+    amostras.map((s) => ({ ...s, frameMsP95: 1 }))).frameMsP95, 1);
+  assert.equal(agregarAmostras(com('cpuMsP95', 0)).cpuMsP95, 20);
+  assert.equal(agregarAmostras(com('escala', 2)).escalaQualidadeFinal, null);
+  // Piso do produtor idem p/ escala (menor ESCALAS_QUALIDADE):
+  // 1e-308/0,5 agregava exato e o aceite aprovava só com aviso
+  // do teto não calibrado. No piso exato (0,7) segue válido —
+  // tier media de PC fraco é medição sã, não absurdo.
+  assert.equal(agregarAmostras(com('escala', 1e-308)).escalaQualidadeFinal, null);
+  assert.equal(agregarAmostras(com('escala', 0.5)).escalaQualidadeFinal, null);
+  assert.equal(agregarAmostras(
+    amostras.map((s) => ({ ...s, escala: 0.7 }))).escalaQualidadeFinal, 0.7);
+  // Entre degraus também é impossível: o produtor só emite
+  // ESCALAS_QUALIDADE (1/0,85/0,7) — 0,99 agregava exato e
+  // aprovava o aceite, e no meio da cena somia atrás do final
+  // são. Degrau são segue exato em qualquer tier.
+  assert.equal(agregarAmostras(com('escala', 0.99)).escalaQualidadeFinal, null);
+  assert.equal(agregarAmostras(com('escala', 0.71)).escalaQualidadeFinal, null);
+  assert.equal(agregarAmostras(
+    amostras.map((s) => ({ ...s, escala: 0.85 }))).escalaQualidadeFinal, 0.85);
+  assert.equal(agregarAmostras(com('pixelRatio', 1e308)).pixelRatioFinal, null);
+  // Piso do produtor (PIXEL_RATIO_MIN): pixelRatio positivo
+  // minúsculo também é impossível — 1e-308 agregava exato e o
+  // aceite aprovava pelo teto "max". No piso exato segue válido
+  // em qualquer tier (resolução baixa declarada não é absurdo).
+  assert.equal(agregarAmostras(com('pixelRatio', 1e-308)).pixelRatioFinal, null);
+  assert.equal(agregarAmostras(com('pixelRatio', 0.099)).pixelRatioFinal, null);
+  assert.equal(agregarAmostras(
+    amostras.map((s) => ({ ...s, pixelRatio: 0.1 }))).pixelRatioFinal, 0.1);
+  assert.equal(agregarAmostras(amostras).fpsMediano, 30);
 });
 ok('contextLost true/omito e pixelRatio acima do hardware reprovam', () => {
   assert.equal(avaliarOrcamento(medicaoBoa({ contextLost: true }), calibrado).ok, false);
@@ -165,6 +212,15 @@ ok('agregarAmostras: contextLost e foco durante a cena', () => {
   assert.equal(agregarAmostras([base]).focoSempre, true);
   assert.equal(agregarAmostras([base, { ...base, foco: false }]).focoSempre, false);
   assert.equal(agregarAmostras([{ ...base, contextLost: true }]).contextLostAlgum, true);
+  assert.equal(agregarAmostras([base]).contextLostAlgum, false);
+  // Ausente/null/coagido ou cena vazia não prova contexto são:
+  // virava false inventado e o aceite aprovava sem medição.
+  const semContexto = { ...base }; delete semContexto.contextLost;
+  assert.equal(agregarAmostras([semContexto]).contextLostAlgum, true);
+  assert.equal(agregarAmostras([{ ...base, contextLost: null }]).contextLostAlgum, true);
+  assert.equal(agregarAmostras([{ ...base, contextLost: 1 }]).contextLostAlgum, true);
+  assert.equal(agregarAmostras([base, semContexto]).contextLostAlgum, true);
+  assert.equal(agregarAmostras([]).contextLostAlgum, true);
 });
 ok('longFramesPct usa totalSamples monotônico, não a janela capada', () => {
   // samples satura em 240 (cap do perfSnapshot); longFrames é
@@ -179,6 +235,59 @@ ok('longFramesPct usa totalSamples monotônico, não a janela capada', () => {
     { longFrames: 100, samples: 0, totalSamples: 0 },
     { longFrames: 0, samples: 240, totalSamples: 1000 },
   ]).longFramesPct, null);
+  // Reset mascarado pela recuperação: só os extremos eram
+  // conferidos e 94 long/100 frames antes do reset sumiam da
+  // conta (3,2% fingido p/ ~6,8% real). Contador que anda p/
+  // trás em qualquer amostra vale null, idem fracionário/
+  // negativo/sem contador no meio e delta long > delta total.
+  assert.equal(agregarAmostras([
+    { longFrames: 6, totalSamples: 900 },
+    { longFrames: 100, totalSamples: 1000 },
+    { longFrames: 0, totalSamples: 0 },
+    { longFrames: 35, totalSamples: 1800 },
+  ]).longFramesPct, null, 'reset mascarado fabricou %');
+  assert.equal(agregarAmostras([
+    { longFrames: 0.5, totalSamples: 0.5 },
+    { longFrames: 1.5, totalSamples: 100.5 },
+  ]).longFramesPct, null, 'contador fracionário fabricou %');
+  assert.equal(agregarAmostras([
+    { longFrames: -10, totalSamples: -1000 },
+    { longFrames: 0, totalSamples: 0 },
+  ]).longFramesPct, null, 'contador negativo fabricou %');
+  assert.equal(agregarAmostras([
+    { longFrames: 0, totalSamples: 0 },
+    { fps: 30 },
+    { longFrames: 1, totalSamples: 100 },
+  ]).longFramesPct, null, 'amostra sem contador escondeu reset');
+  assert.equal(agregarAmostras([
+    { longFrames: 0, totalSamples: 0 },
+    { longFrames: 50, totalSamples: 10 },
+  ]).longFramesPct, null, 'delta long maior que o total');
+  // Subconjunto absoluto: long > totalSamples em qualquer amostra
+  // é impossível no produtor, mesmo monotônico e com delta
+  // pequeno (1000/100 -> 1001/10000 fabricava 0,01%).
+  assert.equal(agregarAmostras([
+    { longFrames: 1000, totalSamples: 100 },
+    { longFrames: 1001, totalSamples: 10000 },
+  ]).longFramesPct, null, 'long absoluto maior que o total fabricou %');
+  assert.equal(agregarAmostras([
+    { longFrames: 0, totalSamples: 0 },
+    { longFrames: 50, totalSamples: 10 },
+    { longFrames: 51, totalSamples: 10000 },
+  ]).longFramesPct, null, 'long maior que o total no meio fabricou %');
+  // Fallback antigo sem totalSamples: long cumulativo acima da
+  // janela capada é legítimo e o delta segue exato.
+  assert.equal(agregarAmostras([
+    { longFrames: 300, samples: 240 },
+    { longFrames: 301, samples: 340 },
+  ]).longFramesPct, 1);
+  // Cena sã monotônica segue exata, inclusive sem totalSamples
+  // (gravação antiga cai p/ samples).
+  assert.equal(agregarAmostras([
+    { longFrames: 0, samples: 0 },
+    { longFrames: 1, samples: 50 },
+    { longFrames: 2, samples: 100 },
+  ]).longFramesPct, 2);
 });
 ok('check-chunk: flag desconhecida/duplicada/vazia reprova, não vira aviso', () => {
   // Typo "--exigirr" era ignorado: gate acima do teto saía 0 (aviso).
@@ -221,6 +330,49 @@ ok('medição impossível (negativa/fora do domínio) reprova, não aprova aceit
   assert.equal(r2.ok, false);
   assert.match(r2.falhas.join('\n'), /longFramesPct: valor impossível 150/);
   assert.match(r2.falhas.join('\n'), /escalaQualidadeFinal: valor impossível 2/);
+  // Abaixo do menor degrau do produtor (ESCALAS_QUALIDADE, piso
+  // 0,7) também é impossível, não degradação: 1e-308/0,5 só
+  // estourava o teto não calibrado e o aceite saía ok:true com
+  // aviso. No piso exato segue medição sã (aviso do teto 0,75
+  // não calibrado, sem falha de domínio).
+  for (const escala of [1e-308, 0.5, 0.69]) {
+    const mEsc = medicaoBoa();
+    mEsc.cenas.waterfront.escalaQualidadeFinal = escala;
+    const rEsc = avaliarOrcamento(mEsc); // tetos reais
+    assert.equal(rEsc.ok, false, `escala ${escala}`);
+    assert.match(rEsc.falhas.join('\n'),
+      /escalaQualidadeFinal: valor impossível/);
+  }
+  const mPiso = medicaoBoa();
+  mPiso.cenas.waterfront.escalaQualidadeFinal = 0.7;
+  assert.equal(avaliarOrcamento(mPiso).ok, true);
+  // Entre degraus idem, mesmo acima do teto calibrado: 0,99
+  // aprovava o aceite fingindo escala que o produtor (só
+  // 1/0,85/0,7) nunca emite; degrau são segue aprovando.
+  for (const escala of [0.99, 0.71]) {
+    const mDegrau = medicaoBoa();
+    mDegrau.cenas.waterfront.escalaQualidadeFinal = escala;
+    const rDegrau = avaliarOrcamento(mDegrau, calibrado);
+    assert.equal(rDegrau.ok, false, `escala ${escala}`);
+    assert.match(rDegrau.falhas.join('\n'),
+      /escalaQualidadeFinal: valor impossível .*esperado um de 1\/0\.85\/0\.7/);
+  }
+  const mDegrauSao = medicaoBoa();
+  mDegrauSao.cenas.waterfront.escalaQualidadeFinal = 0.85;
+  assert.equal(avaliarOrcamento(mDegrauSao, calibrado).ok, true);
+  // Idem frameMsP95 abaixo do piso do produtor (1 ms): 0
+  // aprovava o aceite pelo teto "max" sem frame medido atrás.
+  for (const frame of [0, 0.999]) {
+    const mFrame = medicaoBoa();
+    mFrame.cenas.waterfront.frameMsP95 = frame;
+    const rFrame = avaliarOrcamento(mFrame, calibrado);
+    assert.equal(rFrame.ok, false, `frameMsP95 ${frame}`);
+    assert.match(rFrame.falhas.join('\n'),
+      /frameMsP95: valor impossível/);
+  }
+  const mFramePiso = medicaoBoa();
+  mFramePiso.cenas.waterfront.frameMsP95 = 1;
+  assert.equal(avaliarOrcamento(mFramePiso, calibrado).ok, true);
   // FPS mediano absurdo: teto "min" aprovava 1e308 como medição;
   // acima do teto de sanidade (1000) reprova nomeado.
   const mFps = medicaoBoa();
@@ -257,12 +409,72 @@ ok('medição impossível (negativa/fora do domínio) reprova, não aprova aceit
     frameMsP95: 10_000, cpuMsP95: 10_000, callsMax: 1_000_000,
   });
   assert.equal(avaliarOrcamento(mDom).ok, true);
+  // Contagem fracionária (calls/triângulos/bytes) é medição
+  // impossível, mesma régua do drawsExtras/gate D: 450,5 calls
+  // aprovava o aceite em silêncio.
+  const mFrac = medicaoBoa({
+    boot: { duracaoMs: 15_000, bytesAteJogavel: 20_000_000.5 },
+    chunk: { inicialGzipBytes: 500_000.5, rapierGzipBytes: 800_000.5 },
+  });
+  Object.assign(mFrac.cenas['spawn-dia'], {
+    callsMax: 450.5, triangulosMax: 900_000.5,
+  });
+  const rFrac = avaliarOrcamento(mFrac, calibrado);
+  assert.equal(rFrac.ok, false);
+  for (const trecho of [/callsMax: valor impossível/, /triangulosMax: valor impossível/,
+    /boot bytesAteJogavel: valor impossível/,
+    /chunk inicialGzipBytes: valor impossível/,
+    /chunk rapierGzipBytes: valor impossível/])
+    assert.match(rFrac.falhas.join('\n'), trecho);
+  // PixelRatio abaixo do piso do produtor (PIXEL_RATIO_MIN)
+  // também é impossível: 1e-308 aprovava o aceite calibrado
+  // pelo teto "max", com canvas de ~0 px fingindo medição.
+  for (const minusculo of [1e-308, 0.099]) {
+    const mPix = medicaoBoa();
+    mPix.cenas['spawn-dia'].pixelRatioFinal = minusculo;
+    const rPix = avaliarOrcamento(mPix, calibrado);
+    assert.equal(rPix.ok, false, `pixelRatioFinal ${minusculo} aprovou`);
+    assert.match(rPix.falhas.join('\n'), /pixelRatioFinal: valor impossível/);
+    assert.equal(rPix.porCena['spawn-dia'].ok, false);
+  }
+  // Máximo/boot/chunk zerados são medição impossível (nada
+  // desenhado, mesma régua do gate D): zero passava em todo teto
+  // "max" e o aceite calibrado aprovava a cena vazia. FPS
+  // mediano zerado idem: produtor só publica 0 antes da 1ª
+  // janela de 1 s (sem medida) — domínio >= 0 aprovava o aceite
+  // com fpsMediano 0 em todas as cenas, só aviso do teto não
+  // calibrado.
+  const mZero = medicaoBoa({
+    boot: { duracaoMs: 0, bytesAteJogavel: 0 },
+    chunk: { inicialGzipBytes: 0, rapierGzipBytes: 0 },
+  });
+  Object.assign(mZero.cenas['spawn-dia'],
+    { fpsMediano: 0, callsMax: 0, triangulosMax: 0 });
+  const rZero = avaliarOrcamento(mZero, calibrado);
+  assert.equal(rZero.ok, false);
+  for (const trecho of [/fpsMediano: valor impossível 0/,
+    /callsMax: valor impossível 0/, /triangulosMax: valor impossível 0/,
+    /boot duracaoMs \(p95\): valor impossível 0/,
+    /boot bytesAteJogavel: valor impossível 0/,
+    /chunk inicialGzipBytes: valor impossível 0/,
+    /chunk rapierGzipBytes: valor impossível 0/])
+    assert.match(rZero.falhas.join('\n'), trecho);
+  // FPS positivo baixo é medição sã de PC fraco: segue só no
+  // teto "min" (aviso sem calibrar), sem piso de qualidade novo.
+  const mFpsBaixo = medicaoBoa();
+  mFpsBaixo.cenas['spawn-dia'].fpsMediano = 1;
+  const rFpsBaixo = avaliarOrcamento(mFpsBaixo);
+  assert.equal(rFpsBaixo.ok, true);
+  assert.match(rFpsBaixo.avisos.join('\n'), /fpsMediano: 1 < teto 30/);
   // Fronteiras válidas seguem aprovando (1000 FPS = teto de
-  // sanidade generoso p/ qualquer jogador, não da GTX 750).
+  // sanidade generoso p/ qualquer jogador, não da GTX 750;
+  // pixelRatio no piso exato é tier baixo declarado).
   const m3 = medicaoBoa();
   m3.cenas.waterfront.longFramesPct = 0;
+  m3.cenas.waterfront.cpuMsP95 = 0; // custo sub-ms zerado é legítimo
   m3.cenas.waterfront.escalaQualidadeFinal = 1;
   m3.cenas.waterfront.fpsMediano = 1000;
+  m3.cenas.waterfront.pixelRatioFinal = 0.1;
   assert.equal(avaliarOrcamento(m3, calibrado).ok, true);
 });
 ok('check-chunk: manifest incompleto não subconta o grafo inicial', () => {
@@ -515,6 +727,9 @@ ok('teto fora do domínio físico reprova malformado, não aprova aceite ruim', 
     (o) => { o.tetosCena.escalaQualidadeMin.valor = 2; },
     (o) => { o.tetosCena.longFramesPctMax.valor = 101; },
     (o) => { o.hardwareAlvo.pixelRatioMax = 999; },
+    // Teto abaixo do piso do produtor é régua impossível:
+    // nenhuma medição sã poderia ficar abaixo dele.
+    (o) => { o.hardwareAlvo.pixelRatioMax = 0.099; },
     // canonica coagida/ausente rebaixava a cena canônica a
     // variante: buildCanonico errado por cena virava só aviso.
     (o) => { for (const c of o.cenas) c.canonica = 'true'; },

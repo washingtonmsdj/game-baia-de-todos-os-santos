@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   categorizar, selecionarTestes, analisarShard, declaracoesVencidas, declaracoesOrfas,
   montarRelatorio, resumoMarkdown, escaparComandoWorkflow, PESADOS,
-  analisarArgsAgregador, planoEtapasCheckAll, ehTesteAgregador, ehScriptMjs,
+  analisarArgsAgregador, planoEtapasCheckAll, ehTesteAgregador, ehScriptNode,
   ARGS_ETAPA_PYTHON, vereditoEtapaPython,
 } from './run-tests-core.mjs';
 import { executar } from './run-tests.mjs';
@@ -86,7 +86,12 @@ ok(categorizar('test-coast-core.mjs', filho({
   saida: "Error: ENOENT: open 'public/data/outro.json'\nnota: official_surfaces.json existe",
 })) === 'falha',
   'ENOENT de outro arquivo + menção ao dado em outra linha não mascara como bloqueado-dado');
-for (const disfarce of ['official_surfaces.json.bak', 'xofficial_surfaces.json', 'official_surfaces.jsonXYZ', 'official_surfaces.json-old']) {
+// A fronteira não é só ASCII: letra acentuada colada, '@' de nome
+// vizinho, '+1' e '~' de backup de editor também são outro arquivo —
+// a classe [A-Za-z0-9_.-] os aceitava e mascarava como bloqueado-dado.
+for (const disfarce of ['official_surfaces.json.bak', 'xofficial_surfaces.json', 'official_surfaces.jsonXYZ', 'official_surfaces.json-old',
+  'éofficial_surfaces.json', 'official_surfaces.jsoné', '@official_surfaces.json',
+  'official_surfaces.json+1', 'official_surfaces.json~']) {
   ok(categorizar('test-coast-core.mjs', filho({
     saida: `Error: ENOENT: no such file or directory, open 'public/data/${disfarce}'`,
   })) === 'falha',
@@ -130,8 +135,19 @@ ok(selecionarTestes(['test-a.mjs', 'test-b.mjs'], { shard: { i: 2, n: 2 } }).len
 // resumo de CI rejeitava o nome no relatório.
 ok(['test-a.mjs', 'test-x.MJS', 'TEST-y.mjs', 'Test-z.Mjs'].every(ehTesteAgregador)
   && !ehTesteAgregador('test-x.mjs.bak') && !ehTesteAgregador('smoke-x.mjs')
-  && ehScriptMjs('smoke-x.MJS') && !ehScriptMjs('smoke-x.mjs.bak'),
+  && ehScriptNode('smoke-x.MJS') && !ehScriptNode('smoke-x.mjs.bak'),
   'descoberta do agregador é insensível a caixa (.MJS/TEST- entram, .bak não)');
+// Extensão irmã não esconde teste: num pacote type:module o Node roda
+// test-x.js igual (e .cjs como CJS), mas a régua só-.mjs não descobria
+// nenhum dos dois e a CI saía verde sem rodar o assert (sonda 18/12).
+ok(['test-novo.js', 'test-outro.cjs', 'TEST-caixa.JS'].every(ehTesteAgregador)
+  && ehScriptNode('smoke-novo.js') && ehScriptNode('smoke-outro.cjs')
+  && !ehTesteAgregador('test-novo.js.bak') && !ehScriptNode('smoke-novo.txt'),
+  'descoberta do agregador cobre extensão irmã (.js/.cjs entram, .bak/.txt não)');
+ok(resumoMarkdown({
+  selecao: 'x', node: 'v22', totalMs: 1, paralelo: 1, canonico: true,
+  resultados: [{ nome: 'test-novo.js', categoria: 'verde', ms: 1, exit: 0 }],
+}).markdown.includes('1 teste(s)'), 'resumo de CI aceita resultado test-*.js descoberto');
 ok(resumoMarkdown({
   selecao: 'x', node: 'v22', totalMs: 1, paralelo: 1, canonico: true,
   resultados: [{ nome: 'test-x.MJS', categoria: 'verde', ms: 1, exit: 0 }],
@@ -303,11 +319,44 @@ for (const malformado of [
     selecao: 'x', totalMs: 1, node: 'v22',
     resultados: [{ nome, categoria: 'pulado-dado', ms: 1, exit: 0 }],
   })),
+  // Sem teto de sanidade, nome de 1 MB ecoava 1 MB no markdown e no
+  // ::warning, 200 mil resultados resumiam como conferência e
+  // ms/totalMs 1e308 imprimia "1e+305 s" fingindo medição.
+  {
+    selecao: 'x', totalMs: 1e308, node: 'v22',
+    resultados: [{ nome: 'test-a.mjs', categoria: 'verde', ms: 1, exit: 0 }],
+  },
+  {
+    selecao: 'x', totalMs: 1, node: 'v22',
+    resultados: [{ nome: 'test-a.mjs', categoria: 'verde', ms: 1e308, exit: 0 }],
+  },
+  {
+    selecao: 'x', totalMs: 1, node: 'v22',
+    resultados: [{
+      nome: `test-${'a'.repeat(1_000_000)}.mjs`,
+      categoria: 'pulado-dado', ms: 1, exit: 0,
+    }],
+  },
+  {
+    selecao: 'x', totalMs: 1, node: 'v22',
+    resultados: Array.from({ length: 10_001 }, (_, i) => ({
+      nome: `test-${i}.mjs`, categoria: 'verde', ms: 1, exit: 0,
+    })),
+  },
 ]) {
   assert.throws(() => resumoMarkdown(malformado), /relatório inválido/);
   n++;
 }
 console.log('ok', n, 'relatório malformado lança nomeado, sem resumo undefined/NaN');
+// Fronteira exata dos tetos segue sã: nome de 255, ms no teto do
+// timeout máximo do agregador e total no teto resumem exatos.
+ok(resumoMarkdown({
+  selecao: 'x', totalMs: 1_000_000_000_000, node: 'v22', paralelo: 1, canonico: true,
+  resultados: [{
+    nome: `test-${'a'.repeat(246)}.mjs`,
+    categoria: 'verde', ms: 100_000_000, exit: 0,
+  }],
+}).markdown.includes('100000.0 s'), 'fronteira dos tetos do resumo segue resumindo exata');
 ok(resumoMarkdown({
   selecao: '[clique](https://exemplo.invalid)', totalMs: 1, node: 'v22', paralelo: 1, canonico: true,
   resultados: [{ nome: 'test-a.mjs', categoria: 'verde', ms: 1, exit: 0 }],

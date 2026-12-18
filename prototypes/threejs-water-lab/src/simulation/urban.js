@@ -8,6 +8,7 @@ import {criarRotinasNPC,RotinaNPC} from './npcRotinas.js';
 import {prepararSignalNodes,estadoDosFocos,gatePedAberto} from './signalNodes.js';
 import {DIMENSAO_CARRO_MAX_M} from '../batidaPedestreCore.js';
 import {mensagemDeErro} from '../erroCore.mjs';
+import {lerCampo,ehLista,itensLista} from '../geometriaQuadCore.mjs';
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const modulo=(s,length)=>(s%length+length)%length;
@@ -215,10 +216,14 @@ function distanciaSegmentoXZ(p,a,b){
 // lane/connector nenhum da rota, a parada sumia em silencio (carro
 // nunca cedia) e o resumo ainda contava comConflito pelo length.
 const conflictLaneIdsValidos=ids=>{
-  if(!Array.isArray(ids))return null;
-  for(let i=0;i<ids.length;i++)
-    if(typeof ids[i]!=='string'||!ids[i])return null;
-  return [...ids];
+  // Fotografia com teto (itensLista): lista esparsa gigante ou
+  // indice hostil travava/lancava na extracao em vez de conflito
+  // desconhecido declarado; acima do teto idem, nunca truncado.
+  const itens=itensLista(ids);
+  if(!ehLista(itens))return null;
+  for(let i=0;i<itens.length;i++)
+    if(typeof itens[i]!=='string'||!itens[i])return null;
+  return itens;
 };
 export function travessiasDeCedencia(grafo){
   // Fronteira do dado (navigation autoral nao passa por validador
@@ -232,11 +237,45 @@ export function travessiasDeCedencia(grafo){
   // travessia declarada com endpoint da copia longe (sonda: 1000 m)
   // e o carro nunca cedia na travessia real, com o resumo contando
   // a cedencia. Duplicado e ambiguo: nenhuma copia declara.
+  // Fronteira fotografada campo a campo, uma leitura protegida por
+  // campo (mesma regua SSOT lerCampo/itensLista dos irmaos): getter
+  // hostil em nodes/edges/id/control e proxy revogado lancavam o
+  // erro cru derrubando a extracao inteira (e o construtor da
+  // simulacao), e lista esparsa gigante travava fotografando
+  // buraco. Ilegivel vale ausente: a travessia sa ao lado segue
+  // declarando; acima do teto a lista inteira vale ausente, nunca
+  // truncada fingindo cobertura. A foto e o valor conferido/usado
+  // nas duas passagens (mutante nao troca endpoint entre elas) e
+  // e o que regraControleTravessia recebe.
+  const listaGrafo=campo=>{
+    const itens=itensLista(lerCampo(grafo,campo));
+    return ehLista(itens)?itens:[];
+  };
+  const fotoPosicaoCedencia=p=>ehLista(p)&&lerCampo(p,'length')===3
+    ?[lerCampo(p,0),lerCampo(p,1),lerCampo(p,2)]:null;
+  const fotoArestaCedencia=e=>{
+    const foto={};
+    for(const campo of ['id','from','to','kind','signal_group',
+      'crossing_time_min_s','exige_trafego_livre','espera_observacao_s',
+      'crossing_id','width_m','approved'])
+      foto[campo]=lerCampo(e,campo);
+    const control=lerCampo(e,'control');
+    if(control&&typeof control==='object'){
+      foto.control={};
+      for(const campo of ['schema','control_type','signal_group',
+        'npc_rule','vehicle_rule','location_verified','fidelity_claim',
+        'approved'])
+        foto.control[campo]=lerCampo(control,campo);
+    }else foto.control=control;
+    foto.conflict_lane_ids=itensLista(lerCampo(e,'conflict_lane_ids'));
+    return foto;
+  };
   const nodes=new Map(),nosDuplicados=new Set();
-  for(const n of Array.isArray(grafo?.nodes)?grafo.nodes:[]){
-    if(typeof n?.id!=='string'||!n.id||nosDuplicados.has(n.id))continue;
-    if(nodes.has(n.id)){nodes.delete(n.id);nosDuplicados.add(n.id);continue;}
-    nodes.set(n.id,n.position);
+  for(const n of listaGrafo('nodes')){
+    const id=lerCampo(n,'id');
+    if(typeof id!=='string'||!id||nosDuplicados.has(id))continue;
+    if(nodes.has(id)){nodes.delete(id);nosDuplicados.add(id);continue;}
+    nodes.set(id,fotoPosicaoCedencia(lerCampo(n,'position')));
   }
   // Idem aresta homonima em lugares distintos: declarava duas
   // cedencias com o mesmo edgeId e ocupante de uma ativava as
@@ -246,7 +285,7 @@ export function travessiasDeCedencia(grafo){
   // da cedencia autoral); endpoints divergentes = edgeId nao
   // identifica o lugar, nenhuma homonima declara e a valida ao
   // lado segue.
-  const arestas=Array.isArray(grafo?.edges)?grafo.edges:[];
+  const arestas=listaGrafo('edges').map(fotoArestaCedencia);
   const segmentoPorAresta=new Map(),arestasDuplicadas=new Set();
   for(const e of arestas){
     if(typeof e?.id!=='string'||!e.id)continue;

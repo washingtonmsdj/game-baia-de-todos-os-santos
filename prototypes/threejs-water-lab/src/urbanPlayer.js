@@ -4,7 +4,7 @@ import { partitionCollision } from './lateralCollision.js';
 import { resolverDespenetracaoJogador,
   DIMENSAO_CARRO_MAX_M } from './batidaPedestreCore.js';
 import { CAMPO_ILEGIVEL as CAMPO_ILEGIVEL_GEO, COORD_MAX_M,
-  lerCampo, ehLista } from './geometriaQuadCore.mjs';
+  LISTA_GEOMETRIA_MAX, lerCampo, ehLista } from './geometriaQuadCore.mjs';
 import { normalizarRumo } from './avatarAnimCore.js';
 import { CAMPO_ILEGIVEL, campoEvento, impedirEvento,
   ligarOuvinte, desligarOuvinte } from './dialogoFoco.js';
@@ -49,12 +49,19 @@ function spawnSaneado(config) {
 // lado. Item ilegivel vale sem chao provado dele; terreno proxy
 // segue fora do minimo; positions so lista/vista tipada (string nao
 // itera caractere inventando vertice). Cada campo lido 1x: o
-// conferido e o usado, sem copiar a malha inteira.
+// conferido e o usado, sem copiar a malha inteira. Contagem sem
+// teto era o elo restante: lista/positions esparsa de 50 milhoes
+// travava a criacao/reset por segundos fotografando buraco. Mesmo
+// teto SSOT das listas de geometria (LISTA_GEOMETRIA_MAX, folga
+// p/ cidade maior em qualquer tier — GTX 750 e piso, nao teto):
+// lista acima do teto vale malformada inteira (nunca truncar em
+// silencio e perder o chao mais baixo), positions acima do teto
+// vale item sem chao provado e o sao ao lado segue mandando.
 function menorYChao(lista) {
   let min=Infinity;
   if(!ehLista(lista))return min;
   const n=lerCampo(lista,'length');
-  if(!Number.isInteger(n)||n<0)return min;
+  if(!Number.isInteger(n)||n<0||n>LISTA_GEOMETRIA_MAX)return min;
   for(let k=0;k<n;k++) {
     const s=lerCampo(lista,k);
     if(!s||(typeof s!=='object'&&typeof s!=='function'))continue;
@@ -64,7 +71,7 @@ function menorYChao(lista) {
     try{vista=ArrayBuffer.isView(p);}catch{/* ilegivel: sem chao */}
     if(!ehLista(p)&&!vista)continue;
     const m=lerCampo(p,'length');
-    if(!Number.isInteger(m)||m<0)continue;
+    if(!Number.isInteger(m)||m<0||m>LISTA_GEOMETRIA_MAX)continue;
     for(let i=1;i<m;i+=3) {
       const y=lerCampo(p,i);
       if(yChaoJogavel(y)&&y<min)min=y;

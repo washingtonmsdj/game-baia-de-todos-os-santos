@@ -42,6 +42,9 @@ test('janela: reto p/ cima = céu, horizontal = reflexão total, borda suave', (
   assert.equal(fatorJanelaSnell(0), 0);
   assert.equal(fatorJanelaSnell(-0.5), 0);
   assert.equal(fatorJanelaSnell(NaN), 0);
+  // Limite da curva satura, não vale ausente: cos ∞ = reto p/ cima.
+  assert.equal(fatorJanelaSnell(Infinity), 1);
+  assert.equal(fatorJanelaSnell(-Infinity), 0);
   const cosCritico = Math.cos(anguloCriticoRad());
   perto(fatorJanelaSnell(cosCritico), 0.5, 1e-9, 'borda');
   assert.ok(fatorJanelaSnell(cosCritico + 0.03) > fatorJanelaSnell(cosCritico - 0.03));
@@ -54,6 +57,11 @@ test('absorção: vermelho morre primeiro, mesma extinção do campo-costa', () 
   perto(t6[0], Math.exp(-6 * CANDIDATE_COAST_FIELD.extincao[0]), 1e-12, 'extinção SSOT');
   assert.deepEqual(transmitanciaOlho(-3), [1, 1, 1]);
   assert.deepEqual(transmitanciaOlho(NaN), [1, 1, 1]);
+  // Profundidade ∞ apaga os canais com extinção (não vale superfície);
+  // canal sem extinção segue transmitindo inteiro, sem NaN.
+  assert.deepEqual(transmitanciaOlho(Infinity), [0, 0, 0]);
+  assert.deepEqual(transmitanciaOlho(-Infinity), [1, 1, 1]);
+  assert.deepEqual(transmitanciaOlho(Infinity, [0, 0.5, 0]), [1, 0, 1]);
 });
 
 test('corComAbsorcao: blend 0 intacta, fundo perde vermelho primeiro', () => {
@@ -63,6 +71,10 @@ test('corComAbsorcao: blend 0 intacta, fundo perde vermelho primeiro', () => {
   assert.ok(r < g && g < b, `r${r} g${g} b${b}`);
   assert.equal(corComAbsorcao(0x123456, 0, 1), 0x123456);
   assert.equal(corComAbsorcao(-1, 6, 1), -1);
+  // Blend ∞ satura em cheio; NaN/−∞ seguem superfície declarada.
+  assert.equal(corComAbsorcao(0xffffff, 6, Infinity), fundo);
+  assert.equal(corComAbsorcao(0xffffff, 6, NaN), 0xffffff);
+  assert.equal(corComAbsorcao(0xffffff, 6, -Infinity), 0xffffff);
 });
 
 test('marine snow determinístico, dentro da caixa, semente muda', () => {
@@ -185,6 +197,11 @@ test('alpha: zero na superfície/lente/longe, cheio no meio', () => {
   assert.equal(alphaParticula(30, 1), 0);
   perto(alphaParticula(3, 1), CANDIDATE_SUBMERSO.particulas.alphaMax, 1e-9, 'meio');
   assert.equal(alphaParticula(NaN, 1), 0);
+  // Blend ∞ satura em cheio; NaN/−∞ seguem superfície declarada.
+  perto(alphaParticula(3, Infinity),
+    CANDIDATE_SUBMERSO.particulas.alphaMax, 1e-9, 'blend ∞');
+  assert.equal(alphaParticula(3, NaN), 0);
+  assert.equal(alphaParticula(3, -Infinity), 0);
 });
 
 test('GLSL gerado das constantes do núcleo (cos crítico + suavidade)', () => {
@@ -225,6 +242,13 @@ test('adaptador: 1 Points, invisível na superfície, +1 draw call submerso', ()
   assert.deepEqual([cam.x, cam.y, cam.z], [-300, -3, 100]);
   assert.equal(particulas.update({ blend: 0 }).drawCalls, 0);
   assert.equal(particulas.update({ blend: NaN }).visivel, false);
+  // Blend ∞ satura cheio como no alphaParticula do núcleo (o
+  // adaptador apagava o snow); −∞ segue superfície declarada.
+  const snapInf = particulas.update(
+    { tempo: 5, cameraPos: { x: -300, y: -3, z: 100 }, blend: Infinity });
+  assert.equal(snapInf.visivel, true);
+  assert.equal(snapInf.blend, 1);
+  assert.equal(particulas.update({ blend: -Infinity }).visivel, false);
   // Dispose terminal: update tardio não ressuscita o Points sobre
   // geometria/material descartados nem declara draw call de novo.
   particulas.update({ tempo: 5, cameraPos: { x: -300, y: -3, z: 100 }, blend: 1 });

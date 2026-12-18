@@ -49,4 +49,33 @@ boot2.assinar((s) => { prontoVisto = s; });
 boot2.pronto();
 ok(prontoVisto?.status === 'pronto' && prontoVisto.progresso === 1, 'assinante viu pronto 100%');
 
+// Foto propria por destinatario: onChange mutando o snapshot
+// recebido nao envenena o assinante seguinte (menu espelho), e
+// assinante que avanca a etapa dentro do callback nao faz o
+// seguinte receber a etapa velha depois da nova.
+const vistosFoto = [];
+const bootFoto = createBootScreen(elementoFake(), {
+  timer: false, capturarErrosGlobais: false,
+  onChange: (snap) => { snap.status = 'pronto'; snap.progresso = 1; snap.historico.length = 0; },
+});
+bootFoto.assinar((snap) => vistosFoto.push([snap.status, snap.progresso, snap.historico.length]));
+bootFoto.etapa('manifest');
+ok(vistosFoto.length === 1 && vistosFoto[0][0] === 'carregando'
+  && vistosFoto[0][1] < 1 && vistosFoto[0][2] === 1,
+  `assinante viu o boot real, nao a mutacao do onChange ${JSON.stringify(vistosFoto)}`);
+const ordemAninhada = [];
+const bootAninhado = createBootScreen(elementoFake(), { timer: false, capturarErrosGlobais: false });
+let avancouAninhado = false;
+bootAninhado.assinar((snap) => {
+  if (snap.etapa === 'manifest' && !avancouAninhado) {
+    avancouAninhado = true;
+    bootAninhado.etapa('cidade');
+  }
+});
+bootAninhado.assinar((snap) => ordemAninhada.push(snap.etapa));
+bootAninhado.etapa('manifest');
+ok(ordemAninhada[ordemAninhada.length - 1] === 'cidade'
+  && !ordemAninhada.slice(ordemAninhada.indexOf('cidade')).includes('manifest'),
+  `sem etapa velha depois da nova ${JSON.stringify(ordemAninhada)}`);
+
 console.log(`test-boot-screen-assinatura: ${checks}/${checks}`);

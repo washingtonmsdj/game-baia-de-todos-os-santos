@@ -76,10 +76,21 @@ function fotografarCfg(cfg) {
 // sem runtime), textos só texto (objeto com toString fingia erro
 // fatal/progresso) e recursos só contagem finita >= 0 (Symbol
 // lançava no join da assinatura).
+// Teto de texto da amostra (mesma régua dos ecos/snapshots irmãos):
+// o produtor capa body em 500, mas loading vai cru do textContent —
+// loading/body/versao de 5 MB geravam assinatura de 5 MB guardada
+// no estado e varredura de regex de 5 MB a cada poll (sonda:
+// ~200 ms p/ assinar + ~280 ms p/ erroFatal, num poll de 250 ms),
+// saturando a CPU justamente no PC fraco que a janela espera.
+// 1000 é o dobro do cap do produtor e ordens acima de qualquer
+// status/versão/readyState real, em qualquer tier/hardware.
+// Texto além do teto não prova progresso nem erro fatal: a espera
+// segue até stall/teto e reprova nomeada, nunca aprova por ele.
+export const TEXTO_AMOSTRA_MAX = 1000;
 function fotografarAmostra(s) {
   const texto = (campo) => {
     const valor = ler(s, campo);
-    return typeof valor === 'string' ? valor : '';
+    return typeof valor === 'string' ? valor.slice(0, TEXTO_AMOSTRA_MAX) : '';
   };
   const recursos = ler(s, 'recursos');
   return {

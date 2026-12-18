@@ -14,7 +14,7 @@ from check_docs import (  # noqa: E402
     alvos_do_indice, ancoras_markdown, arquivos_codigo_parametros,
     arquivos_markdown, caminho_local_link,
     contagem_scripts_declarada, fragmento_link,
-    destino_link_local,
+    destino_link_local, erros_catalogo_categorias,
     extrair_flags_documentadas, extrair_links, extrair_parametros,
     extrair_revisoes, flags_fantasma, frases_proibidas,
     parametros_tabela_readme,
@@ -90,6 +90,31 @@ class TestExtrairParametros(unittest.TestCase):
                    "busca?.get?.('sombra')")
         self.assertEqual(extrair_parametros(codigo),
                          {"clima", "hora", "ibl", "sombra"})
+
+    def test_helper_ssot_importado(self):
+        # lerParamUrl(params, 'sombra'/'ceuSpike') de clima.js
+        # escapava: tabela e flag documentada reprovavam como
+        # fantasma. Alias/namespace idem; nome solto, outro
+        # módulo e receptor desconhecido não inventam leitura.
+        codigo = ("import {lerParamUrl} from './clima.js';"
+                   "lerParamUrl(params, 'sombra');"
+                   "lerParamUrl(new URLSearchParams(s), 'ceuSpike')")
+        self.assertEqual(extrair_parametros(codigo),
+                         {"sombra", "ceuSpike"})
+        self.assertEqual(extrair_parametros(
+            "import {lerParamUrl as lerFlag} from '../clima.js';"
+            "lerFlag(params, 'sombra')"), {"sombra"})
+        self.assertEqual(extrair_parametros(
+            "import * as clima from './clima.js';"
+            "clima.lerParamUrl(params, 'ceuSpike')"), {"ceuSpike"})
+        self.assertEqual(extrair_parametros(
+            "lerParamUrl(params, 'fantasma')"), set())
+        self.assertEqual(extrair_parametros(
+            "import {lerParamUrl} from './outro.js';"
+            "lerParamUrl(params, 'fantasma')"), set())
+        self.assertEqual(extrair_parametros(
+            "import {lerParamUrl} from './clima.js';"
+            "lerParamUrl(outro, 'fantasma')"), set())
 
     def test_espaco_template_getall_e_searchparams(self):
         # Formas idiomáticas que escapavam: parâmetro novo lido assim
@@ -912,6 +937,21 @@ class TestFlagsDocumentadas(unittest.TestCase):
                 "[x](docs/A&#63;fantasma=1) "
                 "[y](https&#58;//exemplo.com/?q=1)"),
             set())
+        # Em prosa, `&#63;` é o `?` renderizado: a forma literal
+        # conta e a de entidade escapava inteira. No destino e no
+        # código inline segue literal (nome/texto, não query), e
+        # externa com `?` de entidade segue externa.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "use &#63;fantasma=1 ou &quest;outra=1, "
+                "localhost:5173/&#63;costa e "
+                "[&#63;agua=1](docs/A.md)"),
+            {"fantasma", "outra", "costa", "agua"})
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "`&#63;fantasma=1` e "
+                "https://exemplo.com/&#63;q=1"),
+            set())
         # Letra/hífen do nome em entidade é o caractere
         # renderizado igual ao separador: `?fant&#97;sma=1`
         # escapava inteiro e a URL local sem `=` capturava só
@@ -995,6 +1035,39 @@ class TestFlagsDocumentadas(unittest.TestCase):
         self.assertEqual(
             extrair_flags_documentadas("`<!--` ?ruas=1 -->"),
             {"ruas"})
+        # Comentário inline partindo nome/host renderiza colado
+        # (`?fant<!--x-->asma=1` lê `?fantasma=1`, mesma régua de
+        # `B<!--x-->40` na frase proibida): a remoção com espaços
+        # escapava a flag inteira e, sem `=`, capturava só `fant`.
+        # Onde o comentário é literal (destino, atributo, código)
+        # ou a URL é externa, não inventa flag nenhuma.
+        for texto in (
+                "?fant<!--x-->asma=1",
+                "?<!--x-->fantasma=1",
+                "?fantasma<!--x-->=1",
+                "localhost:5173/?fant<!--x-->asma",
+                "http://local<!--x-->host:5173/?fantasma",
+                "[?fant<!--x-->asma=1](a.md)"):
+            self.assertEqual(
+                extrair_flags_documentadas(texto), {"fantasma"}, texto)
+        for texto in (
+                "?ruas=1&fant<!--x-->asma",
+                "?fant<!--x-->asma&ruas=1",
+                "?ruas=1&<!--x-->fantasma"):
+            self.assertEqual(
+                extrair_flags_documentadas(texto),
+                {"ruas", "fantasma"}, texto)
+        for texto in (
+                "[x](?fant<!--x-->asma=1)",
+                "[x](?fant<!--x-->asma)",
+                '<a href="?fant<!--x-->asma=1">x</a>',
+                '<span title="?fant<!--x-->asma=1">x</span>',
+                "`?fant<!--x-->asma=1`",
+                "```\n?fant<!--x-->asma=1\n```",
+                "https://example.com/?fant<!--x-->asma=1",
+                "https://exa<!--x-->mple.com/?fantasma=1"):
+            self.assertEqual(
+                extrair_flags_documentadas(texto), set(), texto)
 
     def test_nome_de_flag_segue_gramatica_do_codigo(self):
         # O código e a tabela aceitam nome [\w-]+: `_debug`, `2fa` e
@@ -1157,6 +1230,45 @@ class TestFlagsDocumentadas(unittest.TestCase):
         for invisivel in ("<!--\n| `costa` | x | y |\n-->\n",
                           "```\n| `costa` | x | y |\n```\n",
                           "~~~\n| `costa` | x | y |\n~~~\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", invisivel + "| `hora`"))
+            self.assertEqual((tabela, erros),
+                             ({"ruas", "hora"}, []), invisivel)
+        # Tabela HTML dentro do bloco renderiza a mesma tabela:
+        # só a linha Markdown era lida, então duplicada
+        # contraditória e parâmetro fantasma em <td> passavam
+        # verdes fora da fonte única. Fechamento omitido e td
+        # direto na tabela (linha implícita) idem; cabeçalho
+        # <th> não é parâmetro e exemplo em código/template/
+        # script não renderiza como tabela.
+        html = bloco.replace(
+            "| `hora`",
+            "<table><thead><tr><th>Parâmetro</th><th>Padrão</th>"
+            "</tr></thead><tbody>"
+            "<tr><td><code>ruas</code></td><td>LIGADO</td></tr>"
+            "<tr><td><code>fantasma</code></td><td>x</td></tr>"
+            "</tbody></table>\n| `hora`")
+        tabela, erros = parametros_tabela_readme(html)
+        self.assertEqual(tabela, {"ruas", "hora", "fantasma"})
+        self.assertTrue(
+            any("duplicada" in e and "ruas" in e for e in erros))
+        for forma in (
+                "<TABLE><TR><TD title=\"a>b\">ruas<TD>LIGADO"
+                "<TR><TD>hora<TD>y</TABLE>\n",
+                "<table><td>ruas<td>LIGADO<tr><td>hora</table>\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora` | 0-24 | y |\n", forma))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        for invisivel in (
+                "`<table><tr><td>fantasma</td></tr></table>`\n",
+                "<template><table><tr><td>fantasma</td></tr>"
+                "</table></template>\n",
+                "<script>\"<table><tr><td>fantasma</td></tr>"
+                "</table>\"</script>\n",
+                "<tr><td>fantasma</td></tr>\n"):
             tabela, erros = parametros_tabela_readme(
                 bloco.replace("| `hora`", invisivel + "| `hora`"))
             self.assertEqual((tabela, erros),
@@ -2187,23 +2299,40 @@ class TestCatalogoScripts(unittest.TestCase):
             pasta = Path(tmp)
             for nome in ("validate.mjs", "test-novo.MJS",
                          "test-ponto.final.mjs", "README.md",
-                         "velho.mjs.bak"):
+                         "velho.mjs.bak",
+                         # Extensão irmã da régua ehScriptNode do
+                         # agregador/manifesto: .js/.cjs rodam igual
+                         # e escapavam do catálogo só-.mjs.
+                         "test-novo.js", "smoke-novo.cjs",
+                         "test-outro.JS", "velho.js.bak", ".js"):
                 (pasta / nome).write_text("x")
             (pasta / "sub").mkdir()
             (pasta / "sub" / "interno.mjs").write_text("x")
             self.assertEqual(
                 scripts_no_disco(pasta),
                 {"validate.mjs", "test-novo.MJS",
-                 "test-ponto.final.mjs"})
+                 "test-ponto.final.mjs", "test-novo.js",
+                 "smoke-novo.cjs", "test-outro.JS"})
             self.assertEqual(scripts_no_disco(pasta / "ausente"), set())
         catalogo = (
             "`validate.mjs` `node scripts/test-novo.MJS` "
             "`./test-ponto.final.mjs` "
-            "`prototypes/threejs-water-lab/scripts/validate.mjs`")
+            "`prototypes/threejs-water-lab/scripts/validate.mjs` "
+            "`test-novo.js` `scripts/smoke-novo.cjs` "
+            "`test-outro.JS` `test-novo.js.bak`")
         self.assertEqual(
             scripts_mencionados(catalogo),
             {"validate.mjs", "test-novo.MJS",
-             "test-ponto.final.mjs"})
+             "test-ponto.final.mjs", "test-novo.js",
+             "smoke-novo.cjs", "test-outro.JS"})
+        # .js/.cjs pelado fora de test-/smoke- é prosa de módulo
+        # de src/ ou da biblioteca, não script da pasta: não
+        # vira fantasma. Com prefixo de pasta declarado, conta.
+        self.assertEqual(
+            scripts_mencionados(
+                "`traffic.js` `Three.js` `validate.js` "
+                "`scripts/validate.js` `./ajuda.cjs`"),
+            {"validate.js", "ajuda.cjs"})
         # Outro arquivo não cataloga o daqui, e placeholder não
         # inventa menção.
         self.assertEqual(
@@ -2320,6 +2449,110 @@ class TestCatalogoScripts(unittest.TestCase):
                 "[x](test-**sexto**.mjs)"),
             set())
 
+    def test_categorias_do_catalogo_conferem(self):
+        # Total e mencionados conferiam contra o disco, mas a
+        # verdade por categoria não: cabeçalho (999) com 2 itens,
+        # parentético da introdução divergente e script listado
+        # duas vezes passavam verdes (a introdução real já
+        # declarou 6 gates/núcleos para 7 listados).
+        sao = (
+            "**3 scripts `.mjs`** além do README "
+            "(2 testes; 1 outros).\n\n"
+            "## Catálogo por categoria\n\n"
+            "### Testes (2)\n- `test-a.mjs`\n- `test-b.js`\n\n"
+            "### Outros (1)\n- `smoke-c.cjs`\n")
+        self.assertEqual(erros_catalogo_categorias(sao), [])
+        divergente = (
+            "**3 scripts `.mjs`** além do README "
+            "(2 testes; 9 outros).\n\n"
+            "## Catálogo por categoria\n\n"
+            "### Testes (999)\n- `test-a.mjs`\n- `test-a.mjs`\n\n"
+            "### Outros (1)\n- `smoke-c.cjs`\n")
+        erros = erros_catalogo_categorias(divergente)
+        self.assertTrue(any("declarada=999 itens=2" in e
+                            for e in erros), erros)
+        self.assertTrue(any("listado duas vezes" in e
+                            for e in erros), erros)
+        self.assertTrue(any("introdução=[2, 9]" in e
+                            for e in erros), erros)
+        # Sem seção/parentético reprova nomeado, não passa calado.
+        self.assertTrue(erros_catalogo_categorias("# scripts\n"))
+        # Script citado só na prosa, fora de qualquer categoria:
+        # total e mencionados conferem, mas a soma das categorias
+        # (2) é menor que o total declarado (3) — passava verde.
+        fora = (
+            "**3 scripts `.mjs`** (1 testes; 1 outros). "
+            "Ver `smoke-c.cjs`.\n\n"
+            "## Catálogo por categoria\n\n"
+            "### Testes (1)\n- `test-a.mjs`\n\n"
+            "### Outros (1)\n- `test-b.js`\n")
+        erros = erros_catalogo_categorias(fora)
+        self.assertTrue(any("categorias=2 total=3" in e
+                            for e in erros), erros)
+        # Parentético da introdução duplicado contraditório:
+        # só o primeiro era lido e o segundo passava verde.
+        duplicado = sao.replace(
+            "(2 testes; 1 outros)",
+            "(2 testes; 1 outros) (999 testes; 888 outros)")
+        erros = erros_catalogo_categorias(duplicado)
+        self.assertTrue(any("exatamente um parentético" in e
+                            for e in erros), erros)
+        # Duplicidade só era vista na forma canônica do item:
+        # o mesmo script listado de novo com outro marcador,
+        # indentado, sem crase, com prefixo/link, antes da
+        # primeira categoria ou numa segunda seção do catálogo
+        # renderizava listado duas vezes e passava verde.
+        for dup in ("* `test-a.mjs`\n", "+ `test-a.mjs`\n",
+                    "1. `test-a.mjs`\n", "  - `test-a.mjs`\n",
+                    "- test-a.mjs\n", "- ``test-a.mjs``\n",
+                    "- `scripts/test-a.mjs`\n",
+                    "- [`test-a.mjs`](test-a.mjs)\n"):
+            erros = erros_catalogo_categorias(sao + dup)
+            self.assertTrue(any("listado duas vezes" in e
+                                for e in erros), (dup, erros))
+        # Nome partido pela formatação da prosa renderiza o
+        # script listado de novo, mas a extração crua não via
+        # item: duplicidade invisível com cabeçalho/soma/
+        # introdução conferindo (a menção já lia o renderizado).
+        for dup in ("- test-**a**.mjs\n", "- test-`a`.mjs\n",
+                    "- test-<em>a</em>.mjs\n",
+                    "- test-&#97;.mjs\n", "- test-a&#46;mjs\n",
+                    "- test-\u200ba.mjs\n", "- test-a\\.mjs\n",
+                    "- scripts/test-**a**.mjs\n"):
+            erros = erros_catalogo_categorias(sao + dup)
+            self.assertTrue(any("listado duas vezes" in e
+                                for e in erros), (dup, erros))
+        # Entidade em código ou escapada é literal, sufixo .bak
+        # e outra pasta são outro arquivo: não inventam item.
+        for controle in ("- `test-&#97;.mjs`\n",
+                         "- test-\\&#97;.mjs\n",
+                         "- test-a.mjs.bak\n",
+                         "- outra/test-**a**.mjs\n"):
+            self.assertEqual(
+                erros_catalogo_categorias(sao + controle), [],
+                controle)
+        # Forma renderizada como item único segue sã.
+        self.assertEqual(erros_catalogo_categorias(
+            sao.replace("- `test-a.mjs`", "- test-**a**.mjs")), [])
+        erros = erros_catalogo_categorias(sao.replace(
+            "### Testes", "- `test-a.mjs`\n### Testes"))
+        self.assertTrue(any("fora de categoria" in e
+                            for e in erros), erros)
+        erros = erros_catalogo_categorias(
+            sao + "\n## Catálogo por categoria\n"
+                  "### Testes (1)\n- `test-a.mjs`\n")
+        self.assertTrue(any("exatamente uma seção" in e
+                            for e in erros), erros)
+        # Forma alternativa como item único segue sã, e
+        # fechamento ATX é o mesmo título.
+        alt = sao.replace("- `test-a.mjs`", "* test-a.mjs")
+        alt = alt.replace("- `smoke-c.cjs`",
+                          "1. `scripts/smoke-c.cjs`")
+        alt = alt.replace("## Catálogo por categoria",
+                          "## Catálogo por categoria ##")
+        alt = alt.replace("### Testes (2)", "### Testes (2) ###")
+        self.assertEqual(erros_catalogo_categorias(alt), [])
+
     def test_contagem_declarada_sem_verdade_duplicada(self):
         # A leitura era re.search da primeira ocorrência:
         # declaração contraditória depois da certa passava verde,
@@ -2400,7 +2633,13 @@ class TestCatalogoScripts(unittest.TestCase):
                 "**999** scripts .mjs",
                 # Número só em negrito sem a extensão idem: a
                 # forma inteira sem extensão já contava.
-                "**999** scripts"):
+                "**999** scripts",
+                # Extensão irmã idem: o inventário conta
+                # .js/.cjs, então a declaração nessas formas é
+                # segunda verdade igual.
+                "**999 scripts `.js`**",
+                "**999 scripts .cjs**",
+                "**999** scripts .js"):
             valor, erros = contagem_scripts_declarada(
                 "**200 scripts `.mjs`** e " + segunda)
             self.assertIsNone(valor, segunda)
@@ -2429,6 +2668,11 @@ class TestFrasesProibidas(unittest.TestCase):
                 "> Modelagem atual:\n> B40",
                 "[Modelagem atual:](x.md) B40",
                 "Modelagem atual: <b>B40</b>",
+                # Comentário HTML inline é invisível e não separa:
+                # `B<!--x-->40` lê B40, mas a remoção com espaços
+                # quebrava a frase e ela escapava.
+                "Modelagem atual: B<!--x-->40",
+                "Modelagem atual<!--x-->: B40",
                 # <br>/<hr> é quebra renderizada, não cola as
                 # metades: sem espaço ao redor a frase escapava.
                 "Modelagem atual:<br>B40",
@@ -2459,6 +2703,11 @@ class TestFrasesProibidas(unittest.TestCase):
         # parágrafo novo não cola as duas metades.
         for texto in (
                 "<!-- Modelagem atual: B40 -->",
+                # Comentário em linha própria separa os parágrafos:
+                # não cola as metades.
+                "Modelagem atual:\n<!--x-->\nB40",
+                # Marcador em código inline é literal visível.
+                "Modelagem atual: B`<!--x-->`40",
                 '[x]: y.md "Modelagem atual: B40"',
                 "Modelagem atual:\n\nB40",
                 "```\nModelagem atual&#58; B40\n```",

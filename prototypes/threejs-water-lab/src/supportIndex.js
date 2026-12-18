@@ -11,7 +11,8 @@
 // Triângulo entra em toda célula que seu AABB XZ toca. Triângulo cujo AABB
 // cobriria células demais (terreno/coastline) vai para a lista `large`,
 // sempre testada — teto de memória sem perder correção.
-import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, LISTA_GEOMETRIA_MAX, ehLista }
+  from './geometriaQuadCore.mjs';
 
 export function createSupportIndex(surfaces, opcoes = {}) {
   // Leitura protegida campo a campo, uma única vez (mesma régua dos
@@ -50,16 +51,33 @@ export function createSupportIndex(surfaces, opcoes = {}) {
   // TypeError cru e string iterava caractere a caractere. Mesh com
   // positions/indices ilegíveis ou fora do formato (array/view, a
   // régua do authoredStreets/groundSurface) vale ausente, sem
-  // apagar a sã ao lado; elemento hostil idem, por índice.
-  const lista = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
-  const totalMeshes = Array.isArray(surfaces) ? ler(surfaces, 'length') : 0;
-  for (let m = 0; Number.isInteger(totalMeshes) && m < totalMeshes; m++) {
+  // apagar a sã ao lado; elemento hostil idem, por índice. O
+  // próprio Array.isArray lança em proxy revogado (surfaces/
+  // positions/indices revogados derrubavam o índice inteiro,
+  // inclusive a mesh sã ao lado) — mesma régua ehLista SSOT dos irmãos.
+  const lista = (v) => ehLista(v) || ArrayBuffer.isView(v);
+  // Teto de contagem SSOT (LISTA_GEOMETRIA_MAX, mesma régua das listas
+  // irmãs): surfaces/indices esparsos com length de dezenas de
+  // milhões travavam a criação fotografando buraco a buraco, mesmo
+  // com a mesh sã no índice 0. Lista acima do teto vale ilegível
+  // inteira (nunca truncar em silêncio fingindo cobertura): surfaces
+  // gigante não suporta nada e mesh gigante sai sem apagar a sã ao
+  // lado. Teto de sanidade do dado, não de qualidade — cidade maior
+  // escala por mais setores em qualquer tier, GTX 750 é piso.
+  const totalLido = ehLista(surfaces) ? ler(surfaces, 'length') : 0;
+  const totalMeshes = Number.isInteger(totalLido) &&
+    totalLido <= LISTA_GEOMETRIA_MAX ? totalLido : 0;
+  for (let m = 0; m < totalMeshes; m++) {
     const mesh = ler(surfaces, m);
     const p = ler(mesh, 'positions');
     const idx = ler(mesh, 'indices');
     if (!lista(p) || !lista(idx)) continue;
+    const totalPos = ler(p, 'length');
     const totalIdx = ler(idx, 'length');
-    if (!Number.isInteger(totalIdx) || totalIdx < 0) continue;
+    if (!Number.isInteger(totalPos) || totalPos < 0 ||
+        totalPos > LISTA_GEOMETRIA_MAX ||
+        !Number.isInteger(totalIdx) || totalIdx < 0 ||
+        totalIdx > LISTA_GEOMETRIA_MAX) continue;
     for (let i = 0; i + 2 < totalIdx; i += 3) {
       // Índice só inteiro >= 0 de verdade: '0' coagido inventava
       // triângulo e Symbol/BigInt lançava na multiplicação.

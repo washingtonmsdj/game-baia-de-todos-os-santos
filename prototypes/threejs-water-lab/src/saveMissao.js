@@ -19,8 +19,7 @@
 // 'retorno' curto migra para 'lacerda' (ainda nao desceu). A chave de
 // storage segue a v1 de proposito: e onde o save antigo mora.
 import { rumoValido } from './minimapaCorredor.js';
-import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
-import { gravarStorageConferido, apagarStorageConferido } from './dialogoFoco.js';
+import { gravarStorageConferido, apagarStorageConferido, parseJsonStorage } from './dialogoFoco.js';
 export const SAVE_MISSAO_KEY = 'boas-missao-save-v1';
 export const SAVE_MISSAO_VERSAO = 2;
 // Congelados (mesma regua dos vocabularios clima/camera):
@@ -160,6 +159,22 @@ const etapaSeguinteValida = (concluidas, etapaId) =>
     concluidas.length < sequencia.length
     && prefixoEtapasValido(concluidas, sequencia)
     && sequencia[concluidas.length] === etapaId);
+// Proximas etapas que as sequencias reais admitem p/ este prefixo
+// (completas = so as com descida). Derivar pela posicao na
+// sequencia completa com Juncao (sequencia[len]) pressupunha a
+// Juncao presente: sem ela, [olhar, sinal, lacerda] derivava
+// 'lacerda' de novo e [olhar, sinal] derivava 'sinal' — etapa ja
+// concluida, fora das candidatas — e o save/autosave inteiro
+// voltava null quando o checkpoint nao desambiguava (ausente ou
+// ainda na etapa concluida), embora a proxima fosse inequivoca
+// (mercado) ou a preferencia canonica pela completa decidisse
+// (lacerda x retorno curto, mesma regua do prefixo com Juncao).
+const proximasEtapasValidas = (concluidas, completas = false) =>
+  [...new Set(SEQUENCIAS_MISSAO
+    .filter((sequencia) => (!completas || sequencia.includes('lacerda'))
+      && concluidas.length < sequencia.length
+      && prefixoEtapasValido(concluidas, sequencia))
+    .map((sequencia) => sequencia[concluidas.length]))];
 function posicaoValida(p) {
   if (!ehLista(p) || ler(p, 'length') !== 3) return null;
   const [x, y, z] = [ler(p, 0), ler(p, 1), ler(p, 2)];
@@ -239,11 +254,31 @@ export function validarSaveMissao(brutoOriginal) {
   // Etapa atual explicita manda; sem ela, o checkpoint da etapa
   // atual desambigua curta x completa (o autosave nao passa etapaId:
   // concluidas [olhar, juncao, sinal] + checkpoint retorno e o
-  // tutorial curto, nao a descida). Sem checkpoint que desambigue,
-  // vale a derivacao canonica de sempre.
+  // tutorial curto, nao a descida). Checkpoint ausente ou ainda na
+  // etapa concluida (y fora da regua ao concluir o sinal) nao
+  // desambigua: ai a coerencia sinal/eventos desambigua — vermelho
+  // sem o evento so e legitimo na curta (na descida o produtor
+  // grava o evento junto), entao derivar 'lacerda' rejeitava o
+  // autosave curto inteiro. Sem evidencia, vale a derivacao
+  // canonica de sempre; etapa explicita segue mandando (lacerda
+  // explicita com vermelho sem evento continua rejeitada abaixo).
+  const vermelhosBrutos = bruto.eventos == null ? 0
+    : typeof bruto.eventos === 'object' && !ehLista(bruto.eventos)
+      ? (bruto.eventos.vermelhos ?? 0) : null;
+  const candidatas = proximasEtapasValidas(concluidas);
+  const canonica = sequencia[concluidas.length];
+  // Sem evidencia, vale a derivacao canonica de sempre (preferencia
+  // pela completa); canonica fora das candidatas (prefixo sem
+  // Juncao) cai na proxima da completa, nao numa etapa concluida.
+  const derivada = candidatas.includes(canonica) ? canonica
+    : proximasEtapasValidas(concluidas, true)[0]
+      ?? candidatas[0] ?? canonica;
   const etapaId = bruto.etapaId
     ?? (etapaSeguinteValida(concluidas, bruto.checkpoint?.etapaId)
-      ? bruto.checkpoint.etapaId : sequencia[concluidas.length]);
+      ? bruto.checkpoint.etapaId
+      : bruto.sinal === 'vermelho' && vermelhosBrutos === 0
+        && etapaSeguinteValida(concluidas, 'retorno')
+        ? 'retorno' : derivada);
   if (!etapaSeguinteValida(concluidas, etapaId)) return null;
   const posicao = posicaoValida(bruto.posicao);
   if (!posicao) return null;
@@ -402,14 +437,16 @@ export function montarSaveMissao(entradaBruta = {}) {
 }
 // Distingue ausente de presente-mas-invalido (C5): o menu declara o
 // descarte e limpa a chave; null silencioso escondia a perda. Storage
-// ilegivel (getItem lanca) nao e descarte: nao da p/ saber se havia save.
+// ilegivel (getItem lanca) nao e descarte nem ausencia: nao da p/
+// saber se havia save, e o motivo nomeado impede quem rele o disco
+// (Continuar de outra aba) de tratar o ilegivel como chave limpa.
 export function lerSaveMissaoDetalhado(storage) {
   let bruto = null;
   try { bruto = storage?.getItem?.(SAVE_MISSAO_KEY) ?? null; }
-  catch { return { save: null, descartado: false, motivo: null }; }
+  catch { return { save: null, descartado: false, motivo: 'storage-ilegivel' }; }
   if (bruto === null) return { save: null, descartado: false, motivo: null };
   let parsed;
-  try { parsed = parseJsonEstrito(bruto); } // duplicada/overflow: descarte declarado, ultima nao vence
+  try { parsed = parseJsonStorage(bruto); } // duplicada/overflow/gigante: descarte declarado, ultima nao vence
   catch { return { save: null, descartado: true, motivo: 'json-invalido' }; }
   const save = validarSaveMissao(parsed);
   return save

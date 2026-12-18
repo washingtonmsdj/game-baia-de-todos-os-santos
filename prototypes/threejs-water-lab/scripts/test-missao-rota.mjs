@@ -100,6 +100,18 @@ ok('rota valida no schema e segue candidata approved=false',()=>{
   assert.equal(semMeta.status,null);
   assert.equal(semMeta.trechos.lacerda.de,null);
   assert.equal(semMeta.trechos.lacerda.para,trechoOk.para);
+  // Metadado gigante nao vai cru p/ o snapshot (mesma regua
+  // textoPainel dos marcos): status/de truncam declarados com …
+  // e motivo/status da rota nao carregada idem nas omitidas.
+  const gigante='x'.repeat(100000);
+  const metaGigante=validarRotaMissao({...rotaDoc,status:gigante,
+    trechos:{...rotaDoc.trechos,
+      lacerda:{...trechoOk,de:gigante,para:gigante}}});
+  assert.equal(metaGigante.loaded,true);
+  assert.equal(metaGigante.status.length,120);
+  assert.ok(metaGigante.status.endsWith('…'));
+  assert.equal(metaGigante.trechos.lacerda.de.length,120);
+  assert.equal(metaGigante.trechos.lacerda.para.length,120);
   // Extracao com rota ilegivel cai no tutorial curto, sem lancar.
   const corredor=extrairCorredor(slice,null,validarMarcos(marcosDoc));
   const etapas=extrairEtapas(corredor,
@@ -107,6 +119,12 @@ ok('rota valida no schema e segue candidata approved=false',()=>{
   assert.equal(etapas.completa,false);
   assert.ok(etapas.etapas.length>0);
   assert.match(etapas.omitidasMotivos.lacerda,/trecho lacerda invalido/);
+  const etapasMotivoGigante=extrairEtapas(corredor,
+    {loaded:false,trechos:null,motivo:gigante,status:gigante});
+  assert.equal(etapasMotivoGigante.rota.motivo.length,120);
+  assert.equal(etapasMotivoGigante.rota.status.length,120);
+  assert.equal(etapasMotivoGigante.omitidasMotivos.lacerda.length,120);
+  assert.equal(etapasMotivoGigante.omitidasMotivos.mercado.length,120);
 });
 
 ok('waypoints finitos, espacamento <=90 m (sem salto pela escarpa)',()=>{
@@ -209,6 +227,27 @@ ok('gerador reprova fonte quebrada sem inventar rota',()=>{
   marcosLonge.marcos[0].position=[10000,0,0];
   assert.throws(()=>montarRotaMissao(rede(),marcosLonge,sliceDoc(),hashes),
     /encaixe de elevador-lacerda a .* da navigation/);
+  // Ancora vertical: navigation em outro datum de Y (nos a
+  // 100 m, encaixe XZ zero) gravava com rc 0 e o runtime
+  // derrubava a completa p/ o tutorial curto pela ancora Y
+  // dos extremos de chao. No do Lacerda nao ancora no marco
+  // (topo x base a pe): marco a 100 m do no segue gerando.
+  const redeAlta=rede();
+  for(const n of redeAlta.navigation.nodes)n.position[1]=100;
+  assert.throws(()=>montarRotaMissao(redeAlta,marcos(),sliceDoc(),hashes),
+    /encaixe vertical de sinal-main a 100 m do marco/);
+  const marcosTopo=marcos();
+  marcosTopo.marcos[0].position=[80,100,0];
+  assert.equal(validarRotaMissao(
+    montarRotaMissao(rede(),marcosTopo,sliceDoc(),hashes)).loaded,true,
+    'Lacerda topo/base nao reprova a ancora vertical');
+  // Emenda do Lacerda deslocada sozinha (no a 80 m do nivel do
+  // Mercado, marcos no nivel certo) gravava rota que o runtime
+  // agora rejeita: o gerador reprova nomeado, sem escrever.
+  const redeEmendaAlta=rede();
+  redeEmendaAlta.navigation.nodes[1].position[1]=80;
+  assert.throws(()=>montarRotaMissao(redeEmendaAlta,marcos(),sliceDoc(),
+    hashes),/encaixe vertical de elevador-lacerda a 80 m do nivel do Mercado/);
   assert.throws(()=>montarRotaMissao(
     {navigation:{nodes:[{id:'a',position:[0,0,0]}],
       edges:[{from:'a',to:'a'}]}},
@@ -249,6 +288,18 @@ ok('sem rota ou sem marcos distantes: tutorial com omitidas e motivo',()=>{
   const semMarcos=extrairEtapas(extrairCorredor(slice,null,null),rotaDoc);
   assert.equal(semMarcos.completa,false);
   assert.match(semMarcos.omitidasMotivos.mercado,/marcos distantes/);
+  // Approved so vale carregado (mesma regua de resumoMarcos):
+  // rota nao carregada com approved:true nao publica a candidata
+  // aprovada no snapshot; carregada e aprovada segue exata.
+  for(const rotaQuebrada of [{loaded:false,approved:true,motivo:'http-404'},
+    {loaded:'false',approved:true}]){
+    const r=extrairEtapas(corredor,rotaQuebrada);
+    assert.equal(r.rota.loaded,false);
+    assert.equal(r.rota.approved,false);
+    assert.equal(r.completa,false);
+  }
+  assert.equal(extrairEtapas(corredor,{...rotaDoc,approved:true})
+    .rota.approved,true);
 });
 
 ok('rota deslocada dos marcos nao monta missao completa',()=>{
@@ -267,6 +318,43 @@ ok('rota deslocada dos marcos nao monta missao completa',()=>{
     ['olhar','juncao','sinal','retorno']);
   assert.match(r.omitidasMotivos.lacerda,/desconectada dos marcos/);
   assert.match(r.omitidasMotivos.mercado,/desconectada dos marcos/);
+  // Deslocada so na vertical (outro datum de Y): XZ ancora nos
+  // marcos, mas o waypoint fica uma escarpa acima do chao e o
+  // nivelOk da chegada/consumo nunca fecha — missao completa
+  // impossivel sem fallback. Ancora Y dos extremos de chao
+  // (sinal/Mercado/spawn) reprova; a emenda do Lacerda ancora
+  // no nivel do Mercado, nao no topo do marco (~55 m acima da
+  // base da chegada no dado real).
+  const alta=structuredClone(rotaDoc);
+  for(const t of Object.values(alta.trechos))
+    t.waypoints=t.waypoints.map(([x,y,z])=>[x,y+60,z]);
+  assert.equal(validarRotaMissao(alta).loaded,true,
+    'documento segue internamente valido');
+  const rAlta=extrairEtapas(corredor,alta);
+  assert.equal(rAlta.completa,false);
+  assert.deepEqual(rAlta.etapas.map(e=>e.id),
+    ['olhar','juncao','sinal','retorno']);
+  assert.match(rAlta.omitidasMotivos.lacerda,/desconectada dos marcos/);
+  // Emenda Lacerda/Mercado deslocada sozinha (saltos graduais,
+  // extremos de chao ancorados): a isencao do topo nao pode
+  // deixar passar emenda a 87 m ou -73 m — a chegada do
+  // Lacerda e o 1o waypoint do Mercado ficavam inalcancaveis
+  // no nivel, com a completa montada e sem fallback.
+  for(const dy of [80,-80]){
+    const emenda=structuredClone(rotaDoc);
+    const lac=emenda.trechos.lacerda.waypoints;
+    const mer=emenda.trechos.mercado.waypoints;
+    lac.at(-3)[1]+=dy*27/80;lac.at(-2)[1]+=dy*54/80;lac.at(-1)[1]+=dy;
+    mer[0][1]+=dy;mer[1][1]+=dy*54/80;mer[2][1]+=dy*27/80;
+    assert.equal(validarRotaMissao(emenda).loaded,true,
+      'documento segue internamente valido');
+    const rEmenda=extrairEtapas(corredor,emenda);
+    assert.equal(rEmenda.completa,false,`emenda dy=${dy}`);
+    assert.deepEqual(rEmenda.etapas.map(e=>e.id),
+      ['olhar','juncao','sinal','retorno']);
+    assert.match(rEmenda.omitidasMotivos.lacerda,
+      /desconectada dos marcos/);
+  }
   // Rota real ancorada segue montando a completa.
   assert.equal(extrairEtapas(corredor,rotaDoc).completa,true);
 });

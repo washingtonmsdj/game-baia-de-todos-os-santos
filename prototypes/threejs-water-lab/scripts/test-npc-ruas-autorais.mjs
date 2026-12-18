@@ -10,7 +10,8 @@
 // assert de tempo e so anti-regressao O(V²) com folga larga.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {GrafoNPC,NPCGrafo,validarGrafoNPC} from '../src/simulation/npcGrafo.js';
+import {GrafoNPC,NPCGrafo,validarGrafoNPC,
+  LISTA_GRAFO_NPC_MAX} from '../src/simulation/npcGrafo.js';
 import {prepararFontePedonalAutoral,grafoNPCDaRedeAutoral,
   custoArestaAutoral,criarGroundYNPC} from '../src/simulation/authoredPedestrianSource.js';
 
@@ -525,5 +526,13 @@ ok('getter hostil no doc/nav/no/aresta recusa nomeado sem lancar',()=>{
   assert.equal(comLaco.ok,true,comLaco.motivo);
   assert.deepEqual(comLaco.resumo.lacosDescartadosIds,['nav:sidewalk:b>b']);
   assert.doesNotThrow(()=>JSON.stringify(comLaco.resumo));
+  // Navigation esparsa acima do teto SSOT recusa inteira nomeada,
+  // sem fotografar buraco nem truncar fingindo a rede.
+  const gigante=new Array(LISTA_GRAFO_NPC_MAX+1);
+  gigante[0]=docBase().navigation.nodes[0];
+  doc=docBase();doc.navigation.nodes=gigante;
+  const recusado=grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'});
+  assert.equal(recusado.ok,false);
+  assert.equal(recusado.motivo,'ruas-sem-rede-global:ausente');
 });
 console.log(`${n}/${n} verdes`);

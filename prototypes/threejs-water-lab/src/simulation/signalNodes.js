@@ -31,10 +31,26 @@ const lerCampoSignal = (obj, campo) => {
 };
 const FOTO_SIGNAL_MAX_ITENS = 100000;
 const FOTO_SIGNAL_MAX_PROFUNDIDADE = 32;
+// Tetos que faltavam na fotografia: itens/profundidade por recipiente
+// nao limitavam texto nem o total de nos. Aviso/id/schema de 1 MB
+// aprovava e inchava resumo/erro serializado (snapshot do gate), e
+// arvore ramificada distinta explodia exponencial apesar do teto de
+// profundidade. Texto acima do teto vale ilegivel (nunca truncado:
+// identidade truncada fingiria outro no/foco) e reprova nomeado,
+// caindo no fallback declarado. Reais vigentes: maior texto 305
+// caracteres e config do slice com ~82 mil nos — folga p/ cidade
+// maior em qualquer tier (GTX 750 e piso, nao teto).
+const FOTO_SIGNAL_MAX_TEXTO = 4096;
+const FOTO_SIGNAL_MAX_NOS = 1000000;
 function fotografarSignal(bruto) {
   let ilegivel = false;
+  let nos = 0;
   const vistos = new Map();
   const foto = (valor, profundidade) => {
+    if (++nos > FOTO_SIGNAL_MAX_NOS) { ilegivel = true; return undefined; }
+    if (typeof valor === 'string' && valor.length > FOTO_SIGNAL_MAX_TEXTO) {
+      ilegivel = true; return undefined;
+    }
     if (valor === null || valor === undefined ||
         typeof valor === 'string' || typeof valor === 'number' ||
         typeof valor === 'boolean') return valor;
@@ -63,6 +79,7 @@ function fotografarSignal(bruto) {
     const copia = {};
     vistos.set(valor, copia);
     for (const chave of chaves) {
+      if (chave.length > FOTO_SIGNAL_MAX_TEXTO) { ilegivel = true; continue; }
       const item = lerCampoSignal(valor, chave);
       if (item === ILEGIVEL_SIGNAL) { ilegivel = true; continue; }
       // defineProperty: '__proto__' do dado vira campo proprio, nao

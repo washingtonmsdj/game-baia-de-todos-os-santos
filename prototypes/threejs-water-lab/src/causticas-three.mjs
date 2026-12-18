@@ -17,10 +17,13 @@
 // molhada só por altura, declarado no snapshot. Não cria plano overlay
 // (z-fighting com o fundo) e não toca a superfície da água.
 import {
-  CANDIDATE_CAUSTICS, causticsIntensity, causticsQuality,
+  CANDIDATE_CAUSTICS, CAUSTICS_RASO_CHEIO_M, CAUSTICS_RASO_ZERO_M,
+  causticsIntensity, causticsQuality,
   fotografarConfigCausticas, validateCaustics,
 } from './causticas-core.mjs';
-import { CAMPO_ILEGIVEL_ESPUMA, lerCampoEspuma } from './espuma-margem.mjs';
+import {
+  CAMPO_ILEGIVEL_ESPUMA, chaveProgramaAnterior, lerCampoEspuma,
+} from './espuma-margem.mjs';
 
 // Leitura/escrita protegidas (mesma régua da espuma): getter hostil
 // em opções/material/uniforme derrubava apply/controlador inteiros e
@@ -111,7 +114,10 @@ float boasCausticLayer(vec2 xz, float s, float t) {
 
 float boasCaustics(vec3 worldPos, vec3 worldNormal, float shoreDist) {
   float depth = uCausticsWaterLevel - worldPos.y;
-  if (depth <= 0.0 || depth > uCausticsMaxDepth || uCausticsStrength <= 0.0) return 0.0;
+  // Máscara de raso já é zero a ${CAUSTICS_RASO_ZERO_M.toFixed(1)} m: sair antes do padrão
+  // (2 oitavas de senos) em vez de calcular p/ multiplicar por zero.
+  if (depth <= 0.0 || depth > uCausticsMaxDepth
+    || depth >= ${CAUSTICS_RASO_ZERO_M.toFixed(1)} || uCausticsStrength <= 0.0) return 0.0;
   // Máscara por normal: parede vertical só o piso, face p/ baixo zero.
   float ny = normalize(worldNormal).y;
   if (ny <= -0.2) return 0.0;
@@ -139,7 +145,7 @@ float boasCaustics(vec3 worldPos, vec3 worldNormal, float shoreDist) {
   }
   float shoreFade = smoothstep(0.0, 0.15, depth);
   // Máscara de raso (item 7): some entre 2,5 e 3,5 m de fundo.
-  float mascaraRaso = 1.0 - smoothstep(2.5, 3.5, depth);
+  float mascaraRaso = 1.0 - smoothstep(${CAUSTICS_RASO_CHEIO_M.toFixed(1)}, ${CAUSTICS_RASO_ZERO_M.toFixed(1)}, depth);
   float attenuation = exp(-depth * (0.22 + uCausticsTurbidity));
   float p = boasCausticLayer(padraoXZ, uCausticsScale, uCausticsTime) * 0.75;
   #if BOAS_CAUSTICS_OCTAVES > 1
@@ -154,8 +160,12 @@ const num = (config, campo) => (Number.isFinite(config?.[campo])
   ? config[campo] : CANDIDATE_CAUSTICS[campo]);
 // Nível inválido (NaN/Infinity/coagido) ia cru p/ o uniforme e o
 // depth/banda molhada do GLSL devolviam NaN — mesma régua da espuma:
-// sem prova de nível, vale o padrão declarado.
-const nivelValido = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0.35);
+// sem prova de nível, vale o padrão declarado. Finito absurdo idem:
+// 1e308 vira Infinity no float32 do uniforme (depth infinito apaga
+// caústica e banda molhada). Mesmo domínio do nível da água
+// (water.js/causticas-fundo: -10..10 m).
+const nivelValido = (v) => (typeof v === 'number' && Number.isFinite(v)
+  && v >= -10 && v <= 10 ? v : 0.35);
 const vec3 = (v) => ({ x: v[0], y: v[1], z: v[2] });
 
 // Direção padrão do sol = SSOT do ceu-core (dia, hora padrão), nunca
@@ -324,14 +334,27 @@ export function applyCaustics(material, opcoes) {
   const funcaoInjecao = (shader, renderer) => {
     previous?.(shader, renderer);
     Object.assign(shader.uniforms, uniforms);
+    // transformed NÃO inclui instanceMatrix (o project_vertex só a
+    // aplica no mvPosition): fundo/cais instanciado coletado pela
+    // mesma régua de desenho calculava profundidade, margem,
+    // padrão e banda molhada na origem do mesh, não na instância —
+    // mesma régua do fog direcional (ceu-three).
     shader.vertexShader = 'varying vec3 vBoasWorldPos;\nvarying vec3 vBoasWorldNormal;\n'
       + shader.vertexShader.replace(
         '#include <project_vertex>',
         '#include <project_vertex>\n'
-        + '  vBoasWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n'
+        + '  {\n'
+        + '    vec4 boasPos = vec4(transformed, 1.0);\n'
+        + '    vec3 boasNormal = normal;\n'
+        + '    #ifdef USE_INSTANCING\n'
+        + '      boasPos = instanceMatrix * boasPos;\n'
+        + '      boasNormal = mat3(instanceMatrix) * boasNormal;\n'
+        + '    #endif\n'
+        + '    vBoasWorldPos = (modelMatrix * boasPos).xyz;\n'
         // Normal de mundo sem normalMatrix (que é view-space): escala
         // não-uniforme distorce um pouco — máscara suave, declarado.
-        + '  vBoasWorldNormal = mat3(modelMatrix) * normal;',
+        + '    vBoasWorldNormal = mat3(modelMatrix) * boasNormal;\n'
+        + '  }',
       );
     let fragment = CAUSTICS_GLSL + shader.fragmentShader;
     // Banda molhada no albedo; shoreDist amostrado 1× e reusado na
@@ -377,7 +400,7 @@ export function applyCaustics(material, opcoes) {
   } catch { prevKey = null; }
   const campoKey = uniforms.uCausticsCampoEnabled.value === 1 ? '-campo' : '';
   escrever(material, 'customProgramCacheKey',
-    () => `${prevKey?.() ?? ''}|boas-caustics-${q}${campoKey}-molhado`);
+    () => `${chaveProgramaAnterior(prevKey)}|boas-caustics-${q}${campoKey}-molhado`);
   escrever(material, 'needsUpdate', true);
   return material;
 }
@@ -532,9 +555,14 @@ export function createCausticsController(entrada) {
       return true;
     },
     get snapshot() {
+      // Fotografia também do bandM: spread raso compartilhava o
+      // array interno entre shore/campoCosta e o próximo snapshot
+      // — mutar o publicado adulterava a banda declarada (999/999)
+      // sem tocar uniforme nenhum, divergindo snapshot x shader.
+      const fotoCampo = () => ({ ...campo, bandM: [...campo.bandM] });
       return {
         ...state, forcaTier, materials: materials.size,
-        shore: { ...campo }, campoCosta: { ...campo },
+        shore: fotoCampo(), campoCosta: fotoCampo(),
         molhado: { ...molhado }, direcaoSol: [...direcaoSol],
       };
     },

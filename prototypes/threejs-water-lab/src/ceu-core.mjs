@@ -133,6 +133,14 @@ export const campoOpcoesCeu = (opcoes, chave, padrao) => {
   } catch { return padrao; }
 };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// Número não-NaN satura na curva que já tem clamp (mesma régua do
+// submerso/reflexo): Infinity é o limite, não ausência — elevação
+// -Infinity virava meio-dia (fase 'dia', delta 0), t infinito da
+// mistura voltava p/ a cor/estado A e oitavas/tamanho infinitos
+// do tier caíam no padrão em vez do teto, enquanto 1e308 já
+// saturava em todos. NaN/não-número segue o padrão declarado;
+// hora periódica e semente não saturam e ficam fora.
+const numero = (v) => typeof v === 'number' && !Number.isNaN(v);
 const clamp01 = (v) => clamp(v, 0, 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 // smoothstep de x entre borda0->borda1 (aceita bordas invertidas).
@@ -151,7 +159,7 @@ function normalizarHora(hora, padrao) {
 }
 
 function normalizarDiaDoAno(diaDoAno, padrao = 351) {
-  if (!Number.isFinite(diaDoAno)) return padrao; // 17/dez, data do relatório
+  if (!numero(diaDoAno)) return padrao; // 17/dez, data do relatório
   return clamp(Math.round(diaDoAno), 1, 365);
 }
 
@@ -218,9 +226,9 @@ export function posicaoSolar(opcoes = {}) {
 }
 
 // Mistura de cores hex 0xRRGGBB em sRGB (mesmo espaço das paletas atuais).
-// t não-finito = 0 (cor a): NaN não pode virar cor NaN no estado.
+// t NaN/não-número = 0 (cor a); infinito satura no extremo.
 export function misturarCorHex(a, b, t) {
-  const tt = Number.isFinite(t) ? clamp01(t) : 0;
+  const tt = numero(t) ? clamp01(t) : 0;
   // Cor só hex inteira 0x000000..0xffffff (mesma régua do
   // validarEstadoCeu): BigInt/Symbol lançavam na conversão, string
   // era coagida e absurdo/negativo era truncado em silêncio p/
@@ -239,7 +247,7 @@ export const FASES_DIA = Object.freeze([
 ]);
 
 export function faseDoDia(elevacaoDeg, hora = 12) {
-  const el = Number.isFinite(elevacaoDeg) ? elevacaoDeg : 60;
+  const el = numero(elevacaoDeg) ? elevacaoDeg : 60;
   if (el < -6) return 'noite';
   if (el < 0) return 'crepusculo';
   if (el < 8) return normalizarHora(hora, 12) < 12 ? 'amanhecer' : 'entardecer';
@@ -259,7 +267,7 @@ export const ANCORAS_EXPOSICAO_ELEVACAO = Object.freeze([
 ].map((par) => Object.freeze(par)));
 
 export function deltaExposicaoPorElevacao(elevacaoDeg) {
-  const el = Number.isFinite(elevacaoDeg) ? elevacaoDeg : 60;
+  const el = numero(elevacaoDeg) ? elevacaoDeg : 60;
   const ancoras = ANCORAS_EXPOSICAO_ELEVACAO;
   if (el >= ancoras[0][0]) return ancoras[0][1];
   const ultima = ancoras[ancoras.length - 1];
@@ -273,7 +281,7 @@ export function deltaExposicaoPorElevacao(elevacaoDeg) {
 }
 
 export function exposicaoPorElevacao(elevacaoDeg, exposicaoBase) {
-  const base = Number.isFinite(exposicaoBase) ? exposicaoBase : 0.75;
+  const base = numero(exposicaoBase) ? exposicaoBase : 0.75;
   return clamp(base + deltaExposicaoPorElevacao(elevacaoDeg), 0.2, 2);
 }
 
@@ -425,7 +433,7 @@ export function estadoCeu(opcoes = {}) {
 // Interpolação entre dois estados (transição de clima/hora sem salto de
 // paleta). Direção renormalizada; azimute pelo arco curto.
 export function mesclarEstadosCeu(a, b, t) {
-  const tt = clamp01(Number.isFinite(t) ? t : 0);
+  const tt = clamp01(numero(t) ? t : 0);
   // Extremo quebrado lançava TypeError opaco (null/esparso) e meio
   // com estado quebrado devolvia estado inválido silencioso
   // (direção/vento NaN, exposição NaN, cor coagida) p/ o adaptador
@@ -705,7 +713,7 @@ export function calibracaoIluminacao(estado, opcoes = {}) {
   const campo = (nome, lo, hi, padrao) => {
     let valor;
     try { valor = estado?.[nome]; } catch { return padrao; }
-    return Number.isFinite(valor) ? clamp(valor, lo, hi) : padrao;
+    return numero(valor) ? clamp(valor, lo, hi) : padrao;
   };
   // Booleano estrito (família URL/save): iblAtivo:'false' truthy
   // aplicava a recalibração com IBL (hemi cortada, exposição menor)
@@ -749,7 +757,7 @@ function hashLattice(ix, iy, semente) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
-// Período do ruído de nuvem (SSOT ruido/fbm): só número finito de
+// Período do ruído de nuvem (SSOT ruido/fbm): só número de
 // verdade — o fbm multiplicava o cru antes desta régua e
 // Symbol/BigInt/valueOf que lança derrubavam a criação, enquanto
 // '4'/[4]/true coagiam p/ período que ninguém pediu (mesma régua
@@ -757,7 +765,7 @@ function hashLattice(ix, iy, semente) {
 // inteiro); teto generoso — real é 4/8, textura máxima 512 — p/
 // absurdo não transbordar p/ Infinity ao dobrar nas oitavas.
 export const PERIODO_RUIDO_NUVEM_MAX = 4096;
-const normalizarPeriodoRuido = (periodo) => (Number.isFinite(periodo)
+const normalizarPeriodoRuido = (periodo) => (numero(periodo)
   ? clamp(Math.round(periodo), 1, PERIODO_RUIDO_NUVEM_MAX) : 4);
 
 // Ruído de valor em [0,1], periódico com `periodo` células nos dois
@@ -794,7 +802,7 @@ export function fbmTileavel(x, y, opcoes = {}) {
   let oitavas = campoOpcoesCeu(opcoes, 'oitavas', 4);
   let semente = campoOpcoesCeu(opcoes, 'semente', 1);
   // oitavas 0/NaN dividia por total=0 e devolvia NaN p/ a textura.
-  oitavas = Number.isFinite(oitavas) ? clamp(Math.round(oitavas), 1, 8) : 4;
+  oitavas = numero(oitavas) ? clamp(Math.round(oitavas), 1, 8) : 4;
   semente = sementeOk(semente, 1);
   let soma = 0;
   let amplitude = 0.5;
@@ -877,6 +885,16 @@ function canalFbm(lado, { periodo, oitavas, semente, deslocU, deslocV, escala })
   return canal;
 }
 
+// Lado da textura de ruído (SSOT núcleo/adaptador): potência de 2
+// em 32..512, fora do domínio vale o padrão 256. Exportada p/ o
+// adaptador declarar o tamanho normalizado mesmo sem gerar a
+// textura (nuvens desligadas): o pedido cru (BigInt/texto/1e308)
+// vazava p/ o snapshot do tier e quebrava a serialização.
+export function normalizarTamanhoRuidoNuvem(tamanho) {
+  return 2 ** Math.round(Math.log2(
+    clamp(numero(tamanho) ? tamanho : 256, 32, 512)));
+}
+
 export function gerarRuidoNuvem(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
   const tamanho = campoOpcoesCeu(opcoes, 'tamanho', 256);
@@ -886,13 +904,15 @@ export function gerarRuidoNuvem(opcoes = {}) {
   // Tier de qualidade (item 8): oitavas do canal principal; warp e
   // detalhe acompanham um degrau abaixo (mínimo 1). Padrão 4 =
   // textura histórica idêntica (lote provado não muda).
-  const lado = 2 ** Math.round(Math.log2(
-    clamp(Number.isFinite(tamanho) ? tamanho : 256, 32, 512)));
-  // Só número finito de verdade (mesma régua de fbmTileavel):
+  const lado = normalizarTamanhoRuidoNuvem(tamanho);
+  // Só número de verdade (mesma régua de fbmTileavel):
   // '2'/true/[3] coagiam via Math.round e objeto sem protótipo ou
   // Symbol lançava TypeError na criação do céu em vez do padrão.
-  const oitavasPrincipal = Number.isFinite(oitavas)
-    ? clamp(Math.round(oitavas) || 4, 1, 5) : 4;
+  // Oitavas 0/fracionária abaixo de 0,5 satura no mínimo 1, como
+  // no fbmTileavel — o `|| 4` antigo fazia o pedido mais barato
+  // gerar o custo cheio de 4 oitavas (0→4, mas -3→1).
+  const oitavasPrincipal = numero(oitavas)
+    ? clamp(Math.round(oitavas), 1, 5) : 4;
   const canais = [
     canalFbm(lado, { periodo: 4, oitavas: oitavasPrincipal, semente, deslocU: 0, deslocV: 0, escala: 1 }),
     canalFbm(lado, { periodo: 4, oitavas: Math.max(1, oitavasPrincipal - 1), semente: semente + 31, deslocU: 13.7, deslocV: 7.3, escala: 1 }),
@@ -934,13 +954,13 @@ function normalizarClimaBaseCiclo(clima, padrao = 'dia') {
 }
 
 function normalizarDuracaoDia(duracaoDiaSegundos, padrao = DURACAO_DIA_PADRAO_SEGUNDOS) {
-  return Number.isFinite(duracaoDiaSegundos)
+  return numero(duracaoDiaSegundos)
     ? clamp(duracaoDiaSegundos, 60, 86400)
     : padrao;
 }
 
 function normalizarVelocidadeCiclo(velocidade, padrao = 1) {
-  return Number.isFinite(velocidade) ? clamp(velocidade, 0, 64) : padrao;
+  return numero(velocidade) ? clamp(velocidade, 0, 64) : padrao;
 }
 
 export function criarCicloDia(opcoes = {}) {

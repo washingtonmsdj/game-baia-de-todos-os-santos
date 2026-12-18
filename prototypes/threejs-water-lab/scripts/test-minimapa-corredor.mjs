@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {extrairCorredor,extrairRedeAutoral,projetar,janelaZoom,estadoMinimapa,desenharMinimapa,criarMinimapaCorredor,recortarSegmento,distanciaDaVia,ruaMaisProxima,ruaAtualValida,itensDadoPainel,fotografarListaPainel,LISTA_PAINEL_MAX_ITENS} from '../src/minimapaCorredor.js';
+import {extrairCorredor,extrairRedeAutoral,projetar,janelaZoom,estadoMinimapa,desenharMinimapa,criarMinimapaCorredor,recortarSegmento,distanciaDaVia,ruaMaisProxima,ruaAtualValida,itensDadoPainel,fotografarListaPainel,LISTA_PAINEL_MAX_ITENS,escreverCampoPainel,definirAtributoPainel} from '../src/minimapaCorredor.js';
 import {validarMarcos} from '../src/marcosReais.js';
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',nome);};
 const config={status:'terrain_review',spawn:[-16.28,68.359,84.76],junction:[-23.46,66.25,99.9],
@@ -62,6 +62,26 @@ ok('componente atualiza dataset/rotulo e alterna visibilidade',()=>{
   assert.ok(m.snapshot().boundsVisao.maxX-m.snapshot().boundsVisao.minX<=280);
   m.toggle();assert.equal(el.hidden,true);assert.equal(m.snapshot().visible,false);
   m.toggle();assert.equal(el.hidden,false);assert.equal(m.snapshot().modoZoom,'geral');
+  // Retorno/snapshot sao fotografia (regua do objetivo/bussola):
+  // mutar o publicado nao adulterava snapshot nem o toggle, que
+  // rele ultimo.jogador; objetivo guardado idem (etapa viva mutada
+  // apos o update nao move o waypoint no toggle sem update novo).
+  const objetivo={x:0,z:80,label:'Alvo',rotaRestante:[[0,80],[10,80]]};
+  const pub=m.update({jogador:[-16,68,84],headingRad:0,objetivo});
+  pub.jogador.x=9999;pub.visible=false;pub.marcos.push('fake');
+  pub.bounds.minX=9999;pub.objetivo.x=9999;pub.objetivo.rotaRestante[0][0]=9999;
+  if(pub.ruaAtual)pub.ruaAtual.nome='ADULTERADO';
+  objetivo.x=500;objetivo.rotaRestante[0][0]=500;
+  const snap=m.snapshot();
+  assert.equal(snap.jogador.x,-16);assert.equal(snap.visible,true);
+  assert.equal(snap.marcos.includes('fake'),false);
+  assert.notEqual(snap.bounds.minX,9999);
+  assert.equal(snap.objetivo.x,0);
+  assert.notEqual(snap.ruaAtual?.nome,'ADULTERADO');
+  const tog=m.toggle();
+  assert.equal(tog.jogador.x,-16,'toggle nao reaplica jogador adulterado');
+  assert.equal(tog.objetivo.x,0,'toggle nao reaplica objetivo mutado');
+  assert.equal(tog.objetivo.rotaRestante[0][0],0);
 });
 ok('bbox do marco distante propagado validado (missao)',()=>{
   const doc=validarMarcos({schema:'boas/marcos-v1',status:'candidate',approved:false,
@@ -427,6 +447,23 @@ ok('dado malformado degrada declarado, sem derrubar o HUD',()=>{
     {bounds:{minX:0,maxX:10,minZ:0,maxZ:10},marcos:[null]},
     {boundsVisao:{minX:0,maxX:10,minZ:0,maxZ:10}},180,180),true,
     'sem linhas/marcos validos desenha a planta vazia');
+});
+ok('contagem da rede no estado so conta item desenhavel',()=>{
+  // Length cru contava buraco esparso/null/texto/coordenada absurda
+  // como ponto/segmento/linha da rede: snapshot anunciava rede que
+  // o desenho nao tem. So o item valido de cada lista conta, e o
+  // corredor real do produtor segue contando inteiro.
+  const e=estadoMinimapa({bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},
+    pontosRede:[...new Array(1000),[0,0],[1e308,0],'x'],
+    segmentosRede:[null,'x',[[0,0],[1,1]],[[0,0],[NaN,1]]],
+    linhas:[null,{pontos:[]},{pontos:[[0,0],null,[1,1]]},
+      {pontos:[[0,0],[2,2]]}],
+    marcos:[],marcosDistantes:[]},{jogador:[0,0,0]});
+  assert.equal(e.pontosRede,1);assert.equal(e.segmentosRede,1);
+  assert.equal(e.linhas,1);
+  const real=extrairCorredor(config,rede);
+  assert.equal(estadoMinimapa(real,{jogador:config.spawn}).linhas,
+    real.linhas.length,'linha real segue contando');
 });
 ok('update(null)/sem dataset e objetivo malformado nao derrubam nem imprimem lixo',()=>{
   const m=criarMinimapaCorredor(
@@ -883,6 +920,33 @@ ok('identidade da via nao coage nome de rua',()=>{
   }
   assert.equal(ruaAtualValida({nome:'Rua Sete',wayId:' 7 '}).wayId,'7');
   assert.equal(ruaAtualValida({nome:'Rua',wayId:{}}).wayId,null);
+  // Identidade gigante (1M de caracteres) ia crua p/ o snapshot da
+  // rua atual e casava nome pela chave gigante: acima do teto do
+  // painel vale sem identidade declarada (nunca truncada, que
+  // fingiria outra via); no teto exato segue identificando.
+  const idGigante='9'.repeat(1000000);
+  const rGigante=ruaMaisProxima(
+    [{wayId:idGigante,pontos:[[0,0],[10,0]]}],
+    {[idGigante]:'Rua Gigante'},0,0);
+  assert.equal(rGigante.nome,null,'wayId gigante nao ganha nome');
+  assert.equal(rGigante.wayId,null);
+  assert.equal(ruaAtualValida({nome:'Rua Chile',wayId:idGigante}).wayId,
+    null,'rua publicada nao ecoa wayId gigante');
+  assert.equal(distanciaDaVia(
+    [{wayId:idGigante,pontos:[[0,0],[10,0]]}],idGigante,0,5),null,
+    'histerese nao casa identidade gigante');
+  const idTeto='9'.repeat(120);
+  assert.equal(ruaMaisProxima(
+    [{wayId:idTeto,pontos:[[0,0],[10,0]]}],
+    {[idTeto]:'Rua Teto'},0,0).nome,'Rua Teto',
+    'identidade no teto exato segue valendo');
+  // No da rede com id gigante idem: aresta nao conecta pela chave
+  // gigante (mesma regua unica da extracao).
+  const redeGigante=extrairCorredor({},{nodes:[
+    {id:idGigante,position:[0,0,0]},{id:'2',position:[10,0,0]}],
+    edges:[{id:'e',from:idGigante,to:'2'}]});
+  assert.equal(redeGigante.linhas.length,0,
+    'no com id gigante nao conecta aresta');
   const pts=Array.from({length:60},(_,i)=>[i*20,0,0]);
   const streaming=extrairRedeAutoral({streaming:{ativo:true},
     road_network:{lanes:[{osm_way_id:{},points:pts}]}});
@@ -1006,6 +1070,36 @@ ok('setter hostil/congelado no DOM nao derruba o minimapa',()=>{
   assert.equal(q.update({jogador:config.spawn}).enabled,true);
   assert.ok(el.dataset.modoZoom,'campo sao do dataset segue escrito');
 });
+ok('painel nao reescreve texto/aria identico no update repetido',()=>{
+  // Update e 10x/s: reatribuir o mesmo textContent/aria-label
+  // churnava o DOM e interrompia a leitura do rotulo (mesma
+  // regua do HUD runtime). Identico escreve 1x; mudanca escreve;
+  // getter hostil do vigente nao prova igualdade e segue p/ a
+  // escrita, como antes.
+  let sets=0,attrs=0,valor='';
+  const el={get textContent(){return valor;},
+    set textContent(v){sets++;valor=v;},
+    getAttribute(){return this._aria??null;},
+    setAttribute(nome,v){attrs++;this._aria=v;}};
+  for(let i=0;i<10;i++){
+    escreverCampoPainel(el,'textContent','Rua Chile');
+    definirAtributoPainel(el,'aria-label','Minimapa · rua Rua Chile');
+  }
+  assert.equal(sets,1,'textContent identico escreve uma vez');
+  assert.equal(attrs,1,'aria-label identico escreve uma vez');
+  escreverCampoPainel(el,'textContent','Rua da Ajuda');
+  definirAtributoPainel(el,'aria-label','Minimapa · rua Rua da Ajuda');
+  assert.equal(sets,2);assert.equal(attrs,2);
+  assert.equal(valor,'Rua da Ajuda');
+  const hostil={get textContent(){throw new Error('boom');},
+    set textContent(v){this._v=v;},
+    getAttribute(){throw new Error('boom');},
+    setAttribute(nome,v){this._aria=v;}};
+  escreverCampoPainel(hostil,'textContent','x');
+  definirAtributoPainel(hostil,'aria-label','y');
+  assert.equal(hostil._v,'x','getter hostil nao bloqueia a escrita');
+  assert.equal(hostil._aria,'y','getAttribute hostil idem');
+});
 ok('ctx incompleto/hostil e canvas hostil nao derrubam desenho/update',()=>{
   const c=extrairCorredor(config,rede);
   const e=estadoMinimapa(c,{jogador:config.spawn,headingRad:0});
@@ -1123,6 +1217,15 @@ ok('lista revogada/length hostil nao derruba paineis nem extracao',()=>{
   assert.deepEqual(itensDadoPainel(absurda),[]);
   assert.deepEqual(fotografarListaPainel(absurda),
     {itens:[],absurda:true});
+  // Length Infinity/fracionario acima do teto idem: caia no
+  // nao-inteiro antes do teto e voltava vazio sem absurda.
+  for(const tamanho of [Infinity,LISTA_PAINEL_MAX_ITENS+0.5]){
+    const impossivel=new Proxy([{id:'a'}],
+      {get(t,prop,r){return prop==='length'?tamanho
+        :Reflect.get(t,prop,r);}});
+    assert.deepEqual(fotografarListaPainel(impossivel),
+      {itens:[],absurda:true},`length ${tamanho} e absurda`);
+  }
   assert.deepEqual(itensDadoPainel(['a',null,'b']),['a',null,'b'],
     'caminho valido segue exato');
   assert.equal(estadoMinimapa({marcos:absurda},
@@ -1196,6 +1299,47 @@ ok('getter hostil/mutante na extracao nao derruba os paineis',()=>{
     {layer:'visual',role:'carriageway',positions:lengthHostil,
       indices:[0,1,2]},malhaBoa]});
   assert.ok(malhaLength.boundsRede,'length ilegivel vale sem malha');
+  // Typed array nao foge do teto da lista do painel: positions/
+  // indices de milhoes travavam a extracao por segundos, enquanto
+  // a lista comum acima do teto ja voltava vazia. Acima do teto
+  // vale vetor quebrado (sem malha parcial fingida); typed sao
+  // dentro do teto segue extraindo e segmentando exato.
+  const posTyped=new Float32Array(posicoesGrade);
+  const malhaTyped=extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',positions:posTyped,
+      indices:new Uint32Array([0,1,2])}]});
+  assert.ok(malhaTyped.pontosRede.length>=50,'typed sao entra');
+  assert.ok(malhaTyped.segmentosRede.length>0,'typed sao segmenta');
+  const posGigante=new Float32Array(LISTA_PAINEL_MAX_ITENS+1);
+  posGigante.set(posicoesGrade);
+  const malhaGigante=extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',positions:posGigante,
+      indices:new Uint32Array([0,1,2])},malhaBoa]});
+  assert.ok(malhaGigante.boundsRede,'malha sa ao lado da gigante entra');
+  assert.deepEqual(extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',positions:posGigante,
+      indices:new Uint32Array([0,1,2])}]}).pontosRede,[],
+    'positions typed acima do teto nao vira mapa parcial');
+  const idxGigante=extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',positions:posTyped,
+      indices:new Uint32Array(LISTA_PAINEL_MAX_ITENS+1)}]});
+  assert.ok(idxGigante.pontosRede.length>=50,
+    'indices gigante nao apaga os pontos saos');
+  assert.deepEqual(idxGigante.segmentosRede,[],
+    'indices typed acima do teto nao segmenta');
+  // Length fotografado 1x: subclasse mutante nao amplia o laco.
+  let leiturasLength=0;
+  class PosMutante extends Float32Array{
+    get length(){leiturasLength++;
+      return leiturasLength===1?posicoesGrade.length
+        :LISTA_PAINEL_MAX_ITENS+1;}
+  }
+  const malhaMutante=extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',
+      positions:new PosMutante(posicoesGrade),
+      indices:new Uint32Array([0,1,2])}]});
+  assert.ok(malhaMutante.pontosRede.length>=50);
+  assert.equal(leiturasLength,1,'length typed lido uma unica vez');
   // Nomes/histerese: doc hostil nao derruba aplicarNomes e a
   // histerese usa a posicao fotografada do estado (indice lido 1x).
   const lanes=[0,10].map((z,i)=>({osm_way_id:i+1,

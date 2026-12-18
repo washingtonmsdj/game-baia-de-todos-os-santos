@@ -297,7 +297,12 @@ export function snapshotOmbroMira(estado, saida, ponto = null) {
   }
   return {
     ladoOmbro: normalizarLadoOmbro(ler(estado, 'ladoOmbro')),
-    ombroEfetivo: Math.round(finito(ler(saida, 'ombroEfetivo'), 0) * 1000) / 1000,
+    // Domínio que o próprio passo produz: ombroSuave ±2 + extras ±5.
+    // Finito absurdo (1e308) transbordava p/ Infinity no ×1000 do
+    // arredondamento e o snapshot publicava ombro impossível (JSON
+    // null) em vez do teto declarado — mesma régua do blend ao lado.
+    ombroEfetivo: Math.round(clamp(finito(ler(saida, 'ombroEfetivo'), 0),
+      -7, 7) * 1000) / 1000,
     mira: {
       blend: Math.round(clamp(finito(ler(saida, 'miraBlend'), 0), 0, 1) * 1000) / 1000,
       ativa: miraAtiva,

@@ -210,6 +210,22 @@ ok('resumo nao aprova sem carregar nem publica campo cru',()=>{
   // Caminho sao inalterado: carregado e aprovado de verdade segue.
   assert.equal(resumoMarcos({loaded:true,approved:true,status:'candidate',
     url:' /data/marcos.json '}).status,'candidate');
+  // Texto gigante nao vai cru p/ HUD/snapshot: mesma regua unica
+  // dos paineis (teto 120, truncado declarado com …) no validador
+  // e no resumo; rejeitado duplicado nao infla a lista.
+  const gigante='x'.repeat(100000);
+  const rG=validarMarcos({schema:'boas/marcos-v1',status:gigante,
+    source_file:gigante,marcos:[{id:gigante,label:gigante,
+      position:[0,0,0],source:gigante,kind:gigante}]});
+  assert.equal(rG.loaded,true);
+  for(const campo of [rG.marcos[0].id,rG.marcos[0].label,
+    rG.marcos[0].source,rG.marcos[0].kind,rG.status,rG.sourceFile]){
+    assert.equal(campo.length,120);assert.ok(campo.endsWith('…'));}
+  const resumoG=resumoMarcos({loaded:true,status:gigante,
+    marcos:[{id:gigante}],rejeitados:[gigante,gigante,' b ','b']});
+  assert.equal(resumoG.status.length,120);
+  assert.equal(resumoG.marcos[0].length,120);
+  assert.deepEqual(resumoG.rejeitados.map(r=>r.length),[120,1]);
 });
 ok('lista/posicao revogada ou length hostil nao derruba validar/resumo',()=>{
   const rev=v=>{const {proxy,revoke}=Proxy.revocable(v,{});revoke();return proxy;};

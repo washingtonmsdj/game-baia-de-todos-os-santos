@@ -18,9 +18,25 @@ import { ORCAMENTO_JANELAS, listaLegivel,
 export { listaLegivel, comprimentoLista };
 import { COORD_MAX_M } from './minimapaCorredor.js';
 
-export function hash01(text) {
+function estadoHash01(text) {
   let hash = 2166136261;
   for (const char of String(text || '')) { hash ^= char.codePointAt(0); hash = Math.imul(hash, 16777619); }
+  return hash;
+}
+export function hash01(text) {
+  return (estadoHash01(text) >>> 0) / 4294967295;
+}
+// Continuação do mesmo FNV a partir de um prefixo já fotografado:
+// hash01(prefixo + sufixo) exato, sem reler o prefixo. Nome de
+// caixa sem teto (dado corrompido/hostil) entrava na chave de
+// cada candidata e o hash relia o nome inteiro dezenas de vezes
+// por prédio — nome de 1 MB custava ~0,5 s numa caixa só, no
+// passe de entrada do setor. O nome é lido uma vez por caixa e
+// cada candidata só hasheia o sufixo curto dela; padrão
+// (parede cega/acesa/seed) idêntico ao de antes, em qualquer tier.
+function hash01APartirDe(estado, sufixo) {
+  let hash = estado;
+  for (const char of sufixo) { hash ^= char.codePointAt(0); hash = Math.imul(hash, 16777619); }
   return (hash >>> 0) / 4294967295;
 }
 
@@ -29,10 +45,20 @@ export function hash01(text) {
 // de janelas, derrubando o passe do setor inteiro (mesh são ao lado
 // incluso); getter hostil idem. Ilegível/não-texto vale '' (sem nome
 // declarado), e quem decide fachada/exclusão segue pela régua dele.
+// Teto de sanidade do dado, não de qualidade (mesmo valor da espuma,
+// NOME_OBJETO_ESPUMA_MAX): nome real de mesh/material do GLB tem
+// dezenas de caracteres, mas nome corrompido de 20 MB era relido
+// inteiro em cada regex de fachada/SKIP e em cada join de materiais
+// da coleta e do merge — sonda: ~0,93 s em 4 regex num mesh só,
+// travando o passe de entrada do setor em qualquer tier (cidade
+// maior escala por mais setores/meshes; GTX 750 é piso, não teto).
+// Acima do teto a decisão lê só o prefixo declarado; token além
+// dele não prova fachada nem exclusão (nome assim é dado quebrado).
+export const NOME_OBJETO_MAX = 1024;
 export function nomeObjeto(objeto) {
   try {
     const nome = objeto?.name;
-    return typeof nome === 'string' ? nome : '';
+    return typeof nome === 'string' ? nome.slice(0, NOME_OBJETO_MAX) : '';
   } catch { return ''; }
 }
 
@@ -288,6 +314,123 @@ export function capacidadeSequenciaGeometria(geometry) {
     ? Math.floor(comprimento.valor / itemSize.valor) : null;
 }
 
+// Capacidade real de um atributo em vértices, pela mesma régua
+// da sequência: o buffer na GPU vem do array (interleaved, do
+// buffer com stride/offset), não do count declarado — normal
+// truncado p/ 1 vértice com count são, ou índice referenciando
+// vértice além da posição, submete acesso fora do buffer e a
+// validação do WebGL rejeita o draw inteiro, mas a coleta só
+// conferia a sequência e gerava as 48 janelas do são flutuando.
+// Ausente vale undefined (atributo desligado lê o valor genérico
+// e o prédio desenha); ilegível/sem array/instanciado (acesso
+// por instância, régua própria) vale null (sem prova).
+export function capacidadeAtributoGeometria(geometry, nome) {
+  const atributos = lerCampoProtegido(geometry, 'attributes');
+  const bruto = atributos.ok
+    ? lerCampoProtegido(atributos.valor, nome) : atributos;
+  if (!bruto.ok) return null;
+  if (!bruto.valor) return undefined;
+  const atributo = bruto.valor;
+  const itemSize = lerCampoProtegido(atributo, 'itemSize');
+  const instanciado = lerCampoProtegido(atributo,
+    'isInstancedBufferAttribute');
+  if (!itemSize.ok || !instanciado.ok || instanciado.valor ||
+      !Number.isInteger(itemSize.valor) ||
+      itemSize.valor < 1 || itemSize.valor > 4) return null;
+  const dados = lerCampoProtegido(atributo, 'data');
+  if (!dados.ok) return null;
+  if (dados.valor) {
+    const array = lerCampoProtegido(dados.valor, 'array');
+    const stride = lerCampoProtegido(dados.valor, 'stride');
+    const offset = lerCampoProtegido(atributo, 'offset');
+    const dadosInstanciados = lerCampoProtegido(dados.valor,
+      'isInstancedInterleavedBuffer');
+    if (!array.ok || !array.valor || !stride.ok || !offset.ok ||
+        !dadosInstanciados.ok || dadosInstanciados.valor ||
+        !Number.isInteger(stride.valor) || stride.valor < 1 ||
+        !Number.isInteger(offset.valor) || offset.valor < 0) return null;
+    const comprimento = lerCampoProtegido(array.valor, 'length');
+    if (!comprimento.ok ||
+        !Number.isSafeInteger(comprimento.valor) ||
+        comprimento.valor < 0) return null;
+    const ultimoInicio = comprimento.valor - offset.valor -
+      itemSize.valor;
+    return ultimoInicio < 0 ? 0
+      : Math.floor(ultimoInicio / stride.valor) + 1;
+  }
+  const array = lerCampoProtegido(atributo, 'array');
+  if (!array.ok || !array.valor) return null;
+  const comprimento = lerCampoProtegido(array.valor, 'length');
+  return comprimento.ok &&
+    Number.isSafeInteger(comprimento.valor) &&
+    comprimento.valor >= 0
+    ? Math.floor(comprimento.valor / itemSize.valor) : null;
+}
+
+// Maior vértice que o draw realmente acessa nos intervalos
+// submetidos (drawRange × grupo): com índice, o maior valor do
+// trecho — inclusive triângulo degenerado e resto incompleto,
+// que o renderer submete e valida igual, embora não gerem
+// fragmento nem entrem nos referenciados; sem índice, o fim do
+// trecho. É contra este teto que a capacidade dos atributos
+// usados pelo programa tem de caber. Ilegível, valor fora do
+// domínio ou varredura acima do teto de sanidade vale null
+// (sem prova, mesma régua dos referenciados).
+export function maiorVerticeSubmetido(geometry, intervalos) {
+  if (listaLegivel(intervalos) !== true) return null;
+  const totalIntervalos = comprimentoLista(intervalos) ?? 0;
+  const trechos = [];
+  let totalVarrido = 0;
+  for (let i = 0; i < totalIntervalos; i++) {
+    const entrada = lerCampoProtegido(intervalos, i);
+    if (!entrada.ok) return null;
+    const inicio = lerCampoProtegido(entrada.valor, 0);
+    const fim = lerCampoProtegido(entrada.valor, 1);
+    if (!inicio.ok || !fim.ok ||
+        !Number.isFinite(inicio.valor) ||
+        !Number.isFinite(fim.valor)) return null;
+    const gi = Math.max(0, Math.floor(inicio.valor));
+    const gf = Math.max(gi, Math.floor(fim.valor));
+    if (gf > gi) {
+      trechos.push([gi, gf]);
+      totalVarrido += gf - gi;
+      if (totalVarrido > INDICES_REFERENCIADOS_MAX) return null;
+    }
+  }
+  if (!trechos.length) return null;
+  const indice = lerCampoProtegido(geometry, 'index');
+  if (!indice.ok) return null;
+  if (!indice.valor) {
+    // Sem spread: trechos dentro dos tetos vigentes (lista até
+    // 1 milhão, varredura até INDICES_REFERENCIADOS_MAX) com
+    // 200 mil intervalos de 1 vértice estouravam a pilha no
+    // Math.max(...trechos) com RangeError, derrubando a coleta
+    // de janelas em vez de provar o maior vértice — mesma régua
+    // já fechada nos min/max do visualLife. Laço O(n), resultado
+    // exato; cidade maior escala por mais setores em qualquer
+    // tier (GTX 750 é piso, não teto).
+    let maiorFim = 0;
+    for (const [, fim] of trechos) {
+      if (fim > maiorFim) maiorFim = fim;
+    }
+    return maiorFim - 1;
+  }
+  const array = lerCampoProtegido(indice.valor, 'array');
+  if (!array.ok || !array.valor) return null;
+  let maior = -1;
+  for (const [inicio, fim] of trechos) {
+    for (let i = inicio; i < fim; i++) {
+      const leitura = lerCampoProtegido(array.valor, i);
+      if (!leitura.ok || typeof leitura.valor !== 'number' ||
+          !Number.isFinite(leitura.valor) || leitura.valor < 0) {
+        return null;
+      }
+      maior = Math.max(maior, Math.floor(leitura.valor));
+    }
+  }
+  return maior;
+}
+
 // LOD desenha UM nível por distância (projectObject chama
 // lod.update(camera), que liga a visibilidade de um nível só), mas
 // traverse visita todos: o merge de cidade arrancava os níveis do
@@ -356,9 +499,17 @@ export function transformacaoEmPe(elements) {
   // Elementos fotografados uma única vez: getter hostil lançava,
   // BigInt/Symbol lançava na conversão do Math.hypot e mutante
   // era relido entre as colunas. Só número finito de verdade
-  // prova prédio em pé; ilegível vale fora da régua.
+  // prova prédio em pé; ilegível vale fora da régua. O
+  // comprimento idem: comparado cru, length Symbol lançava na
+  // conversão e derrubava a coleta inteira (prédio são ao lado
+  // incluso, 0 caixas na sonda), e BigInt/texto/fracionário
+  // coagidos provavam em pé sem elements de verdade (o produtor
+  // publica inteiro 16). Fora do inteiro seguro vale fora da
+  // régua, como o elemento ilegível.
   const comprimento = lerCampoProtegido(elements, 'length');
-  if (!comprimento.ok || !(comprimento.valor >= 11)) return false;
+  if (!comprimento.ok ||
+      !Number.isSafeInteger(comprimento.valor) ||
+      comprimento.valor < 11) return false;
   const colunas = [];
   for (const i of [0, 1, 2]) {
     const coluna = [];
@@ -699,8 +850,16 @@ export function decodeSourceBoxes(data, names = []) {
   const boxes = [];
   for (let o = 0, i = 0; o < totalDados; o += SOURCE_BOX_STRIDE, i++) {
     const nome = lerCampoCaixa(nomes, i);
+    // Produtor (merge) só grava nome até NOME_OBJETO_MAX, via
+    // nomeObjeto; nome acima do teto no userData é identidade
+    // quebrada (mesma régua das fontes do tint/molhável), não
+    // identidade a reter/hashar inteira — sonda: nome de 20 MB
+    // saía inteiro do decode e custava ~0,6 s no hash da caixa.
+    // Vale o inventado por índice já declarado, sem truncar
+    // fingindo a fonte do prefixo; nome no teto segue exato.
     boxes.push({
-      name: nome.ok && typeof nome.valor === 'string' && nome.valor
+      name: nome.ok && typeof nome.valor === 'string' && nome.valor &&
+          nome.valor.length <= NOME_OBJETO_MAX
         ? nome.valor : `fonte-${i}`,
       min: { x: valor(o), y: valor(o + 1), z: valor(o + 2) },
       max: { x: valor(o + 3), y: valor(o + 4), z: valor(o + 5) },
@@ -735,7 +894,14 @@ function ratear(pesos, total) {
   if (alvo >= naoZero.length) {
     for (const i of naoZero) {
       if (quotas[i] > 0) continue;
-      const doador = quotas.indexOf(Math.max(...quotas));
+      // Idem sem spread: quotas acompanha as caixas (teto de
+      // lista de 1 milhão) e Math.max(...quotas) estourava a
+      // pilha com RangeError no rateio. Primeiro máximo, como o
+      // indexOf(max) fazia — empate segue pelo índice menor.
+      let doador = 0;
+      for (let j = 1; j < quotas.length; j++) {
+        if (quotas[j] > quotas[doador]) doador = j;
+      }
       if (quotas[doador] > 1) { quotas[doador]--; quotas[i] = 1; }
     }
   }
@@ -907,6 +1073,7 @@ function candidatosDaCaixa(box) {
   if (!geo) return null;
   const { min, center, half, yaw, width, depth, top, name,
     layersMask } = geo;
+  const estadoNome = estadoHash01(`${name}|`);
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   // Faces no referencial do prédio: normal local +Z/-Z/+X/-X.
   const faces = [
@@ -922,8 +1089,8 @@ function candidatosDaCaixa(box) {
     for (let floorY = min.y + 2.6; floorY < top - 1.1; floorY += 3.0) {
       for (let col = 0; col < cols; col++) {
         const along = -face.span / 2 + (face.span / (cols + 1)) * (col + 1);
-        const key = `${name}|${face.eixo}${face.sinal}|${Math.round(along * 2)}|${Math.round(floorY)}`;
-        const roll = hash01(key);
+        const roll = hash01APartirDe(estadoNome,
+          `${face.eixo}${face.sinal}|${Math.round(along * 2)}|${Math.round(floorY)}`);
         if (roll < 0.22) continue; // parede cega determinística
         const offset = 0.045 * face.sinal;
         const localX = face.eixo === 'z' ? along : face.fixo + offset;

@@ -14,7 +14,7 @@
 import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,
   regraControleTravessia,ESPERA_OBSERVACAO_MAX_S,
   posicaoValida,CUSTO_ARESTA_MAX_M,LARGURA_MAX_M,
-  ACCESS_ARESTA_NPC} from './npcGrafo.js';
+  ACCESS_ARESTA_NPC,LISTA_GRAFO_NPC_MAX} from './npcGrafo.js';
 import {mensagemDeErro} from '../erroCore.mjs';
 import {parseJsonEstrito} from '../runtime/jsonEstrito.mjs';
 
@@ -23,18 +23,46 @@ import {parseJsonEstrito} from '../runtime/jsonEstrito.mjs';
 // 0/1/2 s -> espera ped 152,2/163,2/186,4 s, seguranca igual).
 export const ESPERA_OBSERVACAO_S=1;
 
+// Lista fotografada por indice com o teto SSOT do grafo NPC: sem ele,
+// nodes/edges/stops esparsos de dezenas de milhoes iteravam buraco a
+// buraco por dezenas de segundos e geravam dezenas de milhoes de
+// erros antes de reprovar (sonda: nodes 20M = 31 s, 40M de erros),
+// travando boot/fallback; lista revogada lancava o erro cru no
+// Array.isArray. Acima do teto/revogada vale null = lista inteira
+// ilegivel, nunca truncada fingindo cobertura: reprova nomeado
+// 'nao e lista' e cai no fallback declarado. Real vigente: 63
+// nos/arestas — folga p/ cidade maior em qualquer tier, GTX 750 e
+// piso, nao teto.
+const listaCalcada=v=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(v);}catch{return null;}
+  if(!ehLista)return null;
+  let tamanho;
+  try{tamanho=v.length;}catch{return null;}
+  if(!Number.isInteger(tamanho)||tamanho<0
+    ||tamanho>LISTA_GRAFO_NPC_MAX)return null;
+  const itens=new Array(tamanho);
+  for(let i=0;i<tamanho;i++){
+    try{itens[i]=v[i];}catch{itens[i]=undefined;}
+  }
+  return itens;
+};
+
 export function validarRedeCalcada(doc){
   const erros=[],avisos=[];
   if(doc?.schema!=='boas/sidewalk-network-v1')erros.push('schema boas/sidewalk-network-v1 ausente');
   if(doc?.coordinate_space!=='X,Z,-Y')erros.push('coordinate_space deve ser X,Z,-Y');
-  if(!Array.isArray(doc?.nodes))erros.push('nodes nao e lista');
-  if(!Array.isArray(doc?.edges))erros.push('edges nao e lista');
-  if(doc?.stops!=null&&!Array.isArray(doc.stops))erros.push('stops nao e lista');
+  const nodesBrutos=listaCalcada(doc?.nodes);
+  const edgesBrutos=listaCalcada(doc?.edges);
+  const stopsBrutos=doc?.stops==null?null:listaCalcada(doc.stops);
+  if(!nodesBrutos)erros.push('nodes nao e lista');
+  if(!edgesBrutos)erros.push('edges nao e lista');
+  if(doc?.stops!=null&&!stopsBrutos)erros.push('stops nao e lista');
   // Mesmo contrato do grafo NPC: id string nao-vazia. Id numerico
   // passava aqui e o GrafoNPC rio abaixo lancava sem fallback.
   const idValido=id=>typeof id==='string'&&id.length>0;
   const nodes=new Map();
-  for(const n of Array.isArray(doc?.nodes)?doc.nodes:[]){
+  for(const n of nodesBrutos??[]){
     if(!idValido(n?.id)||nodes.has(n.id))erros.push(`nó inválido/duplicado: ${n?.id}`);
     if(!posicaoValida(n?.position))erros.push(`posição inválida: ${n?.id}`);
     if(idValido(n?.id))nodes.set(n.id,n);
@@ -42,7 +70,7 @@ export function validarRedeCalcada(doc){
   if(nodes.size<2)erros.push('rede precisa de ao menos 2 nós');
   const ids=new Set();let crossings=0,sinalizadas=0;
   const porRegra={wait_signal_phase:0,gap_acceptance:0,do_not_cross:0};
-  for(const e of Array.isArray(doc?.edges)?doc.edges:[]){
+  for(const e of edgesBrutos??[]){
     if(!idValido(e?.id)||ids.has(e.id))erros.push(`aresta inválida/duplicada: ${e?.id}`);
     if(idValido(e?.id))ids.add(e.id);
     if(!e)continue;
@@ -114,7 +142,7 @@ export function validarRedeCalcada(doc){
       if(e.approved===true)avisos.push(`travessia aprovada no dado: ${e.crossing_id??e.id}`);
     }
   }
-  for(const s of Array.isArray(doc?.stops)?doc.stops:[]){
+  for(const s of stopsBrutos??[]){
     if(!nodes.has(s?.pedestrian_node_id))erros.push(`parada sem nó pedonal: ${s?.stop_id}`);
     if(s?.sidewalk_node_id&&!nodes.has(s.sidewalk_node_id))erros.push(`parada sem nó de calçada: ${s.stop_id}`);
   }
@@ -123,7 +151,7 @@ export function validarRedeCalcada(doc){
   return {ok:erros.length===0,erros,avisos,nodes:nodes.size,edges:ids.size,
     crossings,sinalizadas,semSinal:porRegra.gap_acceptance,
     travessias_por_regra:porRegra,
-    paradas:Array.isArray(doc?.stops)?doc.stops.length:0};
+    paradas:stopsBrutos?stopsBrutos.length:0};
 }
 
 // Rede de calçada -> grafo pedestrian-runtime-v1 do NPCGrafo.
@@ -133,7 +161,20 @@ export function validarRedeCalcada(doc){
 export function grafoNPCDaCalcada(doc){
   const v=validarRedeCalcada(doc);
   if(!v.ok)throw new Error(v.erros.join('; '));
-  const edges=doc.edges.map(e=>{
+  // Fotografia unica das listas (mesma regua do validar): reler
+  // doc.nodes/edges/stops crus aqui deixava getter mutante trocar a
+  // lista validada por revogada (lancava o erro cru) ou esparsa de
+  // dezenas de milhoes (grafo com 20M de nos fingindo cobertura).
+  // Ilegivel na releitura reprova nomeado, igual ao validar.
+  const lerDoc=campo=>{try{return doc?.[campo];}catch{return undefined;}};
+  const nodesFoto=listaCalcada(lerDoc('nodes'));
+  const edgesFoto=listaCalcada(lerDoc('edges'));
+  const stopsBrutos=lerDoc('stops');
+  const stopsFoto=stopsBrutos==null?[]:listaCalcada(stopsBrutos);
+  if(!nodesFoto)throw new Error('nodes nao e lista');
+  if(!edgesFoto)throw new Error('edges nao e lista');
+  if(!stopsFoto)throw new Error('stops nao e lista');
+  const edges=edgesFoto.map(e=>{
     const base={id:e.id,from:e.from,to:e.to,
       kind:e.kind==='crossing'?'crossing':'sidewalk',
       cost_m:e.length_m??undefined,
@@ -161,11 +202,11 @@ export function grafoNPCDaCalcada(doc){
   return {schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
     approved:doc.approved===true,status:doc.status??'candidate',
     source_schema:doc.schema,
-    nodes:doc.nodes.map(n=>({id:n.id,position:n.position.slice(),
+    nodes:nodesFoto.map(n=>({id:n.id,position:n.position.slice(),
       kind:n.kind,support:n.support??'pending',
       ...(n.stop_id?{stop_id:n.stop_id}:{})})),
     edges,
-    spawns:(doc.stops??[]).map(s=>({node_id:s.pedestrian_node_id,
+    spawns:stopsFoto.map(s=>({node_id:s.pedestrian_node_id,
       stop_id:s.stop_id,rate_per_min:2}))};
 }
 
@@ -181,7 +222,11 @@ export function paresParadasCalcada(doc,quantidade=6){
     return {pares:[],grafo:grafoNPCDaCalcada(doc),motivo:'quantidade-pares-calcada-invalida:'+quantidade};
   const grafo=grafoNPCDaCalcada(doc);
   const graph=new GrafoNPC(grafo);
-  const paradas=(doc.stops??[]).map(s=>s.pedestrian_node_id);
+  // Mesma fotografia: stops mutante gigante/revogado na releitura
+  // vale sem paradas declaradas, nunca iteracao crua pos-validar.
+  let stopsBrutos;try{stopsBrutos=doc?.stops;}catch{stopsBrutos=undefined;}
+  const paradas=(stopsBrutos==null?[]:listaCalcada(stopsBrutos)??[])
+    .map(s=>s?.pedestrian_node_id);
   const pares=[];
   if(paradas.length<2)return {pares,grafo};
   for(let i=0;pares.length<quantidade&&i<quantidade*paradas.length;i++){

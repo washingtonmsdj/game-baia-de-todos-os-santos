@@ -67,7 +67,14 @@ const EXTENSAO_OBSTACULO_MAX_M = 2000;
 // em qualquer tier (GTX 750 e piso, nao teto); a leitura para no
 // teto e o sao dentro dele segue exato, mesma regua das ondas.
 export const LISTA_COLISAO_MAX = 1_000_000;
-const PROFUNDIDADE_MAX_M = 100; // MTV real <= raio do envelope (+ nasceu dentro)
+// MTV maximo do produtor: centro do carro no meio do maior
+// obstaculo aceito (semi-extensao EXTENSAO/2) soma a semi-extensao
+// do maior envelope (dimensaoMaxM/2). O teto antigo de 100 m
+// classificava esse contato real (predio grande, nasceu dentro,
+// profundidade ~1001 m emitida por contatosEnvelope) como invalido
+// e o resolver descartava: tipo 'livre' dentro do predio.
+const PROFUNDIDADE_MAX_M = EXTENSAO_OBSTACULO_MAX_M / 2
+  + VEICULO_LIMITES.dimensaoMaxM / 2;
 function exigirDimensoes(nome, comprimento, largura) {
   if (!Number.isFinite(comprimento) || !(comprimento > 0)
     || comprimento > VEICULO_LIMITES.dimensaoMaxM
@@ -323,6 +330,14 @@ const idValido = (id) => (typeof id === 'string' && id !== '')
   || Number.isFinite(id);
 const indiceSeguro = (indice) => (Number.isSafeInteger(indice)
   && indice >= 0 ? indice : 0);
+// Registrar contato por defineProperty: id '__proto__' (dado/save)
+// na atribuicao comum virava o prototipo do mapa em vez de chave
+// propria — o contato sumia de Object.keys/entries e o carro
+// atravessava o obstaculo, mesmo elo do id Symbol invisivel acima.
+const registrarContato = (mapa, id, contato) => {
+  Object.defineProperty(mapa, id, { value: contato, enumerable: true,
+    writable: true, configurable: true });
+};
 
 // Identidade do carro de IA no passo (SSOT): sem id, o indice e a
 // identidade — a mesma derivacao vale p/ a chave do contato aqui e
@@ -382,8 +397,9 @@ export function contatosEnvelope(opcoes = {}) {
     // fundiam obstaculos distintos. Sem id valido vale o formato
     // do produtor (indexarObstaculos: 'obstaculo:<indice>').
     const idObstaculo = ler(o, 'id');
-    if (c) contatos[idValido(idObstaculo) ? String(idObstaculo)
-      : `obstaculo:${indice}`] = { ...c, tipo: 'obstaculo' };
+    if (c) registrarContato(contatos, idValido(idObstaculo)
+      ? String(idObstaculo) : `obstaculo:${indice}`,
+      { ...c, tipo: 'obstaculo' });
   }
   for (const [indice, car] of itens(carrosIA).entries()) {
     // Carro IA sem posicao finita nao colide (antes lancava ou gerava
@@ -409,8 +425,9 @@ export function contatosEnvelope(opcoes = {}) {
     // detector de batida): id undefined compartilhado fundia carros
     // distintos num contato so e o mais profundo era mascarado
     // pelo ultimo da lista.
-    if (c) contatos[`carro-ia:${identidadeCarroIA(car, indice)}`] =
-      { ...c, tipo: 'carro-ia' };
+    if (c) registrarContato(contatos,
+      `carro-ia:${identidadeCarroIA(car, indice)}`,
+      { ...c, tipo: 'carro-ia' });
   }
   return contatos;
 }
@@ -448,7 +465,7 @@ export function resolverContatosEnvelope(opcoes = {}) {
     const validos = {};
     for (const id of chaves) {
       const foto = fotografiaContato(ler(m, id));
-      if (foto) validos[id] = foto;
+      if (foto) registrarContato(validos, id, foto);
     }
     return validos;
   };
@@ -469,7 +486,10 @@ export function resolverContatosEnvelope(opcoes = {}) {
   for (let iteracao = 0; iteracao < 2; iteracao++) {
     let alvoId = null, alvo = null;
     for (const [id, c] of Object.entries(contatos)) {
-      const antes = contatosAntes[id];
+      // So chave propria: '__proto__'/'constructor' ausentes liam o
+      // herdado do prototipo como se fosse contato anterior.
+      const antes = Object.hasOwn(contatosAntes, id)
+        ? contatosAntes[id] : undefined;
       if (antes && c.profundidade <= antes.profundidade + 0.01) continue;
       if (!alvo || c.profundidade > alvo.profundidade) { alvoId = id; alvo = c; }
     }

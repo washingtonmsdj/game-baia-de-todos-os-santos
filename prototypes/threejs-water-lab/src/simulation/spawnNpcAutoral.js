@@ -10,7 +10,7 @@
 // Coordenadas runtime [x, y(up), z], metros. Sem Three/Rapier/Blender.
 import { regraControleTravessia, accessBloqueiaRotaNPC,
   posicaoValida, CUSTO_ARESTA_MAX_M, KINDS_ARESTA_NPC,
-  ACCESS_ARESTA_NPC } from './npcGrafo.js';
+  ACCESS_ARESTA_NPC, LISTA_GRAFO_NPC_MAX } from './npcGrafo.js';
 
 // Tetos de sanidade dos campos numericos do spawn declarado (real
 // vigente: delay 0-9 s, rate 2/min). Sem teto, delay_s=1e308 passava
@@ -40,7 +40,12 @@ const ehLista = v => { try { return Array.isArray(v); } catch { return false; } 
 const itens = v => {
   if (!ehLista(v)) return [];
   const tamanho = ler(v, 'length');
-  if (!Number.isInteger(tamanho) || tamanho < 0) return [];
+  // Acima do teto SSOT do grafo vale lista inteira ausente (rejeita
+  // com motivo/sem-autoral), nunca truncada: nodes/edges/spawns
+  // esparsos gigantes fotografavam buraco por segundos (sonda:
+  // 20M = 4,9 s) antes de rejeitar o spawn.
+  if (!Number.isInteger(tamanho) || tamanho < 0
+    || tamanho > LISTA_GRAFO_NPC_MAX) return [];
   const lista = [];
   for (let i = 0; i < tamanho; i++) lista.push(ler(v, i));
   return lista;

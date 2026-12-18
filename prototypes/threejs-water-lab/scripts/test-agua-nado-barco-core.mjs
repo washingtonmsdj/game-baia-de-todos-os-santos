@@ -337,6 +337,21 @@ t('sampler/query que lanca degrada nomeado sem lancar', () => {
   assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
     barco: barcoRestore, hullClear: () => ({ ok: false, hit: 'estaca' }) }).motivo,
   'casco-colide:estaca');
+  // Eco de diagnóstico com teto de 160 (régua dos snapshots
+  // irmãos): hit/contexto/motivo gigantes do save/consulta não
+  // saem crus no retorno; são curto segue exato acima.
+  const gigante = 'x'.repeat(100000);
+  assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
+    barco: barcoRestore, hullClear: () => ({ ok: false, hit: gigante }) }).motivo,
+  `casco-colide:${'x'.repeat(160)}`);
+  assert.equal(classificarDestinoRestoreAgua(
+    { ...baseProva, contexto: gigante }).tipo, null);
+  assert.equal(planejarRestoreAgua({ contexto: gigante }, null).contexto, null);
+  assert.equal(planejarRestoreAgua({ contexto: 'agua' },
+    { ok: false, tipo: 'agua', motivo: gigante }).motivo.length, 160);
+  assert.equal(planejarRestoreAgua({ contexto: 'agua' },
+    { ok: false, tipo: 'agua', motivo: Symbol('boom') }).motivo,
+  'destino-nao-provado');
   // Entrada/posição hostis reprovam nomeadas, sem lançar.
   assert.equal(classificarDestinoRestoreAgua({
     get contexto() { throw new Error('boom'); },
@@ -509,6 +524,24 @@ t('getter hostil/mutante na entrada do nucleo degrada sem lancar', () => {
     { throttle: 1 }, 0.1, () => 0);
   assert.equal(passoExtra.extra, undefined);
   assert.ok(passoExtra.z > 0);
+  // Estado com chaves acima do teto: só campos conhecidos, pose sã
+  // segue dirigindo e extras não travam o passo por frame.
+  const inchado = { x: 0, z: 0, heading: 0, speed: 0, extra: 'fica?' };
+  for (let i = 0; i < 300; i++) inchado[`k${i}`] = i;
+  const passoInchado = stepBoat(inchado, { throttle: 1 }, 0.1, () => 0);
+  assert.ok(passoInchado.z > 0);
+  assert.equal(passoInchado.extra, undefined);
+  assert.ok(Object.keys(passoInchado).length <= 7);
+  // No teto exato os extras seguem preservados, como o spread.
+  const noTeto = { x: 0, z: 0, heading: 0, speed: 0, extra: 1 };
+  for (let i = 0; Object.keys(noTeto).length < 256; i++) noTeto[`k${i}`] = i;
+  assert.equal(stepBoat(noTeto, {}, 0.1, () => 0).extra, 1);
+  // '__proto__' enumerável é extra próprio, não protótipo da foto:
+  // não injeta speed herdado que o estado não declarou.
+  const proto = JSON.parse('{"x":0,"z":0,"heading":0,"__proto__":{"speed":9}}');
+  const passoProto = stepBoat(proto, {}, 0.1, () => 0);
+  assert.equal(passoProto.speed, 0);
+  assert.equal(passoProto.z, 0);
   assert.equal(stepBoat({ x: 0, z: 0, heading: 0, speed: 0 },
     hostil({}, 'throttle'), 0.1, () => 0).speed, 0);
   assert.equal(embarkCheck(0, 0, hostil({ z: 0 }, 'x'), {}).ok, false);

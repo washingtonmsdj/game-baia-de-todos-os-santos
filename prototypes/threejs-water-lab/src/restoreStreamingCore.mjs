@@ -31,7 +31,7 @@
 // Dispensa aplicada sai em optOutsCondicionais, nunca silenciosa.
 import { timeoutValido } from './runtime/sectorStreamingCore.mjs';
 import { normalizePositionXZ } from './runtime/streamingGate.mjs';
-import { mensagemDeErro } from './erroCore.mjs';
+import { mensagemDeErro, rotuloValorSeguro } from './erroCore.mjs';
 import { lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL }
   from './geometriaQuadCore.mjs';
 
@@ -42,7 +42,46 @@ import { lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL }
 // prepararComFallback devolvia a posição crua — mutante provava
 // x=10 no preparo e o chamador relia outro ponto p/ teleportar.
 // Ilegível vale ausente e reprova nomeado; o conferido é o usado.
-const nomeValido = (v) => typeof v === 'string' && v.length > 0;
+// Eco de diagnóstico com o teto de 160 já usado nos snapshots
+// irmãos: contexto/timeout ilegível (sem protótipo/toString hostil)
+// lançava no String(...) cru em vez do fail-closed nomeado, e
+// contexto/timeout/motivo/nome de 1 MB ecoavam inteiros no resultado
+// serializado. Nome acima do teto não registra (identidade fingida
+// não trunca p/ casar com outro controlador); motivo da prova é só
+// eco, então publica truncado sem invalidar a prova.
+const ECO_RESTORE_MAX = 160;
+const ecoRestore = (v) => rotuloValorSeguro(v).slice(0, ECO_RESTORE_MAX);
+const nomeValido = (v) => typeof v === 'string' && v.length > 0 &&
+  v.length <= ECO_RESTORE_MAX;
+// Evidências da prova fotografadas no contrato do produtor
+// (classificarDestinoRestoreAgua): o objeto cru saía por
+// referência no destinoProvado — campo desconhecido gigante
+// inchava o resultado serializado, getter hostil dentro dele
+// lançava no JSON do snapshot e mutar a prova depois adulterava
+// o diagnóstico guardado. Só os campos conhecidos, finitos,
+// atravessam; ilegível/desconhecido vale ausente, sem invalidar
+// a prova (quem dispensa é ok/tipo/motivo, como antes).
+const fotoEvidencias = (ev) => {
+  if (!ev || typeof ev !== 'object' || ehLista(ev)) return null;
+  const foto = {};
+  for (const campo of ['profundidadeM', 'waterLevel', 'distanciaBarcoM']) {
+    const v = lerCampo(ev, campo);
+    if (Number.isFinite(v)) foto[campo] = v;
+  }
+  for (const campo of ['destino', 'barco']) {
+    const sub = lerCampo(ev, campo);
+    if (!sub || typeof sub !== 'object' || ehLista(sub)) continue;
+    const x = lerCampo(sub, 'x');
+    const z = lerCampo(sub, 'z');
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    foto[campo] = { x, z };
+    if (campo === 'barco') {
+      const heading = lerCampo(sub, 'heading');
+      foto[campo].heading = Number.isFinite(heading) ? heading : null;
+    }
+  }
+  return foto;
+};
 const fotoPosicao = (pos) => {
   if (ehLista(pos)) return [lerCampo(pos, 0), lerCampo(pos, 1), lerCampo(pos, 2)];
   if (pos && typeof pos === 'object')
@@ -146,14 +185,17 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
       ? classificarPadrao : classificarBruto;
     const incluirRaioCarga = incluirRaioCargaCru === true;
     // Cópias: mutar o resultado não pode corromper o contrato.
-    const base = { contexto, ausentes: [...ausentes], optOuts: [...optOuts],
+    const base = {
+      contexto: CONTEXTOS_RESTORE.includes(contexto)
+        ? contexto : ecoRestore(contexto),
+      ausentes: [...ausentes], optOuts: [...optOuts],
       optOutsCondicionais: [], destinoProvado: null };
     // Timeout inválido desligava o prazo (comTimeout sem limite) e o
     // restore pendurava num controlador travado; >= 2^31 transborda
     // o setTimeout p/ ~1 ms e reprovava na hora. Ambos nomeados.
     if (!timeoutValido(timeoutMs)) {
       return { ok: false, motivo: 'timeout-invalido', prontos: [], ...base,
-        falhas: [{ nome: 'timeout', erro: String(timeoutMs) }] };
+        falhas: [{ nome: 'timeout', erro: ecoRestore(timeoutMs) }] };
     }
     // Régua única de posição do streaming (teto de sanidade de 50 km
     // incluso): a conferência finita duplicada aqui aceitava
@@ -166,7 +208,7 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
       return { ok: false, motivo: 'posicao-invalida', falhas: [], prontos: [], ...base };
     }
     if (!CONTEXTOS_RESTORE.includes(contexto)) {
-      return { ok: false, motivo: 'contexto-invalido', falhas: [{ nome: 'destino', erro: String(contexto) }], prontos: [], ...base };
+      return { ok: false, motivo: 'contexto-invalido', falhas: [{ nome: 'destino', erro: ecoRestore(contexto) }], prontos: [], ...base };
     }
     // Água/barco: prova obrigatória ANTES de dispensar qualquer um.
     let destinoProvado = null;
@@ -188,18 +230,19 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
         motivo: lerCampo(prova, 'motivo'),
         evidencias: lerCampo(prova, 'evidencias'),
       };
+      const motivoProva = typeof provaFoto.motivo === 'string' &&
+        provaFoto.motivo.length > 0
+        ? provaFoto.motivo.slice(0, ECO_RESTORE_MAX) : null;
       if (provaFoto.ok !== true || provaFoto.tipo !== contexto ||
-          !nomeValido(provaFoto.motivo)) {
+          !motivoProva) {
         return {
           ok: false, motivo: `destino-${contexto}-nao-provado`, prontos: [], ...base,
           falhas: [{ nome: 'destino',
-            erro: nomeValido(provaFoto.motivo)
-              ? provaFoto.motivo : 'sem-classificador' }],
+            erro: motivoProva ?? 'sem-classificador' }],
         };
       }
-      destinoProvado = { tipo: provaFoto.tipo, motivo: provaFoto.motivo,
-        evidencias: provaFoto.evidencias === CAMPO_ILEGIVEL
-          ? null : provaFoto.evidencias ?? null };
+      destinoProvado = { tipo: provaFoto.tipo, motivo: motivoProva,
+        evidencias: fotoEvidencias(provaFoto.evidencias) };
     }
     const dispensados = contexto === 'terra' ? []
       : lista.filter((c) => c.dispensavelEm.includes(contexto));
@@ -227,8 +270,28 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
     const falhas = [];
     const prontos = [];
     resultados.forEach((r, i) => {
-      if (r.status === 'fulfilled') prontos.push(exigidos[i].nome);
-      else falhas.push({ nome: exigidos[i].nome, erro: mensagemDeErro(r.reason).slice(0, 200) });
+      if (r.status !== 'fulfilled') {
+        falhas.push({ nome: exigidos[i].nome, erro: mensagemDeErro(r.reason).slice(0, 200) });
+        return;
+      }
+      // Resolver declarando nao-pronto tambem e falha: false ou
+      // veredito presente (ok/ready) sem true de verdade — ok:'false'
+      // truthy incluso, mesma regua da prova de destino — contava
+      // como pronto e o restore teleportava p/ setor frio. Void/Set
+      // de ids (retorno real de ruas/costa/cidade) segue pronto;
+      // motivo declarado sai nomeado com o teto de eco.
+      const v = r.value;
+      const veredito = v && typeof v === 'object'
+        ? [lerCampo(v, 'ok'), lerCampo(v, 'ready')] : [];
+      if (v === false
+          || veredito.some((x) => x !== undefined && x !== true)) {
+        const motivo = v && typeof v === 'object'
+          ? lerCampo(v, 'motivo') : null;
+        falhas.push({ nome: exigidos[i].nome,
+          erro: typeof motivo === 'string' && motivo.length > 0
+            ? motivo.slice(0, ECO_RESTORE_MAX)
+            : 'ensureReadyAt-declarou-nao-pronto' });
+      } else prontos.push(exigidos[i].nome);
     });
     return falhas.length
       ? { ok: false, motivo: 'setor-nao-pronto', falhas, prontos, ...resultadoBase }
@@ -248,7 +311,16 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
       contexto: lerCampo(opts, 'contexto'),
       classificarDestino: lerCampo(opts, 'classificarDestino'),
     };
-    const contextoFallback = lerCampo(opts, 'contextoFallback');
+    // Ilegível não é declaração explícita: getter hostil em
+    // contextoFallback vazava o sentinel CAMPO_ILEGIVEL como
+    // contexto do spawn e o fallback são reprovava
+    // contexto-invalido, derrubando a rede de segurança do
+    // restore. Sem declaração legível vale terra, como o
+    // ausente; declaração explícita inválida segue fail-closed
+    // nomeada no preparar do fallback.
+    const contextoFallbackBruto = lerCampo(opts, 'contextoFallback');
+    const contextoFallback = contextoFallbackBruto === CAMPO_ILEGIVEL
+      ? undefined : contextoFallbackBruto;
     const posicaoFoto = fotoPosicao(posicao);
     const destino = await preparar(posicaoFoto, optsFoto);
     if (destino.ok) return { ...destino, posicao: posicaoFoto, usouFallback: false };

@@ -70,6 +70,18 @@ ok('amostra/env fora do contrato nao aprova, nao pendura e nao lanca', () => {
   Object.defineProperty(hostil, 'loading', { get() { throw new Error('boom'); } });
   assert.equal(decidir(novoEstado(0, cfg), hostil, 0, cfg).acao, 'esperar');
   assert.equal(typeof assinatura({ loading: 'x', recursos: Symbol('r') }), 'string');
+  // Texto gigante da amostra (loading cru do textContent, body/
+  // versao idem) nao vira assinatura/estado gigante nem varredura
+  // sem teto a cada poll: foto capa em 1000, fatal no prefixo segue
+  // reprovando cedo e progresso dentro do teto segue contando.
+  const gigante = 'x'.repeat(100_000);
+  assert.ok(assinatura({ loading: gigante, readyState: gigante, recursos: 1, versao: gigante }).length < 3100);
+  assert.equal(erroFatal({ body: `Pacote de runtime ausente ${gigante}` }), true);
+  const eGigante = novoEstado(0, cfg);
+  assert.equal(decidir(eGigante, amostra({ loading: gigante }), 0, cfg).acao, 'esperar');
+  assert.ok(eGigante.ultimaAssinatura.length < 1100);
+  assert.equal(decidir(eGigante, amostra({ loading: `outro ${gigante}` }), 1_000, cfg).acao, 'esperar');
+  assert.equal(eGigante.ultimoProgresso, 1_000);
   assert.equal(decidir(novoEstado(0, cfg), amostra(), NaN, cfg).acao, 'reprovar');
   // Estado revogado/getter hostil/congelado lancava o erro cru na
   // leitura/escrita direta: reprova nomeado, sem lancar. Pronto de

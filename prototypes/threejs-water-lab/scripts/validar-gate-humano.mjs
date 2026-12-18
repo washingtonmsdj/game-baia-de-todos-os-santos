@@ -49,6 +49,17 @@ export const PONTOS = [
   { id: 'F-03', bloco: 'fechamento', obrigatorio: true, video: false },
 ];
 
+// Arquivos cuja identidade o gate confere (template da ficha): o
+// manifesto da rede de ruas e o coast.json dos setores. Sem exigir
+// estes dois exatos, ficha APROVAR referenciando qualquer JSON limpo
+// (package.json, caminho absoluto, ../fora.json) — ou só um dos dois
+// — passava sem o approved=false das candidatas ser conferido
+// (sonda 18/12). Extra dentro do repo segue permitido como evidência.
+export const ARQUIVOS_GATE_HUMANO = Object.freeze([
+  'prototypes/threejs-water-lab/public/data/authored-streets/network/manifest.json',
+  'prototypes/threejs-water-lab/public/data/coast/setores/global.json',
+]);
+
 export const VEREDITOS = ['PASSA', 'FALHA', 'CONDICIONAL', 'NAO_APLICAVEL'];
 export const SEVERIDADES = ['S0', 'S1', 'S2', 'S3'];
 export const DECISOES = ['APROVAR', 'APROVAR_COM_AJUSTES', 'REPROVAR', 'ABORTADA'];
@@ -120,8 +131,22 @@ export function validarFicha(ficha, arquivosReferenciados = {}) {
   if (!Array.isArray(refs) || refs.length === 0) {
     erro('identidade.arquivosReferenciados deve listar ao menos o manifesto de ruas e o coast.json');
   } else {
+    // Caminho relativo POSIX dentro do repo, sem duplicar: absoluto,
+    // ../ ou barra invertida apontaria p/ fora do build conferido, e
+    // os dois arquivos do gate têm de estar presentes exatos.
+    const dentroDoRepo = (caminho) => texto(caminho)
+      && !caminho.includes('\\') && !/^[a-zA-Z]:/.test(caminho)
+      && caminho.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+    const vistos = new Set();
     for (const caminho of refs) {
-      if (!(caminho in arquivosReferenciados)) {
+      if (!dentroDoRepo(caminho)) {
+        erro(`arquivo referenciado fora do repo ou malformado: ${JSON.stringify(caminho)}`);
+        continue;
+      }
+      if (vistos.has(caminho)) erro(`arquivo referenciado duplicado: ${caminho}`);
+      vistos.add(caminho);
+      // hasOwn: 'constructor' herdado do protótipo não é conferência.
+      if (!Object.hasOwn(arquivosReferenciados, caminho)) {
         erro(`arquivo referenciado não conferido: ${caminho}`);
       } else if (arquivosReferenciados[caminho] === null) {
         erro(`arquivo referenciado ausente ou ilegível: ${caminho}`);
@@ -129,6 +154,11 @@ export function validarFicha(ficha, arquivosReferenciados = {}) {
         for (const onde of aprovadosVerdadeiros(arquivosReferenciados[caminho])) {
           erro(`${caminho} contém approved=true em ${onde} — promoção fora desta tarefa`);
         }
+      }
+    }
+    for (const obrigatorio of ARQUIVOS_GATE_HUMANO) {
+      if (!vistos.has(obrigatorio)) {
+        erro(`identidade.arquivosReferenciados sem o arquivo obrigatório do gate: ${obrigatorio}`);
       }
     }
   }
@@ -252,7 +282,7 @@ function main(argv) {
     console.error(`ficha ilegível: ${fichaCaminho} (${e.message})`);
     return 2;
   }
-  const arquivos = {};
+  const arquivos = Object.create(null);
   for (const caminho of ficha?.identidade?.arquivosReferenciados ?? []) {
     try {
       arquivos[caminho] = parseJsonEstrito(readFileSync(resolve(raizRepo, caminho), 'utf8'));

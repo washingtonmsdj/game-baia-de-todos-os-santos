@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.runtime.package_world import atomic
 from tools.runtime.validate_release_assets import require_valid_release, validate_release
 
 RELEASE = 'a' * 20
@@ -28,8 +29,12 @@ def glb_com_stats(triangles, draw_calls):
         * (draw_calls - 1)
     doc = {'asset': {'version': '2.0'},
            'meshes': [{'primitives': primitives}],
-           'accessors': [{'count': 3}, {'count': triangles * 3},
-                         {'count': 0}]}
+           'accessors': [{'count': 3, 'componentType': 5126,
+                          'type': 'VEC3'},
+                         {'count': triangles * 3, 'componentType': 5123,
+                          'type': 'SCALAR'},
+                         {'count': 0, 'componentType': 5123,
+                          'type': 'SCALAR'}]}
     return glb(json.dumps(doc).encode())
 
 
@@ -281,6 +286,28 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
         self.assertLess(gate, publish)
         self.assertIn('--strict-budget', source)
 
+    def test_atomic_nao_segue_symlink_tmp_plantado(self):
+        # Nome temporário fixo pré-plantado como symlink: a escrita
+        # sobrescrevia o alvo fora da release e o destino publicado
+        # virava o próprio symlink (hash conferia pelo alvo).
+        with tempfile.TemporaryDirectory() as root:
+            release = Path(root) / 'release'
+            release.mkdir()
+            vitima = Path(root) / 'vitima.txt'
+            vitima.write_bytes(b'original')
+            try:
+                (release / 'setor.glb.tmp').symlink_to(vitima)
+            except OSError:
+                self.skipTest('symlink sem permissão nesta plataforma')
+            destino = release / 'setor.glb'
+            atomic(destino, b'payload-setor')
+            self.assertEqual(vitima.read_bytes(), b'original')
+            self.assertFalse(destino.is_symlink())
+            self.assertEqual(destino.read_bytes(), b'payload-setor')
+            # Caminho são: republicar sobrescreve o regular exato.
+            atomic(destino, b'payload-novo')
+            self.assertEqual(destino.read_bytes(), b'payload-novo')
+
     def test_authored_aprovada_ou_sem_proveniencia_reprova(self):
         authored = self.manifest['assets']['authored_streets']
         authored['approved'] = True
@@ -424,7 +451,10 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
         doc = {'asset': {'version': '2.0'},
                'meshes': [{'primitives': [{'attributes': {'POSITION': 0},
                                            'indices': 1}]}],
-               'accessors': [{'count': 3}, {'count': 30}],
+               'accessors': [{'count': 3, 'componentType': 5126,
+                              'type': 'VEC3'},
+                             {'count': 30, 'componentType': 5123,
+                              'type': 'SCALAR'}],
                'buffers': [{'byteLength': 100}],
                'bufferViews': [{'buffer': 0, 'byteLength': 100}]}
         raw = json.dumps(doc).encode()
@@ -464,6 +494,66 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
                                 (nome, report['errors']))
         # Caminho são: BIN cobre buffers[0]/bufferView exatos.
         payload = montar([json_chunk, (b'\0' * 100, 0x004E4942)])
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['sector_bytes'] = len(payload)
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        self.assertTrue(self.validate()['ok'], self.validate()['errors'])
+
+    def test_glb_accessor_fora_da_bufferview_reprova(self):
+        # Sonda 18/12: buffers/bufferViews sãos, mas accessor apontando
+        # p/ view inexistente, byteOffset além da view, count estourando
+        # o dado ou componentType/type inventados media os triângulos no
+        # JSON e passava como GLB são — o loader quebrava no runtime.
+        def doc_com(indices):
+            return {'asset': {'version': '2.0'},
+                    'meshes': [{'primitives': [
+                        {'attributes': {'POSITION': 0}, 'indices': 1}]}],
+                    'accessors': [
+                        {'count': 3, 'bufferView': 0, 'componentType': 5126,
+                         'type': 'VEC3'},
+                        indices],
+                    'buffers': [{'byteLength': 100}],
+                    'bufferViews': [{'buffer': 0, 'byteLength': 100}]}
+
+        def montar(doc):
+            raw = json.dumps(doc).encode()
+            raw += b' ' * (-len(raw) % 4)
+            body = struct.pack('<II', len(raw), 0x4E4F534A) + raw \
+                + struct.pack('<II', 100, 0x004E4942) + b'\0' * 100
+            return struct.pack('<III', 0x46546C67, 2,
+                               12 + len(body)) + body
+
+        sao = {'count': 30, 'bufferView': 0, 'byteOffset': 36,
+               'componentType': 5123, 'type': 'SCALAR'}
+        variantes = {
+            'bufferView inexistente': {**sao, 'bufferView': 999},
+            'byteOffset alem da view': {**sao, 'byteOffset': 100000},
+            'count estoura a view': {**sao, 'count': 300},
+            'componentType inventado': {**sao, 'componentType': 9999},
+            'type inventado': {**sao, 'type': 'QUATERNION'},
+            'sem componentType': {k: v for k, v in sao.items()
+                                  if k != 'componentType'},
+        }
+        sector = self.manifest['sectors'][0]
+        for nome, indices in variantes.items():
+            with self.subTest(nome=nome):
+                payload = montar(doc_com(indices))
+                (self.fx.dir / 'water-core.glb').write_bytes(payload)
+                sector['sha256'] = hashlib.sha256(payload).hexdigest()
+                sector['bytes'] = len(payload)
+                self.manifest['inventory']['sector_bytes'] = len(payload)
+                (self.fx.dir / 'manifest.json').write_text(
+                    json.dumps(self.manifest), encoding='utf-8')
+                report = self.validate()
+                self.assertFalse(report['ok'], nome)
+                self.assertTrue(any('GLB ilegivel' in e
+                                    for e in report['errors']),
+                                (nome, report['errors']))
+        # Caminho são: intervalos exatos dentro da view (36 + 30*2 <= 100).
+        payload = montar(doc_com(sao))
         (self.fx.dir / 'water-core.glb').write_bytes(payload)
         sector['sha256'] = hashlib.sha256(payload).hexdigest()
         sector['bytes'] = len(payload)

@@ -62,6 +62,11 @@ test('noite/submerso/qualidade apagam', () => {
   }
   assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, sunElevationDeg: NaN }), 0);
   assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: NaN }), surface);
+  // Blend infinito satura no submerso total (limite da curva), não
+  // vale superfície; -infinito/texto seguem superfície declarada.
+  assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: Infinity }), under);
+  assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: -Infinity }), surface);
+  assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: '1' }), surface);
 });
 
 test('padrão determinístico 0..1 e amostra coerente', () => {
@@ -92,6 +97,21 @@ test('seleção: só foam/halo do water-core', () => {
   assert.equal(found.meshes, 2);
   assert.equal(collectFoamMaterials(scene, { id: 'g', role: 'ground-core' }).materials.length, 0);
   assert.equal(collectFoamMaterials(scene, { id: 'v', role: 'visual-cell' }).materials.length, 0);
+  // Nome corrompido gigante não trava a coleta normalizando por
+  // token (sonda: 20 MB = segundos num mesh): busca lê só o
+  // prefixo capado — token no prefixo coleta, token só além do
+  // teto não prova identidade, são ao lado segue exato.
+  const gigante = 'x'.repeat(5_000_000);
+  const noPrefixo = collectFoamMaterials(root([
+    mesh(`foam ${gigante}`, mat('generico')),
+  ]), { id: 'water-core', role: 'water-core' });
+  assert.equal(noPrefixo.meshes, 1);
+  const alemDoTeto = collectFoamMaterials(root([
+    mesh(`${gigante} foam`, mat('generico')),
+    mesh('halo', mat('halo costeiro')),
+  ]), { id: 'water-core', role: 'water-core' });
+  assert.equal(alemDoTeto.meshes, 1);
+  assert.equal(alemDoTeto.materials.length, 1);
 });
 
 test('seleção: halo que não desenha não conta como cobertura', () => {
@@ -393,6 +413,11 @@ test('injeção idempotente, transparente, off/inválido não injeta', () => {
   m.onBeforeCompile(shader, null);
   assert.ok(shader.fragmentShader.includes('boasShoreFoam'));
   assert.ok(shader.fragmentShader.includes('diffuseColor.a *= boasFoam'));
+  // Regressão: transformed não inclui instanceMatrix — halo
+  // instanciado calculava fade/padrão na origem do mesh.
+  assert.ok(shader.vertexShader.includes('#ifdef USE_INSTANCING'));
+  assert.ok(shader.vertexShader.includes(
+    'boasFoamPos = instanceMatrix * boasFoamPos'));
   assert.ok(shader.uniforms.uFoamStrength);
   const off = mat('foam');
   applyShoreFoam(off, { quality: 'off' });
@@ -441,7 +466,9 @@ test('tempo/nível/config inválidos não envenenam uniforme nem lançam', () =>
     assert.equal(foam.userData.boasShoreFoam.uniforms.uFoamTime.value, 0, String(time));
     assert.ok(Number.isFinite(foam.userData.boasShoreFoam.uniforms.uFoamStrength.value));
   }
-  for (const waterLevel of [NaN, Infinity, '0.35', null]) {
+  // Finito absurdo fora do domínio da água (-10..10) idem: 1e308
+  // virava Infinity no float32 do uniforme e apagava o fade.
+  for (const waterLevel of [NaN, Infinity, '0.35', null, 1e308, -1e308, 50]) {
     const foam = mat('foam');
     applyShoreFoam(foam, { waterLevel });
     assert.equal(foam.userData.boasShoreFoam.uniforms.uFoamWaterLevel.value, 0.35,
@@ -450,6 +477,9 @@ test('tempo/nível/config inválidos não envenenam uniforme nem lançam', () =>
   const valido = mat('foam');
   applyShoreFoam(valido, { waterLevel: 0.5 });
   assert.equal(valido.userData.boasShoreFoam.uniforms.uFoamWaterLevel.value, 0.5);
+  const fronteira = mat('foam');
+  applyShoreFoam(fronteira, { waterLevel: 10 });
+  assert.equal(fronteira.userData.boasShoreFoam.uniforms.uFoamWaterLevel.value, 10);
   for (const config of [null, {}, { ...CANDIDATE_SHORE_FOAM, strength: NaN }]) {
     const c = createShoreFoamController({ config });
     const state = c.update({ time: 2, sunElevationDeg: 57 });
@@ -665,6 +695,29 @@ test('getter hostil/Symbol nao derruba coleta nem adaptador da espuma', () => {
     assert.equal(ilegivel.transparent, false, chave);
     assert.equal(ilegivel.depthWrite, true, chave);
   }
+  // Chave de programa anterior que lança/Symbol não derruba a
+  // compilação: base vazia declarada + sufixo da injeção. Chave sã
+  // segue exata e gigante vira comprimento+hash (identidade sem
+  // inchar o cache; prefixo igual com fim diferente não colide).
+  for (const chaveAnterior of [boom, () => Symbol('x')]) {
+    const mChave = { userData: {}, customProgramCacheKey: chaveAnterior };
+    applyShoreFoam(mChave);
+    assert.equal(mChave.customProgramCacheKey(),
+      '|boas-shore-foam-medium');
+  }
+  const mSa = { userData: {}, customProgramCacheKey: () => 'minha-chave' };
+  applyShoreFoam(mSa);
+  assert.equal(mSa.customProgramCacheKey(),
+    'minha-chave|boas-shore-foam-medium');
+  const giganteA = { userData: {},
+    customProgramCacheKey: () => `${'x'.repeat(100000)}a` };
+  const giganteB = { userData: {},
+    customProgramCacheKey: () => `${'x'.repeat(100000)}b` };
+  applyShoreFoam(giganteA);
+  applyShoreFoam(giganteB);
+  assert.ok(giganteA.customProgramCacheKey().length < 100);
+  assert.notEqual(giganteA.customProgramCacheKey(),
+    giganteB.customProgramCacheKey());
   const ctrl = createShoreFoamController({ get quality() { boom(); } });
   assert.equal(ctrl.snapshot.quality, 'medium');
   assert.ok(Number.isFinite(ctrl.update({ get time() { boom(); } }).intensity));
@@ -705,4 +758,27 @@ test('teto de materiais/grupos do mesh: length absurdo não trava a coleta', () 
   }), [foam]);
 });
 
-console.log(`\n${passed}/18 verdes`);
+test('eco de setor/papel da coleta: identidade sã exata, lixo vale null', () => {
+  // Cru, id gigante inchava o retorno e BigInt/Symbol quebravam o
+  // JSON de quem consome a coleta; acima do teto de 160 vale null
+  // declarado, nunca truncado (prefixo não colide entre setores).
+  const sa = collectFoamMaterials(null, { id: 'setor-1', role: 'water-core' });
+  assert.equal(sa.sector, 'setor-1');
+  assert.equal(sa.role, 'water-core');
+  const noTeto = collectFoamMaterials(null,
+    { id: 'x'.repeat(160), role: 'water-core' });
+  assert.equal(noTeto.sector.length, 160);
+  const gigante = collectFoamMaterials(null,
+    { id: 'x'.repeat(100000), role: 'y'.repeat(100000) });
+  assert.equal(gigante.sector, null);
+  assert.equal(gigante.role, null);
+  const lixo = collectFoamMaterials(null, { id: 10n, role: Symbol('r') });
+  assert.equal(lixo.sector, null);
+  assert.equal(lixo.role, null);
+  assert.doesNotThrow(() => JSON.stringify(lixo));
+  const vazio = collectFoamMaterials(null, { id: '', role: '' });
+  assert.equal(vazio.sector, null);
+  assert.equal(vazio.role, null);
+});
+
+console.log(`\n${passed}/19 verdes`);

@@ -117,7 +117,10 @@ export function criarParticulasSubmersas(THREE, opcoes) {
     // update tardio não ressuscita o Points sobre geometria/material
     // já descartados nem volta a declarar draw call no snapshot.
     if (disposed) return snapshot();
-    blendAtual = typeof blend === 'number' && Number.isFinite(blend)
+    // Número não-NaN satura (mesma régua do alphaParticula do
+    // núcleo): blend infinito apagava o marine snow que o núcleo
+    // declara cheio; NaN/não-número segue superfície declarada.
+    blendAtual = typeof blend === 'number' && !Number.isNaN(blend)
       ? Math.min(1, Math.max(0, blend)) : 0;
     object.visible = blendAtual > 0.01 && p.quantidade > 0;
     if (!object.visible) return snapshot();

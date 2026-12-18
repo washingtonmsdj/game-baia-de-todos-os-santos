@@ -3,7 +3,7 @@
 // Uso: node scripts/test-clima-audio.mjs
 import assert from 'node:assert/strict';
 import { createClimaAudio } from '../src/climaAudio.js';
-import { createAudioBus, instalarUnlockPorGesto, MAX_FALHAS_AUDIO, aplicarParamAudio } from '../src/audioBus.js';
+import { createAudioBus, instalarUnlockPorGesto, MAX_FALHAS_AUDIO, aplicarParamAudio, tetoAmostrasBufferAudio } from '../src/audioBus.js';
 import { createWaterAmbientAudio } from '../src/som-agua-webaudio.mjs';
 import { CLIMAS, resolverClima, climaDaUrl, escalaLuzVida } from '../src/clima.js';
 import { htmlPausa, defaultSettings } from '../src/pauseMenu.js';
@@ -44,6 +44,52 @@ ok('aguardando gesto ate unlock; chuva toca com ganho', () => {
   assert.equal(s.estado, 'tocando');
   assert.ok(s.ganhoAlvo > 0 && s.ganhoAlvo < 0.1);
   assert.equal(ganhos.at(-1), s.ganhoAlvo);
+});
+
+ok('sampleRate absurdo nao dimensiona buffer gigante; sao segue exato', () => {
+  for (const [taxa, esperado] of [[50_000_000, 44100], ['48000', 44100], [48000, 48000], [192000, 192000]]) {
+    const { ctx } = contextoFalso();
+    ctx.sampleRate = taxa;
+    const pedidos = [];
+    ctx.createBuffer = (canais, len, rate) => {
+      pedidos.push({ len, rate });
+      return { getChannelData: () => new Float32Array(4) };
+    };
+    const a = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => ctx });
+    assert.equal(a.unlock().estado, 'tocando');
+    assert.deepEqual(pedidos, [{ len: esperado * 2, rate: esperado }]);
+  }
+});
+
+ok('canal maior que o pedido nao estende o preenchimento do ruido', () => {
+  // Antes: o laco lia o length cru do canal devolvido — pediu
+  // 16 mil amostras (8 kHz x 2 s) e escreveu 2 milhoes (~1 s).
+  const { ctx } = contextoFalso();
+  let escritas = 0;
+  const dados = new Proxy({ length: 2_000_000 }, {
+    set(alvo, chave, valor) {
+      if (chave !== 'length') escritas++;
+      alvo[chave] = valor;
+      return true;
+    },
+  });
+  ctx.createBuffer = () => ({ getChannelData: () => dados });
+  const a = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => ctx });
+  assert.equal(a.unlock().estado, 'tocando');
+  assert.equal(escritas, 16000);
+  // Regressão: length fora do domínio valia cru no Math.min — total
+  // negativo/NaN (buffer silencioso) e BigInt/getter hostil lançando.
+  assert.equal(tetoAmostrasBufferAudio({ length: 50 }, 100), 50);
+  assert.equal(tetoAmostrasBufferAudio({ length: 500 }, 100), 100);
+  assert.equal(tetoAmostrasBufferAudio({ length: 50.7 }, 100), 50);
+  for (const dadosRuins of [{ length: -5 }, { length: NaN }, { length: '50' },
+    { length: 10n }, { length: Infinity }, null, undefined,
+    { get length() { throw new Error('boom'); } }]) {
+    assert.equal(tetoAmostrasBufferAudio(dadosRuins, 100), 0);
+  }
+  for (const pedidoRuim of [NaN, -1, Infinity, '100']) {
+    assert.equal(tetoAmostrasBufferAudio({ length: 50 }, pedidoRuim), 0);
+  }
 });
 
 ok('sair da chuva zera o ganho; voltar restaura', () => {
@@ -160,6 +206,44 @@ ok('falha fecha parcial, sucesso limpa erro, desiste apos teto', () => {
   for (let i = 0; i < MAX_FALHAS_AUDIO + 2; i++) morto.garantir();
   assert.equal(morto.snapshot().falhas, MAX_FALHAS_AUDIO);
   assert.equal(morto.snapshot().desistiu, true);
+});
+
+ok('compressor que lanca cai no direto declarado, sem matar o bus', () => {
+  // Regressão: compressor é opcional (ausente = master direto no
+  // destination), mas createDynamicsCompressor/connect lançando
+  // derrubava o garantir() inteiro — contexto fechado a cada
+  // gesto e desistência após o teto, chuva+água mudas p/ sempre.
+  for (const quebrar of [
+    (ctx) => { ctx.createDynamicsCompressor = () => { throw new Error('sem compressor'); }; },
+    (ctx) => {
+      Object.defineProperty(ctx, 'createDynamicsCompressor', {
+        get() { throw new Error('getter hostil'); },
+      });
+    },
+    (ctx) => {
+      ctx.createDynamicsCompressor = () => ({
+        connect() { throw new Error('connect quebrou'); }, disconnect() {},
+      });
+    },
+  ]) {
+    let fechados = 0;
+    const bus = createAudioBus({ createContext: () => {
+      const ctx = contextoCompleto();
+      const fechar = ctx.close.bind(ctx);
+      ctx.close = () => { fechados++; fechar(); };
+      quebrar(ctx);
+      return ctx;
+    } });
+    assert.equal(bus.garantir(), true);
+    assert.equal(bus.snapshot().compressor, false);
+    assert.equal(bus.snapshot().erro, null);
+    assert.equal(fechados, 0); // contexto são não é fechado
+    bus.dispose();
+  }
+  // São segue com compressor, exato.
+  const sao = createAudioBus({ createContext: () => contextoCompleto() });
+  assert.equal(sao.garantir(), true);
+  assert.equal(sao.snapshot().compressor, true);
 });
 
 ok('listener de gesto removido apos unlock (sem resume por tecla)', () => {
@@ -320,11 +404,30 @@ ok('origem de suspensao malformada vale o padrao e nao prende o bus', () => {
   bus.suspender('clima'); bus.suspender('agua');
   assert.equal(bus.retomar('clima').suspenso, true);
   assert.equal(bus.retomar('agua').suspenso, false);
-  // Origem gigante trunca no teto de 160 dos dois lados: snapshot
-  // não incha e retomar com o mesmo texto libera.
+  // Origem acima do teto de 160 vale a padrão declarada, nunca
+  // truncada: duas distintas com o mesmo prefixo de 160 fundiam
+  // numa só e retomar uma liberava a outra ainda pausada. No teto
+  // exato segue distinta; gigante declara 'bus' e retomar libera.
+  const tetoA = 'x'.repeat(159) + 'A';
+  const tetoB = 'x'.repeat(159) + 'B';
+  bus.suspender(tetoA); bus.suspender(tetoB);
+  assert.equal(bus.retomar(tetoB).suspenso, true);
+  assert.equal(bus.retomar(tetoA).suspenso, false);
   const gigante = 'y'.repeat(100000);
-  assert.deepEqual(bus.suspender(gigante).suspensoes, ['y'.repeat(160)]);
+  assert.deepEqual(bus.suspender(gigante).suspensoes, ['bus']);
   assert.equal(bus.retomar(gigante).suspenso, false);
+  // Origens distintas sem teto cresciam o conjunto e cada
+  // suspender() espalhava a lista inteira no snapshot (quadrático:
+  // 200 mil origens não fecharam em 20 s). Teto de 256: a 257ª não
+  // entra, o bus segue suspenso pelas registradas e retomar todas
+  // libera; origem registrada segue idempotente no teto.
+  for (let i = 0; i < 300; i++) bus.suspender(`origem-${i}`);
+  assert.equal(bus.snapshot().suspensoes.length, 256);
+  assert.equal(bus.snapshot().suspenso, true);
+  assert.equal(bus.suspender('origem-0').suspensoes.length, 256);
+  for (let i = 0; i < 300; i++) bus.retomar(`origem-${i}`);
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.deepEqual(bus.snapshot().suspensoes, []);
 });
 
 ok('gesto com aoDesbloquear lancando remove listeners mesmo assim', () => {
@@ -518,6 +621,14 @@ ok('opções null caem no padrão declarado (bus/chuva/climaDaUrl)', () => {
   assert.equal(climaDaUrl({ get: () => 'chuva' }), null);
   assert.equal(climaDaUrl({ get() { throw new Error('x'); } }), null);
   assert.equal(climaDaUrl(new URLSearchParams('clima=chuva')), 'chuva');
+  // Proxy revogado lançava no instanceof cru; params real atrás de
+  // proxy com get hostil idem. Ilegível vale sem trava declarada.
+  const revogado = Proxy.revocable({}, {}); revogado.revoke();
+  assert.equal(climaDaUrl(revogado.proxy), null);
+  const hostil = new Proxy(new URLSearchParams('clima=chuva'), {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(climaDaUrl(hostil), null);
 });
 
 ok('getter hostil nas opções vale o padrão do campo (bus/chuva/gesto)', () => {
@@ -752,6 +863,89 @@ ok('valor lançado ilegível vira erro declarado (bus e chuva)', () => {
   n++; console.log('ok resume rejeitado ilegível declara erro sem unhandled');
 }
 
+// Rejeição assíncrona fora do resume vazava unhandled: close() do
+// parcial no garantir() (rejeita se o SO já fechou) e método do
+// bus injetado que devolve promise rejeitada. Agora absorvida e
+// declarada no snapshot, mesma régua do throw síncrono.
+{
+  const parcial = createAudioBus({ createContext: () => ({
+    state: 'running', destination: {},
+    createGain() { throw new Error('sem ganho'); },
+    close() { return Promise.reject(new Error('ja fechado')); },
+  }) });
+  assert.equal(parcial.garantir(), false);
+  assert.match(parcial.snapshot().erro, /sem ganho/);
+  const busAsync = {
+    garantir: () => Promise.reject(new Error('garantir async boom')),
+    suspender: () => Promise.reject(new Error('suspender async boom')),
+    retomar: () => {}, setMuted: () => {},
+    snapshot: () => ({ estado: 'running' }),
+    dispose: () => {}, contexto: null, entrada: null,
+  };
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus: busAsync });
+  assert.equal(chuva.unlock().estado, 'aguardando-gesto');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(chuva.snapshot().erro, /garantir async boom/);
+  chuva.suspender();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(chuva.snapshot().erro, /suspender async boom/);
+  n++; console.log('ok rejeicao assincrona absorvida e declarada sem unhandled');
+}
+
+// O ciclo da promise do resume/suspend fecha dos dois lados:
+// sucesso posterior limpa o erro da rejeição anterior (snapshot
+// 'running' com erro velho p/ sempre), rejeição tardia de tentativa
+// antiga não suja o sucesso da nova e a derivada de thenable
+// hostil não vaza unhandled.
+{
+  const { ctx } = contextoFalso();
+  ctx.state = 'suspended';
+  let resumes = 0;
+  ctx.resume = () => {
+    resumes++;
+    if (resumes === 1) return Promise.reject(new Error('negado pelo SO'));
+    ctx.state = 'running';
+    return Promise.resolve();
+  };
+  const bus = createAudioBus({ createContext: () => ctx });
+  assert.equal(bus.garantir(), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(bus.snapshot().erro, /negado pelo SO/);
+  assert.equal(bus.garantir(), true); // gesto novo: resume são
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(bus.snapshot().estado, 'running');
+  assert.equal(bus.snapshot().erro, null);
+  // Tentativa antiga rejeitando depois do sucesso da nova: idem.
+  const { ctx: ctx2 } = contextoFalso();
+  ctx2.state = 'suspended';
+  const pendentes = [];
+  ctx2.resume = () => new Promise((resolve, reject) => {
+    pendentes.push({ resolve, reject });
+  });
+  const bus2 = createAudioBus({ createContext: () => ctx2 });
+  bus2.garantir(); // resume 1 pendente
+  bus2.garantir(); // resume 2 pendente (vigente)
+  ctx2.state = 'running';
+  pendentes[1].resolve();
+  await new Promise((r) => setTimeout(r, 0));
+  pendentes[0].reject(new Error('rejeicao tardia'));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(bus2.snapshot().estado, 'running');
+  assert.equal(bus2.snapshot().erro, null);
+  // Thenable hostil cuja derivada rejeita: absorvida, sem unhandled
+  // (o processo cairia aqui se vazasse) e sem erro fingido.
+  const { ctx: ctx3 } = contextoFalso();
+  ctx3.state = 'suspended';
+  ctx3.resume = () => ({
+    then: () => Promise.reject(new Error('derivada rejeitada')),
+  });
+  const bus3 = createAudioBus({ createContext: () => ctx3 });
+  assert.equal(bus3.garantir(), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(bus3.snapshot().erro, null);
+  n++; console.log('ok sucesso limpa erro do resume e tardia nao suja');
+}
+
 
 ok('parametro/contexto que quebra apos unlock nao lanca no setClima/snapshot', () => {
   // Regressão: idem água — ganho da chuva e ctx.state crus lançavam
@@ -773,6 +967,79 @@ ok('parametro/contexto que quebra apos unlock nao lanca no setClima/snapshot', (
   assert.equal(snap.estado, 'suspenso'); // sem prova de running, nao finge tocando
   assert.doesNotThrow(() => JSON.stringify(snap));
   a.dispose();
+});
+
+ok('estado de contexto inventado/gigante nao vaza cru no snapshot', () => {
+  // Regressão: estadoContextoAudio aceitava texto qualquer — estado
+  // inventado fingia proveniência e texto de 1 milhão de caracteres
+  // saía duplicado (estado+contexto) no snapshot do bus.
+  for (const estado of ['tocando-inventado', 'x'.repeat(1_000_000)]) {
+    const { ctx } = contextoFalso();
+    ctx.state = estado;
+    ctx.resume = () => Promise.resolve(); // não "conserta" p/ running
+    const bus = createAudioBus({ createContext: () => ctx });
+    assert.equal(bus.garantir(), true);
+    const snap = bus.snapshot();
+    assert.equal(snap.estado, 'desconhecido');
+    assert.equal(snap.contexto, 'desconhecido');
+    assert.ok(JSON.stringify(snap).length < 1000);
+    bus.dispose();
+  }
+  // Vocabulário real segue exato, inclusive o 'interrupted' do Safari.
+  const { ctx } = contextoFalso();
+  ctx.state = 'interrupted';
+  ctx.resume = () => Promise.resolve();
+  const bus = createAudioBus({ createContext: () => ctx });
+  assert.equal(bus.garantir(), true);
+  assert.equal(bus.snapshot().contexto, 'interrupted');
+  bus.dispose();
+});
+
+ok('estado/contexto inventados do bus injetado nao vazam no snapshot saneado', () => {
+  // Regressão: o snapshot saneado só capava o texto — bus injetado
+  // declarando estado 'tocando' (nem é estado do bus) e contexto
+  // inventado saía cru nas duas fontes fingindo proveniência, com
+  // as fontes ainda aguardando gesto. Vocabulário do contrato ou
+  // 'desconhecido' declarado; contexto ausente segue null.
+  const busCom = (snap) => ({
+    garantir: () => true, suspender: () => ({}), retomar: () => ({}),
+    setMuted: () => ({}), snapshot: () => snap, dispose: () => ({}),
+    contexto: null, entrada: null,
+  });
+  const inventado = busCom({
+    enabled: true, estado: 'tocando', contexto: 'running-inventado',
+    muted: false, suspenso: false, suspensoes: [], compressor: true,
+    erro: null, falhas: 0, desistiu: false,
+  });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus: inventado });
+  assert.equal(chuva.snapshot().bus.estado, 'desconhecido');
+  assert.equal(chuva.snapshot().bus.contexto, 'desconhecido');
+  chuva.dispose();
+  const agua = createWaterAmbientAudio({ bus: inventado });
+  assert.equal(agua.snapshot.bus.estado, 'desconhecido');
+  assert.equal(agua.snapshot.bus.contexto, 'desconhecido');
+  agua.dispose();
+  // Vocabulário do contrato segue exato e ausência segue null.
+  const sao = busCom({
+    enabled: true, estado: 'suspenso', contexto: 'suspended',
+    muted: false, suspenso: true, suspensoes: ['clima'],
+    compressor: false, erro: null, falhas: 0, desistiu: false,
+  });
+  const chuvaSao = createClimaAudio({ enabled: true, clima: 'chuva', bus: sao });
+  assert.equal(chuvaSao.snapshot().bus.estado, 'suspenso');
+  assert.equal(chuvaSao.snapshot().bus.contexto, 'suspended');
+  chuvaSao.dispose();
+  const semContexto = busCom({
+    enabled: true, estado: 'aguardando-gesto', contexto: null,
+    muted: false, suspenso: false, suspensoes: [], compressor: false,
+    erro: null, falhas: 0, desistiu: false,
+  });
+  const chuvaSem = createClimaAudio({
+    enabled: true, clima: 'chuva', bus: semContexto,
+  });
+  assert.equal(chuvaSem.snapshot().bus.estado, 'aguardando-gesto');
+  assert.equal(chuvaSem.snapshot().bus.contexto, null);
+  chuvaSem.dispose();
 });
 
 ok('tau/tempo fora do dominio nao fingem fade aplicado', () => {
@@ -801,5 +1068,34 @@ ok('tau/tempo fora do dominio nao fingem fade aplicado', () => {
   // Caminho são exato: tau/tempo reais passam sem clamp.
   assert.deepEqual(aplicar(0.6, 123.5).chamadas, [[0, 123.5, 0.6]]);
 });
+
+{
+  // Regressão: mudo do bus não aparecia nas fontes — bus nasce
+  // mutado do mudo persistido (main) e a água nem tem opção de mudo
+  // inicial, então chuva declarava 'tocando'/muted:false e água
+  // muted:false/'running' com o master do bus em zero. Mudo
+  // efetivo = intenção local OU bus, nos dois sentidos.
+  const { ctx } = contextoFalso();
+  ctx.createOscillator = () => ({
+    type: '', frequency: { value: 0 }, connect() {}, start() {}, stop() {}, disconnect() {},
+  });
+  const bus = createAudioBus({ enabled: true, muted: true, createContext: () => ctx });
+  const chuva = createClimaAudio({ enabled: true, muted: false, clima: 'chuva', bus });
+  const sChuva = chuva.unlock();
+  assert.equal(sChuva.estado, 'silenciado');
+  assert.equal(sChuva.muted, true);
+  const agua = createWaterAmbientAudio({ quality: 'low', bus });
+  assert.equal((await agua.unlock()).muted, true);
+  // Desmutar o bus devolve as duas sem mexer na intenção local.
+  bus.setMuted(false);
+  assert.equal(chuva.snapshot().estado, 'tocando');
+  assert.equal(chuva.snapshot().muted, false);
+  assert.equal(agua.snapshot.muted, false);
+  // E uma fonte comandando o bus silencia a outra no snapshot dela.
+  chuva.setMuted(true);
+  assert.equal(agua.snapshot.muted, true);
+  chuva.dispose(); agua.dispose(); bus.dispose();
+  n++; console.log('ok mudo do bus aparece nas duas fontes (efetivo)');
+}
 
 console.log(`test-clima-audio ${n}/${n}`);

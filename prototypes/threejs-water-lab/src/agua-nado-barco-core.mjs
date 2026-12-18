@@ -17,23 +17,47 @@ const consulta = (fn, ...args) => {
 const campo = (obj, chave) => {
   try { return obj?.[chave]; } catch { return undefined; }
 };
+// Eco de diagnóstico (motivo/tipo/contexto do restore) com teto de
+// texto de 160, mesma régua dos snapshots irmãos: contexto/motivo/
+// hit de 1 MB do save/consulta saíam crus no retorno e inchavam
+// log/snapshot; não-texto vale o padrão declarado, nunca o cru.
+const textoEco = (v, padrao = null) => (typeof v === 'string'
+  ? v.slice(0, 160) : padrao);
 // Fotografia do estado inteiro (campos extras preservados, como o
 // spread fazia): cada chave enumerável lida uma única vez e
 // protegida — getter hostil/mutante no estado do barco lançava no
 // spread ou validava uma pose e publicava outra. Ilegível vale
 // ausente declarado (chave omitida), nunca exceção; undefined
 // explícito do chamador segue presente, como no spread.
+// Teto de contagem (mesma régua das listas do tema): o passo roda
+// por frame e estado corrompido com milhões de chaves travava a
+// fotografia por segundos a cada frame (sonda: 2M de chaves,
+// 8,3 s num passo). O estado vivo tem 7 campos; acima do teto vale
+// malformado e só os campos conhecidos do barco são fotografados
+// (extras descartados declarados, pose sã segue dirigindo) — nunca
+// truncar a lista em silêncio fingindo estado inteiro. Atribuição
+// via defineProperty: '__proto__' enumerável (JSON) virava o
+// protótipo da foto e injetava speed/pose herdados que o estado
+// não declarou; como chave própria, é só extra preservado.
+export const ESTADO_BARCO_CHAVES_MAX = 256;
+const CAMPOS_BARCO = ['x', 'z', 'heading', 'speed', 'y', 'pitch', 'roll'];
 const fotoEstado = (obj) => {
   const foto = {};
   let chaves = [];
   try { chaves = Reflect.ownKeys(obj ?? {}); } catch { chaves = []; }
-  for (const chave of chaves) {
+  const acimaDoTeto = chaves.length > ESTADO_BARCO_CHAVES_MAX;
+  for (const chave of acimaDoTeto ? CAMPOS_BARCO : chaves) {
     let enumeravel = false;
     try {
       enumeravel = Object.prototype.propertyIsEnumerable.call(obj, chave);
     } catch { enumeravel = false; }
     if (!enumeravel) continue;
-    try { foto[chave] = obj[chave]; } catch { /* ausente declarado */ }
+    try {
+      Object.defineProperty(foto, chave, {
+        value: obj[chave], enumerable: true, writable: true,
+        configurable: true,
+      });
+    } catch { /* ausente declarado */ }
   }
   return foto;
 };
@@ -255,7 +279,8 @@ export function classificarDestinoRestoreAgua(entrada) {
   const x = campo(posicao, 'x') ?? campo(posicao, 0);
   const z = campo(posicao, 'z') ?? campo(posicao, 2);
   const reprova = (motivo, evidencias = null) => ({
-    ok: false, tipo: typeof contexto === 'string' ? contexto : null,
+    ok: false,
+    tipo: contexto === 'agua' || contexto === 'barco' ? contexto : null,
     motivo, evidencias,
   });
   if (contexto !== 'agua' && contexto !== 'barco') return reprova('contexto-nao-aquatico');
@@ -291,8 +316,9 @@ export function classificarDestinoRestoreAgua(entrada) {
   // primitivo ecoável nomeia o hit, o resto é consulta-falhou.
   if (campo(casco, 'ok') !== true) {
     const hit = campo(casco, 'hit');
-    const rotulo = ['string', 'number', 'boolean', 'bigint'].includes(typeof hit)
-      ? hit : 'consulta-falhou';
+    const rotulo = typeof hit === 'string' ? textoEco(hit)
+      : ['number', 'boolean', 'bigint'].includes(typeof hit)
+        ? hit : 'consulta-falhou';
     return reprova(`casco-colide:${rotulo}`, { distanciaBarcoM });
   }
   return { ok: true, tipo: 'barco', motivo: 'barco-em-agua-com-casco-livre',
@@ -324,10 +350,10 @@ export function planejarRestoreAgua(save, prova) {
   const ler = campo;
   const contexto = ler(save, 'contexto');
   if (contexto !== 'agua' && contexto !== 'barco')
-    return { ok: false, contexto: contexto ?? null, motivo: 'contexto-nao-aquatico', contextoRestaurado: 'ape-fallback' };
+    return { ok: false, contexto: null, motivo: 'contexto-nao-aquatico', contextoRestaurado: 'ape-fallback' };
   const provaOk = ler(prova, 'ok');
   const provaTipo = ler(prova, 'tipo');
-  const provaMotivo = ler(prova, 'motivo');
+  const provaMotivo = textoEco(ler(prova, 'motivo'));
   const evidencias = ler(prova, 'evidencias');
   // Prova só vale com ok booleano de verdade (mesma régua do
   // casco?.ok acima): ok:'false'/1/[] truthy posicionava o

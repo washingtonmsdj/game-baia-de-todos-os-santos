@@ -3,6 +3,7 @@
 // recebe texto. Nada aqui aprova terreno/asset: terrain_review, fallback
 // do carro e asset omitido aparecem declarados, nunca como "ok" silencioso.
 import {ruaAtualValida,datasetDoPainel,elementoDoPainel,listaDoPainel,fotografarListaPainel} from './minimapaCorredor.js';
+import {ESCALAS_QUALIDADE} from './qualidadeAdaptativa.js';
 
 const simNao = (v) => (v === true ? 'sim' : v === false ? 'não' : '—');
 // Booleano do snapshot so vale como booleano (mesma regua do
@@ -10,15 +11,20 @@ const simNao = (v) => (v === true ? 'sim' : v === false ? 'não' : '—');
 // — terrain_review, trafego ligado, carro FALLBACK, agua/veiculo
 // ocupado e ERRO de contexto com tudo declarado desligado.
 const ligado = (v) => v === true;
-// Contagens do HUD (setores/quedas/FPS/draw calls) nao sao negativas:
-// valor impossivel e snapshot quebrado, declara '—' em vez de "-5 FPS".
-// Contagem fracionaria/enorme e snapshot quebrado: arredonda e teto
-// de exibicao em vez de "carregando 0.5" / "1e+21 FPS" no painel.
+// Numero do HUD nao e negativo: valor impossivel e snapshot
+// quebrado, declara '—' em vez de "-5 FPS". FPS e taxa (24,6
+// arredonda p/ exibicao) e teto de exibicao barra "1e+21 FPS".
 const numero = (v) =>
   Number.isFinite(v) && v >= 0
     ? (v > 999999 ? '>999999' : String(Math.round(v))) : '—';
-const contagem = (v) =>
-  Number.isFinite(v) && v >= 1 ? Math.floor(v) : 0;
+// Contagem de verdade (quedas/draw calls/triangulos) so vale
+// inteiro >= 0, mesma regua dos setores acima: o produtor so
+// publica inteiro (falls++ do jogador, contagem do renderInfo)
+// e arredondar 0,5 queda / 2,5 draw calls fingia evento/medida
+// que nao existe no painel. Fracionaria declara '—'; o inteiro
+// enorme segue no teto de exibicao declarado do numero().
+const numeroContagem = (v) =>
+  Number.isInteger(v) && v >= 0 ? numero(v) : '—';
 const curto = (v, max = 72) => {
   // Numero nao-finito e snapshot quebrado: "release Infinity" /
   // "agua NaN" no painel fingia estado real.
@@ -96,18 +102,29 @@ export function formatarHudRuntime(snapshot = {}) {
   // Pending idem: e subconjunto dos nao-carregados (mapas
   // disjuntos no produtor), entao loaded + pending > total
   // anunciava "carregando 999" em 11/50 com nivel ok.
+  // Contagem presente mas impossivel (negativa/fracionaria/texto)
+  // idem: o produtor so publica inteiro >= 0, e arredondar 11,5
+  // p/ "12/50" com nivel ok fingia setor que nao existe. Ausente
+  // segue ausente declarado ('—'), sem inconsistencia inventada.
+  const contagemSetores = (v) =>
+    v === undefined || v === null
+      ? null : Number.isInteger(v) && v >= 0 ? v : false;
+  const loadedSetores = contagemSetores(loaded);
+  const totalSetores = contagemSetores(total);
+  const pendingSetores = contagemSetores(pending);
   const setoresInconsistentes =
-    Number.isFinite(loaded) && Number.isFinite(total)
-    && loaded >= 0 && total >= 0
-    && (loaded > total
-      || (Number.isFinite(pending) && pending >= 0
-        && loaded + pending > total));
+    loadedSetores === false || totalSetores === false
+    || pendingSetores === false
+    || (loadedSetores !== null && totalSetores !== null
+      && (loadedSetores > totalSetores
+        || (pendingSetores !== null
+          && loadedSetores + pendingSetores > totalSetores)));
   const linhas = [];
   linhas.push(
-    `release ${rotulo(ler(s, 'release'), '—', 24)} · setores ${numero(loaded)}/${numero(total)}${setoresInconsistentes ? ' (inconsistente)' : ''}` +
+    `release ${rotulo(ler(s, 'release'), '—', 24)} · setores ${numero(loadedSetores)}/${numero(totalSetores)}${setoresInconsistentes ? ' (inconsistente)' : ''}` +
       ` · chão pronto ${simNao(groundReady)} · pronto ${simNao(ready)}` +
-      (contagem(pending) > 0
-        ? ` · carregando ${numero(pending)}`
+      (pendingSetores > 0
+        ? ` · carregando ${numero(pendingSetores)}`
         : ''),
   );
   linhas.push(
@@ -133,12 +150,18 @@ export function formatarHudRuntime(snapshot = {}) {
   const triangles = ler(render, 'triangles');
   const escala = ler(ler(render, 'qualidadeAdaptativa'), 'escala');
   linhas.push(
-    `jogador no chão ${simNao(ler(jogador, 'grounded'))} · quedas ${numero(ler(jogador, 'falls'))}` +
-      ` · ${numero(ler(render, 'fps'))} FPS · ${numero(ler(render, 'calls'))} draw calls` +
-      ` · ${Number.isFinite(triangles) && triangles >= 0 ? `${numero(triangles / 1000)}k tri` : '— tri'}` +
-      // Escala valida e (0,1] (ESCALAS_QUALIDADE); fora disso e
-      // snapshot quebrado, nao "escala 1e+21".
-      (Number.isFinite(escala) && escala > 0 && escala <= 1
+    `jogador no chão ${simNao(ler(jogador, 'grounded'))} · quedas ${numeroContagem(ler(jogador, 'falls'))}` +
+      ` · ${numero(ler(render, 'fps'))} FPS · ${numeroContagem(ler(render, 'calls'))} draw calls` +
+      ` · ${Number.isInteger(triangles) && triangles >= 0 ? `${numero(triangles / 1000)}k tri` : '— tri'}` +
+      // Escala valida e um degrau do produtor (ESCALAS_QUALIDADE,
+      // SSOT da qualidade adaptativa): faixa continua (0,1]
+      // anunciava "escala 0,99"/"escala 0,01" — degradacao que o
+      // adaptativo nunca emite (1/0,85/0,7) — como estado real do
+      // painel, o mesmo fingimento ja fechado no orcamento de
+      // runtime. Fora dos degraus e snapshot quebrado: some,
+      // como escala ausente. Derivar da tabela faz tier futuro
+      // mais baixo aparecer sozinho (GTX 750 e piso, nao teto).
+      (ESCALAS_QUALIDADE.includes(escala)
         ? ` - escala ${escala.toFixed(2).replace('.', ',')}` : ''),
   );
   const extras = [];

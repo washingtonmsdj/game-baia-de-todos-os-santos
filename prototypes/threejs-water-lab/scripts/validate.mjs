@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJsonEstrito } from './gerar-notices.mjs';
+import { lerPonteiroLfs } from './lfs-pointer-core.mjs';
 
 // Parser estrito SSOT: com JSON.parse cru, chave duplicada fazia a
 // última vencer (ex.: "swimmable":false,"swimmable":true no contrato
@@ -66,9 +67,12 @@ assert(foundation.city.coastline.length > 0, 'foundation coastline is missing');
 const torinoDir = resolve(root, 'public/assets/vehicles/torino-31065');
 const torinoSidecar = await lerJson(resolve(torinoDir, 'onibus_torino_31065_v03.json'));
 const torinoGlbBytes = await readFile(resolve(torinoDir, 'onibus_torino_31065_v03.glb'));
-const torinoCabeca = torinoGlbBytes.subarray(0, 200).toString('utf8');
-const torinoGlbSha = torinoCabeca.startsWith('version https://git-lfs.github.com/spec/v1')
-  ? torinoCabeca.match(/oid sha256:([0-9a-f]{64})/)?.[1]
+// Parser estrito SSOT: cabeçalho de ponteiro + payload arbitrário
+// declarava o oid do sidecar sem o conteúdo conferir (mesma régua do
+// verificador canônico); ponteiro malformado lança nomeado.
+const torinoPonteiro = lerPonteiroLfs(torinoGlbBytes);
+const torinoGlbSha = torinoPonteiro
+  ? torinoPonteiro.oid
   : createHash('sha256').update(torinoGlbBytes).digest('hex');
 assert(torinoSidecar.vehicle_id === production.vehicle.id, 'Torino sidecar vehicle id drifted from production contract');
 assert(torinoSidecar.source_sha256 === production.vehicle.source.sha256,

@@ -329,4 +329,32 @@ ok('foco ped do mesmo lado reprova',()=>{
   assert.equal(prepararSignalNodes(mesmoEndpoint,config).fonte,'fallback-slice');
   n++;console.log(`ok ${n} - nos de espera invertidos na lista seguem validos; mesmo endpoint reprova`);
 }
+{
+  // Texto gigante e arvore ramificada nao abrem o gate nem incham o
+  // snapshot: aviso/id/schema de 1 MB aprovavam (resumo/erro de
+  // 1.000.431/1.000.019 caracteres) e recipiente dentro do teto de
+  // itens/profundidade ainda explodia no total de nos. Acima do teto
+  // vale ilegivel nomeado e cai no fallback; dado real segue exato.
+  for(const mut of [
+    d=>{d.avisos=['x'.repeat(100000)];},
+    d=>{d.nodes.push({id:'y'.repeat(100000),kind:'extra',position:[0,0,0]});},
+    d=>{d.schema='z'.repeat(100000);},
+    d=>{d.erros=['e'.repeat(100000)];},
+    d=>{d['k'.repeat(100000)]=1;},
+  ]){const d=clone(doc);mut(d);
+    const v=validarSignalNodes(d,config);
+    assert.equal(v.ok,false);
+    assert.ok(v.erros.join(';').length<1000,'erro sem eco gigante');
+    const gate=prepararSignalNodes(d,config);
+    assert.equal(gate.fonte,'fallback-slice');
+    assert.ok(JSON.stringify(gate.resumo).length<5000,'resumo sem texto gigante');}
+  const arvore=(prof)=>prof===0?1:Array.from({length:20},()=>arvore(prof-1));
+  const ramificado=clone(doc);ramificado.extra=arvore(5);
+  const t0=Date.now();
+  assert.equal(validarSignalNodes(ramificado,config).ok,false);
+  assert.ok(Date.now()-t0<5000,'orcamento total de nos barra a arvore');
+  assert.equal(prepararSignalNodes(ramificado,config).fonte,'fallback-slice');
+  assert.equal(validarSignalNodes(doc,config,doc.provenance.source_sha256).ok,true);
+  n++;console.log(`ok ${n} - texto gigante/arvore ramificada nao abrem o gate nem incham o resumo`);
+}
 console.log(`${n}/${n} verdes`);
