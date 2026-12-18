@@ -18,6 +18,20 @@ import { criarEstadoAnimacaoAvatar, passoAnimacaoAvatar, atualizarRumo,
 // frente ⇒ tronco/cabeça (topo acima do pivô) usam rotation.x = −pitch
 // e membros (abaixo do pivô) rotation.x = +pitch.
 
+// Leitura protegida campo a campo, uma unica vez por campo — mesma
+// regua da capsula/top-down: getter hostil em posicao/opcoes
+// derrubava o update inteiro com o erro cru, apagando o campo sao
+// ao lado. Campo ilegivel vale ausente (padrao declarado dele).
+const lerAvatar = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const vetorAvatar = (v) => {
+  let ehArray = false;
+  try { ehArray = Array.isArray(v); } catch { /* ilegivel: nao amostra */ }
+  return [lerAvatar(v, ehArray ? 0 : 'x'), lerAvatar(v, ehArray ? 1 : 'y'),
+    lerAvatar(v, ehArray ? 2 : 'z')];
+};
+
 const mat = (cor, roughness = 0.6) =>
   new THREE.MeshStandardMaterial({ color: cor, roughness });
 const caixa = (l, a, p, material, y) => {
@@ -104,26 +118,43 @@ export function createAvatarArticulado(scene) {
       // dispose terminal (igual a capsula): update tardio nao
       // ressuscita grupo removido com recursos descartados.
       if (disposed) return;
-      // Opcoes null = padrao declarado (igual a capsula, que ignora
-      // opcoes): ler .velocidade de null lancava e derrubava o quadro.
-      opcoes ??= {};
+      // Fotografia das opcoes: cada campo lido 1x protegido (null/
+      // hostil vale o padrao declarado dele, sao ao lado preservado).
+      const op = {
+        velocidade: lerAvatar(opcoes, 'velocidade'),
+        yawForcado: lerAvatar(opcoes, 'yawForcado'),
+        miraBlend: lerAvatar(opcoes, 'miraBlend'),
+        yawCamera: lerAvatar(opcoes, 'yawCamera'),
+        avatarSegueCameraParado: lerAvatar(opcoes, 'avatarSegueCameraParado'),
+        grounded: lerAvatar(opcoes, 'grounded'),
+        velocityY: lerAvatar(opcoes, 'velocityY'),
+        modoAgua: lerAvatar(opcoes, 'modoAgua'),
+      };
       group.visible = visible === true; // 'false' coagido mostrava o avatar
       if (!position) return;
-      const [x, y, z] = Array.isArray(position)
-        ? position : [position.x, position.y, position.z];
+      const [x, y, z] = vetorAvatar(position);
       // Finito não basta (tetos da câmera: 50 km/5 km): posição
       // absurda punha o grupo a 1e308 m e envenenava âncora/última
       // posição; fora da régua não amostra, igual ao NaN.
       if (![x, y, z].every(Number.isFinite)
         || Math.abs(x) > 50000 || Math.abs(y) > 5000
         || Math.abs(z) > 50000) return;
+      // Mesma faixa do núcleo/cameraModos (0..0,25 s): o piso de
+      // 1 ms fazia dt 0/negativo/quebrado — que o cameraModos já
+      // entrega como 0 — animar e girar o avatar quadro a quadro
+      // sem tempo passar (600 quadros dt 0 = marcha "correr" e
+      // 1 rad de virada). Sem dt provado, posição/visibilidade
+      // sincronizam e pose/rumo ficam; omitido segue o padrão
+      // 1/60 do parâmetro.
       const passo = Math.min(0.25,
-        Math.max(Number.isFinite(dt) ? dt : 1 / 60, 0.001));
+        Math.max(Number.isFinite(dt) ? dt : 0, 0));
 
       // Velocidade: explícita do integrador ou derivada do delta.
-      let velocidade = opcoes.velocidade;
+      // Sem passo não há delta por tempo: derivada vale 0, nunca
+      // Infinity/NaN da divisão por zero.
+      let velocidade = op.velocidade;
       if (!Number.isFinite(velocidade)) {
-        velocidade = ultimaPos
+        velocidade = ultimaPos && passo > 0
           ? Math.hypot(x - ultimaPos[0], z - ultimaPos[2]) / passo : 0;
         if (velocidade > 30) velocidade = 0; // teleporte não vira corrida
       }
@@ -139,22 +170,22 @@ export function createAvatarArticulado(scene) {
       // resetavam a âncora todo quadro e o avatar deslizava sem
       // virar): só número finito força; resto cai na âncora, igual
       // ao decidirYawForcado do núcleo.
-      const yawExplicito = Number.isFinite(opcoes.yawForcado)
-        ? opcoes.yawForcado : null;
+      const yawExplicito = Number.isFinite(op.yawForcado)
+        ? op.yawForcado : null;
       const yawForcado = yawExplicito ?? decidirYawForcado({
-        miraBlend: opcoes.miraBlend ?? 0,
-        yawCamera: opcoes.yawCamera ?? 0,
+        miraBlend: op.miraBlend ?? 0,
+        yawCamera: op.yawCamera ?? 0,
         velocidade,
-        avatarSegueCameraParado: opcoes.avatarSegueCameraParado ?? false,
+        avatarSegueCameraParado: op.avatarSegueCameraParado ?? false,
       });
       if (Number.isFinite(yawForcado) && (yawExplicito != null
-        || Number.isFinite(opcoes.yawCamera))) {
+        || Number.isFinite(op.yawCamera))) {
         // yaw da câmera → rumo do grupo (frente local −Z).
         const alvo = yawForcado + Math.PI;
         // Primeiro quadro também passa pelo núcleo: adotar o alvo
         // cru gravava heading 1e308 sem volta (normalizarRumo lá).
         heading = atualizarRumo(heading ?? alvo, alvo, passo,
-          Number.isFinite(opcoes.miraBlend) && opcoes.miraBlend > 0.5
+          Number.isFinite(op.miraBlend) && op.miraBlend > 0.5
             ? PARAMETROS_ANIM_AVATAR.taxaRumoMirando
             : PARAMETROS_ANIM_AVATAR.taxaRumoAndando);
         headingAlvo = heading;
@@ -174,10 +205,10 @@ export function createAvatarArticulado(scene) {
 
       const pose = passoAnimacaoAvatar(anim, {
         dt: passo, velocidade,
-        grounded: opcoes.grounded ?? true,
-        velocityY: opcoes.velocityY ?? 0,
-        miraBlend: opcoes.miraBlend ?? 0,
-        modoAgua: opcoes.modoAgua ?? null,
+        grounded: op.grounded ?? true,
+        velocityY: op.velocityY ?? 0,
+        miraBlend: op.miraBlend ?? 0,
+        modoAgua: op.modoAgua ?? null,
       });
       ultimaPose = pose;
       quadril.position.y = 0.92 + pose.quadrilY;

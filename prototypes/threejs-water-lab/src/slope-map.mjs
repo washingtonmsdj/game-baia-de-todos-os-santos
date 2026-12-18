@@ -25,6 +25,21 @@ export const SLOPE_MAP_PADRAO = Object.freeze({
   slopeRmsAlvo: 0.42, // RMS de |slope| do tile, antes dos pesos do shader
 });
 
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// núcleos irmãos da água): o spread cru das opções derrubava a
+// geração com getter hostil — inclusive em chave desconhecida que
+// o gerador nem lê — apagando o campo são ao lado, e proxy revogado
+// lançava no ownKeys. Campo ilegível vale ausente (padrão declarado
+// dele); explícito inválido segue reprovando nomeado abaixo.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Valor inválido na mensagem sem invocar conversão do chamador:
+// Symbol/objeto com toString hostil trocava o erro nomeado por
+// TypeError/boom opaco.
+const descrever = (v) => (typeof v === 'number' || typeof v === 'string'
+  ? v : typeof v);
+
 // LCG determinístico (mesma textura em todo boot/máquina).
 function criarRng(semente) {
   let estado = semente >>> 0;
@@ -52,23 +67,31 @@ function componentes({ semente }) {
   return lista;
 }
 
-export function gerarSlopeMap(opcoes = {}) {
-  const { tamanho, semente, slopeRmsAlvo } = { ...SLOPE_MAP_PADRAO, ...opcoes };
+export function gerarSlopeMap(opcoes) {
+  // Só ausente/ilegível (undefined) cai no padrão: null explícito
+  // segue inválido nomeado, como no spread anterior.
+  const comPadrao = (campo) => {
+    const v = ler(opcoes, campo);
+    return v === undefined ? SLOPE_MAP_PADRAO[campo] : v;
+  };
+  const tamanho = comPadrao('tamanho');
+  const semente = comPadrao('semente');
+  const slopeRmsAlvo = comPadrao('slopeRmsAlvo');
   // Teto do domínio declarado (512 = tier high): sem ele, tamanho
   // gigante passava no gate e a geração no boot travava/OOM —
   // 2048 já leva segundos, 65536+ não retorna. Fail-closed nomeado.
   if (!Number.isInteger(tamanho) || tamanho < 16 || tamanho > 512
     || (tamanho & (tamanho - 1)) !== 0) {
-    throw new Error(`slope-map: tamanho deve ser potência de 2 em 16..512, veio ${tamanho}`);
+    throw new Error(`slope-map: tamanho deve ser potência de 2 em 16..512, veio ${descrever(tamanho)}`);
   }
   // RMS 0/negativo/NaN gerava escala 0/NaN e RG todo 0 no shader
   // (slope -escala em todo texel); semente quebrada idem. Fail-closed
   // nomeado, como o tamanho — tier de qualidade não inventa mapa.
   if (!Number.isFinite(slopeRmsAlvo) || slopeRmsAlvo <= 0 || slopeRmsAlvo > 2) {
-    throw new Error(`slope-map: slopeRmsAlvo deve ser (0,2], veio ${slopeRmsAlvo}`);
+    throw new Error(`slope-map: slopeRmsAlvo deve ser (0,2], veio ${descrever(slopeRmsAlvo)}`);
   }
   if (!Number.isFinite(semente)) {
-    throw new Error(`slope-map: semente deve ser finita, veio ${semente}`);
+    throw new Error(`slope-map: semente deve ser finita, veio ${descrever(semente)}`);
   }
   const comps = componentes({ semente });
   const total = tamanho * tamanho;
@@ -128,7 +151,7 @@ export function gerarSlopeMap(opcoes = {}) {
   // todo texel) sem erro. Sem escala provada, reprova nomeado.
   if (!(escalaSlope > 0) || !(escalaVariancia > 0)
     || !Number.isFinite(escalaSlope) || !Number.isFinite(escalaVariancia)) {
-    throw new Error(`slope-map: slopeRmsAlvo sem escala representável, veio ${slopeRmsAlvo}`);
+    throw new Error(`slope-map: slopeRmsAlvo sem escala representável, veio ${descrever(slopeRmsAlvo)}`);
   }
   const dados = new Uint8Array(total * 4);
   const faixaAltura = alturaMax - alturaMin || 1;
@@ -156,33 +179,45 @@ export function decodificarTexel(mapa, i, j) {
   // absurdos, e escala negativa/gigante invertia/amplificava o slope
   // (mesma régua do campoCostaValido). Tetos generosos sobre o
   // gerador (RMS ≤2: escala observada ≤~7,2 e variância ≤~52).
-  let valido = false;
+  // Fotografia única protegida: getter mutante de tamanho/escala
+  // validava um mapa e decodificava outro (tamanho relido 5× entre
+  // conferir e indexar); hostil vale o zero declarado.
+  const tamanho = ler(mapa, 'tamanho');
+  const dados = ler(mapa, 'dados');
+  const escalaSlope = ler(mapa, 'escalaSlope');
+  const escalaVariancia = ler(mapa, 'escalaVariancia');
+  const zero = { slopeX: 0, slopeZ: 0, quebra: 0, variancia: 0 };
+  // `dados` proxy/revogado passa no instanceof (ou lança nele) e
+  // lança no length/índice por falta de slot interno: ilegível
+  // vale o mesmo zero declarado, nunca o erro cru.
+  let valido;
   try {
-    valido = Boolean(mapa) && Number.isInteger(mapa.tamanho)
-      && mapa.tamanho >= 1 && mapa.tamanho <= 512
-      && (mapa.dados instanceof Uint8Array
-        || mapa.dados instanceof Uint8ClampedArray)
-      && mapa.dados.length >= mapa.tamanho * mapa.tamanho * 4
+    valido = Number.isInteger(tamanho)
+      && tamanho >= 1 && tamanho <= 512
+      && (dados instanceof Uint8Array || dados instanceof Uint8ClampedArray)
+      && dados.length >= tamanho * tamanho * 4
       && Number.isFinite(i) && Number.isFinite(j)
-      && Number.isFinite(mapa.escalaSlope)
-      && mapa.escalaSlope > 0 && mapa.escalaSlope <= 16
-      && Number.isFinite(mapa.escalaVariancia)
-      && mapa.escalaVariancia >= 0 && mapa.escalaVariancia <= 256;
-  } catch { valido = false; }
-  if (!valido) {
-    return { slopeX: 0, slopeZ: 0, quebra: 0, variancia: 0 };
-  }
+      && Number.isFinite(escalaSlope)
+      && escalaSlope > 0 && escalaSlope <= 16
+      && Number.isFinite(escalaVariancia)
+      && escalaVariancia >= 0 && escalaVariancia <= 256;
+  } catch { return zero; }
+  if (!valido) return zero;
   i = Math.trunc(i); j = Math.trunc(j);
-  const { tamanho, dados, escalaSlope, escalaVariancia } = mapa;
   const idx = (((j % tamanho) + tamanho) % tamanho) * tamanho
     + (((i % tamanho) + tamanho) % tamanho);
-  const slopeX = (dados[idx * 4] / 255 - 0.5) * 2 * escalaSlope;
-  const slopeZ = (dados[idx * 4 + 1] / 255 - 0.5) * 2 * escalaSlope;
-  const quadradoMedio = (dados[idx * 4 + 3] / 255) * escalaVariancia;
+  let texel;
+  try {
+    texel = [dados[idx * 4], dados[idx * 4 + 1],
+      dados[idx * 4 + 2], dados[idx * 4 + 3]];
+  } catch { return zero; }
+  const slopeX = (texel[0] / 255 - 0.5) * 2 * escalaSlope;
+  const slopeZ = (texel[1] / 255 - 0.5) * 2 * escalaSlope;
+  const quadradoMedio = (texel[3] / 255) * escalaVariancia;
   return {
     slopeX,
     slopeZ,
-    quebra: dados[idx * 4 + 2] / 255,
+    quebra: texel[2] / 255,
     // Num texel isolado var≈0 (E[|s|²]=|s|²); com mip ela cresce.
     variancia: Math.max(0, quadradoMedio - (slopeX ** 2 + slopeZ ** 2)),
   };
@@ -218,24 +253,69 @@ export function lobeGGX(ndh, rugosidade) {
 // DataTexture pronta p/ o shader: repeat + mips + aniso. THREE vem de
 // quem chama p/ o núcleo seguir puro/testável sem three.
 export function criarTexturaSlopeMap(THREE, opcoes) {
-  const { anisotropia = 8, ...geracao } = opcoes ?? {};
-  const mapa = gerarSlopeMap(geracao);
-  const textura = new THREE.DataTexture(
-    mapa.dados, mapa.tamanho, mapa.tamanho, THREE.RGBAFormat);
-  textura.wrapS = THREE.RepeatWrapping;
-  textura.wrapT = THREE.RepeatWrapping;
-  textura.magFilter = THREE.LinearFilter;
-  textura.minFilter = THREE.LinearMipmapLinearFilter;
-  textura.generateMipmaps = true;
-  textura.anisotropy = Number.isFinite(anisotropia)
-    ? Math.min(16, Math.max(1, anisotropia)) : 8;
-  textura.colorSpace = THREE.NoColorSpace;
-  textura.needsUpdate = true;
-  textura.userData.slopeMap = {
+  // Mesma fotografia do gerador: só os campos conhecidos, uma vez
+  // e protegidos — o rest cru lia chave desconhecida hostil e
+  // anisotropia hostil derrubava a textura com o tamanho são ao
+  // lado. Ilegível vale ausente (anisotropia cai no 8 abaixo).
+  const anisotropia = ler(opcoes, 'anisotropia');
+  const mapa = gerarSlopeMap({
+    tamanho: ler(opcoes, 'tamanho'),
+    semente: ler(opcoes, 'semente'),
+    slopeRmsAlvo: ler(opcoes, 'slopeRmsAlvo'),
+  });
+  // Fronteira do adaptador na mesma régua: THREE/constantes lidos
+  // campo a campo, uma única vez e protegidos — getter hostil numa
+  // constante derrubava a criação inteira com o erro cru, e escrita
+  // crua em textura congelada/setter hostil idem, apagando os
+  // campos sãos ao lado. Sem DataTexture utilizável não há textura
+  // a degradar: reprova nomeado (fail-closed), nunca boom opaco.
+  const DataTexture = ler(THREE, 'DataTexture');
+  if (typeof DataTexture !== 'function') {
+    throw new Error('slope-map: THREE.DataTexture indisponível');
+  }
+  const formato = ler(THREE, 'RGBAFormat');
+  const repeat = ler(THREE, 'RepeatWrapping');
+  const linear = ler(THREE, 'LinearFilter');
+  const linearMipmap = ler(THREE, 'LinearMipmapLinearFilter');
+  const semCor = ler(THREE, 'NoColorSpace');
+  let textura;
+  try {
+    textura = new DataTexture(mapa.dados, mapa.tamanho, mapa.tamanho, formato);
+  } catch {
+    throw new Error('slope-map: THREE.DataTexture falhou ao criar a textura');
+  }
+  if (textura === null
+    || (typeof textura !== 'object' && typeof textura !== 'function')) {
+    throw new Error('slope-map: THREE.DataTexture não devolveu textura');
+  }
+  // Escrita protegida campo a campo: a que lança vale não aplicada
+  // declarada, a sã ao lado segue entrando exata.
+  const escrever = (obj, campo, valor) => {
+    try { obj[campo] = valor; return true; } catch { return false; }
+  };
+  escrever(textura, 'wrapS', repeat);
+  escrever(textura, 'wrapT', repeat);
+  escrever(textura, 'magFilter', linear);
+  escrever(textura, 'minFilter', linearMipmap);
+  escrever(textura, 'generateMipmaps', true);
+  escrever(textura, 'anisotropy', Number.isFinite(anisotropia)
+    ? Math.min(16, Math.max(1, anisotropia)) : 8);
+  escrever(textura, 'colorSpace', semCor);
+  escrever(textura, 'needsUpdate', true);
+  const metadados = {
     tamanho: mapa.tamanho,
     escalaSlope: mapa.escalaSlope,
     escalaVariancia: mapa.escalaVariancia,
     slopeRms: mapa.slopeRms,
   };
+  const userData = ler(textura, 'userData');
+  if (userData !== null
+    && (typeof userData === 'object' || typeof userData === 'function')) {
+    escrever(userData, 'slopeMap', metadados);
+  } else {
+    // userData nulo/ilegível: tenta substituir pelo objeto de
+    // metadados; textura congelada segue sem metadado declarado.
+    escrever(textura, 'userData', { slopeMap: metadados });
+  }
   return textura;
 }

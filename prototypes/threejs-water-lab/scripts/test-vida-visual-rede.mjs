@@ -639,6 +639,50 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   }
   assert.equal(sombrasPredioContato(docPredios, null).total, 2,
     'opcoes null derrubou a sombra de predio');
+  // Getter hostil em teto/doc/building_collision/bounds/vertices e
+  // lista revogada derrubavam a vida visual inteira, inclusive o
+  // prédio são ao lado; bounds mutante era relido entre conferir e
+  // deslocar. Ilegível vale padrão/ausente, mutante lido 1×.
+  const saoPredio = { bounds: [[0, 50, 0], [20, 74, 14]] };
+  const hostil = (chave) => Object.defineProperty({}, chave,
+    { get() { throw new Error(`boom-${chave}`); } });
+  const rTeto = sombrasPredioContato(docObstaculos([saoPredio]), hostil('teto'));
+  assert.equal(rTeto.teto, 400, 'teto hostil nao caiu no padrao');
+  assert.equal(rTeto.total, 1, 'teto hostil apagou o predio sao');
+  assert.equal(sombrasPredioContato(hostil('building_collision')).total, 0,
+    'doc hostil nao valeu ausente');
+  assert.equal(sombrasPredioContato(
+    { building_collision: hostil('obstacles') }).total, 0,
+    'building_collision hostil nao valeu ausente');
+  assert.equal(sombrasPredioContato(
+    docObstaculos([hostil('bounds'), saoPredio])).total, 1,
+    'bounds hostil apagou o predio sao ao lado');
+  const boundsIdxHostil = [[0, 50, 0], [20, 74, 14]];
+  Object.defineProperty(boundsIdxHostil[0], '0',
+    { get() { throw new Error('boom-idx'); } });
+  assert.equal(sombrasPredioContato(
+    docObstaculos([{ bounds: boundsIdxHostil }, saoPredio])).total, 1,
+    'indice hostil de bounds apagou o predio sao ao lado');
+  const rVertices = sombrasPredioContato(docObstaculos([
+    { bounds: [[0, 50, 0], [20, 74, 14]],
+      get vertices() { throw new Error('boom-vertices'); } },
+    saoPredio]));
+  assert.equal(rVertices.total, 2, 'vertices hostil derrubou a sombra');
+  assert.equal(rVertices.lista[0].area, 280,
+    'vertices hostil nao caiu no retangulo dos bounds');
+  const listaRevogada = Proxy.revocable([saoPredio], {});
+  listaRevogada.revoke();
+  assert.equal(sombrasPredioContato(docObstaculos(listaRevogada.proxy)).total, 0,
+    'obstacles revogado nao valeu ausente');
+  let leiturasBounds = 0;
+  const minMutante = [0, 50, 0];
+  Object.defineProperty(minMutante, '0',
+    { get() { return leiturasBounds++ ? 9999 : 0; } });
+  const rMutante = sombrasPredioContato(
+    docObstaculos([{ bounds: [minMutante, [20, 74, 14]] }]));
+  assert.equal(leiturasBounds, 1, 'bounds mutante relido');
+  assert.equal(rMutante.total, 1, 'bounds mutante nao publicou o conferido');
+  assert.deepEqual(rMutante.lista[0].centro, [10, 7]);
   // Fonte: mesh mesclada fora do reflexo, molhado no setClima/snapshot.
   assert.match(fonteVida, /sombras-contato-predios/);
   assert.match(fonteVida, /building_collision-candidate/);
@@ -691,6 +735,32 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
       { x: 0, y: 50, z: 0, braco: true, rotation: NaN }],
     bollards: [{ x: 0, y: 50, z: 0, travessia: true, rotation: Infinity }],
   }).length, 0, 'reflexo de placement invalido');
+  // Getter hostil/mutante no placement: hostil derrubava sombra/
+  // poça/reflexo/copa inteiros (inclusive o são ao lado) e mutante
+  // validava x=0 e publicava a sombra em x=1000. Fotografia única
+  // protegida: ilegível sai, são fica, mutante lido 1× no validado.
+  const { familiaCopaArvore, corCopaArvore } = await import('../src/visualLife.js');
+  const hostil = { get x() { throw new Error('boom'); }, y: 50, z: 0, scale: 1 };
+  assert.equal(sombrasContatoProps(
+    { trees: [hostil, { x: 0, y: 50, z: 0 }] }).length, 1,
+  'getter hostil derrubou a sombra do prop sao');
+  assert.equal(pocasChuvaProps({ planters: [hostil] }).length, 0);
+  assert.equal(reflexosMolhadosProps({ lamps: [
+    { get x() { throw new Error('boom'); }, y: 50, z: 0, braco: true, rotation: 0 },
+  ] }).length, 0);
+  assert.ok(familiaCopaArvore(hostil).tons.includes(corCopaArvore(hostil)),
+    'copa de placement hostil lancou ou saiu da familia');
+  assert.equal(sombrasContatoProps({
+    get trees() { throw new Error('boom'); },
+    lamps: [{ x: 0, y: 50, z: 0 }],
+  }).length, 1, 'lista hostil derrubou as demais categorias');
+  let leiturasX = 0;
+  const mutante = { get x() { leiturasX++; return leiturasX === 1 ? 0 : 1000; },
+    y: 50, z: 0, scale: 1 };
+  const sombraMutante = sombrasContatoProps({ trees: [mutante] });
+  assert.equal(leiturasX, 1, 'placement mutante relido');
+  assert.ok(sombraMutante[0].x < 1,
+    `sombra publicada fora do ponto validado ${sombraMutante[0].x}`);
   // Fonte: 1 InstancedMesh aditivo fora do reflexo planar, so chuva.
   assert.match(fonteVida, /reflexos-molhados-props/);
   assert.match(fonteVida, /AdditiveBlending/);

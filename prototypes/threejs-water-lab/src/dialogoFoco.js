@@ -16,17 +16,31 @@
 export function elementoUtilizavel(el) {
   return el && (typeof el === 'object' || typeof el === 'function') ? el : null;
 }
-export function ligarOuvinte(alvo, evento, fn) {
+// Consulta de sub-elemento das telas (SSOT): querySelector presente
+// mas nao-funcao ('false' truthy, fake/lab), getter que lanca ou
+// consulta que lanca valem sub-elemento ausente declarado — o ?.
+// so protege null/undefined e lancava TypeError/erro cru na
+// criacao, em vez do erro declarado de markup ausente de quem
+// exige o filho (menu inicial) ou do ausente de quem o tolera.
+// Retorno primitivo idem: nao recebe hidden/value/textContent e
+// lancava na primeira escrita do render. Filho sao segue exato.
+export function consultarElemento(el, seletor) {
+  try {
+    if (typeof el?.querySelector !== 'function') return null;
+    return elementoUtilizavel(el.querySelector(seletor));
+  } catch { return null; }
+}
+export function ligarOuvinte(alvo, evento, fn, opcoes) {
   try {
     if (typeof alvo?.addEventListener !== 'function') return false;
-    alvo.addEventListener(evento, fn);
+    alvo.addEventListener(evento, fn, opcoes);
     return true;
   } catch { return false; }
 }
-export function desligarOuvinte(alvo, evento, fn) {
+export function desligarOuvinte(alvo, evento, fn, opcoes) {
   try {
     if (typeof alvo?.removeEventListener !== 'function') return false;
-    alvo.removeEventListener(evento, fn);
+    alvo.removeEventListener(evento, fn, opcoes);
     return true;
   } catch { return false; }
 }
@@ -73,6 +87,128 @@ export function marcarDataset(el, chave, valor) {
 export function lerDataset(alvo, chave) {
   try { return alvo?.dataset?.[chave]; } catch { return undefined; }
 }
+// Escrita de campo do elemento (SSOT das telas): sub-elemento
+// objeto com setter hostil/congelado (fake/lab, DOM reaproveitado)
+// lancava na escrita crua de hidden/disabled/textContent/
+// innerHTML/value/checked/title e derrubava criacao/render
+// inteiro, apagando os campos saos ao lado — a consulta ja
+// valia ausente p/ primitivo, faltava o objeto ilegivel.
+// Campo que lanca vale sem DOM naquele campo; o estado calculado
+// e os vizinhos seguem exatos. Elemento real segue valendo.
+export function escreverCampo(el, chave, valor) {
+  try {
+    if (!elementoUtilizavel(el)) return false;
+    el[chave] = valor;
+    return true;
+  } catch { return false; }
+}
+// Fronteira de opcoes das telas (SSOT pausa/ajuda): objeto plano
+// ou vazio, e cada campo lido uma vez so e protegido — getter que
+// lanca derrubava a criacao na desestruturacao/leitura crua em vez
+// de valer o padrao declarado do campo, sem apagar os demais
+// (mesma regra das settings/modos da ajuda).
+export const objetoOpcoes = (valor) => {
+  // Proxy revogado lanca ate no Array.isArray: ilegivel vale {}
+  // declarado, como primitivo/array, sem derrubar a criacao.
+  try {
+    return valor && typeof valor === 'object' && !Array.isArray(valor) ? valor : {};
+  } catch { return {}; }
+};
+// Lista da fronteira das telas (dicas/anuncios/fila pre-menu):
+// Array.isArray cru lanca em proxy revogado e length/indice com
+// getter hostil derrubava a funcao pura que so devia degradar p/
+// lista vazia/sem o item ilegivel. Fotografia com teto: length
+// lido uma vez, item ilegivel vale undefined (quem le filtra o
+// tipo), sem apagar os itens saos ao lado.
+export const listaOpcoes = (valor) => {
+  try {
+    if (!Array.isArray(valor)) return [];
+    const total = valor.length;
+    if (!Number.isInteger(total) || total < 0) return [];
+    const itens = [];
+    for (let i = 0; i < Math.min(total, 10000); i++) {
+      try { itens.push(valor[i]); } catch { itens.push(undefined); }
+    }
+    return itens;
+  } catch { return []; }
+};
+export const campoOpcoes = (opcoes, chave, padrao) => {
+  try {
+    const valor = opcoes[chave];
+    return valor === undefined ? padrao : valor;
+  } catch { return padrao; }
+};
+// Escrita em storage conferida por releitura (SSOT pausa/menu/
+// save): setItem/removeItem que engole sem lancar (storage
+// quebrado/hostil) declarava sucesso — rodape prometia
+// configuracoes salvas, autosave declarava gravado e Recomecar
+// declarava save apagado com tudo fora do disco (ou o save velho
+// ainda la p/ o Continuar retomar). So vale gravado/apagado o
+// que a releitura prova; ilegivel/divergente vale false
+// declarado, sessao segue em memoria.
+export const gravarStorageConferido = (storage, chave, texto) => {
+  try {
+    if (typeof storage?.setItem !== 'function'
+      || typeof storage?.getItem !== 'function') return false;
+    storage.setItem(chave, texto);
+    return storage.getItem(chave) === texto;
+  } catch { return false; }
+};
+export const apagarStorageConferido = (storage, chave) => {
+  try {
+    if (typeof storage?.removeItem !== 'function'
+      || typeof storage?.getItem !== 'function') return false;
+    storage.removeItem(chave);
+    const restante = storage.getItem(chave);
+    return restante === null || restante === undefined;
+  } catch { return false; }
+};
+// Fronteira de evento das telas (SSOT pausa/ajuda/menu inicial):
+// campo fotografado uma vez e protegido — getter que lanca em
+// target/code/key/repeat/modificador/value/checked derrubava o
+// handler global em vez de valer sem acao/mudanca declarada, e
+// flag coagida ('false' truthy) engolia a tecla (Esc/H/seta).
+// Ilegivel e distinto de ausente: quem le decide (sem mudanca
+// no change, padrao no keydown), sem apagar o campo sao ao lado.
+export const CAMPO_ILEGIVEL = Symbol('campo-ilegivel');
+export const campoEvento = (alvo, chave) => {
+  try { return alvo?.[chave]; } catch { return CAMPO_ILEGIVEL; }
+};
+// preventDefault/stopPropagation so valem funcao de verdade:
+// presente mas nao-funcao ('false' truthy) lancava TypeError no
+// ?.() antes de fechar o painel/mover o foco (mesma regra do
+// trap de Tab abaixo).
+export const impedirEvento = (event, metodo = 'preventDefault') => {
+  try {
+    const fn = event?.[metodo];
+    if (typeof fn !== 'function') return false;
+    fn.call(event);
+    return true;
+  } catch { return false; }
+};
+
+// Documento/ativo/foco do render das telas: ownerDocument com
+// getter hostil, activeElement ilegivel ou focus nao-funcao
+// ('false' truthy) lancavam no render da pausa/ajuda/menu em vez
+// de valer sem foco capturado/devolvido declarado.
+export const documentoElemento = (el) => {
+  const doc = campoEvento(el, 'ownerDocument');
+  return doc && typeof doc === 'object' ? doc : null;
+};
+export const elementoAtivo = (el) => {
+  const doc = documentoElemento(el);
+  if (!doc) return null;
+  const ativo = campoEvento(doc, 'activeElement');
+  return ativo === CAMPO_ILEGIVEL ? null : ativo ?? null;
+};
+export const focarElemento = (alvo) => {
+  try {
+    const fn = alvo?.focus;
+    if (typeof fn !== 'function') return false;
+    fn.call(alvo);
+    return true;
+  } catch { return false; }
+};
 
 const SELETOR_FOCAVEL =
   'button:not([disabled]),select:not([disabled]),textarea:not([disabled]),'

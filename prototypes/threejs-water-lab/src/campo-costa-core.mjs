@@ -14,6 +14,14 @@
 
 export const COAST_FIELD_SCHEMA = 'boas/coast-field-v1';
 
+// Teto de leitura dos segmentos de margem (mesmo valor do
+// SHORE_SEGMENTS_MAX de water.js, que importa este núcleo — a
+// constante mora aqui p/ não criar ciclo): coastline densa real
+// fica na casa de ~150 mil segmentos, então 1 milhão é folga p/
+// cidade maior em qualquer tier (GTX 750 é piso, não teto) sem
+// deixar a fotografia da lista unbounded no boot do setor.
+export const SEGMENTOS_CAMPO_COSTA_MAX = 1_000_000;
+
 // Candidato (NÃO aprovado): extinção de baía turva — vermelho morre
 // primeiro (a ~6 m, pé do cais, sobra ~4% do vermelho e ~38% do azul).
 // Promover só com foto do píer/estaca em ?water=1 (gate humano).
@@ -25,7 +33,9 @@ export const CANDIDATE_COAST_FIELD = Object.freeze({
   cellM: 1.5,            // célula alvo: anel de estaca pede ~1,5 m, não 3,5 m
   maxRes: 512,           // 512² RG8 = 0,5 MB; bounds maiores engrossam a célula
   paddingM: 44,          // além da banda: fora do campo = longe/fundo por construção
-  extincao: [0.55, 0.28, 0.16], // 1/m por canal RGB (Beer–Lambert)
+  // Freeze fundo: array aninhado mutável deixava importador zerar a
+  // extinção do vermelho e invalidar/mudar a candidata p/ todos.
+  extincao: Object.freeze([0.55, 0.28, 0.16]), // 1/m por canal RGB (Beer–Lambert)
   softEdgeM: 0.15,       // alpha 0→cheio nos primeiros 0,15 m de profundidade
   foamDepthM: 0.35,      // espuma de interseção abaixo desta profundidade
   alphaRaso: 0.38,       // alpha no raso (fundo aparece), fundo = 0,99
@@ -36,35 +46,71 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
-export function validateCoastField(doc) {
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// núcleos irmãos da água): getter hostil derrubava validador/óptica/
+// GLSL/criador com boom, e getter mutante validava um valor e usava
+// outro — alphaRaso validado 0,38 publicava alpha 1e308 e softEdgeM
+// mutante gerava literal GLSL inválido (1e+308.0). A fotografia é a
+// config validada E a usada; campo ilegível vale ausente (reprova
+// nomeado no gate / cai no candidato nos consumidores).
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const fotografarExtincao = (valor) => {
+  try {
+    if (!Array.isArray(valor) || valor.length !== 3) return valor;
+  } catch { return undefined; }
+  return [ler(valor, 0), ler(valor, 1), ler(valor, 2)];
+};
+const fotografarConfig = (doc) => ({
+  schema: ler(doc, 'schema'),
+  approved: ler(doc, 'approved'),
+  capDistM: ler(doc, 'capDistM'),
+  capDepthM: ler(doc, 'capDepthM'),
+  cellM: ler(doc, 'cellM'),
+  maxRes: ler(doc, 'maxRes'),
+  paddingM: ler(doc, 'paddingM'),
+  extincao: fotografarExtincao(ler(doc, 'extincao')),
+  softEdgeM: ler(doc, 'softEdgeM'),
+  foamDepthM: ler(doc, 'foamDepthM'),
+  alphaRaso: ler(doc, 'alphaRaso'),
+  capCorrenteMS: ler(doc, 'capCorrenteMS'),
+});
+const configValidaOuCandidata = (config) => {
+  const foto = fotografarConfig(config);
+  return validateCoastField(foto).ok ? foto : CANDIDATE_COAST_FIELD;
+};
+
+export function validateCoastField(docBruto) {
+  const doc = fotografarConfig(docBruto);
   const errors = [];
-  if (!doc || doc.schema !== COAST_FIELD_SCHEMA) errors.push('schema');
+  if (doc.schema !== COAST_FIELD_SCHEMA) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata no
   // snapshot sem gate humano; ausente segue dado antigo (régua
   // da borda-cais), presente só vale booleano de verdade.
-  if (doc?.approved !== undefined && typeof doc.approved !== 'boolean') {
+  if (doc.approved !== undefined && typeof doc.approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
   const inRange = (v, lo, hi) => finite(v) && v >= lo && v <= hi;
-  if (!inRange(doc?.capDistM, 10, 200)) errors.push('capDistM fora 10..200');
-  if (!inRange(doc?.capDepthM, 2, 60)) errors.push('capDepthM fora 2..60');
-  if (!inRange(doc?.cellM, 0.5, 8)) errors.push('cellM fora 0.5..8');
-  if (!Number.isInteger(doc?.maxRes) || !inRange(doc.maxRes, 16, 1024)) {
+  if (!inRange(doc.capDistM, 10, 200)) errors.push('capDistM fora 10..200');
+  if (!inRange(doc.capDepthM, 2, 60)) errors.push('capDepthM fora 2..60');
+  if (!inRange(doc.cellM, 0.5, 8)) errors.push('cellM fora 0.5..8');
+  if (!Number.isInteger(doc.maxRes) || !inRange(doc.maxRes, 16, 1024)) {
     errors.push('maxRes inteiro fora 16..1024');
   }
-  if (!inRange(doc?.paddingM, 0, 200)) errors.push('paddingM fora 0..200');
-  if (!Array.isArray(doc?.extincao) || doc.extincao.length !== 3
+  if (!inRange(doc.paddingM, 0, 200)) errors.push('paddingM fora 0..200');
+  if (!Array.isArray(doc.extincao) || doc.extincao.length !== 3
     || doc.extincao.some((c) => !inRange(c, 0, 3))
     || !(doc.extincao[0] >= doc.extincao[1] && doc.extincao[1] >= doc.extincao[2])) {
     errors.push('extincao [r,g,b] 0..3 com r>=g>=b (vermelho morre primeiro)');
   }
-  if (!inRange(doc?.softEdgeM, 0.01, 1)) errors.push('softEdgeM fora 0.01..1');
+  if (!inRange(doc.softEdgeM, 0.01, 1)) errors.push('softEdgeM fora 0.01..1');
   // >0,05 estrito: igual à borda inicial, smoothstep(0.05,0.05) é
   // indefinido no GLSL e NaN no espelho CPU.
-  if (!inRange(doc?.foamDepthM, 0.051, 2)) errors.push('foamDepthM fora 0.051..2');
-  if (!inRange(doc?.alphaRaso, 0, 1)) errors.push('alphaRaso fora 0..1');
+  if (!inRange(doc.foamDepthM, 0.051, 2)) errors.push('foamDepthM fora 0.051..2');
+  if (!inRange(doc.alphaRaso, 0, 1)) errors.push('alphaRaso fora 0..1');
   // Opcional p/ config antiga sem o campo (default do candidato).
-  if (doc?.capCorrenteMS !== undefined && !inRange(doc.capCorrenteMS, 0.1, 3)) {
+  if (doc.capCorrenteMS !== undefined && !inRange(doc.capCorrenteMS, 0.1, 3)) {
     errors.push('capCorrenteMS fora 0.1..3');
   }
   return { ok: errors.length === 0, errors };
@@ -81,8 +127,12 @@ export function validateCoastField(doc) {
 // de chão (triângulos por célula) não paga o campo inteiro no load.
 // Sem segmentos válidos devolve null: a água segue no proxy antigo.
 export function createCoastField(segments, opcoes) {
-  const { depthAt = null, correnteAt = null, config = CANDIDATE_COAST_FIELD } = opcoes ?? {};
-  const cfg = validateCoastField(config).ok ? config : CANDIDATE_COAST_FIELD;
+  // Opções fotografadas campo a campo: getter hostil em depthAt/
+  // config derrubava o load do setor; ilegível vale ausente.
+  const depthAt = ler(opcoes, 'depthAt') ?? null;
+  const correnteAt = ler(opcoes, 'correnteAt') ?? null;
+  const cfg = configValidaOuCandidata(
+    ler(opcoes, 'config') ?? CANDIDATE_COAST_FIELD);
   // Mesmo teto de sanidade da extração da coastline (distancia-
   // coastline-core/coastCore/water: 50 km): segmento finito absurdo
   // (1e308) que chegue direto aqui envenenava os bounds do campo
@@ -92,8 +142,34 @@ export function createCoastField(segments, opcoes) {
   // absurdo é pulado como ilegível; o válido segue. Lista que não
   // é array (dado malformado) é sem segmento, não lançamento.
   const coordOk = (v) => finite(v) && Math.abs(v) <= 50000;
-  const segs = (Array.isArray(segments) ? segments : []).filter((s) => s
-    && coordOk(s.ax) && coordOk(s.az) && coordOk(s.bx) && coordOk(s.bz));
+  // Segmento fotografado uma vez: getter hostil derrubava o criador
+  // e mutante validava uma coordenada e assava outra.
+  const lista = (() => {
+    try { return Array.isArray(segments) ? segments : []; } catch { return []; }
+  })();
+  // Sem teto de contagem, lista esparsa com length de 50 milhões
+  // travava o boot ~13 s fotografando buraco no .map (elo restante
+  // do teto já fechado nos segmentos de water.js): a leitura para
+  // no teto, o truncamento é declarado no retorno e o válido
+  // dentro dele segue exato. Buraco/não-objeto pula sem fotografia.
+  const totalSegs = ler(lista, 'length');
+  const segmentosTruncados = Number.isInteger(totalSegs)
+    && totalSegs > SEGMENTOS_CAMPO_COSTA_MAX;
+  const segs = [];
+  if (Number.isInteger(totalSegs) && totalSegs >= 0) {
+    const limiteSegs = Math.min(totalSegs, SEGMENTOS_CAMPO_COSTA_MAX);
+    for (let i = 0; i < limiteSegs; i += 1) {
+      const bruto = ler(lista, i);
+      if (!bruto || typeof bruto !== 'object') continue;
+      const s = {
+        ax: ler(bruto, 'ax'), az: ler(bruto, 'az'),
+        bx: ler(bruto, 'bx'), bz: ler(bruto, 'bz'),
+      };
+      if (coordOk(s.ax) && coordOk(s.az) && coordOk(s.bx) && coordOk(s.bz)) {
+        segs.push(s);
+      }
+    }
+  }
   if (!segs.length) return null;
   const { capDistM, capDepthM, cellM, maxRes, paddingM } = cfg;
   const capCorrenteMS = cfg.capCorrenteMS ?? CANDIDATE_COAST_FIELD.capCorrenteMS;
@@ -120,7 +196,7 @@ export function createCoastField(segments, opcoes) {
   const width = Math.min(maxRes, Math.max(2, Math.round((maxX - minX) / cellM)));
   const height = Math.min(maxRes, Math.max(2, Math.round((maxZ - minZ) / cellM)));
   const boxes = segs.map((s) => ({
-    ...s,
+    ax: s.ax, az: s.az,
     minX: Math.min(s.ax, s.bx) - capDistM, maxX: Math.max(s.ax, s.bx) + capDistM,
     minZ: Math.min(s.az, s.bz) - capDistM, maxZ: Math.max(s.az, s.bz) + capDistM,
     dx: s.bx - s.ax, dz: s.bz - s.az,
@@ -166,7 +242,10 @@ export function createCoastField(segments, opcoes) {
       if (correnteAtAtivo) {
         let c = null;
         try { c = correnteAt(x, z); } catch { correnteAtAtivo = false; }
-        if (finite(c?.vx) && finite(c?.vz)) { cvx = c.vx; cvz = c.vz; }
+        // Resultado fotografado: getter hostil/mutante no vetor do
+        // sampler lançava fora do try / validava um vetor e assava outro.
+        const vx = ler(c, 'vx'); const vz = ler(c, 'vz');
+        if (finite(vx) && finite(vz)) { cvx = vx; cvz = vz; }
         if (cvx !== 0 || cvz !== 0) currentSamples += 1;
       }
       const enc = (v) => Math.round(
@@ -181,6 +260,7 @@ export function createCoastField(segments, opcoes) {
   return {
     data, width, height, capDistM, capDepthM, capCorrenteMS,
     segmentCount: segs.length,
+    segmentosTruncados,
     bounds: { minX, minZ, maxX, maxZ },
     texelM: { x: (maxX - minX) / width, z: (maxZ - minZ) / height },
     // Cobertura honesta p/ snapshot: fração dos texels perto da margem
@@ -207,8 +287,25 @@ export function createCoastField(segments, opcoes) {
 // sai saneado/derivado daqui, nunca cru do campo manual.
 export function campoCostaValido(field) {
   try {
-    const { bounds, width, height, data, capDistM, capDepthM } = field ?? {};
-    const capCorrenteMS = field?.capCorrenteMS ?? CANDIDATE_COAST_FIELD.capCorrenteMS;
+    // Fotografia única: bounds/metadados relidos crus deixavam getter
+    // mutante validar um retângulo e a amostra usar outro.
+    const boundsBrutos = ler(field, 'bounds');
+    const bounds = boundsBrutos ? {
+      minX: ler(boundsBrutos, 'minX'), maxX: ler(boundsBrutos, 'maxX'),
+      minZ: ler(boundsBrutos, 'minZ'), maxZ: ler(boundsBrutos, 'maxZ'),
+    } : null;
+    const width = ler(field, 'width');
+    const height = ler(field, 'height');
+    const data = ler(field, 'data');
+    const capDistM = ler(field, 'capDistM');
+    const capDepthM = ler(field, 'capDepthM');
+    const capCorrenteMS = ler(field, 'capCorrenteMS')
+      ?? CANDIDATE_COAST_FIELD.capCorrenteMS;
+    const depthCoverage = ler(field, 'depthCoverage');
+    const segmentCount = ler(field, 'segmentCount');
+    const segmentosTruncados = ler(field, 'segmentosTruncados');
+    const hasDepth = ler(field, 'hasDepth');
+    const hasCurrent = ler(field, 'hasCurrent');
     const coordOk = (v) => finite(v) && Math.abs(v) <= 50200;
     if (!bounds || ![bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ].every(coordOk)
       || !(bounds.maxX > bounds.minX) || !(bounds.maxZ > bounds.minZ)
@@ -227,13 +324,17 @@ export function campoCostaValido(field) {
         x: (bounds.maxX - bounds.minX) / width,
         z: (bounds.maxZ - bounds.minZ) / height,
       },
-      depthCoverage: finite(field.depthCoverage)
-        && field.depthCoverage >= 0 && field.depthCoverage <= 1
-        ? field.depthCoverage : 0,
-      segmentCount: Number.isInteger(field.segmentCount) && field.segmentCount >= 0
-        ? field.segmentCount : 0,
-      hasDepth: field.hasDepth === true,
-      hasCurrent: field.hasCurrent === true,
+      depthCoverage: finite(depthCoverage)
+        && depthCoverage >= 0 && depthCoverage <= 1
+        ? depthCoverage : 0,
+      // Acima do teto de leitura o criador nunca emite: contagem
+      // manual absurda é metadado fingido, vale 0 declarado.
+      segmentCount: Number.isInteger(segmentCount) && segmentCount >= 0
+        && segmentCount <= SEGMENTOS_CAMPO_COSTA_MAX
+        ? segmentCount : 0,
+      segmentosTruncados: segmentosTruncados === true,
+      hasDepth: hasDepth === true,
+      hasCurrent: hasCurrent === true,
     };
   } catch { return null; }
 }
@@ -272,7 +373,7 @@ export function sampleCoastField(field, x, z) {
 // fundo real aparecer pelo blend; fundo é quase opaco), soft edge da
 // interseção e máscara de espuma de interseção (antes do ruído).
 export function opticaProfundidade(depthM, config = CANDIDATE_COAST_FIELD) {
-  const cfg = validateCoastField(config).ok ? config : CANDIDATE_COAST_FIELD;
+  const cfg = configValidaOuCandidata(config);
   const d = finite(depthM) ? Math.max(0, depthM) : cfg.capDepthM;
   const transmitancia = cfg.extincao.map((e) => Math.exp(-d * e));
   return {
@@ -294,7 +395,7 @@ const glslFloat = (v) => {
 // out params. Quem chama decide misturar com o proxy antigo quando o
 // campo está inativo (uCampoAtivo=0 => profundidade = teto => efeito 0).
 export function campoCostaGLSL(config = CANDIDATE_COAST_FIELD) {
-  const cfg = validateCoastField(config).ok ? config : CANDIDATE_COAST_FIELD;
+  const cfg = configValidaOuCandidata(config);
   return /* glsl */`
 vec4 opticaProfundidade(float depthM, out float softEdge, out float espumaIntersecao) {
   vec3 transmitancia = exp(-depthM * vec3(${cfg.extincao.map(glslFloat).join(', ')}));

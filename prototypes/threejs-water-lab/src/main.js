@@ -46,7 +46,7 @@ import {createClimaAudio} from './climaAudio.js';
 import {createAudioBus,instalarUnlockPorGesto} from './audioBus.js';
 import {criarCeuThree,ocultarCeuLegado,criarHookFogSetorCeu} from './ceu-three.mjs';
 import {criarSombraSol,marcarSombras,resolverFlagSombra} from './sombra-three.mjs';
-import {criarCicloDia,atualizarCicloDia,avancarCicloDia,estadoCeuDoCiclo,resumoCicloDia} from './ceu-core.mjs';
+import {criarCicloDia,atualizarCicloDia,avancarCicloDia,estadoCeuDoCiclo,resumoCicloDia,HORA_PADRAO_JOGAVEL,HORA_VITRINE_DOURADA} from './ceu-core.mjs';
 import {criarContratoRestore} from './restoreStreamingCore.mjs';
 import {criarCeuSpike} from './ceu-spike-three.mjs';
 import {CANDIDATE_RAIOS_LENTE} from './raios-lente-core.mjs';
@@ -401,7 +401,13 @@ try {
   // padrao ligado (?ceu=0 volta ao gradiente do visualLife p/ A/B;
   // ?ibl=0/?nuvens=0 tiers, ?hora=0..24). Falha degrada DECLARADA p/
   // ceu legado, nao derruba boot. Luzes sao as do main (sem duplicar).
-  if(ceuResumo.optIn){try{const horaParam=Number(params.get('hora'));ceu=criarCeuThree({scene,renderer,camera,luzSol,luzHemisferio,clima:climaInicial,hora:params.has('hora')&&Number.isFinite(horaParam)?horaParam:null,ibl:params.get('ibl')!=='0',nuvens:params.get('nuvens')!=='0'});ceuResumo.legadoOcultos=ocultarCeuLegado(scene);ceuResumo.materiaisFog=ceu.aplicarFogEmObjeto(scene);ceuResumo.enabled=true;}catch(e){ceu=null;ceuResumo.erro=String(e?.message??e).slice(0,200);console.error('Ceu Preetham desligado nesta sessao (vale legado):',e);}}
+  // Hora (decisão Ordax 2026-12-18): ?hora= explícito vence; menu
+  // aberto sem ciclo = vitrine dourada 17h10 (clima dia); jogando/
+  // autostart = padrão do preset (dia 16h30). Ao Jogar, entrarNoJogo
+  // devolve 16h30. Ciclo opt-in manda na própria hora inicial.
+  const horaExplicita=params.has('hora')&&Number.isFinite(Number(params.get('hora')));
+  const vitrineDourada=menuAberto&&!horaExplicita&&!ceuResumo.cicloOptIn&&climaInicial==='dia';
+  if(ceuResumo.optIn){try{const horaParam=Number(params.get('hora'));ceu=criarCeuThree({scene,renderer,camera,luzSol,luzHemisferio,clima:climaInicial,hora:horaExplicita?horaParam:(vitrineDourada?HORA_VITRINE_DOURADA:null),ibl:params.get('ibl')!=='0',nuvens:params.get('nuvens')!=='0'});ceuResumo.legadoOcultos=ocultarCeuLegado(scene);ceuResumo.materiaisFog=ceu.aplicarFogEmObjeto(scene);ceuResumo.enabled=true;}catch(e){ceu=null;ceuResumo.erro=String(e?.message??e).slice(0,200);console.error('Ceu Preetham desligado nesta sessao (vale legado):',e);}}
   // N1: agua/causticas/espuma leem o MESMO estado do ceu (sem 57 fixo).
   if(ceu)waterRuntime?.definirCeu(()=>ceu.estado());
   // Tone mapping opt-in (?tonemap=aces|agx|neutro; padrao aces de hoje).
@@ -409,7 +415,7 @@ try {
   if(TONEMAP[ceuResumo.toneMapping])renderer.toneMapping=TONEMAP[ceuResumo.toneMapping];else ceuResumo.toneMapping='aces';
   // Ciclo do dia opt-in (?ciclo=1&hora=17.5&velocidade=1), desligado por
   // padrao ate decisao de duracao/inicio; crepusculo vira base dia+17.35.
-  if(ceu&&ceuResumo.cicloOptIn){const horaCiclo=Number(params.get('hora')),velCiclo=Number(params.get('velocidade'));cicloDia=criarCicloDia({horaInicial:params.has('hora')&&Number.isFinite(horaCiclo)?horaCiclo:(climaInicial==='crepusculo'?17.35:13.5),clima:climaInicial==='crepusculo'?'dia':climaInicial,velocidade:params.has('velocidade')&&Number.isFinite(velCiclo)?velCiclo:1});ceu.aplicarEstado(estadoCeuDoCiclo(cicloDia));}
+  if(ceu&&ceuResumo.cicloOptIn){const horaCiclo=Number(params.get('hora')),velCiclo=Number(params.get('velocidade'));cicloDia=criarCicloDia({horaInicial:params.has('hora')&&Number.isFinite(horaCiclo)?horaCiclo:(climaInicial==='crepusculo'?17.35:HORA_PADRAO_JOGAVEL),clima:climaInicial==='crepusculo'?'dia':climaInicial,velocidade:params.has('velocidade')&&Number.isFinite(velCiclo)?velCiclo:1});ceu.aplicarEstado(estadoCeuDoCiclo(cicloDia));}
   // Spike ceu opt-in (?ceuSpike=csm2|atlas|hillaire; ausente=desligado,
   // invalido recusado declarado no snapshot). Custo nao medido nao promove.
   try{ceuSpike=criarCeuSpike({scene,camera,estado:ceu?.estado()??null,flag:location.search});registrarMateriaisSpike(scene);}catch(e){ceuSpike=null;ceuResumo.spikeErro=String(e?.message??e).slice(0,200);console.error('Ceu spike desligado nesta sessao:',e);}
@@ -469,6 +475,8 @@ try {
   const teleportarCheckpoint=d=>{if(!d.checkpoint)return null;const r=resolverPosicaoRestore(d.posicao,{suportado:(x,z)=>player.supported(x,z),alturaChao:(x,z)=>{const a=pistaAutoral?pistaAutoral(x,z):null;return Number.isFinite(a)?a:sampleRoadHeight(x,z);},spawn:configColisao.spawn});const [sx,sy,sz]=r.posicao;player.physics.body.setTranslation({x:sx,y:sy+.82,z:sz},true);player.physics.body.setNextKinematicTranslation({x:sx,y:sy+.82,z:sz});player.velocityY=0;player.keys?.clear?.();player.syncCamera();return r;};
   entrarNoJogo=async(entrada)=>{
     missaoSavePronto=true;
+    // Vitrine -> jogável: sai da hora dourada do menu p/ 16h30.
+    if(vitrineDourada&&ceu&&!cicloDia)ceu.definirHora(HORA_PADRAO_JOGAVEL,{clima:climaInicial});
     if(entrada?.modo==='continuar'&&entrada.save){
       const svPre=entrada.save;
       // Destino do preparo: barco usa a pose salva do barco (a prova
@@ -570,7 +578,7 @@ try {
   const qualidadeAdaptativa=createAdaptiveQuality({targetFps:manifest.settings.render.max_fps});
   // Tier do ceu na mesma regua do adaptativo (item 8); mapa de sombra
   // so muda quando a sombra real estiver ligada (item 6).
-  const aplicarTierCeuMain=tier=>{const t=ceu?.aplicarTierCeu(tier);if(t){if(sombraSol)sombraSol.aplicarMapaSombra(t.mapaSombra);else if(luzSol?.shadow&&renderer.shadowMap.enabled){luzSol.shadow.mapSize.setScalar(t.mapaSombra);luzSol.shadow.map?.dispose();luzSol.shadow.map=null;}}return t;};
+  const aplicarTierCeuMain=tier=>{const t=ceu?.aplicarTierCeu(tier)||tier;if(t){waterRuntime?.definirQualidadeEfeitos?.(t);if(sombraSol)sombraSol.aplicarMapaSombra(t.mapaSombra);else if(luzSol?.shadow&&renderer.shadowMap.enabled){luzSol.shadow.mapSize.setScalar(t.mapaSombra);luzSol.shadow.map?.dispose();luzSol.shadow.map=null;}}return t;};
   aplicarTierCeuMain(qualidadeAdaptativa.tierCeu());
   // Estado do pixelRatio vigente: resize/troca de monitor reaplica a
   // resolucao guardada (escala adaptativa ou teto manual) com o DPR

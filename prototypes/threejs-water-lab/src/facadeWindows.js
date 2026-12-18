@@ -3,7 +3,9 @@ import { computeWindowPlacements, orientedFootprint, estimateEaveY,
   decodeSourceBoxes, geometriaCaixaJanela,
   indicesVerticesReferenciados, estadoLOD,
   transformacaoEmPe, amostrarComExtremosSuportados,
-  MAX_AMOSTRAS_PEGADA } from './windowPlacements.mjs';
+  MAX_AMOSTRAS_PEGADA, nomeObjeto, listaLegivel,
+  comprimentoLista, lerCampoProtegido,
+  capacidadeSequenciaGeometria } from './windowPlacements.mjs';
 import { ORCAMENTO_JANELAS } from './janelasOrcamentoCore.mjs';
 import { primcountGeometriaInstanciada } from './espuma-margem.mjs';
 
@@ -16,6 +18,18 @@ import { primcountGeometriaInstanciada } from './espuma-margem.mjs';
 // protótipo declarada — não afirma abertura real nem aprova fachada.
 const BUILDING_NAME = /(reboco|fachada|volumes osm|edificios identificados|edifícios identificados|predio|prédio|building|mercado|casarao|casarão)/i;
 const SKIP_NAME = /(terreno|asfalto|guia|cais|contencao|fundo|areia|escada|telha|water)/i;
+// Fronteira da coleta fotografada campo a campo (mesma régua do
+// material/grupos/layers já fechados): geometry/drawRange/morph/
+// userData/matrixWorld hostil num mesh derrubava a coleta do
+// setor inteiro, inclusive o prédio são ao lado, e geometria
+// congelada lançava na correção da esfera de culling. Ilegível
+// vale sem prova só naquele mesh; o são segue coletando.
+const campo = (objeto, nome) => {
+  const leitura = lerCampoProtegido(objeto, nome);
+  return leitura.ok ? leitura.valor : undefined;
+};
+const posicaoDaGeometria = (geometry) =>
+  campo(campo(geometry, 'attributes'), 'position');
 // Amostra determinística dos vértices desenhados em mundo (teto p/
 // mesh densa não travar o passe do setor; stride + extremos
 // suportados da régua única em windowPlacements, sem
@@ -23,14 +37,19 @@ const SKIP_NAME = /(terreno|asfalto|guia|cais|contencao|fundo|areia|escada|telha
 // dado não desenha e esticava a pegada até ele (ver
 // indicesVerticesReferenciados).
 export function sampleWorldVertices(object, intervalos = null) {
-  const pos = object.geometry?.attributes?.position;
-  if (!pos?.count) return [];
-  const indices = indicesVerticesReferenciados(object.geometry, intervalos);
+  const geometry = campo(object, 'geometry');
+  const pos = posicaoDaGeometria(geometry);
+  if (!campo(pos, 'count')) return [];
+  const matrixWorld = campo(object, 'matrixWorld');
+  if (!matrixWorld) return [];
+  const indices = indicesVerticesReferenciados(geometry, intervalos);
   const v = new THREE.Vector3();
   const ponto = { x: 0, y: 0, z: 0 };
   return amostrarComExtremosSuportados(indices.length, MAX_AMOSTRAS_PEGADA,
     (i) => {
-      v.fromBufferAttribute(pos, indices[i]).applyMatrix4(object.matrixWorld);
+      // Vértice/matriz ilegível vale ponto ausente (a amostragem
+      // já contém pontoEm que lança), sem derrubar o prédio são.
+      v.fromBufferAttribute(pos, indices[i]).applyMatrix4(matrixWorld);
       ponto.x = v.x; ponto.y = v.y; ponto.z = v.z;
       return ponto;
     });
@@ -42,12 +61,17 @@ export function sampleWorldVertices(object, intervalos = null) {
 // min/max e a janela nascia fora do prédio ou o prédio perdia a
 // janela pela razão de pegada. Sem vértice finito, null.
 function caixaVerticesDesenhados(object, intervalos = null) {
-  const pos = object.geometry.attributes.position;
+  const geometry = campo(object, 'geometry');
+  const pos = posicaoDaGeometria(geometry);
+  const matrixWorld = campo(object, 'matrixWorld');
+  if (!pos || !matrixWorld) return null;
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
   let algum = false;
-  for (const i of indicesVerticesReferenciados(object.geometry, intervalos)) {
-    v.fromBufferAttribute(pos, i).applyMatrix4(object.matrixWorld);
+  for (const i of indicesVerticesReferenciados(geometry, intervalos)) {
+    try {
+      v.fromBufferAttribute(pos, i).applyMatrix4(matrixWorld);
+    } catch { continue; }
     if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z)) continue;
     box.expandByPoint(v);
     algum = true;
@@ -58,12 +82,25 @@ function caixaVerticesDesenhados(object, intervalos = null) {
 export function orientedBoxFromSamples(name, samples, bbox) {
   const footprint = orientedFootprint(samples);
   if (!footprint) return null;
-  return { name,
-    min: { x: bbox.min.x, y: bbox.min.y, z: bbox.min.z },
-    max: { x: bbox.max.x, y: bbox.max.y, z: bbox.max.z },
+  // Bbox fotografado campo a campo: min/max hostil lançava e
+  // mutante era relido entre min/max/beiral. Ilegível/não-finito
+  // não prova caixa: null, sem derrubar o vizinho são.
+  const fotoPonto = (ponto) => {
+    const x = lerCampoProtegido(ponto, 'x');
+    const y = lerCampoProtegido(ponto, 'y');
+    const z = lerCampoProtegido(ponto, 'z');
+    if (!x.ok || !y.ok || !z.ok || !Number.isFinite(x.valor) ||
+        !Number.isFinite(y.valor) || !Number.isFinite(z.valor)) return null;
+    return { x: x.valor, y: y.valor, z: z.valor };
+  };
+  const min = fotoPonto(campo(bbox, 'min'));
+  const max = fotoPonto(campo(bbox, 'max'));
+  if (!min || !max) return null;
+  return { name: typeof name === 'string' ? name : '',
+    min, max,
     center: footprint.center, halfExtents: footprint.halfExtents,
     yaw: footprint.yaw, footprintRatio: footprint.footprintRatio,
-    eaveY: estimateEaveY(samples, footprint.hullArea) ?? bbox.max.y };
+    eaveY: estimateEaveY(samples, footprint.hullArea) ?? max.y };
 }
 
 // Material que o renderer não desenha como fachada: visible/
@@ -132,12 +169,59 @@ export function orientedBoxFromSamples(name, samples, bbox) {
 // Shader ignoram o atributo e seguem coletando), só com
 // vertexColors === true e itemSize 4 (a régua do vertexAlphas
 // do renderer) e sem morph de cor, que pode somar alfa de volta.
-// Opaco/NoBlending ignora o alfa e desenha sólido: segue
-// coletando, como opacidade 0 nesses casos. Só contam os
+// alphaToCoverage === true idem pelo outro caminho: ele tira o
+// define OPAQUE do programa (parameters.opaque exige
+// alphaToCoverage === false) e liga SAMPLE_ALPHA_TO_COVERAGE no
+// estado, então o alfa do fragmento (opacidade × alfa de
+// vértice) vira máscara de amostras MSAA — alfa 0 não cobre
+// amostra nenhuma mesmo opaco ou NoBlending, mas a coleta
+// flutuava 36 janelas. Só === true liga o estado ('false'
+// truthy mantém NoBlending sólido e segue coletando) e
+// opacidade positiva cobre a fração dela. Vale nos materiais
+// cujo shader usa a opacidade como diffuse.a: a lista do
+// alphaHash mais o Normal (que ignora alfa de vértice, mas não
+// a opacidade).
+// Sem alphaToCoverage, opaco/NoBlending ignora o alfa de
+// vértice e desenha sólido: segue coletando, como opacidade 0
+// nesses casos. Só contam os
 // vértices dos intervalos que este material realmente desenha
 // (drawRange × grupo): triângulo alfa 1 fora do drawRange
 // salvava a coleta da caixa alfa 0 desenhada (36 janelas
 // flutuando), mesma régua da amostra/caixa.
+// Fotografia protegida do material, campo a campo e uma única
+// vez: os campos que decidem se a fachada desenha eram lidos crus
+// em materialInvisivel/desenha — getter hostil em visible/
+// opacity/wireframe/side/blending/alphaTest/colorWrite/depthTest/
+// vertexColors lançava e derrubava a coleta do setor inteiro,
+// inclusive o prédio são ao lado, e getter mutante de opacity era
+// relido entre as réguas (validava 1, o alfa efetivo era 0).
+// Campo ilegível vale sem prova de desenho (null), mesma régua da
+// máscara de layers/primcount/stencil abaixo: só aquele material
+// (ou grupo dele) fica fora, o vizinho são segue coletando. O
+// fotografado é o conferido; blendColor vai fotografado por
+// componente, como os demais campos.
+const CAMPOS_MATERIAL_JANELA = ['visible', 'colorWrite', 'wireframe',
+  'side', 'depthTest', 'depthFunc', 'stencilWrite', 'stencilFunc',
+  'stencilFuncMask', 'stencilRef', 'blending', 'opacity',
+  'transparent', 'premultipliedAlpha', 'blendEquation', 'blendSrc',
+  'blendDst', 'blendAlpha', 'alphaHash', 'alphaTest', 'vertexColors',
+  'alphaToCoverage',
+  'isMeshBasicMaterial', 'isMeshLambertMaterial',
+  'isMeshMatcapMaterial', 'isMeshPhongMaterial',
+  'isMeshStandardMaterial', 'isMeshToonMaterial',
+  'isMeshNormalMaterial'];
+function fotografarMaterial(material) {
+  const foto = {};
+  try {
+    for (const campo of CAMPOS_MATERIAL_JANELA) {
+      foto[campo] = material[campo];
+    }
+    const cor = material.blendColor;
+    foto.blendColor = cor == null ? cor
+      : { r: cor.r, g: cor.g, b: cor.b };
+  } catch { return null; }
+  return foto;
+}
 function alfaVerticeZero(material, geometry, intervalos = null) {
   if (material?.vertexColors !== true || !geometry) return false;
   if (!(material.isMeshBasicMaterial || material.isMeshLambertMaterial ||
@@ -145,17 +229,21 @@ function alfaVerticeZero(material, geometry, intervalos = null) {
       material.isMeshStandardMaterial || material.isMeshToonMaterial)) {
     return false;
   }
-  const cor = geometry.attributes?.color;
-  if (cor?.itemSize !== 4 || typeof cor.getW !== 'function' ||
-      geometry.morphAttributes?.color?.length) return false;
+  const cor = campo(campo(geometry, 'attributes'), 'color');
+  const morphCor = campo(campo(geometry, 'morphAttributes'), 'color');
+  if (campo(cor, 'itemSize') !== 4 ||
+      typeof campo(cor, 'getW') !== 'function' ||
+      campo(morphCor, 'length')) return false;
   const indices = indicesVerticesReferenciados(geometry, intervalos);
   if (!indices.length) return false;
   try {
     return indices.every((i) => cor.getW(i) === 0);
   } catch { return false; }
 }
-function materialInvisivel(material, geometry = null, intervalos = null) {
-  if (!material) return false;
+function materialInvisivel(materialBruto, geometry = null, intervalos = null) {
+  if (!materialBruto) return false;
+  const material = fotografarMaterial(materialBruto);
+  if (!material) return true;
   const alfaZero = alfaVerticeZero(material, geometry, intervalos);
   if (!material.visible || !material.colorWrite) return true;
   if (material.wireframe === true) return true;
@@ -245,6 +333,15 @@ function materialInvisivel(material, geometry = null, intervalos = null) {
        material.isMeshStandardMaterial || material.isMeshToonMaterial)) {
     return true;
   }
+  if (material.alphaToCoverage === true &&
+      (alfaZero ||
+        (material.opacity !== undefined && !(material.opacity > 0))) &&
+      (material.isMeshBasicMaterial || material.isMeshLambertMaterial ||
+       material.isMeshMatcapMaterial || material.isMeshPhongMaterial ||
+       material.isMeshStandardMaterial || material.isMeshToonMaterial ||
+       material.isMeshNormalMaterial)) {
+    return true;
+  }
   return material.alphaTest > 0 &&
     (alfaZero || (Number.isFinite(material.opacity) &&
       material.opacity < material.alphaTest));
@@ -311,9 +408,20 @@ function desenhoDoMesh(object) {
   let mascaraEfetiva = 0;
   try { mascaraEfetiva = object.layers?.mask | 0; } catch { /* sem desenho */ }
   if (mascaraEfetiva === 0) return vazio;
-  const geometry = object.geometry;
-  const total = geometry?.index ? geometry.index.count
-    : geometry?.attributes?.position?.count;
+  // Geometria/índice/posição fotografados uma única vez: getter
+  // hostil em qualquer um lançava e derrubava a coleta inteira,
+  // e mutante era relido entre total e drawRange/grupos.
+  // Ilegível não é prova de desenho: só este mesh fica fora.
+  const geometryBruta = lerCampoProtegido(object, 'geometry');
+  if (!geometryBruta.ok || !geometryBruta.valor) return vazio;
+  const geometry = geometryBruta.valor;
+  const indiceBruto = lerCampoProtegido(geometry, 'index');
+  if (!indiceBruto.ok) return vazio;
+  const totalBruto = indiceBruto.valor
+    ? lerCampoProtegido(indiceBruto.valor, 'count')
+    : lerCampoProtegido(posicaoDaGeometria(geometry), 'count');
+  if (!totalBruto.ok) return vazio;
+  const total = totalBruto.valor;
   if (!(total > 0)) return vazio;
   // Geometria instanciada com primcount efetivo 0 (instanceCount
   // < 1, Infinity — o padrão — sem atributo instanciado que o
@@ -328,10 +436,18 @@ function desenhoDoMesh(object) {
   // primcountInstancedMesh) não desenha instância nenhuma, mas a
   // coleta pelas sourceBoxes gerava as janelas do prédio
   // fantasma (36–72 na sonda).
-  if (object.isInstancedMesh && primcountInstancedMesh(object) === 0) {
+  const ehInstanced = lerCampoProtegido(object, 'isInstancedMesh');
+  if (!ehInstanced.ok) return vazio;
+  if (ehInstanced.valor && primcountInstancedMesh(object) === 0) {
     return vazio;
   }
-  const range = geometry.drawRange || {};
+  const rangeBruto = lerCampoProtegido(geometry, 'drawRange');
+  if (!rangeBruto.ok) return vazio;
+  const rangeObjeto = rangeBruto.valor || {};
+  const rangeStart = lerCampoProtegido(rangeObjeto, 'start');
+  const rangeCount = lerCampoProtegido(rangeObjeto, 'count');
+  if (!rangeStart.ok || !rangeCount.ok) return vazio;
+  const range = { start: rangeStart.valor, count: rangeCount.valor };
   // Semântica do renderer: desenha [max(0,start), start+count) — com
   // start negativo o fim não anda junto (start=-30, count=36 desenha
   // só 6 índices, não 36). NaN/-Infinity em start/count não desenha
@@ -352,29 +468,70 @@ function desenhoDoMesh(object) {
       ? Math.min(total, Math.max(inicio, inicioBruto + range.count))
       : total;
   if (fim - inicio < 3) return vazio;
-  const desenha = (material, intervalos) => !!material && !!material.visible &&
+  // Intervalo submetido fora da capacidade real do buffer
+  // (index.count/position.count inflado acima do array) rejeita
+  // o draw inteiro no WebGL: material único não desenha nada e
+  // grupo fora da capacidade idem, mas a coleta gerava as
+  // janelas do são flutuando (ver capacidadeSequenciaGeometria).
+  // drawRange que limita o intervalo p/ dentro do buffer
+  // desenha e segue coletando.
+  const capacidadeSequencia = capacidadeSequenciaGeometria(geometry);
+  if (capacidadeSequencia === null) return vazio;
+  // visible entra na fotografia de materialInvisivel; reler cru
+  // aqui lançava no getter hostil antes da régua protegida.
+  const desenha = (material, intervalos) => !!material &&
     !materialInvisivel(material, geometry, intervalos);
-  if (!Array.isArray(object.material)) {
-    return desenha(object.material, [[inicio, fim]])
-      ? { materiais: [object.material], intervalos: [[inicio, fim]],
-          porMaterial: [{ material: object.material,
+  // Material lido uma vez e protegido: getter hostil ou lista de
+  // materiais revogada lançava na checagem de tipo e derrubava a
+  // coleta do setor; ilegível não é prova de desenho.
+  let materialBruto;
+  try { materialBruto = object.material; } catch { return vazio; }
+  const estadoMaterial = listaLegivel(materialBruto);
+  if (estadoMaterial === null) return vazio;
+  if (!estadoMaterial) {
+    return fim <= capacidadeSequencia &&
+        desenha(materialBruto, [[inicio, fim]])
+      ? { materiais: [materialBruto], intervalos: [[inicio, fim]],
+          mascaraEfetiva,
+          porMaterial: [{ material: materialBruto,
             intervalos: [[inicio, fim]] }] }
       : vazio;
   }
   const materiais = [];
   const intervalos = [];
   const porMaterial = [];
-  for (const grupo of geometry.groups || []) {
+  // Grupos revogados/hostis valem sem grupo desenhável, sem
+  // derrubar a coleta; grupo ilegível idem, vizinho são segue.
+  const gruposLeitura = lerCampoProtegido(geometry, 'groups');
+  if (!gruposLeitura.ok) return vazio;
+  const gruposBrutos = gruposLeitura.valor;
+  const totalGrupos = listaLegivel(gruposBrutos) === true
+    ? (comprimentoLista(gruposBrutos) ?? 0) : 0;
+  for (let indiceGrupo = 0; indiceGrupo < totalGrupos; indiceGrupo++) {
+    let grupo;
+    try { grupo = gruposBrutos[indiceGrupo]; } catch { continue; }
+    // Grupo fotografado campo a campo, uma única vez: start/count
+    // mutante era relido entre conferir e clampar (validava o
+    // grupo inteiro e desenhava outro trecho) e materialIndex
+    // hostil idem. Ilegível vale grupo ausente, são ao lado segue.
+    const grupoStart = lerCampoProtegido(grupo, 'start');
+    const grupoCount = lerCampoProtegido(grupo, 'count');
+    const grupoMaterial = lerCampoProtegido(grupo, 'materialIndex');
+    if (!grupoStart.ok || !grupoCount.ok || !grupoMaterial.ok) continue;
     // count +Infinity é o padrão do addGroup do Three (grupo até o
     // fim da geometria): o renderer clampia no total e desenha, mas
     // a coleta exigia finito e o prédio perdia todas as janelas.
     // NaN/-Infinity seguem fora, como no renderer.
-    if (!Number.isFinite(grupo?.start) ||
-        !(Number.isFinite(grupo?.count) || grupo?.count === Infinity)) continue;
-    const gi = Math.max(inicio, grupo.start);
-    const gf = Math.min(fim, grupo.start + grupo.count);
-    const material = object.material[grupo.materialIndex];
-    if (gf - gi >= 3 && desenha(material, [[gi, gf]])) {
+    if (!Number.isFinite(grupoStart.valor) ||
+        !(Number.isFinite(grupoCount.valor) ||
+          grupoCount.valor === Infinity)) continue;
+    const gi = Math.max(inicio, grupoStart.valor);
+    const gf = Math.min(fim, grupoStart.valor + grupoCount.valor);
+    let material;
+    try { material = materialBruto[grupoMaterial.valor]; }
+    catch { continue; }
+    if (gf - gi >= 3 && gf <= capacidadeSequencia &&
+        desenha(material, [[gi, gf]])) {
       if (!materiais.includes(material)) materiais.push(material);
       intervalos.push([gi, gf]);
       let entrada = porMaterial.find((e) => e.material === material);
@@ -385,7 +542,7 @@ function desenhoDoMesh(object) {
       entrada.intervalos.push([gi, gf]);
     }
   }
-  return { materiais, intervalos, porMaterial };
+  return { materiais, intervalos, porMaterial, mascaraEfetiva };
 }
 
 // Morph de posição ativo desloca o desenho p/ fora da geometria
@@ -397,10 +554,29 @@ function desenhoDoMesh(object) {
 // seguem coletando. Buraco/ausente no array de influences conta
 // como ativo: uniforme indefinido não é prova de base.
 function morphDesloca(object) {
-  const alvos = object.geometry?.morphAttributes?.position;
-  if (!alvos?.length || !object.morphTargetInfluences) return false;
-  for (let i = 0; i < alvos.length; i++) {
-    if (object.morphTargetInfluences[i] !== 0) return true;
+  // Alvos/influências fotografados: getter hostil em
+  // morphAttributes/morphTargetInfluences/índice lançava e
+  // derrubava a coleta inteira. Ilegível não prova base exata:
+  // conta como desloca (só este mesh fica fora), como o buraco
+  // no array de influences já contava.
+  const geometry = lerCampoProtegido(object, 'geometry');
+  if (!geometry.ok) return true;
+  const morph = lerCampoProtegido(geometry.valor, 'morphAttributes');
+  if (!morph.ok) return true;
+  const alvosBrutos = lerCampoProtegido(morph.valor, 'position');
+  if (!alvosBrutos.ok) return true;
+  const alvos = alvosBrutos.valor;
+  const totalAlvos = lerCampoProtegido(alvos, 'length');
+  if (!totalAlvos.ok) return true;
+  if (!totalAlvos.valor) return false;
+  const influenciasBrutas = lerCampoProtegido(object,
+    'morphTargetInfluences');
+  if (!influenciasBrutas.ok) return true;
+  const influencias = influenciasBrutas.valor;
+  if (!influencias) return false;
+  for (let i = 0; i < totalAlvos.valor; i++) {
+    const influencia = lerCampoProtegido(influencias, i);
+    if (!influencia.ok || influencia.valor !== 0) return true;
   }
   return false;
 }
@@ -419,41 +595,54 @@ function morphDesloca(object) {
 // esfera própria presetada idem: recalcula da geometria já
 // corrigida + instâncias.
 function corrigirEsferaCulling(object) {
-  if (object.frustumCulled === false) return;
-  const geometry = object.geometry;
-  const pos = geometry?.attributes?.position;
-  const esfera = geometry?.boundingSphere;
-  if (esfera && pos?.count) {
+  // Correção contida: frustumCulled/geometry/boundingSphere/
+  // centro/raio hostis e geometria congelada (atribuição à
+  // esfera errada presetada) lançavam e derrubavam a coleta
+  // inteira. Esfera ilegível ou imutável vale sem correção só
+  // neste mesh; a coleta dele e a do são ao lado seguem.
+  if (campo(object, 'frustumCulled') === false) return;
+  const geometry = campo(object, 'geometry');
+  const pos = posicaoDaGeometria(geometry);
+  const esfera = campo(geometry, 'boundingSphere');
+  if (esfera && campo(pos, 'count')) {
     const box = new THREE.Box3();
     const v = new THREE.Vector3();
     let algum = false;
     for (const i of indicesVerticesReferenciados(geometry)) {
-      v.fromBufferAttribute(pos, i);
+      try { v.fromBufferAttribute(pos, i); } catch { continue; }
       if (!Number.isFinite(v.x) || !Number.isFinite(v.y) ||
           !Number.isFinite(v.z)) continue;
       box.expandByPoint(v);
       algum = true;
     }
     if (algum) {
-      const centro = esfera.center;
+      const centro = campo(esfera, 'center');
+      const centroX = campo(centro, 'x');
+      const centroY = campo(centro, 'y');
+      const centroZ = campo(centro, 'z');
+      const raio = campo(esfera, 'radius');
       const contem = centro &&
-        Number.isFinite(centro.x) && Number.isFinite(centro.y) &&
-        Number.isFinite(centro.z) &&
-        Number.isFinite(esfera.radius) && esfera.radius >= 0 &&
+        Number.isFinite(centroX) && Number.isFinite(centroY) &&
+        Number.isFinite(centroZ) &&
+        Number.isFinite(raio) && raio >= 0 &&
         Math.hypot(
-          Math.max(Math.abs(box.min.x - centro.x),
-            Math.abs(box.max.x - centro.x)),
-          Math.max(Math.abs(box.min.y - centro.y),
-            Math.abs(box.max.y - centro.y)),
-          Math.max(Math.abs(box.min.z - centro.z),
-            Math.abs(box.max.z - centro.z))) <=
-          esfera.radius * (1 + 1e-6) + 1e-6;
+          Math.max(Math.abs(box.min.x - centroX),
+            Math.abs(box.max.x - centroX)),
+          Math.max(Math.abs(box.min.y - centroY),
+            Math.abs(box.max.y - centroY)),
+          Math.max(Math.abs(box.min.z - centroZ),
+            Math.abs(box.max.z - centroZ))) <=
+          raio * (1 + 1e-6) + 1e-6;
       if (!contem) {
-        geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        try {
+          geometry.boundingSphere =
+            box.getBoundingSphere(new THREE.Sphere());
+        } catch { /* esfera imutável: sem correção neste mesh */ }
       }
     }
   }
-  if (object.isInstancedMesh && object.boundingSphere) {
+  const esferaObjeto = campo(object, 'boundingSphere');
+  if (campo(object, 'isInstancedMesh') && esferaObjeto) {
     // Não usar object.computeBoundingSphere(): ele itera o count
     // cru, e count fora da faixa do GLsizei que desenha 1 instância
     // (2^32+1, primcount efetivo da coleta) virava loop de bilhões
@@ -466,32 +655,66 @@ function corrigirEsferaCulling(object) {
     try { capacidade = object.instanceMatrix?.count | 0; } catch { /* 0 */ }
     const instancias = Math.min(primcountInstancedMesh(object),
       Math.max(0, capacidade));
-    if (!geometry) { object.boundingSphere.makeEmpty(); return; }
-    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-    const esferaInstancia = new THREE.Sphere();
-    const matrizInstancia = new THREE.Matrix4();
-    object.boundingSphere.makeEmpty();
-    for (let i = 0; i < instancias; i++) {
-      object.getMatrixAt(i, matrizInstancia);
-      esferaInstancia.copy(geometry.boundingSphere)
-        .applyMatrix4(matrizInstancia);
-      object.boundingSphere.union(esferaInstancia);
-    }
+    try {
+      if (!geometry) { esferaObjeto.makeEmpty(); return; }
+      if (!campo(geometry, 'boundingSphere')) {
+        geometry.computeBoundingSphere();
+      }
+      const esferaGeometria = campo(geometry, 'boundingSphere');
+      if (!esferaGeometria) return;
+      const esferaInstancia = new THREE.Sphere();
+      const matrizInstancia = new THREE.Matrix4();
+      esferaObjeto.makeEmpty();
+      for (let i = 0; i < instancias; i++) {
+        object.getMatrixAt(i, matrizInstancia);
+        esferaInstancia.copy(esferaGeometria)
+          .applyMatrix4(matrizInstancia);
+        esferaObjeto.union(esferaInstancia);
+      }
+    } catch { /* esfera imutável/ilegível: sem correção */ }
   }
 }
 
 export function collectBuildingBoxes(root) {
   const boxes = [];
-  if (!root?.traverse) return boxes;
-  root.updateWorldMatrix?.(true, true);
+  const traverse = campo(root, 'traverse');
+  if (typeof traverse !== 'function') return boxes;
+  const updateWorldMatrix = lerCampoProtegido(root, 'updateWorldMatrix');
+  if (!updateWorldMatrix.ok) return boxes;
+  if (typeof updateWorldMatrix.valor === 'function') {
+    // Pose não provada não coleta: update que lança derrubava a
+    // coleta inteira em vez de valer sem coleta declarada.
+    // Só ancestrais+raiz aqui: atualizar a subárvore inteira de
+    // uma vez fazia matrixWorld/parent hostil de um mesh abortar
+    // a pose de todos os sãos. Cada mesh atualiza a própria
+    // cadeia no callback, contido nele.
+    try { updateWorldMatrix.valor.call(root, true, false); }
+    catch { return boxes; }
+  }
   const box = new THREE.Box3();
-  root.traverse((object) => {
-    if (!object.isMesh) return;
+  try {
+    traverse.call(root, (object) => {
+    const ehMesh = lerCampoProtegido(object, 'isMesh');
+    if (!ehMesh.ok || !ehMesh.valor) return;
+    const atualizarMatriz = lerCampoProtegido(object,
+      'updateWorldMatrix');
+    if (!atualizarMatriz.ok) return;
+    if (typeof atualizarMatriz.valor === 'function') {
+      try { atualizarMatriz.valor.call(object, true, false); }
+      catch { return; }
+    }
     // Mesh oculto (ele ou ancestral) nao ganha janela: o grupo de
     // janelas e filho do setor, nao do mesh, e apareceria flutuando
-    // onde o predio esta escondido.
-    for (let node = object; node; node = node.parent) {
-      if (node.visible === false) return;
+    // onde o predio esta escondido. Cadeia visible/parent
+    // fotografada: hostil derrubava a coleta inteira e ciclo de
+    // parent travava o passe; ilegível/ciclo vale sem prova de
+    // visível só neste mesh.
+    const vistos = new Set();
+    for (let node = object; node;) {
+      if (vistos.has(node)) return;
+      vistos.add(node);
+      const visivel = lerCampoProtegido(node, 'visible');
+      if (!visivel.ok || visivel.valor === false) return;
       // Layers do ancestral NÃO escondem a subárvore: no
       // projectObject do Three o teste de layers é por nó e os
       // filhos são sempre percorridos — grupo máscara 0 ou só
@@ -501,6 +724,9 @@ export function collectBuildingBoxes(root) {
       // a máscara que importa é a do próprio mesh
       // (desenhoDoMesh).
       if (node === root) break;
+      const pai = lerCampoProtegido(node, 'parent');
+      if (!pai.ok) return;
+      node = pai.valor;
     }
     // LOD: só o nível mais próximo representa o prédio — coletar
     // todos os níveis gerava caixa/janela duplicada do mesmo volume
@@ -513,7 +739,8 @@ export function collectBuildingBoxes(root) {
     // prédio oculto: o grupo de janelas (material próprio) apareceria
     // flutuando onde não há fachada. Só material desenhado entra no
     // nome que decide fachada/SKIP (ver desenhoDoMesh).
-    const { materiais: materials, porMaterial } = desenhoDoMesh(object);
+    const { materiais: materials, porMaterial,
+      mascaraEfetiva } = desenhoDoMesh(object);
     if (!materials.length) return;
     // Morph ativo: nem a amostra do solto nem as sourceBoxes do
     // fundido descrevem onde o renderer desenha (ver morphDesloca).
@@ -524,7 +751,16 @@ export function collectBuildingBoxes(root) {
     // fundido é sintético ("merged runtime ... <material>"): quem
     // decide fachada é o nome de cada fonte, senão prédio fundido sob
     // material não-fachada (concreto) perdia a janela que teria solto.
-    if (object.userData?.sourceBoxes?.length) {
+    // userData/sourceBoxes fotografados: hostil derrubava a
+    // coleta inteira; ilegível não prova identidade fundida nem
+    // mesh solto, só este mesh fica fora.
+    const userDataBruto = lerCampoProtegido(object, 'userData');
+    if (!userDataBruto.ok) return;
+    const sourceBoxesBrutas = lerCampoProtegido(userDataBruto.valor,
+      'sourceBoxes');
+    if (!sourceBoxesBrutas.ok) return;
+    const sourceBoxes = sourceBoxesBrutas.valor;
+    if (campo(sourceBoxes, 'length')) {
       // Grupo SKIP desenhado ao lado da parede (laje de telha no
       // mesmo substituto multi-material) não veta as fontes: mesma
       // régua do mesh solto abaixo — só material útil decide
@@ -533,40 +769,66 @@ export function collectBuildingBoxes(root) {
       // SKIP e o prédio fundido perdia as janelas (0 na sonda,
       // contra as 36 do mesmo volume em material único).
       const uteisFundido = materials.filter(
-        (m) => !SKIP_NAME.test(m?.name || ''));
+        (m) => !SKIP_NAME.test(nomeObjeto(m)));
       if (!uteisFundido.length) return;
       const materialUtilFundido = uteisFundido.map((m) =>
-        m?.name || '').join(' ');
+        nomeObjeto(m)).join(' ');
       // Espelho (determinante negativo) inverte a fachada: o merge ja
       // exclui fonte espelhada, mas ancestral espelhado pos-merge
       // deslocava a janela p/ dentro. Sem tratamento, nao coleta.
-      if (!(object.matrixWorld.determinant() > 0)) return;
+      // Matriz fotografada por clone uma única vez: matrixWorld/
+      // determinant/elements hostil lançava e mutante era relido
+      // entre conferir e transformar as fontes. O clone sozinho
+      // não bastava: determinant()/elements crus do clone ainda
+      // lançavam fora do try e abortavam o traverse inteiro,
+      // inclusive o prédio são seguinte. Fotografa os 16
+      // elementos campo a campo, uma única vez, e deriva
+      // determinante/em-pé/transformação da foto — ilegível ou
+      // não-finito vale sem prova de pose só neste substituto.
+      let matrizMundo;
+      try {
+        const clone = campo(object, 'matrixWorld')?.clone();
+        const elementos = lerCampoProtegido(clone, 'elements');
+        if (!elementos.ok) return;
+        const foto = [];
+        for (let i = 0; i < 16; i++) {
+          const leitura = lerCampoProtegido(elementos.valor, i);
+          if (!leitura.ok || !Number.isFinite(leitura.valor)) return;
+          foto.push(leitura.valor);
+        }
+        matrizMundo = new THREE.Matrix4().fromArray(foto);
+      } catch { return; }
+      if (!(matrizMundo.determinant() > 0)) return;
       // Substituto inclinado/cisalhado pós-merge: a janela vertical
       // não cola na fachada inclinada (ver transformacaoEmPe). A
       // conferência por fonte abaixo segue p/ escala/yaw da fonte.
-      if (!transformacaoEmPe(object.matrixWorld.elements)) return;
+      if (!transformacaoEmPe(matrizMundo.elements)) return;
       // InstancedMesh com count parcial só desenha as primeiras
       // instâncias — e as sourceBoxes estão na ordem das instâncias
       // (merge de cidade): fonte além do primcount efetivo é
       // prédio não desenhado e não ganha janela flutuando
       // (2^32+1 desenha só a primeira, não todas).
-      const fontes = decodeSourceBoxes(object.userData.sourceBoxes,
-        object.userData.sourceNames || [])
-        .slice(0, object.isInstancedMesh
+      const sourceNames = campo(userDataBruto.valor, 'sourceNames');
+      const ehInstancedFundido = lerCampoProtegido(object,
+        'isInstancedMesh');
+      if (!ehInstancedFundido.ok) return;
+      const fontes = decodeSourceBoxes(sourceBoxes,
+        sourceNames || [])
+        .slice(0, ehInstancedFundido.valor
           ? primcountInstancedMesh(object) : undefined);
       if (fontes.some((fonte) =>
-        BUILDING_NAME.test(`${materialUtilFundido} ${fonte.name || ''}`) &&
-        !SKIP_NAME.test(fonte.name || ''))) {
+        BUILDING_NAME.test(`${materialUtilFundido} ${nomeObjeto(fonte)}`) &&
+        !SKIP_NAME.test(nomeObjeto(fonte)))) {
         corrigirEsferaCulling(object);
       }
       // Eixos locais do predio transformados pela parte linear da
       // matriz de mundo: rotacao+escala nao-uniforme do setor mudam
       // yaw e meia-extensoes de verdade (decompose+abs errava os dois
       // quando o yaw da fonte nao alinhava com os eixos da escala).
-      const linear = object.matrixWorld.clone().setPosition(0, 0, 0);
+      const linear = matrizMundo.clone().setPosition(0, 0, 0);
       for (const fonte of fontes) {
-        if (!BUILDING_NAME.test(`${materialUtilFundido} ${fonte.name || ''}`) ||
-            SKIP_NAME.test(fonte.name || '')) continue;
+        if (!BUILDING_NAME.test(`${materialUtilFundido} ${nomeObjeto(fonte)}`) ||
+            SKIP_NAME.test(nomeObjeto(fonte))) continue;
         const cos = Math.cos(fonte.yaw), sin = Math.sin(fonte.yaw);
         const eixoX = new THREE.Vector3(cos, 0, -sin).applyMatrix4(linear);
         const eixoZ = new THREE.Vector3(sin, 0, cos).applyMatrix4(linear);
@@ -579,21 +841,21 @@ export function collectBuildingBoxes(root) {
         if (!(meiaX > 0) || !(meiaZ > 0) || ortogonalidade > 0.05 ||
             Math.abs(eixoX.y) > 0.05 || Math.abs(eixoZ.y) > 0.05) continue;
         const centro = new THREE.Vector3(fonte.center.x, 0, fonte.center.z)
-          .applyMatrix4(object.matrixWorld);
+          .applyMatrix4(matrizMundo);
         const beiral = new THREE.Vector3(fonte.center.x, fonte.eaveY, fonte.center.z)
-          .applyMatrix4(object.matrixWorld);
+          .applyMatrix4(matrizMundo);
         const aabb = new THREE.Box3(
           new THREE.Vector3(fonte.min.x, fonte.min.y, fonte.min.z),
           new THREE.Vector3(fonte.max.x, fonte.max.y, fonte.max.z))
-          .applyMatrix4(object.matrixWorld);
+          .applyMatrix4(matrizMundo);
         boxes.push({ ...fonte,
-          name: fonte.name || object.name || materialUtilFundido,
+          name: nomeObjeto(fonte) || nomeObjeto(object) || materialUtilFundido,
           min: { x: aabb.min.x, y: aabb.min.y, z: aabb.min.z },
           max: { x: aabb.max.x, y: aabb.max.y, z: aabb.max.z },
           center: { x: centro.x, z: centro.z },
           halfExtents: { x: meiaX, z: meiaZ },
           yaw: Math.atan2(-eixoX.z, eixoX.x),
-          eaveY: beiral.y });
+          eaveY: beiral.y, layersMask: mascaraEfetiva });
       }
       return;
     }
@@ -604,13 +866,13 @@ export function collectBuildingBoxes(root) {
     // parede sozinha). O grupo SKIP só sai da decisão e da
     // amostra/caixa; nome SKIP do próprio objeto segue vetando, e
     // mesh só com material SKIP não coleta.
-    if (SKIP_NAME.test(object.name || '')) return;
+    if (SKIP_NAME.test(nomeObjeto(object))) return;
     const uteis = porMaterial.filter(
-      ({ material }) => !SKIP_NAME.test(material?.name || ''));
+      ({ material }) => !SKIP_NAME.test(nomeObjeto(material)));
     if (!uteis.length) return;
     const materialUtil = uteis.map(({ material }) =>
-      material?.name || '').join(' ');
-    if (!BUILDING_NAME.test(`${materialUtil} ${object.name || ''}`)) return;
+      nomeObjeto(material)).join(' ');
+    if (!BUILDING_NAME.test(`${materialUtil} ${nomeObjeto(object)}`)) return;
     const intervalos = uteis.flatMap((entrada) => entrada.intervalos);
     // InstancedMesh/skinned/BatchedMesh solto (sem sourceBoxes do
     // merge): amostra de vértice ignora matriz de instância/pose e a
@@ -619,19 +881,24 @@ export function collectBuildingBoxes(root) {
     // x=100/130 coletava caixa em x=0). Sem tratamento por
     // instância, não coleta (o fundido instanciado coleta pelas
     // sourceBoxes acima).
-    if (object.isInstancedMesh || object.isSkinnedMesh ||
-        object.isBatchedMesh) return;
+    const ehInstancedSolto = lerCampoProtegido(object, 'isInstancedMesh');
+    const ehSkinned = lerCampoProtegido(object, 'isSkinnedMesh');
+    const ehBatched = lerCampoProtegido(object, 'isBatchedMesh');
+    if (!ehInstancedSolto.ok || !ehSkinned.ok || !ehBatched.ok ||
+        ehInstancedSolto.valor || ehSkinned.valor ||
+        ehBatched.valor) return;
     // Mesh/ancestral inclinado ou cisalhado: a pegada XZ do volume
     // inclinado tem razão 1 e inventava fachada vertical maior que
     // a real (pitch/roll 30°: 61–77 janelas contra 36 do reto).
-    if (!transformacaoEmPe(object.matrixWorld.elements)) return;
+    if (!transformacaoEmPe(campo(campo(object, 'matrixWorld'),
+      'elements'))) return;
     corrigirEsferaCulling(object);
     // Caixa só da geometria própria, como a amostra de vértices:
     // setFromObject inclui filhos, e um filho distante (antena/caixa
     // d'água/anexo) esticava min/max — andar nascia abaixo do prédio
     // ou a altura total estourava o teto e o prédio perdia a janela.
-    const geometry = object.geometry;
-    if (!geometry?.attributes?.position?.count) return;
+    const geometry = campo(object, 'geometry');
+    if (!campo(posicaoDaGeometria(geometry), 'count')) return;
     // Bbox presetado não é prova (mesmo defeito do merge de cidade):
     // o GLTFLoader grava o min/max declarado do accessor POSITION sem
     // conferir os vértices. Caixa deslocada em Y gerava janela dezenas
@@ -642,10 +909,15 @@ export function collectBuildingBoxes(root) {
     const caixa = caixaVerticesDesenhados(object, intervalos);
     if (!caixa || caixa.isEmpty()) return;
     box.copy(caixa);
-    const orientada = orientedBoxFromSamples(object.name || materialUtil,
+    const orientada = orientedBoxFromSamples(nomeObjeto(object) || materialUtil,
       sampleWorldVertices(object, intervalos), box);
-    if (orientada) boxes.push(orientada);
-  });
+    if (orientada) boxes.push({ ...orientada, layersMask: mascaraEfetiva });
+    });
+  } catch {
+    // Traverse que lança no meio (filho hostil da cena) vale
+    // coleta parcial declarada das caixas já provadas, sem
+    // derrubar o setor inteiro nem inventar as restantes.
+  }
   return boxes;
 }
 
@@ -663,7 +935,16 @@ export function collectBuildingBoxes(root) {
 // fração mínima de 135 na sonda).
 export function boundsCaixasJanela(boxes) {
   let bounds = null;
-  for (const box of boxes || []) {
+  // Mesma régua da lista do cálculo de placements: não-array vale
+  // sem caixa (objeto lançava, string iterava caractere) e elemento
+  // com getter hostil vale ausente, sem derrubar os bounds do
+  // prédio são ao lado (setor longe ganharia distância desconhecida
+  // ou o rateio inteiro caía).
+  const totalCaixas = listaLegivel(boxes) === true
+    ? (comprimentoLista(boxes) ?? 0) : 0;
+  for (let indiceCaixa = 0; indiceCaixa < totalCaixas; indiceCaixa++) {
+    let box;
+    try { box = boxes[indiceCaixa]; } catch { continue; }
     const geo = geometriaCaixaJanela(box);
     if (!geo) continue;
     const cos = Math.cos(geo.yaw), sin = Math.sin(geo.yaw);
@@ -685,9 +966,26 @@ export function boundsCaixasJanela(boxes) {
 
 export function createFacadeWindows(root, opcoes = {}) {
   // Opções null lançavam na desestruturação em vez de cair no
-  // padrão declarado (teto do orçamento, coleta do root).
-  const { maxTotal = ORCAMENTO_JANELAS.total, boxes = undefined } =
-    opcoes ?? {};
+  // padrão declarado (teto do orçamento, coleta do root); getter
+  // hostil idem, derrubando também o campo são ao lado. Cada campo
+  // é lido uma única vez e protegido: ilegível vale o padrão dele
+  // e `boxes` que não é lista vale ausente (coleta do root), como
+  // no cálculo de placements.
+  const lerOpcao = (campo, padrao) => {
+    try {
+      const valor = opcoes?.[campo];
+      return valor === undefined ? padrao : valor;
+    } catch { return padrao; }
+  };
+  const maxTotal = lerOpcao('maxTotal', ORCAMENTO_JANELAS.total);
+  const boxesBrutas = lerOpcao('boxes', undefined);
+  // Lista declarada mas ilegível (revogada/length hostil) vale
+  // vazia, não coleta do root: quem declarou as caixas não pediu
+  // a coleta, e a checagem crua lançava antes de qualquer janela.
+  const estadoBoxes = listaLegivel(boxesBrutas);
+  const boxes = estadoBoxes === true
+    ? (comprimentoLista(boxesBrutas) !== null ? boxesBrutas : [])
+    : estadoBoxes === null ? [] : undefined;
   const placements = computeWindowPlacements(
     boxes === undefined ? collectBuildingBoxes(root) : boxes, { maxTotal });
   if (!placements.length) return { object: null, count: 0, lit: 0 };
@@ -695,34 +993,53 @@ export function createFacadeWindows(root, opcoes = {}) {
   group.name = 'janelas-fachada';
   const matrix = new THREE.Matrix4(), quaternion = new THREE.Quaternion(),
     euler = new THREE.Euler(), scale = new THREE.Vector3(1, 1, 1), position = new THREE.Vector3();
-  const frame = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(1.06, 1.56),
-    new THREE.MeshStandardMaterial({ color: 0xf5efe2, roughness: 0.8 }), placements.length);
-  frame.name = 'janelas-molduras';
-  const glass = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(0.88, 1.38),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.15,
-      emissive: 0x000000 }), placements.length);
-  glass.name = 'janelas-vidros';
   const dark = new THREE.Color(0x1d3a4a), litColor = new THREE.Color(0xffd98a),
     sky = new THREE.Color(0x7fb8cc);
+  // Um par moldura/vidro por máscara de layers da fonte (2 draw
+  // calls no caso comum de máscara única): o teste de layers do
+  // Three é por nó, então a máscara vai nos InstancedMesh, não no
+  // grupo. Setor misto (prédio na layer 0 e prédio só na layer 2
+  // de exclusão do reflexo) não pode compartilhar o par, senão a
+  // janela de um aparece p/ câmera que não vê o prédio dele.
+  const porMascara = new Map();
+  for (const item of placements) {
+    const mascara = item.layersMask ?? 1;
+    if (!porMascara.has(mascara)) porMascara.set(mascara, []);
+    porMascara.get(mascara).push(item);
+  }
   let lit = 0;
-  placements.forEach((item, index) => {
-    euler.set(0, item.rotationY, 0); quaternion.setFromEuler(euler);
-    // Moldura 1,5 cm atrás do vidro, os dois fora da parede (offset no cálculo).
-    const back = 0.015;
-    position.set(item.x - Math.sin(item.rotationY) * back, item.y,
-      item.z - Math.cos(item.rotationY) * back);
-    matrix.compose(position, quaternion, scale); frame.setMatrixAt(index, matrix);
-    position.set(item.x, item.y, item.z);
-    matrix.compose(position, quaternion, scale); glass.setMatrixAt(index, matrix);
-    if (item.lit) { glass.setColorAt(index, litColor); lit++; }
-    else glass.setColorAt(index, item.seed > 0.55 ? sky : dark);
-  });
-  frame.instanceMatrix.needsUpdate = true;
-  glass.instanceMatrix.needsUpdate = true;
-  if (glass.instanceColor) glass.instanceColor.needsUpdate = true;
-  frame.computeBoundingSphere?.(); glass.computeBoundingSphere?.();
-  group.add(frame, glass);
+  for (const [mascara, lista] of porMascara) {
+    const frame = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1.06, 1.56),
+      new THREE.MeshStandardMaterial({ color: 0xf5efe2, roughness: 0.8 }),
+      lista.length);
+    frame.name = 'janelas-molduras';
+    frame.layers.mask = mascara;
+    const glass = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(0.88, 1.38),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25,
+        metalness: 0.15, emissive: 0x000000 }), lista.length);
+    glass.name = 'janelas-vidros';
+    glass.layers.mask = mascara;
+    lista.forEach((item, index) => {
+      euler.set(0, item.rotationY, 0); quaternion.setFromEuler(euler);
+      // Moldura 1,5 cm atrás do vidro, os dois fora da parede (offset no cálculo).
+      const back = 0.015;
+      position.set(item.x - Math.sin(item.rotationY) * back, item.y,
+        item.z - Math.cos(item.rotationY) * back);
+      matrix.compose(position, quaternion, scale);
+      frame.setMatrixAt(index, matrix);
+      position.set(item.x, item.y, item.z);
+      matrix.compose(position, quaternion, scale);
+      glass.setMatrixAt(index, matrix);
+      if (item.lit) { glass.setColorAt(index, litColor); lit++; }
+      else glass.setColorAt(index, item.seed > 0.55 ? sky : dark);
+    });
+    frame.instanceMatrix.needsUpdate = true;
+    glass.instanceMatrix.needsUpdate = true;
+    if (glass.instanceColor) glass.instanceColor.needsUpdate = true;
+    frame.computeBoundingSphere?.(); glass.computeBoundingSphere?.();
+    group.add(frame, glass);
+  }
   return { object: group, count: placements.length, lit };
 }

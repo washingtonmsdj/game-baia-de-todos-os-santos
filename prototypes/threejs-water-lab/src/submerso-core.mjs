@@ -36,29 +36,58 @@ const glslFloat = (v) => {
   return s.includes('.') ? s : `${s}.0`;
 };
 
-export function validateSubmerso(doc) {
+// Fotografia protegida única da config (SSOT da fronteira): campo
+// ilegível (getter hostil/proxy revogado) vale a sentinela e reprova
+// nomeado, e o conferido é o publicado — config mutante validava
+// quantidade 10 e a geração relia 4.000.000, furando o teto de 4000.
+const CAMPO_ILEGIVEL_SUBMERSO = Symbol('campo-ilegivel-submerso');
+const lerCampoSubmerso = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return CAMPO_ILEGIVEL_SUBMERSO; }
+};
+const fotografarConfigSubmerso = (doc) => {
+  const p = lerCampoSubmerso(doc, 'particulas');
+  const fotoP = p && typeof p === 'object' ? {
+    quantidade: lerCampoSubmerso(p, 'quantidade'),
+    caixaM: lerCampoSubmerso(p, 'caixaM'),
+    quedaMps: lerCampoSubmerso(p, 'quedaMps'),
+    derivaMps: lerCampoSubmerso(p, 'derivaMps'),
+    tamanhoPx: lerCampoSubmerso(p, 'tamanhoPx'),
+    alphaMax: lerCampoSubmerso(p, 'alphaMax'),
+  } : null;
+  return {
+    schema: lerCampoSubmerso(doc, 'schema'),
+    approved: lerCampoSubmerso(doc, 'approved'),
+    indiceRefracao: lerCampoSubmerso(doc, 'indiceRefracao'),
+    suavidadeJanela: lerCampoSubmerso(doc, 'suavidadeJanela'),
+    brilhoJanela: lerCampoSubmerso(doc, 'brilhoJanela'),
+    corReflexaoTotal: lerCampoSubmerso(doc, 'corReflexaoTotal'),
+    particulas: fotoP,
+  };
+};
+
+const validarFotoSubmerso = (doc) => {
   const errors = [];
-  if (!doc || doc.schema !== SUBMERSO_SCHEMA) errors.push('schema');
+  if (doc.schema !== SUBMERSO_SCHEMA) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata no
   // snapshot sem gate humano; ausente segue dado antigo (régua
   // da borda-cais), presente só vale booleano de verdade.
-  if (doc?.approved !== undefined && typeof doc.approved !== 'boolean') {
+  if (doc.approved !== undefined && typeof doc.approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
-  if (!finite(doc?.indiceRefracao) || doc.indiceRefracao <= 1 || doc.indiceRefracao > 1.6) {
+  if (!finite(doc.indiceRefracao) || doc.indiceRefracao <= 1 || doc.indiceRefracao > 1.6) {
     errors.push('indiceRefracao fora (1, 1.6]');
   }
-  if (!finite(doc?.suavidadeJanela) || doc.suavidadeJanela < 0.005 || doc.suavidadeJanela > 0.3) {
+  if (!finite(doc.suavidadeJanela) || doc.suavidadeJanela < 0.005 || doc.suavidadeJanela > 0.3) {
     errors.push('suavidadeJanela fora 0.005..0.3');
   }
-  if (!finite(doc?.brilhoJanela) || doc.brilhoJanela < 0 || doc.brilhoJanela > 3) {
+  if (!finite(doc.brilhoJanela) || doc.brilhoJanela < 0 || doc.brilhoJanela > 3) {
     errors.push('brilhoJanela fora 0..3');
   }
-  if (!Number.isInteger(doc?.corReflexaoTotal)
+  if (!Number.isInteger(doc.corReflexaoTotal)
     || doc.corReflexaoTotal < 0 || doc.corReflexaoTotal > 0xffffff) {
     errors.push('corReflexaoTotal hex inválida');
   }
-  const p = doc?.particulas;
+  const p = doc.particulas;
   if (!p || !Number.isInteger(p.quantidade) || p.quantidade < 0 || p.quantidade > 4000) {
     errors.push('particulas.quantidade fora 0..4000');
   }
@@ -68,9 +97,25 @@ export function validateSubmerso(doc) {
   if (!finite(p?.tamanhoPx) || p.tamanhoPx <= 0 || p.tamanhoPx > 16) errors.push('particulas.tamanhoPx fora (0,16]');
   if (!finite(p?.alphaMax) || p.alphaMax < 0 || p.alphaMax > 1) errors.push('particulas.alphaMax fora 0..1');
   return { ok: errors.length === 0, errors };
+};
+
+export function validateSubmerso(doc) {
+  return validarFotoSubmerso(fotografarConfigSubmerso(doc));
 }
 
-const configOk = (config) => (validateSubmerso(config).ok ? config : CANDIDATE_SUBMERSO);
+// Resolução única p/ quem consome a config inteira (adaptador de
+// partículas): devolve a FOTOGRAFIA conferida — válida como veio ou
+// a da candidata — nunca o objeto cru do chamador. Relendo o cru,
+// config mutante validava approved:false/quantidade sã e o snapshot
+// publicava approved:true (promoção sem gate) com quantidade/
+// caixa absurdas nos uniformes.
+export function resolverConfigSubmerso(config) {
+  const foto = fotografarConfigSubmerso(config);
+  return validarFotoSubmerso(foto).ok
+    ? foto : fotografarConfigSubmerso(CANDIDATE_SUBMERSO);
+}
+
+const configOk = resolverConfigSubmerso;
 
 // Ângulo crítico da reflexão total interna: asin(1/n) ≈ 48,6° p/ n=1,333.
 // De baixo, o céu inteiro aparece comprimido num cone de ~97°; fora
@@ -104,9 +149,16 @@ export function transmitanciaOlho(profundidadeOlhoM, extincao = CANDIDATE_COAST_
   // candidato — transmitância sempre em 0..1 por canal.
   // Por índice: every() pula buraco de array esparso e extinção
   // [, ,] devolvia transmitância esparsa (canal undefined no fog).
-  const ext = Array.isArray(extincao) && extincao.length === 3
-    && [0, 1, 2].every((i) => finite(extincao[i]) && extincao[i] >= 0)
-    ? extincao : CANDIDATE_COAST_FIELD.extincao;
+  // Fotografia por índice: getter hostil/revogado vale extinção
+  // ilegível (cai na candidata) e mutante é lido 1× por canal.
+  let foto = null;
+  try {
+    if (Array.isArray(extincao) && extincao.length === 3) {
+      foto = [0, 1, 2].map((i) => lerCampoSubmerso(extincao, i));
+    }
+  } catch { foto = null; }
+  const ext = foto && foto.every((e) => finite(e) && e >= 0)
+    ? foto : CANDIDATE_COAST_FIELD.extincao;
   return ext.map((e) => Math.exp(-d * e));
 }
 
@@ -130,7 +182,9 @@ export function corComAbsorcao(corHex, profundidadeOlhoM, blend = 1) {
 // câmera é do vertex shader; aqui só a distribuição testável.
 export function gerarParticulasSubmersas(config = CANDIDATE_SUBMERSO, semente = 0xB0A5) {
   const { quantidade, caixaM } = configOk(config).particulas;
-  let estado = (semente >>> 0) || 1;
+  // Semente ilegível (Symbol/objeto) lançava na coerção: vale a
+  // padrão declarada, como config inválida cai na candidata.
+  let estado = (finite(semente) ? semente >>> 0 : 0xB0A5) || 1;
   const rand = () => { // mulberry32
     estado = (estado + 0x6D2B79F5) >>> 0;
     let z = estado;
@@ -161,7 +215,10 @@ export function posicaoParticula(base, fase, cameraPos, tempo, config = CANDIDAT
   // Base/fase inválidas lançavam (base null) ou devolviam NaN fora
   // da caixa prometida: eixo quebrado vale 0 e fase quebrada vale 0,
   // mesma semântica da câmera inválida abaixo.
-  const b = [0, 1, 2].map((i) => (finite(base?.[i]) ? base[i] : 0));
+  const b = [0, 1, 2].map((i) => {
+    const v = lerCampoSubmerso(base, i);
+    return finite(v) ? v : 0;
+  });
   const f = finite(fase) ? fase : 0;
   // Deriva é velocidade (m/s), não amplitude: sin(fase + ωt)·deriva·t
   // fazia a velocidade lateral crescer com o relógio da água
@@ -175,7 +232,8 @@ export function posicaoParticula(base, fase, cameraPos, tempo, config = CANDIDAT
     b[2] + (Math.sin(f * 1.7 + t * 0.27) - Math.sin(f * 1.7)) * (derivaMps / 0.27),
   ];
   return cru.map((v, i) => {
-    const cam = finite(cameraPos?.[i]) ? cameraPos[i] : 0;
+    const camBruta = lerCampoSubmerso(cameraPos, i);
+    const cam = finite(camBruta) ? camBruta : 0;
     // Tempo/base extremos podem transbordar p/ Infinity antes do
     // wrap: sem rel finito, centro da caixa — nunca NaN.
     const rel = ((v - cam) % caixaM + caixaM * 1.5) % caixaM - caixaM / 2;
@@ -209,9 +267,27 @@ float fatorJanelaSnell(float cosVertical) {
 // C13: absorção por canal nas luzes — helper puro p/ o loop do main
 // chamar 1x/frame. Recebe [{corBaseHex}] e devolve hex por luz; blend 0
 // devolve as cores base (restauração exata, sem resíduo).
+// Teto de sanidade do dado, não de qualidade: o chamador passa as
+// luzes da cena (2 hoje; cena/tier maior segue com folga de sobra),
+// mas lista esparsa corrompida com length de dezenas de milhões
+// travava o helper por frame fotografando buraco. Acima do teto
+// vale malformada (sem luz declarada), nunca truncar em silêncio —
+// luz fora da foto ficaria sem restauração fingindo cobertura.
+export const LUZES_ABSORCAO_MAX = 4096;
 export function coresLuzesComAbsorcao(coresBaseHex, profundidadeOlhoM, blend) {
   // Lista ausente/malformada não lança no loop do main: sem luz
   // declarada, nenhuma cor p/ restaurar.
-  if (!Array.isArray(coresBaseHex)) return [];
-  return coresBaseHex.map((c) => corComAbsorcao(c, profundidadeOlhoM, blend));
+  let foto;
+  try {
+    if (!Array.isArray(coresBaseHex)) return [];
+    const total = lerCampoSubmerso(coresBaseHex, 'length');
+    if (!Number.isInteger(total) || total < 0
+      || total > LUZES_ABSORCAO_MAX) return [];
+    // Por índice: getter hostil vale cor ilegível (sem absorção
+    // declarada) sem derrubar as luzes sãs ao lado; buraco idem.
+    foto = Array.from({ length: total },
+      (_, i) => lerCampoSubmerso(coresBaseHex, i));
+  } catch { return []; }
+  return foto.map((c) => corComAbsorcao(
+    c === CAMPO_ILEGIVEL_SUBMERSO ? undefined : c, profundidadeOlhoM, blend));
 }

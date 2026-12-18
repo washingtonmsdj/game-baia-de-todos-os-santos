@@ -9,6 +9,7 @@ import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,posicaoValida,
 export {componentesPedonais};
 import {resolverSpawnsAutorais} from './spawnNpcAutoral.js';
 import {mensagemDeErro} from '../erroCore.mjs';
+import {parseJsonEstrito} from '../runtime/jsonEstrito.mjs';
 
 const PARES_SLICE=[
   {origem:'calcada-a-10m',destino:'calcada-b-10m'},
@@ -83,10 +84,24 @@ export function escolherParesReais(grafo,quantidade=6,minCostM=30){
   return {pares,componente:maior,componentes:componentes.length,diametro_m:b.cost_m};
 }
 
+// Leitura protegida das opcoes, campo a campo e uma unica vez (mesma
+// regua de campoCalcada no preparador irmao): getter hostil derrubava
+// a decisao inteira com o erro cru, apagando o campo sao ao lado;
+// ilegivel vale o padrao declarado dele, explicito invalido segue
+// reprovando nomeado rio abaixo.
+const campoPedonal=(opcoes,chave,padrao)=>{
+  try{const valor=opcoes?.[chave];return valor===undefined?padrao:valor;}
+  catch{return padrao;}
+};
+
 // Decide a fonte. Real só entra válido, com componente utilizável e rota
 // longa o bastante; qualquer falha cai para o slice COM motivo declarado.
 export function prepararFontePedonal(opcoes={}){
-  let {real=null,config,quantidade=6,minComponente=20,minCostM=30}=opcoes??{};
+  const real=campoPedonal(opcoes,'real',null);
+  const config=campoPedonal(opcoes,'config',undefined);
+  let quantidade=campoPedonal(opcoes,'quantidade',6);
+  const minComponente=campoPedonal(opcoes,'minComponente',20);
+  const minCostM=campoPedonal(opcoes,'minCostM',30);
   const fallback=motivo=>{
     const grafo=grafoDoSliceUrbano(config);
     return {fonte:'slice-urbano',motivo,grafo,
@@ -218,7 +233,9 @@ export async function carregarGrafoPedonalReal(fetchFn,url='/world/pedestrian-ru
     // ok so vale booleano true: 'false'/1/[] (truthy) carregavam o
     // grafo de uma resposta HTTP de erro com JSON valido.
     if(resp?.ok!==true)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
-    let doc=await resp.json();
+    // Parser estrito SSOT: resp.json() cru fazia a ultima chave vencer
+    // ("approved":false,"approved":true lavava a candidata).
+    let doc=parseJsonEstrito(await resp.text());
     const v=validarGrafoNPC(doc);
     if(!v.ok)return {doc:null,resumo:{loaded:false,url,error:v.erros[0]}};
     let costura={aplicada:false,motivo:'overlay não carregado'};
@@ -226,7 +243,7 @@ export async function carregarGrafoPedonalReal(fetchFn,url='/world/pedestrian-ru
       const overlayUrl=url.replace(/pedestrian-runtime\.json$/,'pedestrian-stitch-overlay.json');
       if(overlayUrl!==url){
         const oresp=await fetchFn(overlayUrl);
-        if(oresp?.ok===true){const r=aplicarOverlayCostura(doc,await oresp.json());doc=r.doc;costura=r.resumo;}
+        if(oresp?.ok===true){const r=aplicarOverlayCostura(doc,parseJsonEstrito(await oresp.text()));doc=r.doc;costura=r.resumo;}
         else costura={aplicada:false,motivo:`overlay HTTP ${oresp?.status??'sem resposta'}`};
       }
     }catch(e){costura={aplicada:false,motivo:mensagemDeErro(e)};}

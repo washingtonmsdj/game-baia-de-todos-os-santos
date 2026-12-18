@@ -17,7 +17,8 @@
 // com fade por footprint do pixel. Altura consultável (barco/nado) é só a
 // das ondas de vértice: é a superfície que a geometria de fato desenha.
 
-import { COORD_MAX_M } from './geometriaQuadCore.mjs';
+import { COORD_MAX_M, lerCampo, ehLista }
+  from './geometriaQuadCore.mjs';
 
 export const GRAVIDADE = 9.81;
 export const FATOR_BAIA = 0.7;
@@ -77,19 +78,47 @@ const entradaValida = (x, z, tempo) => finito(x) && finito(z) && finito(tempo)
   && Math.abs(tempo) <= TEMPO_MAX_S;
 // Parâmetro de onda fora do domínio que o gerador produz idem:
 // amp/k/omega absurdos transbordam tangente/Jacobiano p/ NaN.
-const ondaValida = (o) => o
-  && [o.dirX, o.dirZ, o.amp, o.chop, o.k, o.omega].every(finito)
+// Fotografia campo a campo, uma única vez (régua SSOT lerCampo):
+// getter hostil lançava o erro cru derrubando a onda sã
+// ao lado, mutante validava amp são e o laço relia 1e308 (normal/
+// Jacobiano NaN p/ barco/nadador) e lista revogada lançava no
+// Array.isArray. Campo ilegível vale a sentinela e a onda sai da
+// soma; o validado é o fotografado.
+const fotografarOnda = (o) => ({
+  dirX: lerCampo(o, 'dirX'), dirZ: lerCampo(o, 'dirZ'),
+  amp: lerCampo(o, 'amp'), chop: lerCampo(o, 'chop'),
+  k: lerCampo(o, 'k'), omega: lerCampo(o, 'omega'),
+});
+const ondaValida = (o) => [o.dirX, o.dirZ, o.amp, o.chop, o.k, o.omega].every(finito)
   && Math.abs(o.dirX) <= 2 && Math.abs(o.dirZ) <= 2
   && (o.dirX !== 0 || o.dirZ !== 0)
   && o.amp >= 0 && o.amp <= 10
   && o.chop >= 0 && o.chop <= 2
   && o.k > 0 && o.k <= 100
   && o.omega >= 0 && o.omega <= 100;
+// Teto de contagem da amostragem CPU (barco/nado, por frame): o
+// produtor tem 2 ondas de vértice e 4 de fragmento; 256 é folga de
+// sobra p/ tiers altos futuros sem virar teto de qualidade. Sem ele,
+// lista esparsa/proxy com length de milhões travava a amostragem por
+// segundos e somava altura absurda (sonda: 5 milhões = 12,6 s,
+// altura −1,9 milhão de metros). Acima do teto a leitura para nele
+// e a onda sã dentro dele segue exata (régua das zonas de corrente).
+export const ONDAS_MAX_AMOSTRA = 256;
+const fotografarListaOndas = (ondas) => {
+  if (!ehLista(ondas)) return null;
+  const n = lerCampo(ondas, 'length');
+  if (!Number.isInteger(n) || n < 0) return null;
+  const total = Math.min(n, ONDAS_MAX_AMOSTRA);
+  const copia = new Array(total);
+  for (let i = 0; i < total; i += 1) copia[i] = lerCampo(ondas, i);
+  return copia;
+};
 
 export function amostrarOndas(x, z, tempo, ondas = ONDAS_VERTICE) {
   // Entrada quebrada não envenena barco/nadador com NaN: superfície
   // plana declarada (normal p/ cima, sem compressão).
-  if (!entradaValida(x, z, tempo) || !Array.isArray(ondas)) {
+  const lista = fotografarListaOndas(ondas);
+  if (!entradaValida(x, z, tempo) || !ehLista(lista)) {
     return {
       deslocX: 0, deslocZ: 0, altura: 0,
       normal: { x: 0, y: 1, z: 0 }, jacobiano: 1, compressao: 0,
@@ -101,7 +130,8 @@ export function amostrarOndas(x, z, tempo, ondas = ONDAS_VERTICE) {
   // Tangentes ∂P/∂x e ∂P/∂z (P = ponto deslocado da superfície).
   let txX = 1; let txY = 0; let txZ = 0;
   let tzX = 0; let tzY = 0; let tzZ = 1;
-  for (const o of ondas) {
+  for (const item of lista) {
+    const o = fotografarOnda(item);
     if (!ondaValida(o)) continue;
     const fase = o.k * (o.dirX * x + o.dirZ * z) + tempo * o.omega;
     const s = Math.sin(fase);

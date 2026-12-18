@@ -17,7 +17,9 @@
 //   resfriamento da última descida;
 // - frame longo (>500 ms) conta capado em 100 ms na janela: pausa
 //   isolada não derruba (janela exige 20 frames), mas FPS baixo
-//   sustentado desce a escala em vez de ficar invisivel para sempre.
+//   sustentado desce a escala em vez de ficar invisivel para sempre;
+// - buraco sem amostras descarta a janela velha uma vez (alt-tab),
+//   mas buraco repetido é FPS extremo sustentado e conta na janela.
 
 // Congeladas como TIERS_CEU: régua SSOT mutável por qualquer
 // importador dessincronizava escala x nível x tier em silêncio.
@@ -31,18 +33,30 @@ export const NIVEIS_QUALIDADE = Object.freeze(['alta', 'media-alta', 'media']);
 // desliga o PMREM (calibração sem IBL já existe no ceu-core) e
 // corta oitavas/tamanho do ruído de nuvem; nada aqui desliga
 // nuvem/fog — só custo de geração e de mapa.
+//
+// Escalável p/ todos os jogadores (diretriz Ordax 2026-12-18):
+// a GTX 750 é piso, não teto — efeito com custo/qualidade
+// variável escala por tier em vez de valor fixo de GPU fraca.
+// Itens 1–4 da pesquisa Reddit céu/água (2026-12-18) entram
+// aqui como força 0..1: dither fica 1 em todos (custo ~0 e o
+// banding é pior justamente na resolução baixa); fog de altura,
+// bandas de espuma de margem e SSS de crista gastam cheio no
+// alta e reduzem a força (não somem) no media.
 export const TIERS_CEU = Object.freeze({
-  alta: Object.freeze({ nivel: 'alta', oitavasNuvem: 4, tamanhoRuidoNuvem: 256, pmrem: true, tamanhoIBL: 256, mapaSombra: 2048 }),
-  'media-alta': Object.freeze({ nivel: 'media-alta', oitavasNuvem: 3, tamanhoRuidoNuvem: 128, pmrem: true, tamanhoIBL: 128, mapaSombra: 1024 }),
-  media: Object.freeze({ nivel: 'media', oitavasNuvem: 2, tamanhoRuidoNuvem: 128, pmrem: false, tamanhoIBL: 0, mapaSombra: 512 }),
+  alta: Object.freeze({ nivel: 'alta', oitavasNuvem: 4, tamanhoRuidoNuvem: 256, pmrem: true, tamanhoIBL: 256, mapaSombra: 2048, dither: 1, fogAltura: 1, espumaBandas: 1, sssCrista: 1 }),
+  'media-alta': Object.freeze({ nivel: 'media-alta', oitavasNuvem: 3, tamanhoRuidoNuvem: 128, pmrem: true, tamanhoIBL: 128, mapaSombra: 1024, dither: 1, fogAltura: 0.7, espumaBandas: 0.7, sssCrista: 0.85 }),
+  media: Object.freeze({ nivel: 'media', oitavasNuvem: 2, tamanhoRuidoNuvem: 128, pmrem: false, tamanhoIBL: 0, mapaSombra: 512, dither: 1, fogAltura: 0.4, espumaBandas: 0.4, sssCrista: 0.6 }),
 });
 
 // Aceita nome do nível ou índice; desconhecido cai p/ alta
 // declarado (nunca tier inventado silencioso: nivel volta junto).
 export function tierCeu(nivelOuIndice = 'alta') {
+  // Só nome em texto ou índice numérico: objeto com toString hostil
+  // lançava no hasOwn e objeto coagido ({toString:()=>'media'})
+  // escolhia tier sem ser nível declarado.
   const nome = typeof nivelOuIndice === 'number'
     ? NIVEIS_QUALIDADE[Math.min(NIVEIS_QUALIDADE.length - 1, Math.max(0, Math.round(nivelOuIndice)))]
-    : nivelOuIndice;
+    : (typeof nivelOuIndice === 'string' ? nivelOuIndice : null);
   // Só chave própria: 'constructor' herdado virava tier fantasma.
   return Object.hasOwn(TIERS_CEU, nome) ? TIERS_CEU[nome] : TIERS_CEU.alta;
 }
@@ -53,9 +67,16 @@ export function tierCeu(nivelOuIndice = 'alta') {
 // sustentados, despencava p/ escala 0.7/tier media do céu (sem
 // PMREM) como se o PC estivesse abaixo do alvo.
 export const ALVO_FPS_MAX = 1000;
+// Piso simétrico: alvo abaixo de 1 FPS não é meta de qualidade
+// (menu só declara 30/60/sem limite; manifesto são pode declarar
+// alvo baixo de PC fraco, mas <1 é manifesto quebrado) — sem o
+// piso, max_fps 0,001 nascia mirando o trivial e, a 1 FPS
+// sustentado, a escala nunca descia e o tier do céu ficava em
+// alta (PMREM + mapa 2048) justamente no PC que não aguenta.
+export const ALVO_FPS_MIN = 1;
 const finitoPositivo = (valor, padrao) => (
   typeof valor === 'number' && Number.isFinite(valor)
-  && valor > 0 && valor <= ALVO_FPS_MAX ? valor : padrao
+  && valor >= ALVO_FPS_MIN && valor <= ALVO_FPS_MAX ? valor : padrao
 );
 
 export function createAdaptiveQuality(opcoes = {}) {
@@ -63,12 +84,20 @@ export function createAdaptiveQuality(opcoes = {}) {
   // desestruturação; fora do contrato vale o padrão inteiro
   // declarado (mesma régua dos criadores do céu/áudio).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let {
-    targetFps = 30,
-    warmupMs = 3000,
-    windowMs = 2000,
-    cooldownMs = 6000,
-  } = opcoes;
+  // Getter hostil derrubava a criação na desestruturação, apagando
+  // também os campos sãos ao lado: cada campo é lido uma única vez
+  // e protegido — ilegível vale o padrão declarado dele (mesma
+  // régua das opções do áudio/pausa).
+  const campo = (chave, padrao) => {
+    try {
+      const valor = opcoes[chave];
+      return valor === undefined ? padrao : valor;
+    } catch { return padrao; }
+  };
+  let targetFps = campo('targetFps', 30);
+  let warmupMs = campo('warmupMs', 3000);
+  let windowMs = campo('windowMs', 2000);
+  let cooldownMs = campo('cooldownMs', 6000);
   // Opção inválida cai no padrão declarado: NaN em warmup/window/
   // cooldown desligava aquecimento, janela e resfriamento em
   // silêncio (comparação com NaN é sempre falsa) e a escala
@@ -107,6 +136,7 @@ export function createAdaptiveQuality(opcoes = {}) {
   let mudancas = 0;
   let fpsJanela = 0;
   let ultimoPushMs = null;
+  let buracosSeguidos = 0;
   let ultimoMotivo = 'aguardando amostras';
 
   const escala = () => ESCALAS_QUALIDADE[indice];
@@ -148,6 +178,7 @@ export function createAdaptiveQuality(opcoes = {}) {
       inicioMs = null;
       janelaInicioMs = null;
       ultimoPushMs = null;
+      buracosSeguidos = 0;
       fpsJanela = 0; // snapshot não declara FPS de janela velha
       janelasBoas = 0;
       ultimoMotivo = ativo ? 'automatica ligada, aquecendo' : 'qualidade manual';
@@ -170,7 +201,15 @@ export function createAdaptiveQuality(opcoes = {}) {
       // coagiam e fingiam amostra medida na janela do tier.
       const frame = typeof frameMs === 'number' ? frameMs : NaN;
       const agora = typeof agoraMs === 'number' ? agoraMs : NaN;
-      if (!Number.isFinite(frame) || !Number.isFinite(agora) || frame <= 0) {
+      // Piso de frame na mesma régua do ALVO_FPS_MAX: abaixo de
+      // 1 ms o FPS instantâneo passa do teto de sanidade (1000) —
+      // dt minúsculo de granularidade do relógio/double rAF não é
+      // FPS medido. Sem o piso, frames de 1e-308 ms com o relógio
+      // avançando normal fechavam janela com fpsJanela Infinity
+      // (null no JSON do snapshot) e contavam janela boa p/ subir
+      // escala/tier do céu sem FPS nenhum por trás.
+      if (!Number.isFinite(frame) || !Number.isFinite(agora)
+        || frame < 1000 / ALVO_FPS_MAX) {
         return decisao(false, 'amostra ignorada (invalida)');
       }
       if (inicioMs === null) { inicioMs = agora; limparJanela(agora); }
@@ -180,6 +219,14 @@ export function createAdaptiveQuality(opcoes = {}) {
       // mantendo a escala aprendida.
       if (agora < inicioMs || (janelaInicioMs !== null && agora < janelaInicioMs)) {
         inicioMs = agora; limparJanela(agora); janelasBoas = 0;
+        // O prazo de resfriamento era da era antiga do relógio:
+        // mantê-lo prendia a subida p/ sempre (agora nunca alcança
+        // o carimbo velho) e a escala ficava em media/sem PMREM
+        // mesmo com FPS bom sustentado. Aquecimento + 2 janelas
+        // boas no relógio novo já são a confirmação fresca.
+        resfriarAteMs = 0;
+        fpsJanela = 0; // snapshot não declara FPS da era antiga
+        buracosSeguidos = 0;
         ultimoPushMs = agora;
         ultimoMotivo = 'relogio reiniciado, aquecendo';
         return decisao(false, ultimoMotivo);
@@ -188,16 +235,33 @@ export function createAdaptiveQuality(opcoes = {}) {
       // sem foco): a janela coletada antes é velha e fechava no 1º
       // frame da volta, decidindo escala/tier por FPS de outra era.
       // Descarta a janela (escala aprendida fica, sem repetir o
-      // aquecimento inteiro); limiar alto p/ FPS extremo legítimo
-      // ainda conseguir fechar janela de 20 frames.
+      // aquecimento inteiro). Limiar é a própria janela (piso
+      // 1 s): buraco maior que ela já é outra era — com o limiar
+      // antigo de 10 s, alt-tab curto de 9 s escapava e o 1º push
+      // da volta fechava a janela velha derrubando escala 1 -> 0,7
+      // (tier media, sem PMREM) por FPS de antes da pausa, com
+      // recuperação só após resfriamento + 2 janelas boas. Hitch
+      // isolado até o tamanho da janela segue contando capado.
+      // Buraco repetido, porém, não é volta de alt-tab: frame a
+      // cada 11 s é FPS extremo sustentado e descartar todo push
+      // prendia a escala em alta p/ sempre. Do 2º buraco seguido
+      // em diante a
+      // amostra conta na janela (frame capado em 100 ms, como o
+      // frame longo) e a descida acontece; push em ritmo normal
+      // zera a sequência e a próxima volta isolada descarta de novo.
       const buracoMs = ultimoPushMs === null ? 0 : agora - ultimoPushMs;
       ultimoPushMs = agora;
-      if (buracoMs > Math.max(10000, windowMs * 4) && agora - inicioMs >= warmupMs) {
-        limparJanela(agora);
-        janelasBoas = 0;
-        fpsJanela = 0;
-        ultimoMotivo = 'janela velha descartada (buraco sem amostras)';
-        return decisao(false, ultimoMotivo);
+      if (buracoMs > Math.max(1000, windowMs) && agora - inicioMs >= warmupMs) {
+        buracosSeguidos += 1;
+        if (buracosSeguidos === 1) {
+          limparJanela(agora);
+          janelasBoas = 0;
+          fpsJanela = 0;
+          ultimoMotivo = 'janela velha descartada (buraco sem amostras)';
+          return decisao(false, ultimoMotivo);
+        }
+      } else {
+        buracosSeguidos = 0;
       }
       if (agora - inicioMs < warmupMs) {
         limparJanela(agora);
@@ -223,6 +287,11 @@ export function createAdaptiveQuality(opcoes = {}) {
         return decisao(true, ultimoMotivo);
       }
       if (razao >= 0.97 && indice > 0) {
+        // Prazo restante maior que o próprio resfriamento só existe
+        // se o relógio trocou de era fora do push (desliga/religa
+        // zera inicioMs e a volta p/ trás não é detectada): prazo
+        // de outra era vale expirado, senão a subida trava igual.
+        if (resfriarAteMs - agora > cooldownMs) resfriarAteMs = agora;
         // Janela boa durante o resfriamento nao conta: subir exige
         // confirmacao fresca depois dele (anti-oscilacao).
         janelasBoas = agora < resfriarAteMs ? 0 : janelasBoas + 1;

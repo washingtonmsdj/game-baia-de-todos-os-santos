@@ -33,13 +33,25 @@ const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 // no syncMesh; dimensao absurda amostava chao a 1e308 m do carro.
 const alturaValida = (y) => Number.isFinite(y)
   && Math.abs(y) <= VEICULO_LIMITES.alturaMaxM;
-const groundingValido = (g) => g && alturaValida(g.yVisual)
-  && [g.pitch, g.roll].every((v) => Number.isFinite(v) && Math.abs(v) <= 1.5);
+// Leitura protegida campo a campo, uma unica vez (mesma regua dos
+// nucleos irmaos de veiculo/camera): getter hostil derrubava a
+// desestruturacao/spread inteiro — inclusive chave desconhecida de
+// parametros, que o nucleo nem le — e getter mutante no snapshot
+// validava um yVisual e publicava outro absurdo p/ mesh. Ilegivel
+// vale ausente/padrao declarado dele; o validado e o usado.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
 
 // Posições XZ dos 4 apoios: [frenteEsq, frenteDir, trasEsq, trasDir].
 export function posicoesApoio(opcoes = {}) {
-  const { x, z, heading, distanciaEixos, largura,
-    insetLateralM: insetBruto = PARAMETROS_GROUNDING.insetLateralM } = opcoes ?? {};
+  const x = ler(opcoes, 'x'), z = ler(opcoes, 'z');
+  const heading = ler(opcoes, 'heading');
+  const distanciaEixos = ler(opcoes, 'distanciaEixos');
+  const largura = ler(opcoes, 'largura');
+  const insetLido = ler(opcoes, 'insetLateralM');
+  const insetBruto = insetLido === undefined
+    ? PARAMETROS_GROUNDING.insetLateralM : insetLido;
   // Geometria invalida nao tem apoio provado: antes null lancava na
   // desestruturacao e dimensao/heading NaN devolvia apoio NaN/absurdo
   // (apoiarVeiculo ja barrava, mas a fronteira publica nao).
@@ -68,14 +80,20 @@ export function posicoesApoio(opcoes = {}) {
 }
 
 export function apoiarVeiculo(opcoes = {}) {
-  const { x, z, yCentro, heading, distanciaEixos = 2.7,
-    largura, sampleGround, parametros = {} } = opcoes ?? {};
-  const bruto = { ...PARAMETROS_GROUNDING, ...(parametros ?? {}) };
+  const x = ler(opcoes, 'x'), z = ler(opcoes, 'z');
+  const yCentro = ler(opcoes, 'yCentro');
+  const heading = ler(opcoes, 'heading');
+  const distanciaLida = ler(opcoes, 'distanciaEixos');
+  const distanciaEixos = distanciaLida === undefined ? 2.7 : distanciaLida;
+  const largura = ler(opcoes, 'largura');
+  const sampleGround = ler(opcoes, 'sampleGround');
+  // So parametros conhecidos sao lidos (desconhecido nem entra).
+  const parametros = ler(opcoes, 'parametros');
   const P = {
-    clampRad: clamp(finito(bruto.clampRad, PARAMETROS_GROUNDING.clampRad), 0, 1.5),
-    insetLateralM: clamp(finito(bruto.insetLateralM,
+    clampRad: clamp(finito(ler(parametros, 'clampRad'),
+      PARAMETROS_GROUNDING.clampRad), 0, 1.5),
+    insetLateralM: clamp(finito(ler(parametros, 'insetLateralM'),
       PARAMETROS_GROUNDING.insetLateralM), 0, 2),
-    taxaSuavizacao: bruto.taxaSuavizacao,
   };
   const yC = alturaValida(yCentro) ? yCentro : 0;
   // Geometria invalida = plano declarado no Y do centro (antes pitch/
@@ -125,16 +143,37 @@ export function apoiarVeiculo(opcoes = {}) {
   };
 }
 
-// Copia saneada p/ snapshot: apoiosValidos/alturas crus do alvo
-// ('false'/'lixo') vazavam pelo grounding do veiculoDirigivel.
-const copiaGrounding = (g) => ({
-  yVisual: g.yVisual, pitch: g.pitch, roll: g.roll,
-  apoiosValidos: Number.isInteger(g.apoiosValidos)
-    && g.apoiosValidos >= 0 && g.apoiosValidos <= 4
-    ? g.apoiosValidos : 0,
-  alturas: Array.isArray(g.alturas)
-    ? g.alturas.map((y) => (alturaValida(y) ? y : null)) : [],
-});
+// Fotografia unica do grounding: cada campo lido uma vez e
+// protegido (alturas por indice, teto dos 4 apoios; elemento hostil
+// vale null sem apagar o sao ao lado). O validado e o publicado —
+// reler o objeto cru entre validar e copiar deixava mutante trocar
+// yVisual sao por 1e308 direto p/ mesh.position.
+const fotografarGrounding = (g) => {
+  const alturasLidas = ler(g, 'alturas');
+  let alturas = [];
+  let ehArray = false;
+  try { ehArray = Array.isArray(alturasLidas); } catch { ehArray = false; }
+  if (ehArray) {
+    let total = 0;
+    try { total = alturasLidas.length; } catch { total = 0; }
+    const n = Number.isInteger(total) && total > 0 ? Math.min(total, 4) : 0;
+    alturas = Array.from({ length: n }, (_, i) => {
+      const y = ler(alturasLidas, i);
+      return alturaValida(y) ? y : null;
+    });
+  }
+  const apoiosValidos = ler(g, 'apoiosValidos');
+  return {
+    yVisual: ler(g, 'yVisual'), pitch: ler(g, 'pitch'),
+    roll: ler(g, 'roll'),
+    apoiosValidos: Number.isInteger(apoiosValidos)
+      && apoiosValidos >= 0 && apoiosValidos <= 4 ? apoiosValidos : 0,
+    alturas,
+  };
+};
+const groundingValido = (foto) => alturaValida(foto.yVisual)
+  && [foto.pitch, foto.roll]
+    .every((v) => Number.isFinite(v) && Math.abs(v) <= 1.5);
 
 // Suavização do adaptador (alvo instantâneo acima; aqui só o lerp).
 // dt inválido/0 = snap (entrar/sair/resetar chamam sem dt). So numero
@@ -143,19 +182,21 @@ const copiaGrounding = (g) => ({
 // do alvo, snapshot incoerente em vez do snap declarado.
 export function suavizarGrounding(atual, alvo, dt,
   taxa = PARAMETROS_GROUNDING.taxaSuavizacao) {
-  if (!groundingValido(alvo)) return groundingValido(atual)
-    ? copiaGrounding(atual)
+  const fotoAtual = fotografarGrounding(atual);
+  const fotoAlvo = fotografarGrounding(alvo);
+  if (!groundingValido(fotoAlvo)) return groundingValido(fotoAtual)
+    ? fotoAtual
     : { yVisual: 0, pitch: 0, roll: 0, apoiosValidos: 0, alturas: [] };
-  if (!groundingValido(atual) || !Number.isFinite(dt) || dt <= 0) {
-    return copiaGrounding(alvo);
+  if (!groundingValido(fotoAtual) || !Number.isFinite(dt) || dt <= 0) {
+    return fotoAlvo;
   }
   taxa = Number.isFinite(taxa) && taxa > 0
     ? Math.min(taxa, 60) : PARAMETROS_GROUNDING.taxaSuavizacao;
   const k = 1 - Math.exp(-clamp(dt, 0, 0.25) * taxa);
   return {
-    ...copiaGrounding(alvo),
-    yVisual: atual.yVisual + (alvo.yVisual - atual.yVisual) * k,
-    pitch: atual.pitch + (alvo.pitch - atual.pitch) * k,
-    roll: atual.roll + (alvo.roll - atual.roll) * k,
+    ...fotoAlvo,
+    yVisual: fotoAtual.yVisual + (fotoAlvo.yVisual - fotoAtual.yVisual) * k,
+    pitch: fotoAtual.pitch + (fotoAlvo.pitch - fotoAtual.pitch) * k,
+    roll: fotoAtual.roll + (fotoAlvo.roll - fotoAtual.roll) * k,
   };
 }

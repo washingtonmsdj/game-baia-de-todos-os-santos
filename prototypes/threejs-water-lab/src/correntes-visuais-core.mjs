@@ -10,6 +10,7 @@ import {
   CORRENTE_LIMITES, mareValida, sampleCurrent, tideFactor,
   zonaCorrenteAmostravel,
 } from './correntes-core.mjs';
+import { ehLista } from './geometriaQuadCore.mjs';
 
 // Candidato (NÃO aprovado): promover só com foto/vídeo no PC — espuma
 // derivando no sentido da zona e anéis de chuva perto da câmera.
@@ -31,29 +32,90 @@ const TAU = Math.PI * 2;
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export function validateCorrentesVisuais(doc) {
+// Leitura protegida campo a campo, uma única vez (mesma régua de
+// correntes-core): getter hostil vale ilegível e reprova/cai no
+// candidato nomeado sem derrubar validador/bake/maré/chuva nem apagar
+// o campo são ao lado; getter mutante não valida um valor e usa outro
+// (cap validado 2,5 codificava com 1e308 e zerava o canal B/A).
+const ILEGIVEL = Symbol('ilegivel');
+const ler = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return ILEGIVEL; }
+};
+const CAMPOS_CONFIG = ['schema', 'approved', 'capCorrenteMS',
+  'amplitudeMareM', 'derivaSlope', 'periodoFluxoS', 'chuvaCelulaM',
+  'chuvaRaioM', 'chuvaDuracaoS', 'chuvaAlcanceM', 'chuvaForcaSlope'];
+const fotografarConfig = (config) => Object.fromEntries(
+  CAMPOS_CONFIG.map((campo) => [campo, ler(config, campo)]));
+
+function validarFotoConfig(foto) {
   const errors = [];
-  if (!doc || doc.schema !== CANDIDATE_CORRENTES_VISUAIS.schema) errors.push('schema');
+  if (foto.schema !== CANDIDATE_CORRENTES_VISUAIS.schema) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata sem
   // gate humano; ausente segue dado antigo, presente só booleano.
-  if (doc?.approved !== undefined && typeof doc.approved !== 'boolean') {
+  if (foto.approved !== undefined && typeof foto.approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
   const inRange = (v, lo, hi) => finite(v) && v >= lo && v <= hi;
-  if (!inRange(doc?.capCorrenteMS, 0.1, 3)) errors.push('capCorrenteMS fora 0.1..3');
-  if (!inRange(doc?.amplitudeMareM, 0, 0.5)) errors.push('amplitudeMareM fora 0..0.5');
-  if (!inRange(doc?.derivaSlope, 0, 2)) errors.push('derivaSlope fora 0..2');
-  if (!inRange(doc?.periodoFluxoS, 2, 60)) errors.push('periodoFluxoS fora 2..60');
-  if (!inRange(doc?.chuvaCelulaM, 0.2, 3)) errors.push('chuvaCelulaM fora 0.2..3');
-  if (!inRange(doc?.chuvaRaioM, 0.05, 1)) errors.push('chuvaRaioM fora 0.05..1');
-  if (!inRange(doc?.chuvaDuracaoS, 0.2, 3)) errors.push('chuvaDuracaoS fora 0.2..3');
-  if (!inRange(doc?.chuvaAlcanceM, 5, 300)) errors.push('chuvaAlcanceM fora 5..300');
-  if (!inRange(doc?.chuvaForcaSlope, 0, 1)) errors.push('chuvaForcaSlope fora 0..1');
+  if (!inRange(foto.capCorrenteMS, 0.1, 3)) errors.push('capCorrenteMS fora 0.1..3');
+  if (!inRange(foto.amplitudeMareM, 0, 0.5)) errors.push('amplitudeMareM fora 0..0.5');
+  if (!inRange(foto.derivaSlope, 0, 2)) errors.push('derivaSlope fora 0..2');
+  if (!inRange(foto.periodoFluxoS, 2, 60)) errors.push('periodoFluxoS fora 2..60');
+  if (!inRange(foto.chuvaCelulaM, 0.2, 3)) errors.push('chuvaCelulaM fora 0.2..3');
+  if (!inRange(foto.chuvaRaioM, 0.05, 1)) errors.push('chuvaRaioM fora 0.05..1');
+  if (!inRange(foto.chuvaDuracaoS, 0.2, 3)) errors.push('chuvaDuracaoS fora 0.2..3');
+  if (!inRange(foto.chuvaAlcanceM, 5, 300)) errors.push('chuvaAlcanceM fora 5..300');
+  if (!inRange(foto.chuvaForcaSlope, 0, 1)) errors.push('chuvaForcaSlope fora 0..1');
   return { ok: errors.length === 0, errors };
 }
 
-const cfgDe = (config) => (validateCorrentesVisuais(config).ok
-  ? config : CANDIDATE_CORRENTES_VISUAIS);
+export function validateCorrentesVisuais(doc) {
+  return validarFotoConfig(fotografarConfig(doc));
+}
+
+// A fotografia validada é a config usada (mutante lido 1×).
+const cfgDe = (config) => {
+  const foto = fotografarConfig(config);
+  return validarFotoConfig(foto).ok ? foto : CANDIDATE_CORRENTES_VISUAIS;
+};
+
+// Zonas fotografadas campo a campo (só o que sampler/maré leem, sem
+// spread cru do doc/zona): elemento hostil vale ausente, vizinha sã
+// segue; maré ilegível vale presente inválida (fator 0), não some.
+const copiarLista = (v, n) => (ehLista(v)
+  ? Array.from({ length: n }, (_, i) => ler(v, i)) : v);
+const fotografarMare = (tide) => (tide && typeof tide === 'object'
+  && !ehLista(tide)
+  ? { period_s: ler(tide, 'period_s'), phase0: ler(tide, 'phase0'),
+    reverse: ler(tide, 'reverse') }
+  : tide);
+const fotografarZona = (z) => ({
+  id: ler(z, 'id'),
+  shape: ler(z, 'shape'),
+  feather_m: ler(z, 'feather_m'),
+  center: copiarLista(ler(z, 'center'), 2),
+  radius_m: ler(z, 'radius_m'),
+  bounds: copiarLista(ler(z, 'bounds'), 4),
+  direction: copiarLista(ler(z, 'direction'), 2),
+  speed_m_s: ler(z, 'speed_m_s'),
+  tide: fotografarMare(ler(z, 'tide')),
+});
+function zonasDe(doc) {
+  const zones = ler(doc, 'zones');
+  if (!ehLista(zones)) return [];
+  const total = ler(zones, 'length');
+  if (!Number.isInteger(total) || total < 0) return [];
+  // Mesmo teto SSOT do sampler/validador: length absurdo travava
+  // maré (por frame) e bake do vetor base (por texel) no laço.
+  const limite = Math.min(total, CORRENTE_LIMITES.zonasMax);
+  const zonas = [];
+  for (let i = 0; i < limite; i += 1) {
+    const z = ler(zones, i);
+    if (z && typeof z === 'object' && !ehLista(z)) {
+      zonas.push(fotografarZona(z));
+    }
+  }
+  return zonas;
+}
 
 // Vetor base p/ assar: sampleCurrent com a maré removida das zonas
 // (fator 1). O shader multiplica pelo fator de maré do frame — uma
@@ -64,10 +126,9 @@ export function vetorBaseCorrente(doc, x, z) {
   // (o correnteAt que lança é desligado na 1ª texel e a corrente
   // visual some inteira, divergindo do gameplay que ignora a zona
   // quebrada e soma as válidas).
-  const zonas = (Array.isArray(doc?.zones) ? doc.zones : [])
-    .filter((z) => z && typeof z === 'object' && !Array.isArray(z));
+  const zonas = zonasDe(doc);
   if (!zonas.length) return { vx: 0, vz: 0, speed: 0 };
-  const semMare = { ...doc, zones: zonas.map(({ tide, ...zona }) => zona) };
+  const semMare = { zones: zonas.map(({ tide, ...zona }) => zona) };
   return sampleCurrent(semMare, x, z, 0);
 }
 
@@ -80,13 +141,11 @@ export function vetorBaseCorrente(doc, x, z) {
 // Sem dado/maré: fator 1, nível 0 — visual anterior exato.
 export function estadoMare(doc, t_s = 0, config = CANDIDATE_CORRENTES_VISUAIS) {
   const cfg = cfgDe(config);
-  const zonas = (Array.isArray(doc?.zones) ? doc.zones : [])
-    .filter((z) => z && typeof z === 'object'
-      // Mesma régua do sampler: zona não-amostrável (velocidade fora
-      // de 0..3, shape/bounds/direção/feather inválidos) é ignorada
-      // pelo gameplay e pelo bake — não pode roubar a dominância da
-      // zona válida e reverter fator/nível da maré visual.
-      && zonaCorrenteAmostravel(z));
+  // Mesma régua do sampler: zona não-amostrável (velocidade fora
+  // de 0..3, shape/bounds/direção/feather inválidos) é ignorada
+  // pelo gameplay e pelo bake — não pode roubar a dominância da
+  // zona válida e reverter fator/nível da maré visual.
+  const zonas = zonasDe(doc).filter((z) => zonaCorrenteAmostravel(z));
   if (!zonas.length || !finite(t_s)) {
     return { fator: 1, nivelM: 0, zonaId: null, approved: false };
   }
@@ -155,9 +214,13 @@ function hashCelula(ix, iz, semente) {
 // distCameraM governa o fade de alcance; footprint aposenta o detalhe
 // abaixo do pixel (longe vira só rugosidade via variância do shader).
 export function anelChuva(x, z, t_s, opcoes) {
-  const {
-    distCameraM = 0, footprintM = 0, config = CANDIDATE_CORRENTES_VISUAIS,
-  } = opcoes ?? {};
+  const distLida = ler(opcoes, 'distCameraM');
+  const distCameraM = distLida === undefined ? 0 : distLida;
+  const footprintLido = ler(opcoes, 'footprintM');
+  const footprintM = footprintLido === undefined ? 0 : footprintLido;
+  const configLida = ler(opcoes, 'config');
+  const config = configLida === undefined
+    ? CANDIDATE_CORRENTES_VISUAIS : configLida;
   const cfg = cfgDe(config);
   // Distância/footprint inválidos aposentam o anel (zero), mesma
   // semântica do footprint quebrado em ondas-core: clamp de NaN é

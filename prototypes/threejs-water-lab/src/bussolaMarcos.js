@@ -2,15 +2,18 @@
 // corredor): faixa superior com pontos cardeais e
 // os marcos reais do dado carregado (os mesmos do minimapa: Inicio,
 // Juncao e sinais com coordenada, mais os marcos distantes validados
-// de marcos.json — Lacerda/Cairu/Mercado quando o dado traz a
-// coordenada com fonte). Nenhum marco e inventado.
+// de marcos.json — Lacerda/Mercado quando o dado traz a coordenada
+// com fonte; Praca Cairu fora da navegacao ate validacao, C6).
+// Nenhum marco e inventado.
 // Convencao igual a do minimapa: headingRad 0 = norte (-Z), positivo
 // girando para leste (+X), como atan2(dir.x,-dir.z) da camera no main.
 // Nucleo puro + canvas 2D, sem dependencia do Three.js.
-import {extrairCorredor,pontoValido,rumoValido,RUMO_MAX_RAD,ruaMaisProxima,ruaAtualValida,distanciaValida,datasetDoPainel,elementoDoPainel,textoMetadado,escopoDoCorredor} from './minimapaCorredor.js';
+import {extrairCorredor,pontoValido,rumoValido,RUMO_MAX_RAD,ruaMaisProxima,ruaAtualValida,distanciaValida,elementoDoPainel,subelementoDoPainel,definirAtributoPainel,escreverCampoPainel,escreverDatasetPainel,estiloDoPainel,contextoDesenhoPainel,prepararCanvasPainel,CANVAS_PAINEL_MAX_PX,linhaRuaDoPainel,textoMetadado,textoPainel,escopoDoCorredor,campoOpcoesPainel,campoDadoPainel,itensDadoPainel,marcoDoCorredor,posicaoXzPainel} from './minimapaCorredor.js';
 
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
-const xz=p=>Array.isArray(p)&&pontoValido(p[0],p[2])?[p[0],p[2]]:null;
+// Posicao do jogador na regua unica do minimapa (fotografia
+// protegida por indice): copia local lia p[0]/p[2] crus.
+const xz=posicaoXzPainel;
 const GRAU=180/Math.PI, RAD=Math.PI/180;
 export const MEIA_JANELA_PADRAO_GRAUS=75;
 const CARDEAIS=['N','NE','L','SE','S','SO','O','NO'];
@@ -28,13 +31,21 @@ export function rumoGraus(headingRad){
   if(!rumoValido(headingRad))return null;
   return ((headingRad*GRAU)%360+360)%360;
 }
+// Graus acumulados valem na mesma regua do rumo em radianos
+// (RUMO_MAX_RAD): acima disso a precisao do double ja apagou a
+// direcao e o resto inventava cardeal/direcao. Dentro da regua,
+// angulo acumulado normaliza como no desenho (350 = -10): sem
+// isso, marco a frente com relativo acumulado lia "atras" no
+// aria, divergindo da faixa sobre o mesmo dado.
+const grausValidos=g=>finito(g)&&Math.abs(g)<=RUMO_MAX_RAD*GRAU;
 export function pontoCardeal(graus){
-  if(!finito(graus))return null;
+  if(!grausValidos(graus))return null;
   return CARDEAIS[Math.round((((graus%360)+360)%360)/45)%8];
 }
 export function direcaoRelativa(relativoGraus){
-  if(!finito(relativoGraus))return null;
-  const a=Math.abs(relativoGraus),lado=relativoGraus>0?'direita':'esquerda';
+  if(!grausValidos(relativoGraus))return null;
+  const relativo=normalizarAngulo(relativoGraus*RAD)*GRAU;
+  const a=Math.abs(relativo),lado=relativo>0?'direita':'esquerda';
   if(a<=15)return 'à frente';
   if(a<=60)return `à frente à ${lado}`;
   if(a<=120)return `à ${lado}`;
@@ -45,8 +56,12 @@ export function direcaoRelativa(relativoGraus){
 // Estado puro: rumo atual, cardeal e cada marco com distancia, rumo
 // absoluto, angulo relativo a camera e se cai na janela da faixa.
 export function estadoBussola(corredor,opcoes={}){
-  const {jogador=null,headingRad=null,visivel=true,
-    meiaJanelaGraus=MEIA_JANELA_PADRAO_GRAUS,objetivo=null}=opcoes??{};
+  const jogador=campoOpcoesPainel(opcoes,'jogador');
+  const headingRad=campoOpcoesPainel(opcoes,'headingRad');
+  const visivel=campoOpcoesPainel(opcoes,'visivel',true);
+  const meiaJanelaGraus=campoOpcoesPainel(opcoes,'meiaJanelaGraus',
+    MEIA_JANELA_PADRAO_GRAUS);
+  const objetivo=campoOpcoesPainel(opcoes,'objetivo');
   const p=xz(jogador),rumo=rumoGraus(headingRad);
   const janela=finito(meiaJanelaGraus)&&meiaJanelaGraus>0&&meiaJanelaGraus<=180
     ?meiaJanelaGraus:MEIA_JANELA_PADRAO_GRAUS;
@@ -55,17 +70,16 @@ export function estadoBussola(corredor,opcoes={}){
   // na faixa e no aria; id objeto virava "[object Object]" em
   // naVista/maisProximo/dataset, id numerico era stringificado e
   // ' y '/'y' duplicavam o mesmo marco (dedupe sobre o id cru).
-  const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
-  const saneado=(m,tipo)=>({...m,tipo,
-    id:texto(m?.id)??'marco',
-    label:texto(m?.label)??texto(m?.id)??'Marco'});
+  const texto=textoPainel;
+  // Marco fotografado campo a campo (marcoDoCorredor): getter
+  // hostil no dado/spread derrubava a bussola inteira.
+  const saneado=(bruto,tipo)=>{const m=marcoDoCorredor(bruto);
+    return {...m,tipo,id:texto(m.id)??'marco',
+      label:texto(m.label)??texto(m.id)??'Marco'};};
   // Lista malformada (numero/string do dado) nao derruba o HUD;
   // id duplicado: primeiro vence, como nos marcos distantes do
   // minimapa (duplicado duplicava naVista/maisProximo). Lista
-  // esparsa idem: map pula o buraco, mas o spread abaixo o
-  // materializa como undefined e o filtro de ids lancava —
-  // densificar aqui, buraco nao e marco.
-  const lista=v=>Array.isArray(v)?v.filter(()=>true):[];
+  // esparsa idem: buraco nao e marco (itensDadoPainel).
   const idsVistos=new Set();
   // Coordenada valida entra no dedupe, nao depois dele (mesma
   // regua do minimapa, marcosCircuito/DistantesValidos): marco do
@@ -73,9 +87,18 @@ export function estadoBussola(corredor,opcoes={}){
   // o id, o distante sumia e a bussola desabilitava declarando
   // "sem marcos no dado" com marco bom no dado. Primeiro VALIDO
   // vence, como na extracao.
-  const todos=[...lista(corredor?.marcos).map(m=>saneado(m,'circuito')),
-    ...lista(corredor?.marcosDistantes).map(m=>saneado(m,'distante'))]
+  // Praca Cairu distante fora da navegacao (C6, mesma regua de
+  // extrairCorredor/marcosDistantesValidos do minimapa): centro
+  // de bbox nao e destino e nao compete com o waypoint no HUD.
+  // Corredor montado fora da extracao punha a praca na faixa como
+  // marco mais proximo/na vista, divergindo do minimapa sobre o
+  // mesmo dado; ' praca-cairu ' aparado nao fura a exclusao.
+  const todos=[...itensDadoPainel(campoDadoPainel(corredor,'marcos'))
+      .map(m=>saneado(m,'circuito')),
+    ...itensDadoPainel(campoDadoPainel(corredor,'marcosDistantes'))
+      .map(m=>saneado(m,'distante'))]
     .filter(m=>pontoValido(m?.x,m?.z)
+      &&!(m.tipo==='distante'&&m.id==='praca-cairu')
       &&!idsVistos.has(m.id)&&idsVistos.add(m.id));
   const marcos=todos.map(m=>{
     if(!p||rumo===null)return {id:m.id,label:m.label,tipo:m.tipo,distanciaM:null,rumoGraus:null,
@@ -96,19 +119,23 @@ export function estadoBussola(corredor,opcoes={}){
   // Publicada so vale no formato unico (ruaAtualValida): malformada
   // nao vira "[object Object]"/"(undefined)" no painel — recalcula
   // das vias+nomes, como sem publicacao.
-  const ruaAtual=ruaAtualValida(corredor?.ruaAtual)
-    ??(p?ruaMaisProxima(corredor?.vias,corredor?.nomesRuas,p[0],p[1]):null);
+  const ruaAtual=ruaAtualValida(campoDadoPainel(corredor,'ruaAtual'))
+    ??(p?ruaMaisProxima(campoDadoPainel(corredor,'vias'),
+      campoDadoPainel(corredor,'nomesRuas'),p[0],p[1]):null);
   // Marcador de objetivo (waypoint atual da missao, nao o destino
   // final em linha reta pela escarpa): mesmo calculo dos marcos.
   let objetivoEstado=null;
-  if(objetivo&&pontoValido(objetivo.x,objetivo.z)&&p&&rumo!==null){
-    const dx=objetivo.x-p[0],dz=objetivo.z-p[1];
+  const objX=campoDadoPainel(objetivo,'x'),
+    objZ=campoDadoPainel(objetivo,'z');
+  if(pontoValido(objX,objZ)&&p&&rumo!==null){
+    const dx=objX-p[0],dz=objZ-p[1];
     const distanciaM=Math.hypot(dx,dz);
     const rumoObj=distanciaM<0.5?null:rumoGraus(Math.atan2(dx,-dz));
     const relativoGraus=rumoObj===null?0:normalizarAngulo((rumoObj-rumo)*RAD)*GRAU;
     const naVista=Math.abs(relativoGraus)<=janela;
     objetivoEstado={id:'objetivo',label:'Objetivo',tipo:'objetivo',
-      etapaId:texto(objetivo.id),distanciaM,rumoGraus:rumoObj,relativoGraus,
+      etapaId:texto(campoDadoPainel(objetivo,'id')),
+      distanciaM,rumoGraus:rumoObj,relativoGraus,
       direcao:direcaoRelativa(relativoGraus),naVista,
       xRelativo:naVista?relativoGraus/janela:null,
       // C6: fora da janela, indicador de borda com lado (waypoint
@@ -120,9 +147,9 @@ export function estadoBussola(corredor,opcoes={}){
   // Metadado na regua unica do minimapa (textoMetadado/
   // escopoDoCorredor): objeto/Symbol nao vai cru p/ o snapshot.
   return {enabled,visible:visivel===true,
-    fonte:textoMetadado(corredor?.fonte),
-    status:textoMetadado(corredor?.status),
-    escopo:escopoDoCorredor(corredor?.escopo),
+    fonte:textoMetadado(campoDadoPainel(corredor,'fonte')),
+    status:textoMetadado(campoDadoPainel(corredor,'status')),
+    escopo:escopoDoCorredor(campoDadoPainel(corredor,'escopo')),
     rumoGraus:rumo,cardeal:pontoCardeal(rumo),ruaAtual,objetivo:objetivoEstado,
     meiaJanelaGraus:janela,marcos,
     naVista:marcos.filter(m=>m.naVista).map(m=>m.id),
@@ -132,19 +159,41 @@ export function estadoBussola(corredor,opcoes={}){
       :!p?'sem posição do jogador':'sem rumo da câmera')};
 }
 
+// Metodos que o desenho da bussola pode chamar (regua unica
+// contextoDesenhoPainel do minimapa, sem setTransform do preparo).
+const METODOS_CTX_BUSSOLA=['clearRect','fillRect','beginPath',
+  'moveTo','lineTo','stroke','fillText','save','translate',
+  'rotate','fill','restore','closePath'];
 export function desenharBussola(ctx,estado,largura,altura){
   // Estado montado fora de estadoBussola: janela absurda (1e308)
   // punha o laco de tracos de 15 graus iterando para sempre (nessa
   // magnitude gAbs+=15 nem avanca) e rumo absurdo idem. Mesma regua
   // do estado: janela (0,180]; rumo normalizado p/ [0,360).
-  if(!ctx||estado?.enabled!==true||!finito(largura)||!finito(altura)
-    ||largura<=0||altura<=0||!finito(estado.rumoGraus)
-    ||!finito(estado.meiaJanelaGraus)||estado.meiaJanelaGraus<=0
-    ||estado.meiaJanelaGraus>180)return false;
-  const rumo=((estado.rumoGraus%360)+360)%360;
+  // Estado/ctx fotografados na fronteira (campoDadoPainel/
+  // contextoDesenhoPainel, a regua do minimapa): getter hostil em
+  // enabled/rumoGraus/marcos/objetivo ou ctx incompleto lancava e
+  // derrubava o desenho inteiro; ilegivel vale ausente/sem desenho.
+  const enabled=campoDadoPainel(estado,'enabled');
+  const rumoGrausBruto=campoDadoPainel(estado,'rumoGraus');
+  const meiaJanelaGraus=campoDadoPainel(estado,'meiaJanelaGraus');
+  const maisProximo=campoDadoPainel(estado,'maisProximo');
+  if(!contextoDesenhoPainel(ctx,METODOS_CTX_BUSSOLA)
+    ||enabled!==true||!finito(largura)||!finito(altura)
+    ||largura<=0||altura<=0
+    ||largura>CANVAS_PAINEL_MAX_PX||altura>CANVAS_PAINEL_MAX_PX
+    ||!finito(rumoGrausBruto)
+    ||!finito(meiaJanelaGraus)||meiaJanelaGraus<=0
+    ||meiaJanelaGraus>180)return false;
+  const rumo=((rumoGrausBruto%360)+360)%360;
+  // Mesma regua do desenho do minimapa: metodo do ctx que lanca
+  // ao ser chamado e setter hostil/congelado de
+  // fillStyle/strokeStyle/font derrubavam o update inteiro
+  // (snapshot ja calculado perdido). Desenho que lanca vale sem
+  // desenho (false); o proximo update redesenha.
+  try{
   ctx.clearRect(0,0,largura,altura);
   ctx.fillStyle='rgba(13,38,50,.92)';ctx.fillRect(0,0,largura,altura);
-  const cx=largura/2,janela=estado.meiaJanelaGraus;
+  const cx=largura/2,janela=meiaJanelaGraus;
   const px=rel=>cx+(rel/janela)*(largura/2-14);
   // Traços a cada 15 graus ABSOLUTOS; rotulo cardeal a cada 45.
   // (Onda 7: traço relativo + abs%45===0 so rotulava cardeal com
@@ -173,12 +222,27 @@ export function desenharBussola(ctx,estado,largura,altura){
   // C6: com objetivo ativo, marco distante e rebaixado (abaixo do
   // circuito) e perde a distancia em linha reta do rotulo — seguir
   // o violeta "Mercado 277m" era seguir a reta pela escarpa.
-  // Objetivo so vale objeto: 'false' (truthy) rebaixava o marco
-  // distante p/ "linha reta" fingindo objetivo ativo sem dado.
-  const objetivo=estado.objetivo&&typeof estado.objetivo==='object'
-    ?estado.objetivo:null;
-  const prioridade=m=>m.tipo==='objetivo'?-1:m.id===estado.maisProximo?0
-    :m.tipo==='distante'?(objetivo?3:1):2;
+  // Objetivo so vale objeto desenhavel (relativo/borda + distancia
+  // validos, abaixo): 'false' (truthy) e objeto vazio/sem rumo nem
+  // distancia rebaixavam o marco distante p/ "linha reta" fingindo
+  // objetivo ativo sem dado — o losango/seta nem desenhava, mas a
+  // distancia do distante sumia.
+  // Marco/objetivo fotografados campo a campo (so os campos que o
+  // desenho le): spread cru {...m} lancava em getter hostil de
+  // qualquer chave, ate das que ninguem le, e getter mutante
+  // validava um relativo e desenhava outro.
+  const marcoDesenho=m=>{
+    if(!m||typeof m!=='object')return null;
+    const borda=campoDadoPainel(m,'borda');
+    return {id:campoDadoPainel(m,'id'),label:campoDadoPainel(m,'label'),
+      tipo:campoDadoPainel(m,'tipo'),naVista:campoDadoPainel(m,'naVista'),
+      distanciaM:campoDadoPainel(m,'distanciaM'),
+      relativoGraus:campoDadoPainel(m,'relativoGraus'),
+      borda:borda&&typeof borda==='object'
+        ?{xRelativo:campoDadoPainel(borda,'xRelativo')}:null};};
+  const objetivoBruto=campoDadoPainel(estado,'objetivo');
+  const objetivo=objetivoBruto&&typeof objetivoBruto==='object'
+    ?marcoDesenho(objetivoBruto):null;
   // Estado montado fora de estadoBussola: marco null/NaN derrubava
   // o desenho ou imprimia "NaNm" na faixa; so entra quem tem
   // relativo/distancia finitos. Na vista deriva do relativo contra
@@ -192,9 +256,17 @@ export function desenharBussola(ctx,estado,largura,altura){
     const norm=normalizarAngulo(m.relativoGraus*RAD);
     return norm===null?null:norm*GRAU;
   };
-  const listaMarcos=Array.isArray(estado.marcos)?estado.marcos:[];
+  const objetivoAtivo=Boolean(objetivo
+    &&distanciaValida(objetivo.distanciaM)
+    &&(relativoNorm(objetivo)!==null
+      ||(finito(objetivo.borda?.xRelativo)
+        &&objetivo.borda.xRelativo!==0)));
+  const prioridade=m=>m.tipo==='objetivo'?-1:m.id===maisProximo?0
+    :m.tipo==='distante'?(objetivoAtivo?3:1):2;
+  const listaMarcos=itensDadoPainel(campoDadoPainel(estado,'marcos'))
+    .map(marcoDesenho);
   const naVista=[...listaMarcos,...(objetivo?[objetivo]:[])]
-    .map(m=>{const rel=relativoNorm(m);
+    .map(m=>{const rel=m?relativoNorm(m):null;
       return rel===null?null:{...m,relativoGraus:rel};})
     .filter(m=>m&&typeof m.naVista==='boolean'
       &&Math.abs(m.relativoGraus)<=janela
@@ -204,13 +276,13 @@ export function desenharBussola(ctx,estado,largura,altura){
     const x=px(m.relativoGraus),y=altura-24;
     ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
     ctx.fillStyle=m.tipo==='objetivo'?'#ffd166'
-      :m.id===estado.maisProximo?'#e4572e'
+      :m.id===maisProximo?'#e4572e'
       :m.tipo==='distante'?'#b388eb'
       :String(m.id).startsWith('sinal-')?'#e5be57':'#e8f2f5';
     ctx.fillRect(-4,-4,8,8);ctx.restore();
-    const nomeMarco=typeof m.label==='string'&&m.label.trim()?m.label.trim():'Marco';
+    const nomeMarco=textoPainel(m.label)??'Marco';
     const rotulo=m.tipo==='objetivo'?`Objetivo · ${Math.round(m.distanciaM)} m`
-      :m.tipo==='distante'&&objetivo?`${nomeMarco} · linha reta`
+      :m.tipo==='distante'&&objetivoAtivo?`${nomeMarco} · linha reta`
       :`${nomeMarco} ${Math.round(m.distanciaM)}m`;
     const meia=Math.min(largura/2-4,rotulo.length*2.9+4);
     const rx=Math.max(meia,Math.min(largura-meia,x));
@@ -250,6 +322,7 @@ export function desenharBussola(ctx,estado,largura,altura){
   ctx.beginPath();ctx.moveTo(cx-6,2);ctx.lineTo(cx+6,2);ctx.lineTo(cx,10);ctx.closePath();
   ctx.fillStyle='#e4572e';ctx.fill();
   return true;
+  }catch{return false;}
 }
 
 export function criarBussolaMarcos(el,opcoes={}){
@@ -257,48 +330,47 @@ export function criarBussolaMarcos(el,opcoes={}){
   // bussola desabilitada), nao derrubam a criacao na
   // desestruturacao — mesma regra do estadoBussola/update(null).
   el=elementoDoPainel(el);
-  const {config=null,rede=null,corredor=null}=opcoes??{};
+  const config=campoOpcoesPainel(opcoes,'config');
+  const rede=campoOpcoesPainel(opcoes,'rede');
+  const corredor=campoOpcoesPainel(opcoes,'corredor');
   const dados=corredor??extrairCorredor(config,rede);
   let visivel=true,ultimo=estadoBussola(dados,{visivel}),ultimaEntrada={};
-  const canvas=elementoDoPainel(el?.querySelector?.('canvas'));
-  const rotulo=elementoDoPainel(el?.querySelector?.('[data-bussola-rotulo]'));
-  // Linha da rua atual criada pelo JS (classe unica .hud-rua-atual
-  // no styles.css, mesma do objetivo): nome em destaque acima do
-  // rotulo de marcos; sem nome no dado a linha some e o motivo
-  // fica no dataset/aria.
-  let linhaRua=elementoDoPainel(el?.querySelector?.('[data-bussola-rua]'));
-  if(linhaRua&&!('style' in linhaRua))linhaRua=null;
-  if(!linhaRua&&el?.appendChild&&typeof document!=='undefined'&&document.createElement){
-    linhaRua=document.createElement('div');
-    linhaRua.setAttribute('data-bussola-rua','');
-    if(el.insertBefore&&rotulo)el.insertBefore(linhaRua,rotulo);
-    else el.appendChild(linhaRua);
-  }
-  if(linhaRua)linhaRua.className='hud-rua-atual';
+  const canvas=subelementoDoPainel(el,'canvas');
+  const rotulo=subelementoDoPainel(el,'[data-bussola-rotulo]');
+  // Linha da rua atual criada pelo JS (regua unica linhaRuaDoPainel,
+  // mesma do objetivo): nome em destaque acima do rotulo de
+  // marcos; sem nome no dado a linha some e o motivo fica no
+  // dataset/aria.
+  const linhaRua=linhaRuaDoPainel(el,'data-bussola-rua',rotulo);
   function update(entrada={}){
-    const {jogador=null,headingRad=null,objetivo=undefined}=entrada??{};
+    const jogador=campoOpcoesPainel(entrada,'jogador');
+    const headingRad=campoOpcoesPainel(entrada,'headingRad');
+    const objetivo=campoOpcoesPainel(entrada,'objetivo',undefined);
     if(objetivo!==undefined)ultimaEntrada={jogador,headingRad,objetivo};
     else ultimaEntrada={jogador,headingRad,objetivo:ultimaEntrada.objetivo??null};
     ultimo=estadoBussola(dados,{jogador,headingRad,visivel,objetivo:ultimaEntrada.objetivo});
     if(el){
-      el.hidden=!visivel||!ultimo.enabled;
+      escreverCampoPainel(el,'hidden',!visivel||!ultimo.enabled);
       // Elemento sem dataset nao derruba o update (regra do HUD runtime).
-      const ds=datasetDoPainel(el)??{};
-      ds.rumo=ultimo.rumoGraus===null?'sem-rumo':String(Math.round(ultimo.rumoGraus));
-      ds.cardeal=ultimo.cardeal??'sem-rumo';
-      ds.marcosNaVista=String(ultimo.naVista.length);
-      ds.maisProximo=ultimo.maisProximo??'nenhum';
-      ds.objetivo=ultimo.objetivo?`${Math.round(ultimo.objetivo.distanciaM)}m${ultimo.objetivo.naVista?'':'-fora-da-vista'}`:'sem-objetivo';
-      ds.ruaAtual=ultimo.ruaAtual?.nome??'sem-nome';
-      ds.ruaMotivo=ultimo.ruaAtual?.motivo??'nomeada';
+      escreverDatasetPainel(el,{
+        rumo:ultimo.rumoGraus===null?'sem-rumo':String(Math.round(ultimo.rumoGraus)),
+        cardeal:ultimo.cardeal??'sem-rumo',
+        marcosNaVista:String(ultimo.naVista.length),
+        maisProximo:ultimo.maisProximo??'nenhum',
+        objetivo:ultimo.objetivo?`${Math.round(ultimo.objetivo.distanciaM)}m${ultimo.objetivo.naVista?'':'-fora-da-vista'}`:'sem-objetivo',
+        ruaAtual:ultimo.ruaAtual?.nome??'sem-nome',
+        ruaMotivo:ultimo.ruaAtual?.motivo??'nomeada',
+        marcosDistantes:ultimo.marcos.filter(m=>m.tipo==='distante').map(m=>m.id).join(',')||'nenhum'});
       if(linhaRua){
+        const estiloLinha=estiloDoPainel(linhaRua);
         if(ultimo.ruaAtual?.nome){
-          linhaRua.textContent=ultimo.ruaAtual.nome;
-          linhaRua.style.display='';
-          linhaRua.setAttribute?.('title','Rua atual (nome candidato do dado)');
-        }else{linhaRua.textContent='';linhaRua.style.display='none';}
+          escreverCampoPainel(linhaRua,'textContent',ultimo.ruaAtual.nome);
+          escreverCampoPainel(estiloLinha,'display','');
+          definirAtributoPainel(linhaRua,'title',
+            'Rua atual (nome candidato do dado)');
+        }else{escreverCampoPainel(linhaRua,'textContent','');
+          escreverCampoPainel(estiloLinha,'display','none');}
       }
-      ds.marcosDistantes=ultimo.marcos.filter(m=>m.tipo==='distante').map(m=>m.id).join(',')||'nenhum';
       const perto=ultimo.marcos[0];
       const ruaTxt=ultimo.ruaAtual?.nome
         ?` · rua atual ${ultimo.ruaAtual.nome} (nome candidato do dado)`
@@ -310,15 +382,13 @@ export function criarBussolaMarcos(el,opcoes={}){
           +(ultimo.foraDaVista.length?` · ${ultimo.foraDaVista.length} marco(s) fora da vista`:'')
           +ruaTxt
         :`Bússola · ${ultimo.motivo}`;
-      el.setAttribute?.('aria-label',texto);
-      if(rotulo)rotulo.textContent=texto;
+      definirAtributoPainel(el,'aria-label',texto);
+      escreverCampoPainel(rotulo,'textContent',texto);
     }
     if(canvas&&visivel&&ultimo.enabled){
-      const dpr=Math.min(2,globalThis.devicePixelRatio||1);
-      const largura=canvas.clientWidth||360,altura=canvas.clientHeight||48;
-      if(canvas.width!==Math.round(largura*dpr)||canvas.height!==Math.round(altura*dpr)){canvas.width=Math.round(largura*dpr);canvas.height=Math.round(altura*dpr);}
-      const ctx=canvas.getContext?.('2d');
-      if(ctx){ctx.setTransform(dpr,0,0,dpr,0,0);desenharBussola(ctx,ultimo,largura,altura);}
+      const preparado=prepararCanvasPainel(canvas,360,48);
+      if(preparado)desenharBussola(preparado.ctx,ultimo,
+        preparado.largura,preparado.altura);
     }
     return ultimo;
   }

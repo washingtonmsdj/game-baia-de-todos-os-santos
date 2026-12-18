@@ -17,8 +17,22 @@
 // molhada só por altura, declarado no snapshot. Não cria plano overlay
 // (z-fighting com o fundo) e não toca a superfície da água.
 import {
-  CANDIDATE_CAUSTICS, causticsIntensity, causticsQuality, validateCaustics,
+  CANDIDATE_CAUSTICS, causticsIntensity, causticsQuality,
+  fotografarConfigCausticas, validateCaustics,
 } from './causticas-core.mjs';
+import { CAMPO_ILEGIVEL_ESPUMA, lerCampoEspuma } from './espuma-margem.mjs';
+
+// Leitura/escrita protegidas (mesma régua da espuma): getter hostil
+// em opções/material/uniforme derrubava apply/controlador inteiros e
+// config mutante trocava scale/approved entre validar e usar.
+const campoOpcoes = (obj, chave, padrao) => {
+  const valor = lerCampoEspuma(obj, chave);
+  return valor === undefined || valor === CAMPO_ILEGIVEL_ESPUMA
+    ? padrao : valor;
+};
+const escrever = (obj, chave, valor) => {
+  try { obj[chave] = valor; return true; } catch { return false; }
+};
 import { estadoCeu } from './ceu-core.mjs';
 import { campoCostaValido } from './campo-costa-core.mjs';
 
@@ -156,7 +170,8 @@ function direcaoSolPadrao() {
 function campoCausticas(coastField) {
   try {
     const valido = campoCostaValido(coastField);
-    return { valido, texture: valido ? coastField.texture ?? null : null };
+    const texture = valido ? lerCampoEspuma(coastField, 'texture') : null;
+    return { valido, texture: texture === CAMPO_ILEGIVEL_ESPUMA ? null : texture ?? null };
   } catch { return { valido: null, texture: null }; }
 }
 
@@ -231,17 +246,46 @@ function campoSnapshot(coastField, uniforms) {
 // quality 'off' não injeta nada (zero custo, zero recompilação) — nem
 // a banda molhada: desligar caústica desliga o pacote do item 4.
 export function applyCaustics(material, opcoes) {
-  const { config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium', coastField = null } = opcoes ?? {};
+  const configBruta = campoOpcoes(opcoes, 'config', CANDIDATE_CAUSTICS);
+  const waterLevel = campoOpcoes(opcoes, 'waterLevel', 0.35);
+  const quality = campoOpcoes(opcoes, 'quality', 'medium');
+  const coastField = campoOpcoes(opcoes, 'coastField', null);
   // Qualidade fora do vocabulário = 'off' (SSOT causticsQuality):
   // não injeta nem muta o material — antes injetava com força 0 e a
   // banda molhada seguia ativa no albedo/rugosidade.
   const q = causticsQuality(quality);
-  if (!material || q === 'off' || material.userData?.boasCaustics) return material;
-  if (!validateCaustics(config).ok) return material; // dado inválido = sem caústica, sem inventar
-  material.userData = material.userData ?? {};
+  if (!material || typeof material !== 'object' || q === 'off') return material;
+  const userDataBruto = lerCampoEspuma(material, 'userData');
+  if (userDataBruto === CAMPO_ILEGIVEL_ESPUMA) return material;
+  const registroExistente = lerCampoEspuma(userDataBruto, 'boasCaustics');
+  if (registroExistente === CAMPO_ILEGIVEL_ESPUMA
+    || registroExistente) return material;
+  // Callback/chave/defines anteriores ilegíveis não viram padrão
+  // inócuo (mesma régua do fog direcional): injetar por cima
+  // perdia o callback de quem chamou sem declaração — e, com
+  // getter que lança na releitura, o registro era desfeito com a
+  // injeção já instalada, então reaplicar envolvia de novo e
+  // duplicava varying/declaração GLSL. Sem prova do anterior,
+  // material fica intacto.
+  const previousBruto = lerCampoEspuma(material, 'onBeforeCompile');
+  const prevKeyBruta = lerCampoEspuma(material, 'customProgramCacheKey');
+  const definesBrutos = lerCampoEspuma(material, 'defines');
+  if (previousBruto === CAMPO_ILEGIVEL_ESPUMA
+    || prevKeyBruta === CAMPO_ILEGIVEL_ESPUMA
+    || definesBrutos === CAMPO_ILEGIVEL_ESPUMA) return material;
+  let defines = {};
+  try {
+    if (definesBrutos && typeof definesBrutos === 'object') {
+      defines = { ...definesBrutos };
+    }
+  } catch { return material; }
+  // Fotografia validada é a usada (uniformes/snapshot).
+  const config = fotografarConfigCausticas(configBruta);
+  if (!config || !validateCaustics(config).ok) return material; // dado inválido = sem caústica, sem inventar
+  const userData = userDataBruto ?? {};
   const uniforms = makeUniforms(config, waterLevel, coastField);
   const campo = campoSnapshot(coastField, uniforms);
-  material.userData.boasCaustics = {
+  const registro = {
     config, quality: q, uniforms,
     // `shore` é a chave histórica do snapshot (provas leem); o dado é
     // o campo-costa fundido, também exposto como `campoCosta`.
@@ -253,9 +297,29 @@ export function applyCaustics(material, opcoes) {
       shoreMaskM: num(config, 'wetShoreMaskM'),
     },
   };
-  material.defines = { ...(material.defines ?? {}), BOAS_CAUSTICS_OCTAVES: q === 'low' ? 1 : 2 };
-  const previous = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
+  // Registro antes da injeção, confirmado por leitura (mesma régua
+  // da espuma de margem): userData congelado com material gravável
+  // injetava sem registro, o controlador não contava o material e a
+  // reaplicação reinjetava por cima — varying/declaração GLSL
+  // duplicados e shader que não compila. Se a injeção não entrar
+  // (material congelado), o registro tentado é desfeito e nada finge
+  // caústica sem onBeforeCompile novo.
+  if (!escrever(userData, 'boasCaustics', registro)
+    || lerCampoEspuma(userData, 'boasCaustics') !== registro) {
+    return material;
+  }
+  const desfazerRegistro = () => {
+    try { delete userData.boasCaustics; } catch { /* tenta abaixo */ }
+    if (lerCampoEspuma(userData, 'boasCaustics')) {
+      escrever(userData, 'boasCaustics', undefined);
+    }
+  };
+  if (!userDataBruto && !escrever(material, 'userData', userData)) {
+    desfazerRegistro();
+    return material;
+  }
+  const previous = typeof previousBruto === 'function' ? previousBruto : null;
+  const funcaoInjecao = (shader, renderer) => {
     previous?.(shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 vBoasWorldPos;\nvarying vec3 vBoasWorldNormal;\n'
@@ -295,12 +359,24 @@ export function applyCaustics(material, opcoes) {
     );
     shader.fragmentShader = fragment;
   };
+  if (!escrever(material, 'onBeforeCompile', funcaoInjecao)
+    || lerCampoEspuma(material, 'onBeforeCompile') !== funcaoInjecao) {
+    desfazerRegistro();
+    return material;
+  }
+  escrever(material, 'defines',
+    { ...defines, BOAS_CAUSTICS_OCTAVES: q === 'low' ? 1 : 2 });
   // Programa próprio por qualidade/campo: sem isto o Three reusa
   // shader sem a injeção.
-  const prevKey = material.customProgramCacheKey?.bind(material);
+  let prevKey = null;
+  try {
+    prevKey = typeof prevKeyBruta === 'function'
+      ? prevKeyBruta.bind(material) : null;
+  } catch { prevKey = null; }
   const campoKey = uniforms.uCausticsCampoEnabled.value === 1 ? '-campo' : '';
-  material.customProgramCacheKey = () => `${prevKey?.() ?? ''}|boas-caustics-${q}${campoKey}-molhado`;
-  material.needsUpdate = true;
+  escrever(material, 'customProgramCacheKey',
+    () => `${prevKey?.() ?? ''}|boas-caustics-${q}${campoKey}-molhado`);
+  escrever(material, 'needsUpdate', true);
   return material;
 }
 
@@ -311,13 +387,18 @@ export function applyCaustics(material, opcoes) {
 // a força da caústica é zerada p/ não congelar cintilação num material
 // reutilizado (a banda molhada é propriedade do material e fica).
 export function createCausticsController(entrada) {
-  const { config = CANDIDATE_CAUSTICS, waterLevel = 0.35, quality = 'medium', coastField = null } = entrada ?? {};
+  const configBruta = campoOpcoes(entrada, 'config', CANDIDATE_CAUSTICS);
+  const waterLevel = campoOpcoes(entrada, 'waterLevel', 0.35);
+  const quality = campoOpcoes(entrada, 'quality', 'medium');
+  const coastField = campoOpcoes(entrada, 'coastField', null);
+  // Config fotografada uma vez: validar/usar leem o mesmo fato.
+  const config = fotografarConfigCausticas(configBruta);
   const materials = new Map(); // material -> refcount
   const q = causticsQuality(quality); // inválida = 'off' declarado no snapshot
   // Config inválida (ex.: null vindo do dado) não lança na criação
   // nem inventa caústica: register não injeta (applyCaustics valida)
   // e o snapshot lê os padrões do candidato, como na espuma.
-  const cfgOk = validateCaustics(config).ok;
+  const cfgOk = Boolean(config) && validateCaustics(config).ok;
   let state = { enabled: q !== 'off', quality: q, intensity: 0, time: 0 };
   let direcaoSol = direcaoSolPadrao();
   const band = Array.isArray(config?.shoreBandM) && config.shoreBandM.length === 2
@@ -336,7 +417,11 @@ export function createCausticsController(entrada) {
   };
   return {
     register(material) {
-      if (applyCaustics(material, { config, waterLevel, quality: q, coastField })?.userData?.boasCaustics) {
+      const aplicado = applyCaustics(material,
+        { config, waterLevel, quality: q, coastField });
+      const registro = lerCampoEspuma(
+        lerCampoEspuma(aplicado, 'userData'), 'boasCaustics');
+      if (registro && registro !== CAMPO_ILEGIVEL_ESPUMA) {
         materials.set(material, (materials.get(material) ?? 0) + 1);
       }
       return material;
@@ -345,8 +430,12 @@ export function createCausticsController(entrada) {
       const refs = materials.get(material) ?? 0;
       if (refs <= 1) {
         materials.delete(material);
-        const u = material?.userData?.boasCaustics?.uniforms;
-        if (u) u.uCausticsStrength.value = 0;
+        const u = lerCampoEspuma(lerCampoEspuma(
+          lerCampoEspuma(material, 'userData'), 'boasCaustics'), 'uniforms');
+        const strength = lerCampoEspuma(u, 'uCausticsStrength');
+        if (strength && strength !== CAMPO_ILEGIVEL_ESPUMA) {
+          escrever(strength, 'value', 0);
+        }
       } else {
         materials.set(material, refs - 1);
       }
@@ -358,7 +447,20 @@ export function createCausticsController(entrada) {
     // nivelMareM (item 8): banda molhada/caústica sobem com a maré
     // visual da água — mesmo nível, uma fonte (estadoMare).
     update(opcoes) {
-      const { time = 0, sunElevationDeg = null, underwaterBlend = 0, direcaoSol: dir = null, nivelMareM = 0 } = opcoes ?? {};
+      const time = campoOpcoes(opcoes, 'time', 0);
+      const sunElevationDeg = campoOpcoes(opcoes, 'sunElevationDeg', null);
+      const underwaterBlend = campoOpcoes(opcoes, 'underwaterBlend', 0);
+      const dirBruta = campoOpcoes(opcoes, 'direcaoSol', null);
+      const nivelMareM = campoOpcoes(opcoes, 'nivelMareM', 0);
+      // Direção fotografada por índice: índice hostil/mutante não
+      // derruba o update nem troca o vetor entre conferir e usar.
+      let dir = null;
+      try {
+        if (Array.isArray(dirBruta)
+          && lerCampoEspuma(dirBruta, 'length') === 3) {
+          dir = [0, 1, 2].map((i) => lerCampoEspuma(dirBruta, i));
+        }
+      } catch { dir = null; }
       // Tempo inválido = 0 (fase média): NaN/Infinity/coagido nos
       // uniformes envenenava padrão e banda molhada no shader, com
       // força > 0 (a intensidade não depende do tempo p/ zerar).
@@ -399,12 +501,20 @@ export function createCausticsController(entrada) {
         ? t * config.speed : 0;
       const tempoMolhado = Number.isFinite(Math.fround(t)) ? t : 0;
       for (const m of materials.keys()) {
-        const u = m.userData.boasCaustics.uniforms;
-        u.uCausticsTime.value = tempoShader;
-        u.uCausticsWetTime.value = tempoMolhado;
-        u.uCausticsStrength.value = strength;
-        u.uCausticsSunDir.value = vec3(direcaoSol);
-        if (u.uCausticsWaterLevel) u.uCausticsWaterLevel.value = nivelValido(waterLevel) + nivel;
+        const u = lerCampoEspuma(lerCampoEspuma(
+          lerCampoEspuma(m, 'userData'), 'boasCaustics'), 'uniforms');
+        if (!u || u === CAMPO_ILEGIVEL_ESPUMA) continue;
+        const gravar = (chave, valor) => {
+          const uniforme = lerCampoEspuma(u, chave);
+          if (uniforme && uniforme !== CAMPO_ILEGIVEL_ESPUMA) {
+            escrever(uniforme, 'value', valor);
+          }
+        };
+        gravar('uCausticsTime', tempoShader);
+        gravar('uCausticsWetTime', tempoMolhado);
+        gravar('uCausticsStrength', strength);
+        gravar('uCausticsSunDir', vec3(direcaoSol));
+        gravar('uCausticsWaterLevel', nivelValido(waterLevel) + nivel);
       }
       state = { enabled: q !== 'off' && intensity > 0, quality: q, intensity, time: t, nivelMareM: nivel };
       return { ...state };

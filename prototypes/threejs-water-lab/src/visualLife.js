@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { createFacadeWindows, collectBuildingBoxes,
   boundsCaixasJanela } from './facadeWindows.js';
 import { ORCAMENTO_JANELAS, tetoJanelasPorDistancia, distanciaBoundsXZ,
-  ordenarPorDistancia, deveTrocarOrcamento } from './janelasOrcamentoCore.mjs';
+  ordenarPorDistancia, deveTrocarOrcamento,
+  comprimentoLista } from './janelasOrcamentoCore.mjs';
 import { amostradorMalhas, amostradorPista, streamingAtivoDoc } from './authoredStreets.js';
 import { CLIMAS, climaValido, resolverClima, escalaLuzVida } from './clima.js';
+import { campoOpcoesCeu } from './ceu-core.mjs';
 import { COORD_MAX_M } from './geometriaQuadCore.mjs';
 
 // Passe de vida visual barato (padrão ligado, ?vida=0 desliga): céu em
@@ -34,12 +36,52 @@ function seeded(seed) {
 // molhando fonte desconhecida (podia ser escada/terreno) junto.
 // Sem identidade declarada (ausente/vazia/não-lista) devolve null e
 // quem chama segue na regra antiga do nome/material.
+// Fronteira da cena no tint/molhável: campo que lança (getter
+// hostil, proxy revogado) vale ilegível declarado — distinto de
+// ausente — e só texto vale nome. Nome Symbol/hostil de mesh ou
+// material lançava na interpolação e derrubava o tint do setor
+// inteiro, inclusive o prédio são ao lado (mesma régua da coleta
+// de espuma/janelas).
+const ILEGIVEL_VIDA = Symbol('ilegivel-vida');
+function lerVida(objeto, chave) {
+  try { return objeto?.[chave]; } catch { return ILEGIVEL_VIDA; }
+}
+const nomeVida = (valor) => (typeof valor === 'string' ? valor : '');
+function listaVida(valor) {
+  try { return Array.isArray(valor) ? valor : null; } catch { return null; }
+}
+function itensVida(valor) {
+  const lista = listaVida(valor);
+  if (!lista) return null;
+  // Mesmo teto de contagem da régua de listas do tema
+  // (comprimentoLista): sourceNames/material esparso com length
+  // de 50 milhões fotografava buraco por ~6,8 s no tint do setor
+  // (sonda), embora balde/setor real tenha ordens de magnitude
+  // menos fontes/materiais em qualquer tier. Acima do teto vale
+  // ilegível (null); quem decide identidade trata à parte.
+  const tamanho = comprimentoLista(lista);
+  if (tamanho === null) return null;
+  const itens = [];
+  for (let i = 0; i < tamanho; i++) itens.push(lerVida(lista, i));
+  return itens;
+}
+
 function fontesDoFundido(object) {
-  if (!object.userData?.boasRuntimeMerged) return null;
-  const fontes = object.userData.sourceNames;
-  if (!Array.isArray(fontes) || !fontes.length) return null;
-  for (let i = 0; i < fontes.length; i++) {
-    if (typeof fontes[i] !== 'string') return false;
+  const userData = lerVida(object, 'userData');
+  if (userData === ILEGIVEL_VIDA) return false;
+  const fundido = lerVida(userData, 'boasRuntimeMerged');
+  if (fundido === ILEGIVEL_VIDA) return false;
+  if (!fundido) return null;
+  const fontesBrutas = lerVida(userData, 'sourceNames');
+  // Lista presente mas acima do teto/ilegível é identidade
+  // quebrada (false), não ausência: cair na regra do nome/
+  // material tingia/molhava fonte desconhecida junto.
+  if (listaVida(fontesBrutas) &&
+      comprimentoLista(fontesBrutas) === null) return false;
+  const fontes = itensVida(fontesBrutas);
+  if (!fontes || !fontes.length) return null;
+  for (const fonte of fontes) {
+    if (typeof fonte !== 'string') return false;
   }
   return fontes;
 }
@@ -58,73 +100,136 @@ export function tintFacadeMaterials(root, cache = new Map()) {
   // (mesma régua das opções null dos outros temas). Registro quebrado
   // no cache (sem clone com cor ou sem owners Set) idem: derrubava
   // no owners.add ou entrava como material inválido no mesh — vale
-  // como ausente e é substituído pelo registro são.
-  if (!cache || typeof cache.get !== 'function' ||
-      typeof cache.set !== 'function') cache = new Map();
-  const registroValido = (registro) => !!registro &&
-    typeof registro === 'object' && !!registro.clone?.color &&
-    registro.owners instanceof Set;
+  // como ausente e é substituído pelo registro são. Getter/método
+  // do cache que lança idem: get ilegível vale ausente, set que
+  // lança não derruba o tint já aplicado no mesh.
+  if (typeof lerVida(cache, 'get') !== 'function'
+      || typeof lerVida(cache, 'set') !== 'function') cache = new Map();
+  const cacheGet = (chave) => {
+    try { return cache.get(chave); } catch { return undefined; }
+  };
+  const cacheSet = (chave, valor) => {
+    try { cache.set(chave, valor); } catch { /* sem registro declarado */ }
+  };
+  const registroValido = (registro) => {
+    if (!registro || typeof registro !== 'object') return false;
+    const clone = lerVida(registro, 'clone');
+    if (!clone || clone === ILEGIVEL_VIDA) return false;
+    const cor = lerVida(clone, 'color');
+    return !!cor && cor !== ILEGIVEL_VIDA
+      && lerVida(registro, 'owners') instanceof Set;
+  };
+  const registrarDono = (registro) => {
+    try { lerVida(registro, 'owners').add(root); } catch { /* idem */ }
+  };
   let tinted = 0;
-  root?.traverse?.((object) => {
-    if (!object.isMesh) return;
-    const wasArray = Array.isArray(object.material);
-    const materials = wasArray ? object.material : [object.material];
-    const mapped = materials.map((material) => {
-      if (!material?.color) return material;
-      const origem = material.userData?.boasTintOrigem;
-      if (origem) {
-        // Replay depois da poda do unload: o clone segue no mesh mas
-        // saiu do cache — sem re-registrar, o próximo mesh com o
-        // material original criava um segundo clone (patchwork de
-        // volta) e este clone escapava do dispose.
-        const registro = cache.get(origem);
-        if (registroValido(registro)) registro.owners.add(root);
-        else cache.set(origem, { clone: material, owners: new Set([root]) });
-        return material;
-      }
-      const name = `${material.name || ''} ${object.name || ''}`;
-      // Elegibilidade antes do cache: material neutro compartilhado
-      // (concreto do prédio e da escada/terreno) tingia o mesh não-
-      // fachada se o prédio viesse primeiro na travessia — resultado
-      // dependia da ordem dos filhos no GLB.
-      // Fundido do merge de cidade tem nome sintético ("merged
-      // runtime ... <material>"): quem decide fachada é o nome de
-      // cada fonte (sourceNames), senão prédio em material neutro
-      // (concreto) perdia o tint que teria solto. Só tinge se TODAS
-      // as fontes forem fachada: grupo misto prédio+escada no mesmo
-      // material/balde segue sem tint em vez de tingir a escada.
-      const fontes = fontesDoFundido(object);
-      if (fontes === false) return material; // identidade quebrada: não tinge
-      const elegivel = Array.isArray(fontes) && fontes.length
-        ? fontes.every((fonte) =>
-            FACADE_NAME.test(`${material.name || ''} ${fonte || ''}`))
-        : FACADE_NAME.test(name);
-      // Protegido vence o material de fachada: escada/terreno em
-      // reboco ganhava cor de prédio (a proteção só olhava o nome do
-      // material) e o grupo fundido prédio+escada em reboco tingia a
-      // escada junto — a proteção do grupo misto só valia em material
-      // neutro. Nome do objeto/fonte protegido não tinge, como o
-      // SKIP das janelas; fonte genérica em reboco segue tingindo
-      // pelo material.
-      const protegido = PROTECTED_NAME.test(material.name || '') ||
-        (Array.isArray(fontes) && fontes.length
-          ? fontes.some((fonte) => PROTECTED_NAME.test(fonte || ''))
-          : PROTECTED_NAME.test(object.name || ''));
-      if (!elegivel || protegido) return material;
-      const cached = cache.get(material.uuid);
-      if (registroValido(cached)) { cached.owners.add(root); return cached.clone; }
-      const clone = material.clone();
-      const palette = new THREE.Color(FACADE_PALETTE[Math.floor(hashText(name) * FACADE_PALETTE.length)]);
-      // Mistura com a cor autoral: ganha vida sem apagar o material do Blender.
-      clone.color.lerp(palette, 0.55);
-      clone.roughness = Math.min(0.92, (clone.roughness ?? 0.85));
-      clone.userData = { ...clone.userData, boasTintOrigem: material.uuid };
-      cache.set(material.uuid, { clone, owners: new Set([root]) });
-      tinted++;
-      return clone;
+  const traverse = lerVida(root, 'traverse');
+  if (typeof traverse !== 'function') return 0;
+  try {
+    traverse.call(root, (object) => {
+      const isMesh = lerVida(object, 'isMesh');
+      if (!isMesh || isMesh === ILEGIVEL_VIDA) return;
+      const materialBruto = lerVida(object, 'material');
+      if (materialBruto === ILEGIVEL_VIDA) return;
+      const materiaisLista = itensVida(materialBruto);
+      const wasArray = materiaisLista !== null;
+      const materials = wasArray ? materiaisLista : [materialBruto];
+      let novos = 0;
+      const mapped = materials.map((material) => {
+        if (!material || material === ILEGIVEL_VIDA) return material;
+        const cor = lerVida(material, 'color');
+        if (!cor || cor === ILEGIVEL_VIDA) return material;
+        const origemBruta = lerVida(lerVida(material, 'userData'),
+          'boasTintOrigem');
+        const origem = typeof origemBruta === 'string' && origemBruta
+          ? origemBruta : null;
+        if (origem) {
+          // Replay depois da poda do unload: o clone segue no mesh mas
+          // saiu do cache — sem re-registrar, o próximo mesh com o
+          // material original criava um segundo clone (patchwork de
+          // volta) e este clone escapava do dispose.
+          const registro = cacheGet(origem);
+          if (registroValido(registro)) registrarDono(registro);
+          else cacheSet(origem, { clone: material, owners: new Set([root]) });
+          return material;
+        }
+        const nomeMaterial = nomeVida(lerVida(material, 'name'));
+        const nomeObjeto = nomeVida(lerVida(object, 'name'));
+        const name = `${nomeMaterial} ${nomeObjeto}`;
+        // Elegibilidade antes do cache: material neutro compartilhado
+        // (concreto do prédio e da escada/terreno) tingia o mesh não-
+        // fachada se o prédio viesse primeiro na travessia — resultado
+        // dependia da ordem dos filhos no GLB.
+        // Fundido do merge de cidade tem nome sintético ("merged
+        // runtime ... <material>"): quem decide fachada é o nome de
+        // cada fonte (sourceNames), senão prédio em material neutro
+        // (concreto) perdia o tint que teria solto. Só tinge se TODAS
+        // as fontes forem fachada: grupo misto prédio+escada no mesmo
+        // material/balde segue sem tint em vez de tingir a escada.
+        const fontes = fontesDoFundido(object);
+        if (fontes === false) return material; // identidade quebrada: não tinge
+        const elegivel = Array.isArray(fontes) && fontes.length
+          ? fontes.every((fonte) =>
+              FACADE_NAME.test(`${nomeMaterial} ${fonte}`))
+          : FACADE_NAME.test(name);
+        // Protegido vence o material de fachada: escada/terreno em
+        // reboco ganhava cor de prédio (a proteção só olhava o nome do
+        // material) e o grupo fundido prédio+escada em reboco tingia a
+        // escada junto — a proteção do grupo misto só valia em material
+        // neutro. Nome do objeto/fonte protegido não tinge, como o
+        // SKIP das janelas; fonte genérica em reboco segue tingindo
+        // pelo material.
+        const protegido = PROTECTED_NAME.test(nomeMaterial) ||
+          (Array.isArray(fontes) && fontes.length
+            ? fontes.some((fonte) => PROTECTED_NAME.test(fonte))
+            : PROTECTED_NAME.test(nomeObjeto));
+        if (!elegivel || protegido) return material;
+        const uuid = lerVida(material, 'uuid');
+        if (typeof uuid !== 'string' || !uuid) return material;
+        const cached = cacheGet(uuid);
+        if (registroValido(cached)) {
+          registrarDono(cached);
+          return lerVida(cached, 'clone');
+        }
+        const clonar = lerVida(material, 'clone');
+        if (typeof clonar !== 'function') return material;
+        let clone;
+        try { clone = clonar.call(material); } catch { return material; }
+        const corClone = lerVida(clone, 'color');
+        const misturar = lerVida(corClone, 'lerp');
+        if (!clone || typeof clone !== 'object'
+          || !corClone || corClone === ILEGIVEL_VIDA
+          || typeof misturar !== 'function') return material;
+        const palette = new THREE.Color(FACADE_PALETTE[Math.floor(hashText(name) * FACADE_PALETTE.length)]);
+        // Mistura com a cor autoral: ganha vida sem apagar o material do Blender.
+        try { misturar.call(corClone, palette, 0.55); } catch { return material; }
+        const roughness = lerVida(clone, 'roughness');
+        try {
+          clone.roughness = Math.min(0.92,
+            Number.isFinite(roughness) ? roughness : 0.85);
+        } catch { /* clone congelado: cor já misturada segue */ }
+        const userDataClone = lerVida(clone, 'userData');
+        try {
+          clone.userData = {
+            ...(userDataClone && typeof userDataClone === 'object'
+              ? userDataClone : {}),
+            boasTintOrigem: uuid,
+          };
+        } catch {
+          try { clone.userData = { boasTintOrigem: uuid }; } catch { /* idem */ }
+        }
+        cacheSet(uuid, { clone, owners: new Set([root]) });
+        novos++;
+        return clone;
+      });
+      // Mesh congelado/setter que lança não finge tint aplicado:
+      // conta só o que entrou, vizinho são segue na travessia.
+      try {
+        object.material = wasArray ? mapped : mapped[0];
+        tinted += novos;
+      } catch { /* sem escrita declarada neste mesh */ }
     });
-    object.material = wasArray ? mapped : mapped[0];
-  });
+  } catch { /* travessia que lança: vale o já aplicado */ }
   return tinted;
 }
 
@@ -136,7 +241,11 @@ export function podarRegistrosPorDono(registros, opcoes = {}) {
   // opaco na desestruturação; fora do contrato vale o padrão
   // inteiro declarado (mesma régua de planoCsm2/configSombra).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { dono = null, permanente = null } = opcoes;
+  // Getter hostil nas opções derrubava a poda inteira na
+  // desestruturação: régua única do tema, campo ilegível vale o
+  // padrão dele e o são ao lado segue valendo.
+  const dono = campoOpcoesCeu(opcoes, 'dono', null);
+  const permanente = campoOpcoesCeu(opcoes, 'permanente', null);
   let removidos = 0;
   for (const [chave, registro] of registros) {
     for (const owner of [...registro.owners]) {
@@ -220,7 +329,8 @@ function propPlacements(config, roadNetwork, sampleGround) {
 // degrau forte ao redor. Sem calcada no dado = sem prop (nada inventado).
 export function authoredSidewalkPlacements(doc, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { spacing: spacingBruto = 15, focoPontos = null } = opcoes;
+  const spacingBruto = campoOpcoesCeu(opcoes, 'spacing', 15);
+  const focoPontos = campoOpcoesCeu(opcoes, 'focoPontos', null);
   // Fronteira do doc candidato (mesma régua já aplicada a
   // building_collision/streaming): meshes/decals/navigation fora
   // do formato lançavam TypeError e derrubavam a vida visual
@@ -746,15 +856,37 @@ const FAMILIAS_COPA = [
   { nome: 'amarelado', tons: [0x9e9d24, 0xafb42b, 0x827717] },
   { nome: 'florido', tons: [0xec7fa5, 0xf2c230, 0xe58bb1] },
 ];
-export function familiaCopaArvore(item) {
-  const cx = Math.round((item?.x ?? 0) / 70), cz = Math.round((item?.z ?? 0) / 70);
+// Fotografia protegida do placement, campo a campo e uma vez só:
+// getter hostil em x/z derrubava copa/sombra/poça/reflexo inteiros
+// (inclusive o prop são ao lado) e getter mutante validava uma
+// coordenada e publicava outra (sombra a 1000 m do ponto conferido).
+// Campo ilegível vale ausente; a fotografia manda na validação e
+// no desenho, sem reler o item cru.
+const lerCampoProp = (item, chave) => {
+  try { return item?.[chave]; } catch { return undefined; }
+};
+const fotografarProp = (item) => (item != null && typeof item === 'object' ? {
+  x: lerCampoProp(item, 'x'),
+  y: lerCampoProp(item, 'y'),
+  z: lerCampoProp(item, 'z'),
+  scale: lerCampoProp(item, 'scale'),
+  braco: lerCampoProp(item, 'braco'),
+  travessia: lerCampoProp(item, 'travessia'),
+  rotation: lerCampoProp(item, 'rotation'),
+} : null);
+const familiaCopaDeFoto = (foto) => {
+  const cx = Math.round((foto?.x ?? 0) / 70), cz = Math.round((foto?.z ?? 0) / 70);
   const h = hashText(`copa-trecho:${cx},${cz}`);
   if (h > 0.93) return FAMILIAS_COPA[4];
   return FAMILIAS_COPA[Math.floor(h / 0.93 * 4) % 4];
+};
+export function familiaCopaArvore(item) {
+  return familiaCopaDeFoto(fotografarProp(item));
 }
 export function corCopaArvore(item) {
-  const familia = familiaCopaArvore(item);
-  const h = hashText(`copa-arvore:${Math.round((item?.x ?? 0) * 10)},${Math.round((item?.z ?? 0) * 10)}`);
+  const foto = fotografarProp(item);
+  const familia = familiaCopaDeFoto(foto);
+  const h = hashText(`copa-arvore:${Math.round((foto?.x ?? 0) * 10)},${Math.round((foto?.z ?? 0) * 10)}`);
   return familia.tons[Math.floor(h * familia.tons.length) % familia.tons.length];
 }
 // Sombra de contato falsa dos props (rodada 11): nao ha shadowMap no
@@ -769,8 +901,16 @@ const SOMBRA_DIR = (() => { const m = Math.hypot(520, 620); return [520 / m, 620
 // sãos ficam. Produtores geram escala 0,85–1,3; teto generoso 10.
 const ALTURA_PROP_MAX_M = 5000;
 const ESCALA_PROP_MAX = 10;
-const listaProps = (placements, chave) =>
-  (Array.isArray(placements?.[chave]) ? placements[chave] : []);
+const listaProps = (placements, chave) => {
+  // Lista ilegível (getter hostil em placements.trees etc.) vale
+  // lista ausente, sem derrubar as demais categorias.
+  const lista = lerCampoProp(placements, chave);
+  // Mesmo teto de contagem: lista esparsa gigante travava o
+  // for-of de sombra/poça/reflexo fotografando buraco; produtor
+  // real gera centenas de props por categoria em qualquer tier.
+  return Array.isArray(lista) && comprimentoLista(lista) !== null
+    ? lista.map(fotografarProp) : [];
+};
 const propValido = (item) => item != null
   && Number.isFinite(item.x) && Math.abs(item.x) <= COORD_MAX_M
   && Number.isFinite(item.y) && Math.abs(item.y) <= ALTURA_PROP_MAX_M
@@ -893,10 +1033,13 @@ function nomeMolhavel(nomeObjeto, nomesMateriais) {
   return /(asfalto|paralelep|pista|calcada|calçada)/i.test(nome);
 }
 export function superficieMolhavel(object) {
-  if (!object?.isMesh) return false;
-  if (ROLE_MOLHAVEL.has(object.userData?.role)) return true;
-  const mats = Array.isArray(object.material) ? object.material : [object.material];
-  const nomesMateriais = mats.map((m) => m?.name || '').join(' ');
+  const isMesh = lerVida(object, 'isMesh');
+  if (!isMesh || isMesh === ILEGIVEL_VIDA) return false;
+  if (ROLE_MOLHAVEL.has(lerVida(lerVida(object, 'userData'), 'role'))) return true;
+  const materialBruto = lerVida(object, 'material');
+  const mats = itensVida(materialBruto) ?? [materialBruto];
+  const nomesMateriais = mats
+    .map((m) => nomeVida(lerVida(m, 'name'))).join(' ');
   // Fundido do merge de cidade tem nome sintético ("merged runtime
   // ... <material>"): quem decide é o nome de cada fonte
   // (sourceNames), como no tint/janelas — calçada em material neutro
@@ -908,7 +1051,7 @@ export function superficieMolhavel(object) {
   if (Array.isArray(fontes) && fontes.length) {
     return fontes.every((fonte) => nomeMolhavel(fonte, nomesMateriais));
   }
-  return nomeMolhavel(object.name, nomesMateriais);
+  return nomeMolhavel(nomeVida(lerVida(object, 'name')), nomesMateriais);
 }
 export function aplicarMolhadoMaterial(material, clima, original = null) {
   if (!material || typeof material !== 'object') return original;
@@ -962,18 +1105,37 @@ const LADO_PREDIO_MAX_M = 2000;
 const ALTURA_PREDIO_MAX_M = 1000;
 export function sombrasPredioContato(doc, opcoes = {}) {
   // Teto só vale inteiro >= 0: Infinity furava o teto declarado,
-  // negativo cortava do fim e NaN/string iam crus ao slice.
-  const tetoPedido = opcoes?.teto ?? 400;
+  // negativo cortava do fim e NaN/string iam crus ao slice. Getter
+  // hostil em teto/doc/building_collision e lista revogada também
+  // derrubavam a vida visual inteira: leitura protegida campo a
+  // campo (réguas do tema), ilegível vale o padrão/ausente dele e
+  // o prédio são ao lado segue gerando sombra.
+  const tetoPedido = campoOpcoesCeu(opcoes ?? {}, 'teto', 400);
   const teto = Number.isInteger(tetoPedido) && tetoPedido >= 0 ? tetoPedido : 400;
+  // Fotografia única da lista, índice a índice: elemento/coordenada
+  // hostil vale ausente e mutante é lido 1× (o conferido é o usado
+  // na pegada, sem validar um bounds e deslocar outro).
+  const fotoLista = (valor) => {
+    try {
+      if (!Array.isArray(valor)) return null;
+      const n = lerCampoProp(valor, 'length');
+      if (!Number.isInteger(n) || n < 0) return null;
+      const foto = new Array(n);
+      for (let i = 0; i < n; i++) foto[i] = lerCampoProp(valor, i);
+      return foto;
+    } catch { return null; }
+  };
   // obstacles não-lista lançava no for-of e derrubava a vida visual
   // inteira por um dado candidato quebrado (mesma régua do
   // authoredStreets: só Array.isArray entra).
-  const obstaculos = Array.isArray(doc?.building_collision?.obstacles)
-    ? doc.building_collision.obstacles : [];
+  const obstaculos = fotoLista(
+    lerCampoProp(lerCampoProp(doc, 'building_collision'), 'obstacles')) ?? [];
   const lista = [];
   for (const o of obstaculos) {
-    const b = o?.bounds;
-    if (!Array.isArray(b) || !Array.isArray(b[0]) || !Array.isArray(b[1])) continue;
+    const boundsFoto = fotoLista(lerCampoProp(o, 'bounds'));
+    const b = boundsFoto
+      ? [fotoLista(boundsFoto[0]), fotoLista(boundsFoto[1])] : [null, null];
+    if (!b[0] || !b[1]) continue;
     // Coordenada só vale número no domínio (COORD_MAX_M/altura do
     // prop, réguas do arquivo): string coagida inventava pegada
     // deslocada e baseY/altura absurdos iam crus ao snapshot/malha.
@@ -992,8 +1154,8 @@ export function sombrasPredioContato(doc, opcoes = {}) {
       || largura < 0 || largura > LADO_PREDIO_MAX_M
       || profundidade < 0 || profundidade > LADO_PREDIO_MAX_M) continue;
     let pontos = [];
-    const v = o.vertices;
-    if (Array.isArray(v) && v.length >= 9) {
+    const v = fotoLista(lerCampoProp(o, 'vertices'));
+    if (v && v.length >= 9) {
       // Vértice malformado/esparso ou fora dos bounds invalida a
       // pegada exata inteira e cai no retângulo dos bounds (fallback
       // já declarado p/ <3 pontos): pular o ponto ligava os vizinhos
@@ -1059,7 +1221,17 @@ const PALETAS_CLIMA = {
 
 export function createVisualLife(scene, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, clima = null } = opcoes;
+  // Getter hostil em qualquer opção (clima/config/...) derrubava a
+  // criação inteira na desestruturação, apagando os campos sãos ao
+  // lado: leitura campo a campo pela régua única do tema.
+  let config = campoOpcoesCeu(opcoes, 'config', null);
+  let roadNetwork = campoOpcoesCeu(opcoes, 'roadNetwork', null);
+  let cityObject = campoOpcoesCeu(opcoes, 'cityObject', null);
+  let sampleGround = campoOpcoesCeu(opcoes, 'sampleGround', null);
+  let authoredDoc = campoOpcoesCeu(opcoes, 'authoredDoc', null);
+  let authoredFonte = campoOpcoesCeu(opcoes, 'authoredFonte', null);
+  let lightScale = campoOpcoesCeu(opcoes, 'lightScale', 0);
+  let clima = campoOpcoesCeu(opcoes, 'clima', null);
   // Clima e passe visual OPT-IN declarado (?clima=/?crepusculo=1 no
   // main, via clima.js): nao ha sistema de hora no dado, entao o
   // padrao segue o dia e nada aqui finge horario real de Salvador.
@@ -1666,7 +1838,9 @@ export function createVisualLife(scene, opcoes = {}) {
     // chuva ja criada; valor invalido nao inventa, mantem o atual.
     setClima(novo) {
       if (disposed) return climaAtual;
-      if (!climaValido(novo)) { climaFallback = novo ?? null; return climaAtual; }
+      // Pedido pela régua SSOT: cru (BigInt/circular) quebrava a
+      // serialização do snapshot; não-texto vira marcador declarado.
+      if (!climaValido(novo)) { climaFallback = resolverClima(novo, climaAtual).pedido; return climaAtual; }
       climaFallback = null;
       if (novo === climaAtual) return climaAtual;
       climaAtual = novo;

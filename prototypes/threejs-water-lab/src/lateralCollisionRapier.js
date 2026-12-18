@@ -2,6 +2,8 @@
 // Trimesh estático, nunca convexHull: o hull fecharia o entalhe B57
 // (abertura de passagem na contenção) e travaria a junção dos grafos.
 import { partitionCollision } from './lateralCollision.js';
+import { CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX, ehLista, lerCampo }
+  from './geometriaQuadCore.mjs';
 
 // Criacao transacional: se um trimesh lancar no meio da lista, os ja
 // criados saem do mundo antes de propagar — collider orfao sem dono e
@@ -48,12 +50,37 @@ export function adicionarColisoresLaterais(RAPIER, world, meshes) {
 }
 
 export function removerColisoresRapier(world, colliders) {
+  // Remoção item a item, nunca tudo-ou-nada: handle hostil no meio da
+  // lista lançava o erro cru e os colliders seguintes ficavam no
+  // mundo — parede invisível órfã, e o registro do streaming já foi
+  // apagado antes da chamada (removerColisores), sem caminho de volta.
+  // Lista revogada idem; string iterava caractere a caractere e
+  // "removia" handles undefined. Só lista de verdade dentro do teto
+  // SSOT, handle lido 1x protegido e cada remoção isolada: item
+  // ilegível/quebrado vale não removido, o são ao lado sai. Setor
+  // real tem ordens de magnitude menos colliders que o teto, em
+  // qualquer tier — GTX 750 é piso, não teto.
+  if (!ehLista(colliders)) return 0;
+  const total = lerCampo(colliders, 'length');
+  if (!Number.isInteger(total) || total < 0
+      || total > LISTA_GEOMETRIA_MAX) return 0;
+  const getCollider = lerCampo(world, 'getCollider');
+  const removeCollider = lerCampo(world, 'removeCollider');
+  if (typeof getCollider !== 'function'
+      || typeof removeCollider !== 'function') return 0;
   let removidos = 0;
-  for (const collider of colliders || []) {
-    if (collider && world.getCollider(collider.handle)) {
-      world.removeCollider(collider, true);
-      removidos++;
-    }
+  for (let i = 0; i < total; i++) {
+    const collider = lerCampo(colliders, i);
+    if (!collider || (typeof collider !== 'object'
+        && typeof collider !== 'function')) continue;
+    const handle = lerCampo(collider, 'handle');
+    if (handle === undefined || handle === CAMPO_ILEGIVEL) continue;
+    try {
+      if (getCollider.call(world, handle)) {
+        removeCollider.call(world, collider, true);
+        removidos++;
+      }
+    } catch { /* item quebrado: segue removendo os demais */ }
   }
   return removidos;
 }

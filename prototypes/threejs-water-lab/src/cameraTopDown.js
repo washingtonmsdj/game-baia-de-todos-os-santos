@@ -10,10 +10,31 @@ import { deltaRodaPixels } from './cameraVocabulario.js';
 // Avatar do jogador: articulado procedural (prep-19 19B) por padrão;
 // { tipo: 'capsula' } mantém a cápsula histórica para A/B em playtest
 // (o integrador liga ?avatar=capsula no main). Mesma API nos dois.
+// Leitura protegida campo a campo, uma unica vez por campo — mesma
+// regua dos nucleos irmaos de veiculo/camera: getter hostil em
+// opcoes/posicao/alvo/velocidade derrubava criar/update inteiros
+// com o erro cru, apagando o campo sao ao lado. ILEGIVEL distingue
+// campo que lanca de campo ausente (canUseE ausente libera, hostil
+// bloqueia fail-closed; camera hostil reprova nomeado).
+const ILEGIVEL_TOPDOWN = Symbol('ilegivel-topdown');
+const lerTopDown = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL_TOPDOWN; }
+};
+const ehArrayTopDown = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+// Fotografia de vetor [x,y,z]/{x,y,z}: cada componente lido 1x
+// protegido; ilegivel vira nao-finito e o chamador nao amostra.
+const vetorTopDown = (v) => {
+  const a = ehArrayTopDown(v);
+  return [lerTopDown(v, a ? 0 : 'x'), lerTopDown(v, a ? 1 : 'y'),
+    lerTopDown(v, a ? 2 : 'z')];
+};
+
 export function createPlayerAvatar(scene, opcoes = {}) {
-  // Opcoes null = padrao declarado (articulado), nao TypeError na
-  // desestruturacao — mesma regua das demais fronteiras de opcoes.
-  const { tipo = 'articulado' } = opcoes ?? {};
+  // Opcoes null/hostil = padrao declarado (articulado), nao
+  // TypeError/boom na desestruturacao.
+  const tipo = lerTopDown(opcoes, 'tipo');
   if (tipo !== 'capsula') return createAvatarArticulado(scene);
   return createAvatarCapsula(scene);
 }
@@ -55,7 +76,7 @@ function createAvatarCapsula(scene) {
       if (disposed) return;
       group.visible = visible === true; // 'false' coagido mostrava o avatar
       if (!position) return;
-      const [x, y, z] = Array.isArray(position) ? position : [position.x, position.y, position.z];
+      const [x, y, z] = vetorTopDown(position);
       // Posicao invalida nao amostra (igual ao articulado): um quadro
       // NaN envenenava ancora/heading p/ sempre e a capsula nunca
       // voltava a girar, mesmo com posicao valida depois. Finito
@@ -73,7 +94,13 @@ function createAvatarCapsula(scene) {
       }
       if (heading != null && headingAlvo != null) {
         const diff = Math.atan2(Math.sin(headingAlvo - heading), Math.cos(headingAlvo - heading));
-        heading += diff * (1 - Math.exp(-Math.min(0.25, Math.max(Number.isFinite(dt) ? dt : 0.001, 0.001)) * 10));
+        // Mesma régua do avatar articulado: dt 0/negativo/quebrado
+        // (cameraModos entrega 0) não gira — o piso de 1 ms fazia
+        // 600 quadros sem tempo virarem a virada inteira de 90°.
+        // Posição/âncora sincronizam; omitido segue o padrão 1/60.
+        const passo = Math.min(0.25,
+          Math.max(Number.isFinite(dt) ? dt : 0, 0));
+        heading += diff * (1 - Math.exp(-passo * 10));
         group.rotation.y = heading;
       }
       group.position.set(x, y, z);
@@ -104,8 +131,9 @@ const normalizarYawTopDown = (yaw) => {
 // lerp em velocidade. Limitada (teto proporcional a altura, max 11 m) e com
 // zona morta em velocidade baixa, para nao enjoar nem derivar parado.
 export function antecipacaoTopDown(velocidade, altura, tempo = 0.4) {
-  const vx = Array.isArray(velocidade) ? velocidade[0] : velocidade?.x;
-  const vz = Array.isArray(velocidade) ? velocidade[2] : velocidade?.z;
+  const a = ehArrayTopDown(velocidade);
+  const vx = lerTopDown(velocidade, a ? 0 : 'x');
+  const vz = lerTopDown(velocidade, a ? 2 : 'z');
   // Velocidade/tempo/altura invalidos nao amostram: NaN aqui envenenava
   // state.antecipacao e o centro da vista p/ sempre. Direcao escalada
   // pelo maior componente: velocidade extrema transbordava o length
@@ -148,16 +176,41 @@ export function zoomAutoTopDown(velocidade, alturaManual, ganho = 0.55) {
   return Math.min(150, base * (1 + ganhoSeguro * suave));
 }
 
-export function createTopDownCamera({ camera, domElement, canUseE = () => true, alturaInicial = null, onZoom = null, antecipacaoTempo = 0.4, zoomAuto = true } = {}) {
+export function createTopDownCamera(opcoes = {}) {
+  // Fotografia das opcoes: cada campo lido 1x protegido. Camera
+  // ausente/ilegivel reprova nomeado (antes: boom do getter ou
+  // TypeError cru na desestruturacao de null); os demais caem no
+  // padrao declarado do campo, com o sao ao lado preservado.
+  const camera = lerTopDown(opcoes, 'camera');
+  if (!camera || camera === ILEGIVEL_TOPDOWN) {
+    throw new Error('createTopDownCamera exige camera');
+  }
+  const domBruto = lerTopDown(opcoes, 'domElement');
+  const domElement = domBruto === ILEGIVEL_TOPDOWN ? null : domBruto;
+  const canUseE = lerTopDown(opcoes, 'canUseE');
+  const alturaBruta = lerTopDown(opcoes, 'alturaInicial');
+  const alturaInicial = alturaBruta === ILEGIVEL_TOPDOWN ? null : alturaBruta;
+  const onZoom = lerTopDown(opcoes, 'onZoom');
+  const tempoBruto = lerTopDown(opcoes, 'antecipacaoTempo');
+  const antecipacaoTempo = tempoBruto === ILEGIVEL_TOPDOWN
+    || tempoBruto === undefined ? 0.4 : tempoBruto;
+  const zoomBruto = lerTopDown(opcoes, 'zoomAuto');
+  const zoomAuto = zoomBruto === ILEGIVEL_TOPDOWN ? undefined : zoomBruto;
   // Fronteira de opcoes: zoomAuto 'false'/1 (settings/URL) ligava o
   // afastamento por truthiness e callback nao-funcao lancava no
   // wheel/update (onZoom?.() so protege null/undefined). So boolean
   // de verdade liga (omitido segue o padrao true); canUseE invalido
   // bloqueia o E (fail-closed, e a guarda de veiculo ocupado) e
   // onZoom invalido vale ausente.
-  const zoomAutoAtivo = zoomAuto === true;
-  const canUseESeguro = typeof canUseE === 'function' ? canUseE : () => false;
-  const onZoomSeguro = typeof onZoom === 'function' ? onZoom : null;
+  const zoomAutoAtivo = zoomAuto === undefined || zoomAuto === true;
+  // Ausente libera (padrao); presente invalido/hostil bloqueia.
+  const canUseESeguro = canUseE === undefined ? () => true
+    : typeof canUseE === 'function'
+      ? () => { try { return canUseE() === true; } catch { return false; } }
+      : () => false;
+  const onZoomSeguro = typeof onZoom === 'function'
+    ? (h) => { try { onZoom(h); } catch { /* aviso nao derruba a roda */ } }
+    : null;
   const state = {
     mode: 'primeira-pessoa', yaw: 0, height: Number.isFinite(alturaInicial) ? alturaInicial : 44, target: new THREE.Vector3(),
     transition: 0, dragging: false, dragPointerId: null, lastX: 0, keys: new Set(),
@@ -180,12 +233,22 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
   };
   clampHeight();
   state.heightEfetiva = state.height;
+  // Eventos tambem sao fronteira: getter hostil em
+  // deltaY/clientX/code/target derrubava o handler com o erro cru
+  // (e preventDefault nao-funcao idem). Cada campo e lido 1x
+  // protegido (lerTopDown); ilegivel vale ausente/sem acao, sem
+  // apagar o campo sao ao lado nem inventar comando.
   const onWheel = (event) => {
+    if (disposed || state.mode !== 'top-down') return;
     // deltaMode normalizado (SSOT cameraVocabulario): Firefox manda
     // linhas, nao pixels — cru, o zoom morria fora do Chrome.
-    const delta = deltaRodaPixels(event.deltaY, event.deltaMode);
-    if (disposed || state.mode !== 'top-down' || delta == null) return;
-    event.preventDefault();
+    const delta = deltaRodaPixels(lerTopDown(event, 'deltaY'),
+      lerTopDown(event, 'deltaMode'));
+    if (delta == null) return;
+    const prevenir = lerTopDown(event, 'preventDefault');
+    if (typeof prevenir === 'function') {
+      try { prevenir.call(event); } catch { /* zoom segue */ }
+    }
     clampHeight();
     state.height *= Math.exp(delta * 0.0011);
     clampHeight();
@@ -201,31 +264,43 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
     state.dragging = false; state.dragPointerId = null;
   };
   const onPointerDown = (event) => {
-    if (disposed || state.dragging || state.mode !== 'top-down'
-      || (event.button ?? 0) !== 0
-      || !Number.isFinite(event.clientX)) return;
+    if (disposed || state.dragging || state.mode !== 'top-down') return;
+    const botao = lerTopDown(event, 'button');
+    const clientX = lerTopDown(event, 'clientX');
+    const pointerId = lerTopDown(event, 'pointerId');
+    // Botao/dono ilegivel nao comeca arrasto (fail-closed); ausente
+    // segue o padrao historico (primario, sem dono).
+    if ((botao ?? 0) !== 0 || pointerId === ILEGIVEL_TOPDOWN
+      || !Number.isFinite(clientX)) return;
     state.dragging = true;
-    state.dragPointerId = event.pointerId ?? null;
-    state.lastX = event.clientX;
+    state.dragPointerId = pointerId ?? null;
+    state.lastX = clientX;
   };
   const onPointerMove = (event) => {
     if (disposed || !state.dragging || state.mode !== 'top-down') return;
-    if (state.dragPointerId != null && event.pointerId != null
-      && event.pointerId !== state.dragPointerId) return;
-    if (Number.isFinite(event.buttons) && (event.buttons & 1) === 0) {
+    const pointerId = lerTopDown(event, 'pointerId');
+    if (pointerId === ILEGIVEL_TOPDOWN) return; // dono desconhecido nao gira
+    if (state.dragPointerId != null && pointerId != null
+      && pointerId !== state.dragPointerId) return;
+    const botoes = lerTopDown(event, 'buttons');
+    if (botoes === ILEGIVEL_TOPDOWN
+      || (Number.isFinite(botoes) && (botoes & 1) === 0)) {
       encerrarArrasto(); return;
     }
-    if (!Number.isFinite(event.clientX) || !Number.isFinite(state.lastX)) {
+    const clientX = lerTopDown(event, 'clientX');
+    if (!Number.isFinite(clientX) || !Number.isFinite(state.lastX)) {
       encerrarArrasto(); return;
     }
     state.yaw = normalizarYawTopDown(
-      state.yaw - (event.clientX - state.lastX) * 0.006);
-    state.lastX = event.clientX;
+      state.yaw - (clientX - state.lastX) * 0.006);
+    state.lastX = clientX;
   };
   const onPointerUp = (event) => {
-    if (state.dragPointerId != null && event?.pointerId != null
-      && event.pointerId !== state.dragPointerId) return;
-    encerrarArrasto();
+    const pointerId = lerTopDown(event, 'pointerId');
+    if (pointerId !== ILEGIVEL_TOPDOWN
+      && state.dragPointerId != null && pointerId != null
+      && pointerId !== state.dragPointerId) return;
+    encerrarArrasto(); // dono ilegivel solta: arrasto preso e pior
   };
   const onKeyDown = (event) => {
     if (disposed) return;
@@ -233,22 +308,44 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
     // Ctrl/Meta/Alt e do navegador/SO, nao comando — Ctrl+E girava
     // a vista; e Q/E digitados em campo do menu sao do campo, nao
     // rotacao atras da UI. Shift segue valendo.
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const alvo = event.target;
-    if (alvo && (alvo.isContentEditable
-      || ['INPUT', 'SELECT', 'TEXTAREA'].includes(alvo.tagName))) return;
-    state.keys.add(event.code);
+    const modificadores = ['ctrlKey', 'metaKey', 'altKey']
+      .map((campo) => lerTopDown(event, campo));
+    if (modificadores.some((v) => v === ILEGIVEL_TOPDOWN || v)) return;
+    const alvo = lerTopDown(event, 'target');
+    if (alvo === ILEGIVEL_TOPDOWN) return; // nao prova que nao e campo
+    if (alvo) {
+      const editavel = lerTopDown(alvo, 'isContentEditable');
+      const tag = lerTopDown(alvo, 'tagName');
+      if (editavel === ILEGIVEL_TOPDOWN || tag === ILEGIVEL_TOPDOWN
+        || editavel || ['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
+    }
+    const codigo = lerTopDown(event, 'code');
+    if (typeof codigo === 'string') state.keys.add(codigo);
   };
-  const onKeyUp = (event) => { state.keys.delete(event.code); };
+  const onKeyUp = (event) => {
+    const codigo = lerTopDown(event, 'code');
+    // Soltura ilegivel limpa tudo: Q/E preso giraria p/ sempre.
+    if (typeof codigo === 'string') state.keys.delete(codigo);
+    else state.keys.clear();
+  };
   // Alt-tab com Q/E segurado: keyup nunca chega e a vista giraria
   // para sempre ao voltar. Blur limpa teclas e arrasto; trocar de
   // aba nao dispara blur da janela (mesma regra do jogador/veiculo/
   // mira), entao visibilitychange limpa igual. Documento capturado
   // p/ remover do mesmo alvo no dispose.
   const onBlur = () => { state.keys.clear(); encerrarArrasto(); };
-  const documento = domElement?.ownerDocument ?? globalThis.document;
-  domElement?.addEventListener('wheel', onWheel, { passive: false });
-  domElement?.addEventListener('pointerdown', onPointerDown);
+  const docBruto = lerTopDown(domElement, 'ownerDocument');
+  const documento = (docBruto === ILEGIVEL_TOPDOWN ? null : docBruto)
+    ?? globalThis.document;
+  // domElement com metodo hostil/quebrado vale sem listener dele
+  // (a camera segue por toggle/update), nao derruba a criacao.
+  const ouvirDom = (tipo, fn, op) => {
+    const metodo = lerTopDown(domElement, 'addEventListener');
+    if (typeof metodo !== 'function') return;
+    try { metodo.call(domElement, tipo, fn, op); } catch { /* sem listener */ }
+  };
+  ouvirDom('wheel', onWheel, { passive: false });
+  ouvirDom('pointerdown', onPointerDown);
   globalThis.addEventListener?.('pointermove', onPointerMove);
   globalThis.addEventListener?.('pointerup', onPointerUp);
   globalThis.addEventListener?.('pointercancel', onPointerUp);
@@ -267,7 +364,7 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
   // Mesmos tetos do cameraModos (coord 50 km, altura 5 km).
   const alvoFinito = (target) => {
     if (!target) return null;
-    const a = Array.isArray(target) ? target : [target.x, target.y, target.z];
+    const a = vetorTopDown(target);
     return Number.isFinite(a[0]) && Math.abs(a[0]) <= 50000
       && Number.isFinite(a[1]) && Math.abs(a[1]) <= 5000
       && Number.isFinite(a[2]) && Math.abs(a[2]) <= 50000
@@ -387,8 +484,11 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
     toggle, update,
     dispose() {
       if (disposed) return; disposed = true;
-      domElement?.removeEventListener?.('wheel', onWheel);
-      domElement?.removeEventListener?.('pointerdown', onPointerDown);
+      const removerDom = lerTopDown(domElement, 'removeEventListener');
+      if (typeof removerDom === 'function') {
+        try { removerDom.call(domElement, 'wheel', onWheel); } catch { /* idem */ }
+        try { removerDom.call(domElement, 'pointerdown', onPointerDown); } catch { /* idem */ }
+      }
       globalThis.removeEventListener?.('pointermove', onPointerMove);
       globalThis.removeEventListener?.('pointerup', onPointerUp);
       globalThis.removeEventListener?.('pointercancel', onPointerUp);

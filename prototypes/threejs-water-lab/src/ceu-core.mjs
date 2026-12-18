@@ -60,14 +60,20 @@ export const CLIMAS_CEU = CLIMAS; // reexport do SSOT (clima.js)
 // segura o disco/IBL somados. Dia: hemi 2,5->~0,75, sol x1,15.
 // horaPadrao: sem hora explícita, o clima define a hora — crepúsculo vira
 // elevação baixa de verdade (~7° em dezembro), não paleta pintada.
-// dia 13h30 mantém elevação ~60° (perto dos 57° da luz atual), mas com
-// azimute verdadeiro de Salvador (sudoeste), não o noroeste antigo.
+// Decisão Ordax 2026-12-18 (água do Space): padrão jogável 16h30
+// (elevação ~18,9° em dezembro, luz quente com legibilidade) e
+// vitrine/menu em hora dourada 17h10 (~9,8°). ?hora= explícito e
+// ciclo opt-in vencem os dois padrões. Candidatos approved=false:
+// aceite visual/GPU no PC pendente.
+export const HORA_PADRAO_JOGAVEL = 16.5;
+export const HORA_VITRINE_DOURADA = 17 + 10 / 60;
+
 export const PRESETS_CLIMA_CEU = Object.freeze({
   dia: Object.freeze({
-    horaPadrao: 13.5, turbidity: 6, rayleigh: 1.8,
+    horaPadrao: HORA_PADRAO_JOGAVEL, turbidity: 6, rayleigh: 1.8,
     mieCoefficient: 0.005, mieDirectionalG: 0.8,
     coberturaNuvem: 0.25, atenuacaoSol: 0,
-    opacidadeNuvem: 0.85, suavidadeNuvem: 0.22, corNuvem: 0xffffff, ventoNuvem: [0.006, 0.002],
+    opacidadeNuvem: 0.85, suavidadeNuvem: 0.22, corNuvem: 0xffffff, ventoNuvem: Object.freeze([0.006, 0.002]),
     fogNear: 220, fogFar: 900,
     corHorizonte: 0xd9f0f7, corZenite: 0x3f8fd2, corFog: 0xc7e3ee,
     exposicaoBase: 0.75, intensidadeHemiBase: 2.5,
@@ -77,7 +83,7 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
     horaPadrao: 17.35, turbidity: 8, rayleigh: 2.6,
     mieCoefficient: 0.008, mieDirectionalG: 0.85,
     coberturaNuvem: 0.35, atenuacaoSol: 0.1,
-    opacidadeNuvem: 0.8, suavidadeNuvem: 0.2, corNuvem: 0xf6c9a8, ventoNuvem: [0.005, 0.002],
+    opacidadeNuvem: 0.8, suavidadeNuvem: 0.2, corNuvem: 0xf6c9a8, ventoNuvem: Object.freeze([0.005, 0.002]),
     fogNear: 220, fogFar: 900,
     corHorizonte: 0xf2b27d, corZenite: 0x2e4370, corFog: 0xd9a37e,
     exposicaoBase: 0.85, intensidadeHemiBase: 1.6,
@@ -87,7 +93,7 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
     horaPadrao: 10, turbidity: 18, rayleigh: 0.6,
     mieCoefficient: 0.02, mieDirectionalG: 0.6,
     coberturaNuvem: 0.85, atenuacaoSol: 0.65,
-    opacidadeNuvem: 0.55, suavidadeNuvem: 0.45, corNuvem: 0xe8eeee, ventoNuvem: [0.003, 0.001],
+    opacidadeNuvem: 0.55, suavidadeNuvem: 0.45, corNuvem: 0xe8eeee, ventoNuvem: Object.freeze([0.003, 0.001]),
     fogNear: 55, fogFar: 430,
     corHorizonte: 0xe6eeee, corZenite: 0x8fb2c4, corFog: 0xd4dee0,
     exposicaoBase: 0.8, intensidadeHemiBase: 2.0,
@@ -97,7 +103,7 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
     horaPadrao: 13.5, turbidity: 14, rayleigh: 0.5,
     mieCoefficient: 0.015, mieDirectionalG: 0.65,
     coberturaNuvem: 1, atenuacaoSol: 0.8,
-    opacidadeNuvem: 0.95, suavidadeNuvem: 0.35, corNuvem: 0x9fb2b8, ventoNuvem: [0.02, 0.008],
+    opacidadeNuvem: 0.95, suavidadeNuvem: 0.35, corNuvem: 0x9fb2b8, ventoNuvem: Object.freeze([0.02, 0.008]),
     fogNear: 90, fogFar: 620,
     corHorizonte: 0xb9c8cc, corZenite: 0x4d6a7d, corFog: 0x9db2ba,
     exposicaoBase: 0.8, intensidadeHemiBase: 1.8,
@@ -110,6 +116,19 @@ export const PRESETS_CLIMA_CEU = Object.freeze({
 export const INTENSIDADE_SOL_MAX = 2.8;
 
 const RAD = Math.PI / 180;
+// Leitura de opção campo a campo, uma única vez e protegida
+// (mesma régua do audioBus/qualidade): getter que lança derrubava
+// posicaoSolar/estadoCeu na desestruturação, apagando também os
+// campos sãos ao lado. Campo ilegível vale o padrão declarado
+// dele; undefined idem, como na desestruturação. Exportada p/ os
+// adaptadores/núcleos irmãos do tema (ceu-three, spike, sombra)
+// reusarem a MESMA régua em vez de desestruturar cru.
+export const campoOpcoesCeu = (opcoes, chave, padrao) => {
+  try {
+    const valor = opcoes[chave];
+    return valor === undefined ? padrao : valor;
+  } catch { return padrao; }
+};
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const clamp01 = (v) => clamp(v, 0, 1);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -128,8 +147,8 @@ function normalizarHora(hora, padrao) {
   return ((hora % 24) + 24) % 24;
 }
 
-function normalizarDiaDoAno(diaDoAno) {
-  if (!Number.isFinite(diaDoAno)) return 351; // 17/dez, data do relatório
+function normalizarDiaDoAno(diaDoAno, padrao = 351) {
+  if (!Number.isFinite(diaDoAno)) return padrao; // 17/dez, data do relatório
   return clamp(Math.round(diaDoAno), 1, 365);
 }
 
@@ -141,14 +160,13 @@ export function posicaoSolar(opcoes = {}) {
   // opaco na desestruturação; fora do contrato vale o padrão
   // inteiro declarado (mesma régua de planoCsm2/configSombra).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let {
-    hora = 13.5, diaDoAno = 351,
-    latitudeDeg = SALVADOR.latitudeDeg,
-    longitudeDeg = SALVADOR.longitudeDeg,
-    fusoHoras = SALVADOR.fusoHoras,
-  } = opcoes;
+  const hora = campoOpcoesCeu(opcoes, 'hora', HORA_PADRAO_JOGAVEL);
+  const diaDoAno = campoOpcoesCeu(opcoes, 'diaDoAno', 351);
+  let latitudeDeg = campoOpcoesCeu(opcoes, 'latitudeDeg', SALVADOR.latitudeDeg);
+  let longitudeDeg = campoOpcoesCeu(opcoes, 'longitudeDeg', SALVADOR.longitudeDeg);
+  let fusoHoras = campoOpcoesCeu(opcoes, 'fusoHoras', SALVADOR.fusoHoras);
   const dia = normalizarDiaDoAno(diaDoAno);
-  const horaRelogio = normalizarHora(hora, 13.5);
+  const horaRelogio = normalizarHora(hora, HORA_PADRAO_JOGAVEL);
   // Coordenada/fuso fora do domínio (NaN/Infinity/absurdo) caía cru
   // na trigonometria e devolvia elevação/direcaoSol NaN p/ luz, domo
   // e água. Fora do domínio = Salvador declarado, como hora/dia.
@@ -200,7 +218,13 @@ export function posicaoSolar(opcoes = {}) {
 // t não-finito = 0 (cor a): NaN não pode virar cor NaN no estado.
 export function misturarCorHex(a, b, t) {
   const tt = Number.isFinite(t) ? clamp01(t) : 0;
-  const canal = (desloc) => Math.round(lerp((a >> desloc) & 0xff, (b >> desloc) & 0xff, tt));
+  // Cor só hex inteira 0x000000..0xffffff (mesma régua do
+  // validarEstadoCeu): BigInt/Symbol lançavam na conversão, string
+  // era coagida e absurdo/negativo era truncado em silêncio p/
+  // outra cor. Extremo fora do contrato vale preto declarado.
+  const cor = (v) => (Number.isInteger(v) && v >= 0 && v <= 0xffffff ? v : 0);
+  const ca = cor(a); const cb = cor(b);
+  const canal = (desloc) => Math.round(lerp((ca >> desloc) & 0xff, (cb >> desloc) & 0xff, tt));
   return (canal(16) << 16) | (canal(8) << 8) | canal(0);
 }
 
@@ -260,7 +284,9 @@ const COR_NOITE = 0x1a2438;
 // nenhum outro lugar (SSOT): luz, domo, água, cáusticas, espuma, fog.
 export function estadoCeu(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { clima = 'dia', hora = null, diaDoAno = 351 } = opcoes;
+  const clima = campoOpcoesCeu(opcoes, 'clima', 'dia');
+  const hora = campoOpcoesCeu(opcoes, 'hora', null);
+  const diaDoAno = campoOpcoesCeu(opcoes, 'diaDoAno', 351);
   const climaOk = normalizarClima(clima);
   const preset = PRESETS_CLIMA_CEU[climaOk];
   // Hora não-finita cai na horaPadrao do preset (não nas 13h30 do
@@ -412,19 +438,11 @@ export function mesclarEstadosCeu(a, b, t) {
       throw new Error(
         `mesclarEstadosCeu: estado ${nome} invalido (${validacao.erros.join(', ')})`);
     }
+    return validacao.estado;
   };
-  const copiaExtremo = (estado, nome) => {
-    exigirValido(estado, nome);
-    let copia;
-    try {
-      copia = { ...estado, direcaoSol: [...estado.direcaoSol],
-        ventoNuvem: [...estado.ventoNuvem] };
-    } catch {
-      throw new Error(`mesclarEstadosCeu: estado ${nome} invalido (ilegivel)`);
-    }
-    exigirValido(copia, nome); // getter mutante entre validar e copiar
-    return copia;
-  };
+  // A cópia é a fotografia que o gate conferiu: spread relia o
+  // objeto cru (getter mutante validava um estado e copiava outro).
+  const copiaExtremo = (estado, nome) => exigirValido(estado, nome);
   if (tt === 0) return copiaExtremo(a, 'a');
   if (tt === 1) return copiaExtremo(b, 'b');
   // Mistura a partir das cópias validadas: getter mutante/hostil do
@@ -483,10 +501,47 @@ export function mesclarEstadosCeu(a, b, t) {
 
 export function validarEstadoCeu(estado) {
   const erros = [];
-  if (!estado || estado.schema !== CEU_SCHEMA) erros.push('schema');
-  if (!CLIMAS_CEU.includes(estado?.clima)) erros.push('clima');
-  if (!FASES_DIA.includes(estado?.fase)) erros.push('fase');
-  const dir = estado?.direcaoSol;
+  // Fotografia protegida campo a campo, uma única vez: getter
+  // hostil em qualquer campo/índice (ou proxy revogado) lançava o
+  // erro cru em vez de reprovar nomeado — aplicarEstado e o
+  // resolverCeu da água consomem o gate sem try e caíam com o boom
+  // em vez do estado inválido/fallback declarado. Getter mutante
+  // idem: elevacaoDeg era lido 6x e alternar coerente/incoerente
+  // aprovava estado que se contradiz. Campo ilegível vale ausente
+  // e reprova no nome dele; o são ao lado segue conferido.
+  const campo = (nome) => {
+    try { return estado?.[nome]; } catch { return undefined; }
+  };
+  const foto = {};
+  for (const nome of [
+    'schema', 'clima', 'fase', 'direcaoSol', 'elevacaoDeg',
+    'azimuteDeg', 'hora', 'horaSolar', 'diaDoAno', 'fatorDourado',
+    'fatorNoite', 'atenuacaoSol', 'intensidadeSol', 'intensidadeHemi',
+    'exposicao', 'intensidadeIBL', 'intensidadeHemiComIBL',
+    'intensidadeSolComIBL', 'exposicaoComIBL', 'turbidity', 'rayleigh',
+    'mieCoefficient', 'mieDirectionalG', 'coberturaNuvem',
+    'forcaFogDirecional', 'opacidadeNuvem', 'suavidadeNuvem',
+    'limiarNuvem', 'forcaSilverLining', 'ventoNuvem', 'fogNear',
+    'fogFar', 'corSol', 'corCeuHemi', 'corZenite', 'corHorizonte',
+    'corFog', 'corFogQuente', 'corFogFria', 'corNuvemClara',
+    'corNuvemSombra',
+  ]) foto[nome] = campo(nome);
+  // Vetor fotografado por índice (buraco/hostil vale undefined):
+  // Array.isArray/length de proxy revogado também lançam.
+  const vetorFoto = (v, n) => {
+    try {
+      if (!Array.isArray(v) || v.length !== n) return undefined;
+    } catch { return undefined; }
+    const copia = [];
+    for (let i = 0; i < n; i++) {
+      try { copia[i] = v[i]; } catch { copia[i] = undefined; }
+    }
+    return copia;
+  };
+  if (foto.schema !== CEU_SCHEMA) erros.push('schema');
+  if (!CLIMAS_CEU.includes(foto.clima)) erros.push('clima');
+  if (!FASES_DIA.includes(foto.fase)) erros.push('fase');
+  const dir = vetorFoto(foto.direcaoSol, 3);
   // Laço por índice, não every(): every pula buraco de array esparso
   // e direcaoSol/ventoNuvem só de buracos passavam no gate — o
   // adaptador gravava undefined/NaN no sol e no vento da nuvem.
@@ -503,96 +558,103 @@ export function validarEstadoCeu(estado) {
   const faixa = (v, lo, hi, nome) => {
     if (!Number.isFinite(v) || v < lo || v > hi) erros.push(`${nome} fora ${lo}..${hi}`);
   };
-  faixa(estado?.elevacaoDeg, -90, 90, 'elevacaoDeg');
-  faixa(estado?.azimuteDeg, 0, 360, 'azimuteDeg');
-  faixa(estado?.hora, 0, 24, 'hora');
+  faixa(foto.elevacaoDeg, -90, 90, 'elevacaoDeg');
+  faixa(foto.azimuteDeg, 0, 360, 'azimuteDeg');
+  faixa(foto.hora, 0, 24, 'hora');
   // horaSolar/diaDoAno iam sem gate: NaN/1e308 passava e o estado
   // "válido" carregava relógio impossível p/ snapshot/resumo.
   // horaSolar real fica ~0,2..24,4 (relógio + eq. do tempo +
   // longitude); mistura embrulha p/ 0..24. Faixa generosa -1..25.
-  faixa(estado?.horaSolar, -1, 25, 'horaSolar');
-  if (!Number.isInteger(estado?.diaDoAno)
-      || estado.diaDoAno < 1 || estado.diaDoAno > 365) {
+  faixa(foto.horaSolar, -1, 25, 'horaSolar');
+  if (!Number.isInteger(foto.diaDoAno)
+      || foto.diaDoAno < 1 || foto.diaDoAno > 365) {
     erros.push('diaDoAno fora 1..365');
   }
   // Coerência fase × elevação/hora (mesma filosofia direção ×
   // elevação/azimute): fase é derivada no núcleo, então estado com
   // 'noite' ao meio-dia se contradiz e não pode passar no gate.
-  if (FASES_DIA.includes(estado?.fase)
-      && Number.isFinite(estado?.elevacaoDeg) && Number.isFinite(estado?.hora)
-      && estado.fase !== faseDoDia(estado.elevacaoDeg, estado.hora)) {
+  if (FASES_DIA.includes(foto.fase)
+      && Number.isFinite(foto.elevacaoDeg) && Number.isFinite(foto.hora)
+      && foto.fase !== faseDoDia(foto.elevacaoDeg, foto.hora)) {
     erros.push('fase x elevacao');
   }
-  faixa(estado?.fatorDourado, 0, 1, 'fatorDourado');
-  faixa(estado?.fatorNoite, 0, 1, 'fatorNoite');
-  faixa(estado?.atenuacaoSol, 0, 1, 'atenuacaoSol');
-  faixa(estado?.intensidadeSol, 0, INTENSIDADE_SOL_MAX, 'intensidadeSol');
-  faixa(estado?.intensidadeHemi, 0, 4, 'intensidadeHemi');
-  faixa(estado?.exposicao, 0.2, 2, 'exposicao');
-  faixa(estado?.intensidadeIBL, 0, 2, 'intensidadeIBL');
-  faixa(estado?.intensidadeHemiComIBL, 0, 4, 'intensidadeHemiComIBL');
-  faixa(estado?.intensidadeSolComIBL, 0, INTENSIDADE_SOL_MAX * 1.5, 'intensidadeSolComIBL');
-  faixa(estado?.exposicaoComIBL, 0.2, 2, 'exposicaoComIBL');
+  faixa(foto.fatorDourado, 0, 1, 'fatorDourado');
+  faixa(foto.fatorNoite, 0, 1, 'fatorNoite');
+  faixa(foto.atenuacaoSol, 0, 1, 'atenuacaoSol');
+  faixa(foto.intensidadeSol, 0, INTENSIDADE_SOL_MAX, 'intensidadeSol');
+  faixa(foto.intensidadeHemi, 0, 4, 'intensidadeHemi');
+  faixa(foto.exposicao, 0.2, 2, 'exposicao');
+  faixa(foto.intensidadeIBL, 0, 2, 'intensidadeIBL');
+  faixa(foto.intensidadeHemiComIBL, 0, 4, 'intensidadeHemiComIBL');
+  faixa(foto.intensidadeSolComIBL, 0, INTENSIDADE_SOL_MAX * 1.5, 'intensidadeSolComIBL');
+  faixa(foto.exposicaoComIBL, 0.2, 2, 'exposicaoComIBL');
   // Recalibração não pode inverter o desenho: hemi com IBL <= sem IBL
   // (senão somou fill por cima = lavar, episódio ?luzvida) e sol com
   // IBL >= sem IBL (contraste devolvido, nunca tirado).
-  if (Number.isFinite(estado?.intensidadeHemiComIBL)
-      && Number.isFinite(estado?.intensidadeHemi)
-      && estado.intensidadeHemiComIBL > estado.intensidadeHemi + 1e-9) {
+  if (Number.isFinite(foto.intensidadeHemiComIBL)
+      && Number.isFinite(foto.intensidadeHemi)
+      && foto.intensidadeHemiComIBL > foto.intensidadeHemi + 1e-9) {
     erros.push('hemiComIBL > hemi');
   }
-  if (Number.isFinite(estado?.intensidadeSolComIBL)
-      && Number.isFinite(estado?.intensidadeSol)
-      && estado.intensidadeSolComIBL < estado.intensidadeSol - 1e-9) {
+  if (Number.isFinite(foto.intensidadeSolComIBL)
+      && Number.isFinite(foto.intensidadeSol)
+      && foto.intensidadeSolComIBL < foto.intensidadeSol - 1e-9) {
     erros.push('solComIBL < sol');
   }
-  faixa(estado?.turbidity, 0, 30, 'turbidity');
-  faixa(estado?.rayleigh, 0, 6, 'rayleigh');
-  faixa(estado?.mieCoefficient, 0, 0.1, 'mieCoefficient');
-  faixa(estado?.mieDirectionalG, 0, 1, 'mieDirectionalG');
-  faixa(estado?.coberturaNuvem, 0, 1, 'coberturaNuvem');
-  faixa(estado?.forcaFogDirecional, 0, 1, 'forcaFogDirecional');
-  faixa(estado?.opacidadeNuvem, 0, 1, 'opacidadeNuvem');
-  faixa(estado?.suavidadeNuvem, 0.01, 1, 'suavidadeNuvem');
-  faixa(estado?.limiarNuvem, 0, 1, 'limiarNuvem');
-  faixa(estado?.forcaSilverLining, 0, 1, 'forcaSilverLining');
-  if (!vetorFinito(estado?.ventoNuvem, 2)
-      || estado.ventoNuvem.some((v) => Math.abs(v) > 0.2)) {
+  faixa(foto.turbidity, 0, 30, 'turbidity');
+  faixa(foto.rayleigh, 0, 6, 'rayleigh');
+  faixa(foto.mieCoefficient, 0, 0.1, 'mieCoefficient');
+  faixa(foto.mieDirectionalG, 0, 1, 'mieDirectionalG');
+  faixa(foto.coberturaNuvem, 0, 1, 'coberturaNuvem');
+  faixa(foto.forcaFogDirecional, 0, 1, 'forcaFogDirecional');
+  faixa(foto.opacidadeNuvem, 0, 1, 'opacidadeNuvem');
+  faixa(foto.suavidadeNuvem, 0.01, 1, 'suavidadeNuvem');
+  faixa(foto.limiarNuvem, 0, 1, 'limiarNuvem');
+  faixa(foto.forcaSilverLining, 0, 1, 'forcaSilverLining');
+  const vento = vetorFoto(foto.ventoNuvem, 2);
+  if (!vetorFinito(vento, 2)
+      || vento.some((v) => Math.abs(v) > 0.2)) {
     erros.push('ventoNuvem [x,z]');
   }
   // Tetos generosos (presets: near 55..220, far 430..900; far da
   // câmera ~1100): só a relação far>near deixava fogFar=1e308 passar
   // e o adaptador gravava fog absurdo na cena (fog some em silêncio,
   // smoothstep do fog direcional com denominador astronômico).
-  faixa(estado?.fogNear, 0, 1000, 'fogNear');
-  faixa(estado?.fogFar, 0, 5000, 'fogFar');
-  if (!(estado?.fogFar > estado?.fogNear)) {
+  faixa(foto.fogNear, 0, 1000, 'fogNear');
+  faixa(foto.fogFar, 0, 5000, 'fogFar');
+  if (!(foto.fogFar > foto.fogNear)) {
     erros.push('fogNear/fogFar');
   }
   for (const chave of [
     'corSol', 'corCeuHemi', 'corZenite', 'corHorizonte', 'corFog',
     'corFogQuente', 'corFogFria', 'corNuvemClara', 'corNuvemSombra',
   ]) {
-    if (!Number.isInteger(estado?.[chave]) || estado[chave] < 0 || estado[chave] > 0xffffff) {
+    if (!Number.isInteger(foto[chave]) || foto[chave] < 0 || foto[chave] > 0xffffff) {
       erros.push(chave);
     }
   }
   // Coerência direção × elevação/azimute: o antídoto dos três sóis é o
   // estado não poder se contradizer.
   if (vetorFinito(dir, 3)
-      && Number.isFinite(estado?.elevacaoDeg) && Number.isFinite(estado?.azimuteDeg)) {
+      && Number.isFinite(foto.elevacaoDeg) && Number.isFinite(foto.azimuteDeg)) {
     const elDir = Math.asin(clamp(dir[1], -1, 1)) / RAD;
-    if (Math.abs(elDir - estado.elevacaoDeg) > 0.6) erros.push('direcao x elevacao');
+    if (Math.abs(elDir - foto.elevacaoDeg) > 0.6) erros.push('direcao x elevacao');
     // Azimute idem (exceto sol a pino, onde azimute é instável):
     // estado com azimute oposto à direção passava e HUD/bússola
     // apontavam o sol p/ o lado contrário ao da luz.
-    if (Math.abs(estado.elevacaoDeg) < 85) {
+    if (Math.abs(foto.elevacaoDeg) < 85) {
       const azDir = ((Math.atan2(dir[0], -dir[2]) / RAD) % 360 + 360) % 360;
-      const deltaAz = Math.abs(((azDir - estado.azimuteDeg + 540) % 360) - 180);
+      const deltaAz = Math.abs(((azDir - foto.azimuteDeg + 540) % 360) - 180);
       if (deltaAz > 0.6) erros.push('direcao x azimute');
     }
   }
-  return { ok: erros.length === 0, erros };
+  // A fotografia conferida volta junto: quem consome (aplicarEstado,
+  // fog, chaveIBL, mistura, resolverCeu da água) usa ESTA, sem reler
+  // o objeto cru — getter mutante validava um estado e o adaptador
+  // gravava outro (turbidity NaN no uniforme, direção trocada).
+  foto.direcaoSol = dir;
+  foto.ventoNuvem = vento;
+  return { ok: erros.length === 0, erros, estado: foto };
 }
 
 // Chave de regeneração do PMREM (item 3): regenerar só quando o domo
@@ -608,22 +670,19 @@ export function chaveIBL(estado) {
   // gerarIBL. Inválido/ilegível = chave declarada própria, que
   // nunca casa com a de um estado válido.
   try {
-    if (!validarEstadoCeu(estado).ok) return 'estado-invalido';
-    const clima = estado.clima;
+    const validacao = validarEstadoCeu(estado);
+    if (!validacao.ok) return 'estado-invalido';
+    // Baldes da fotografia conferida, sem reler o objeto cru.
+    const foto = validacao.estado;
+    const clima = foto.clima;
     const campos = [
-      [estado.elevacaoDeg, 2],
-      [estado.azimuteDeg, 6],
-      [estado.turbidity, 1],
-      [estado.rayleigh, 0.25],
-      [estado.mieCoefficient, 0.002],
-      [estado.mieDirectionalG, 0.05],
+      [foto.elevacaoDeg, 2],
+      [foto.azimuteDeg, 6],
+      [foto.turbidity, 1],
+      [foto.rayleigh, 0.25],
+      [foto.mieCoefficient, 0.002],
+      [foto.mieDirectionalG, 0.05],
     ];
-    // Getter mutante entre validar e ler não inventa chave: o
-    // capturado confere de novo antes de virar balde.
-    if (!CLIMAS_CEU.includes(clima)
-        || campos.some(([valor]) => !Number.isFinite(valor))) {
-      return 'estado-invalido';
-    }
     const balde = ([valor, passo]) => Math.round(valor / passo);
     return [clima, ...campos.map(balde)].join(':');
   } catch { return 'estado-invalido'; }
@@ -633,7 +692,7 @@ export function chaveIBL(estado) {
 // que decide qual conjunto vale (adaptador não escolhe número solto).
 export function calibracaoIluminacao(estado, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { iblAtivo = false } = opcoes;
+  const iblAtivo = campoOpcoesCeu(opcoes, 'iblAtivo', false);
   // Estado malformado (null/string de save/config, campo NaN/coagido/
   // absurdo ou getter que lança) passava cru p/ luz/exposição do
   // adaptador — null lançava TypeError e NaN virava exposição NaN no
@@ -687,11 +746,23 @@ function hashLattice(ix, iy, semente) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
+// Período do ruído de nuvem (SSOT ruido/fbm): só número finito de
+// verdade — o fbm multiplicava o cru antes desta régua e
+// Symbol/BigInt/valueOf que lança derrubavam a criação, enquanto
+// '4'/[4]/true coagiam p/ período que ninguém pediu (mesma régua
+// de oitavas). Fracionário arredonda uma vez só (tileável no
+// inteiro); teto generoso — real é 4/8, textura máxima 512 — p/
+// absurdo não transbordar p/ Infinity ao dobrar nas oitavas.
+export const PERIODO_RUIDO_NUVEM_MAX = 4096;
+const normalizarPeriodoRuido = (periodo) => (Number.isFinite(periodo)
+  ? clamp(Math.round(periodo), 1, PERIODO_RUIDO_NUVEM_MAX) : 4);
+
 // Ruído de valor em [0,1], periódico com `periodo` células nos dois
 // eixos: ruidoValorTileavel(x+periodo, y) === ruidoValorTileavel(x, y).
-export function ruidoValorTileavel(x, y, periodo, semente = 1) {
+// Interno recebe período já normalizado: as oitavas do fbm dobram
+// além do teto de entrada sem perder a costura.
+function ruidoValorTileavelInterno(x, y, p, semente) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return 0.5;
-  const p = Number.isFinite(periodo) ? Math.max(1, Math.round(periodo)) : 4;
   const ix = Math.floor(x);
   const iy = Math.floor(y);
   const fx = x - ix;
@@ -706,11 +777,19 @@ export function ruidoValorTileavel(x, y, periodo, semente = 1) {
   return lerp(lerp(v00, v10, ux), lerp(v01, v11, ux), uy);
 }
 
+export function ruidoValorTileavel(x, y, periodo, semente = 1) {
+  return ruidoValorTileavelInterno(
+    x, y, normalizarPeriodoRuido(periodo), semente);
+}
+
 // fbm tileável: oitavas dobram frequência e período juntos (senão a
 // costura aparece). Normalizado p/ [0,1] com média ~0,5.
 export function fbmTileavel(x, y, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let { periodo = 4, oitavas = 4, semente = 1 } = opcoes;
+  const periodo = normalizarPeriodoRuido(
+    campoOpcoesCeu(opcoes, 'periodo', 4));
+  let oitavas = campoOpcoesCeu(opcoes, 'oitavas', 4);
+  let semente = campoOpcoesCeu(opcoes, 'semente', 1);
   // oitavas 0/NaN dividia por total=0 e devolvia NaN p/ a textura.
   oitavas = Number.isFinite(oitavas) ? clamp(Math.round(oitavas), 1, 8) : 4;
   semente = sementeOk(semente, 1);
@@ -719,7 +798,7 @@ export function fbmTileavel(x, y, opcoes = {}) {
   let total = 0;
   let freq = 1;
   for (let o = 0; o < oitavas; o++) {
-    soma += amplitude * ruidoValorTileavel(
+    soma += amplitude * ruidoValorTileavelInterno(
       x * freq, y * freq, periodo * freq, semente + o * 101);
     total += amplitude;
     amplitude *= 0.5;
@@ -797,7 +876,9 @@ function canalFbm(lado, { periodo, oitavas, semente, deslocU, deslocV, escala })
 
 export function gerarRuidoNuvem(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let { tamanho = 256, semente = 7, oitavas = 4 } = opcoes;
+  const tamanho = campoOpcoesCeu(opcoes, 'tamanho', 256);
+  let semente = campoOpcoesCeu(opcoes, 'semente', 7);
+  const oitavas = campoOpcoesCeu(opcoes, 'oitavas', 4);
   semente = sementeOk(semente, 7);
   // Tier de qualidade (item 8): oitavas do canal principal; warp e
   // detalhe acompanham um degrau abaixo (mínimo 1). Padrão 4 =
@@ -835,8 +916,8 @@ export function gerarRuidoNuvem(opcoes = {}) {
 // misturado por fatorDourado (presets interpolados, sem salto de
 // paleta ao entardecer/amanhecer); névoa/chuva não misturam.
 // Padrões CANDIDATOS (decisão do Ordax): dia de 24h em 20 min reais
-// (hora dourada 17h-18h dura ~50 s), início 13h30 = boot atual sem
-// regressão visual. Ligar por padrão/menu é integração, não núcleo.
+// (hora dourada 17h-18h dura ~50 s), início no padrão jogável
+// 16h30 (decisão Ordax 2026-12-18). Ligar por padrão é integração.
 
 export const CICLO_DIA_SCHEMA = 'boas/ciclo-dia-v1';
 export const CLIMAS_BASE_CICLO = Object.freeze(['dia', 'nevoa', 'chuva']);
@@ -845,29 +926,29 @@ export const EVENTOS_CICLO_DIA = Object.freeze([
   'fim-noite', 'nascer-do-sol', 'por-do-sol', 'inicio-noite', 'novo-dia',
 ]);
 
-function normalizarClimaBaseCiclo(clima) {
-  return CLIMAS_BASE_CICLO.includes(clima) ? clima : 'dia';
+function normalizarClimaBaseCiclo(clima, padrao = 'dia') {
+  return CLIMAS_BASE_CICLO.includes(clima) ? clima : padrao;
 }
 
-function normalizarDuracaoDia(duracaoDiaSegundos) {
+function normalizarDuracaoDia(duracaoDiaSegundos, padrao = DURACAO_DIA_PADRAO_SEGUNDOS) {
   return Number.isFinite(duracaoDiaSegundos)
     ? clamp(duracaoDiaSegundos, 60, 86400)
-    : DURACAO_DIA_PADRAO_SEGUNDOS;
+    : padrao;
 }
 
-function normalizarVelocidadeCiclo(velocidade) {
-  return Number.isFinite(velocidade) ? clamp(velocidade, 0, 64) : 1;
+function normalizarVelocidadeCiclo(velocidade, padrao = 1) {
+  return Number.isFinite(velocidade) ? clamp(velocidade, 0, 64) : padrao;
 }
 
 export function criarCicloDia(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const {
-    horaInicial = PRESETS_CLIMA_CEU.dia.horaPadrao,
-    diaDoAno = 351,
-    clima = 'dia',
-    duracaoDiaSegundos = DURACAO_DIA_PADRAO_SEGUNDOS,
-    velocidade = 1,
-  } = opcoes;
+  const horaInicial = campoOpcoesCeu(
+    opcoes, 'horaInicial', PRESETS_CLIMA_CEU.dia.horaPadrao);
+  const diaDoAno = campoOpcoesCeu(opcoes, 'diaDoAno', 351);
+  const clima = campoOpcoesCeu(opcoes, 'clima', 'dia');
+  const duracaoDiaSegundos = campoOpcoesCeu(
+    opcoes, 'duracaoDiaSegundos', DURACAO_DIA_PADRAO_SEGUNDOS);
+  const velocidade = campoOpcoesCeu(opcoes, 'velocidade', 1);
   return {
     schema: CICLO_DIA_SCHEMA,
     hora: normalizarHora(horaInicial, PRESETS_CLIMA_CEU.dia.horaPadrao),
@@ -882,24 +963,38 @@ export function criarCicloDia(opcoes = {}) {
 // ausentes ficam; inválidos caem no normalizador de cada campo.
 export function atualizarCicloDia(ciclo, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const {
-    hora = null, diaDoAno = null, clima = null,
-    duracaoDiaSegundos = null, velocidade = null,
-  } = opcoes;
+  const hora = campoOpcoesCeu(opcoes, 'hora', null);
+  const diaDoAno = campoOpcoesCeu(opcoes, 'diaDoAno', null);
+  const clima = campoOpcoesCeu(opcoes, 'clima', null);
+  const duracaoDiaSegundos = campoOpcoesCeu(
+    opcoes, 'duracaoDiaSegundos', null);
+  const velocidade = campoOpcoesCeu(opcoes, 'velocidade', null);
+  // Ciclo com getter hostil idem: campo ilegível vale ausente e o
+  // criarCicloDia cai no padrão declarado dele.
   const base = criarCicloDia({
-    horaInicial: ciclo?.hora, diaDoAno: ciclo?.diaDoAno,
-    clima: ciclo?.clima, duracaoDiaSegundos: ciclo?.duracaoDiaSegundos,
-    velocidade: ciclo?.velocidade,
+    horaInicial: campoOpcoesCeu(ciclo ?? {}, 'hora', undefined),
+    diaDoAno: campoOpcoesCeu(ciclo ?? {}, 'diaDoAno', undefined),
+    clima: campoOpcoesCeu(ciclo ?? {}, 'clima', undefined),
+    duracaoDiaSegundos: campoOpcoesCeu(
+      ciclo ?? {}, 'duracaoDiaSegundos', undefined),
+    velocidade: campoOpcoesCeu(ciclo ?? {}, 'velocidade', undefined),
   });
+  // Inválido legível mantém o vigente, como a hora e como o campo
+  // ilegível (null acima): clima 'crepusculo' resetava chuva p/
+  // 'dia', velocidade quebrada despausava o ciclo (0 -> 1) e
+  // dia/duração voltavam ao padrão global sem ninguém pedir.
   return {
     ...base,
     hora: hora === null ? base.hora : normalizarHora(hora, base.hora),
-    diaDoAno: diaDoAno === null ? base.diaDoAno : normalizarDiaDoAno(diaDoAno),
-    clima: clima === null ? base.clima : normalizarClimaBaseCiclo(clima),
+    diaDoAno: diaDoAno === null
+      ? base.diaDoAno : normalizarDiaDoAno(diaDoAno, base.diaDoAno),
+    clima: clima === null
+      ? base.clima : normalizarClimaBaseCiclo(clima, base.clima),
     duracaoDiaSegundos: duracaoDiaSegundos === null
-      ? base.duracaoDiaSegundos : normalizarDuracaoDia(duracaoDiaSegundos),
+      ? base.duracaoDiaSegundos
+      : normalizarDuracaoDia(duracaoDiaSegundos, base.duracaoDiaSegundos),
     velocidade: velocidade === null
-      ? base.velocidade : normalizarVelocidadeCiclo(velocidade),
+      ? base.velocidade : normalizarVelocidadeCiclo(velocidade, base.velocidade),
   };
 }
 
@@ -988,7 +1083,7 @@ export function estadoCeuDoCiclo(ciclo) {
 // Bissecção sobre posicaoSolar; sem cruzamento (não é Salvador) = null.
 export function horariosSolares(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { diaDoAno = 351 } = opcoes;
+  const diaDoAno = campoOpcoesCeu(opcoes, 'diaDoAno', 351);
   const dia = normalizarDiaDoAno(diaDoAno);
   const elevacao = (hora) => posicaoSolar({ hora, diaDoAno: dia }).elevacaoDeg;
   const cruzarZero = (inicio, fim) => {
@@ -1077,7 +1172,8 @@ export function normalizarCurvaToneMapping(curva) {
 // Adaptador aplica renderer.toneMapping da curva + esta exposição.
 export function calibracaoToneMapping(estado, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { curva = 'aces', iblAtivo = false } = opcoes;
+  const curva = campoOpcoesCeu(opcoes, 'curva', 'aces');
+  const iblAtivo = campoOpcoesCeu(opcoes, 'iblAtivo', false);
   const curvaOk = normalizarCurvaToneMapping(curva);
   const calibracao = calibracaoIluminacao(estado, { iblAtivo });
   const fatorExposicao = FATOR_EXPOSICAO_CURVA[curvaOk];

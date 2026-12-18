@@ -25,11 +25,37 @@ export {quantidadeCarrosAutoral,CARROS_AUTORAL_PADRAO,CARROS_AUTORAL_TETO};
 // - fontePedonal: fonte autoral pronta p/ UrbanSimulation, ou o
 //   fallback recebido com motivo fundido, ou null se npc!=autoral;
 // - resumo: fragmentos serializáveis p/ configEfetiva/snapshot.
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// demais núcleos): getter hostil nas opções vale o padrão declarado
+// do campo, sem derrubar a decisão nem apagar o campo são ao lado;
+// getter mutante não valida um valor e entrega outro.
+const campoFiacao=(opcoes,chave,padrao=null)=>{
+  try{const valor=opcoes?.[chave];return valor===undefined?padrao:valor;}
+  catch{return padrao;}
+};
+// Cópia rasa protegida: spread cru lançava em getter hostil de
+// qualquer chave do fallback/resumo; chave ilegível vale ausente.
+const copiaProtegida=(valor)=>{
+  if(!valor||typeof valor!=='object')return {};
+  const copia={};
+  let chaves=[];try{chaves=Object.keys(valor);}catch{return copia;}
+  for(const chave of chaves){
+    try{copia[chave]=valor[chave];}catch{/* ilegível: ausente */}
+  }
+  return copia;
+};
+
 export function resolverRedeAutoral(opcoes={}){
-  const {viagem=null,npc=null,carros=null,ruasOptIn=false,
-    trafficEnabled=false,ruasDoc=null,ruasFonte=null,config=null,
-    sinais=null,junction=null,marcosDoc=null,fallbackPedonal=null,
-    groundAmostrador=null,dimensoesCarro=null}=opcoes??{};
+  const campo=(chave,padrao=null)=>campoFiacao(opcoes,chave,padrao);
+  const viagem=campo('viagem'),npc=campo('npc'),carros=campo('carros');
+  const ruasOptIn=campo('ruasOptIn',false);
+  const trafficEnabled=campo('trafficEnabled',false);
+  const ruasDoc=campo('ruasDoc'),ruasFonte=campo('ruasFonte');
+  const config=campo('config'),sinais=campo('sinais');
+  const junction=campo('junction'),marcosDoc=campo('marcosDoc');
+  const fallbackPedonal=campo('fallbackPedonal');
+  const groundAmostrador=campo('groundAmostrador');
+  const dimensoesCarro=campo('dimensoesCarro');
   const viagemPedida=viagem==='autoral';
   const npcPedido=npc==='autoral';
   const resumo={
@@ -95,9 +121,10 @@ export function resolverRedeAutoral(opcoes={}){
     if(motivoGate){
       // Mesmo contrato do adaptador: fallback com motivo fundido.
       const motivo=`npc=autoral recusada (${motivoGate})`;
-      fontePedonal=fallbackPedonal?{...fallbackPedonal,
-        motivo:`${motivo}; fallback ${fallbackPedonal.fonte}`,
-        resumo:{...fallbackPedonal.resumo,
+      const fallbackCopia=fallbackPedonal?copiaProtegida(fallbackPedonal):null;
+      fontePedonal=fallbackCopia?{...fallbackCopia,
+        motivo:`${motivo}; fallback ${fallbackCopia.fonte}`,
+        resumo:{...copiaProtegida(fallbackCopia.resumo),
           autoralRecusada:{fonte:'rede-autoral',recusada:true,
             motivo:motivoGate,approved:false}}}:null;
       resumo.npc.fonte=fontePedonal?.fonte??null;

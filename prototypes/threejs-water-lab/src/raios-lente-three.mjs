@@ -6,7 +6,8 @@
 // Sem EffectComposer/raymarch (fora do piso GTX 750). THREE injetado
 // (duck-typed, como particulas-submersas): testável em Node.
 import {
-  CANDIDATE_RAIOS_LENTE, validateRaiosLente, gerarAncorasRaios,
+  CANDIDATE_RAIOS_LENTE, validateRaiosLente, fotografarConfigRaiosLente,
+  gerarAncorasRaios,
   intensidadeRaios, criarEstadoLente, registrarTransicaoLente,
   intensidadeLente,
 } from './raios-lente-core.mjs';
@@ -107,9 +108,24 @@ void main() {
 }
 `;
 
+// Leitura protegida campo a campo, uma única vez (mesma régua do
+// núcleo): getter hostil nas opções/update derrubava criar/update
+// com o erro cru, apagando o campo são ao lado; mutante validava
+// um valor e o uniforme/snapshot usava outro. Ilegível vale o
+// padrão declarado dele.
+const ler = (obj, campo, padrao = undefined) => {
+  try { const v = obj?.[campo]; return v === undefined ? padrao : v; }
+  catch { return padrao; }
+};
+
 export function criarRaiosLente(THREE, opcoes) {
-  const { config = CANDIDATE_RAIOS_LENTE, waterLevel = 0 } = opcoes ?? {};
-  const cfg = validateRaiosLente(config).ok ? config : CANDIDATE_RAIOS_LENTE;
+  const config = ler(opcoes, 'config', CANDIDATE_RAIOS_LENTE);
+  const waterLevel = ler(opcoes, 'waterLevel', 0);
+  // A fotografia validada é a config usada (uniformes/snapshot):
+  // reler a crua deixava caixaM mutante ir a 1e308 no uniforme e
+  // approved mutante promover a candidata no snapshot.
+  const foto = fotografarConfigRaiosLente(config);
+  const cfg = validateRaiosLente(foto).ok ? foto : CANDIDATE_RAIOS_LENTE;
   const ancoras = gerarAncorasRaios(cfg);
   // 1 quad por raio, tudo numa geometria só (1 draw call).
   const posicoes = [];
@@ -194,9 +210,14 @@ export function criarRaiosLente(THREE, opcoes) {
   // tempo: relógio da água (cintilação/gotas congelam no A/B);
   // dt: tempo real p/ o envelope da lente (transição não congela).
   function update(opcoes) {
-    const { tempo = 0, dt = 0, cameraPos = null, blend = 0,
-      elevacaoDeg = 0, direcaoSol = null, profundidadeOlhoM = 0,
-      submerso = false } = opcoes ?? {};
+    const tempo = ler(opcoes, 'tempo', 0);
+    const dt = ler(opcoes, 'dt', 0);
+    const cameraPos = ler(opcoes, 'cameraPos', null);
+    const blend = ler(opcoes, 'blend', 0);
+    const elevacaoDeg = ler(opcoes, 'elevacaoDeg', 0);
+    const direcaoSol = ler(opcoes, 'direcaoSol', null);
+    const profundidadeOlhoM = ler(opcoes, 'profundidadeOlhoM', 0);
+    const submerso = ler(opcoes, 'submerso', false);
     // Dispose é terminal (mesma régua de partículas/reflexo/runtime
     // da água): update tardio não ressuscita raios/lente sobre
     // geometria/material já descartados nem volta a declarar draw
@@ -218,8 +239,11 @@ export function criarRaiosLente(THREE, opcoes) {
       raiosMat.uniforms.uTempo.value = Number.isFinite(tempo)
         && Number.isFinite(Math.fround(tempo)) ? tempo : 0;
       raiosMat.uniforms.uIntensidade.value = intensidadeAtual;
-      const cam = Array.isArray(cameraPos)
-        ? cameraPos : [cameraPos?.x, cameraPos?.y, cameraPos?.z];
+      let ehArray = false;
+      try { ehArray = Array.isArray(cameraPos); } catch { ehArray = false; }
+      const cam = ehArray
+        ? [ler(cameraPos, 0), ler(cameraPos, 1), ler(cameraPos, 2)]
+        : [ler(cameraPos, 'x'), ler(cameraPos, 'y'), ler(cameraPos, 'z')];
       // every() pula buraco de array esparso e array curto ([x,y])
       // passava: set() misturava câmera nova com a antiga (ou gravava
       // undefined no uniforme). Só os 3 índices, lidos por posição —
@@ -228,16 +252,21 @@ export function criarRaiosLente(THREE, opcoes) {
         && Number.isFinite(cam[i]) && Math.abs(cam[i]) <= 50000)) {
         raiosMat.uniforms.uCameraPos.value.set(cam[0], cam[1], cam[2]);
       }
-      if (Array.isArray(direcaoSol) && direcaoSol.length === 3
-        && direcaoSol.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+      let dirArray = false;
+      try { dirArray = Array.isArray(direcaoSol); } catch { dirArray = false; }
+      // Fotografia por índice: elemento hostil derrubava o update e
+      // mutante era relido entre conferir, escalar e normalizar.
+      const dir = dirArray && ler(direcaoSol, 'length') === 3
+        ? [ler(direcaoSol, 0), ler(direcaoSol, 1), ler(direcaoSol, 2)] : null;
+      if (dir && dir.every((v) => typeof v === 'number' && Number.isFinite(v))) {
         // Direção degenerada não vai crua p/ o normalize() do shader:
         // zero/1e-308 vira vetor nulo no float32 e 1e308 vira Infinity,
         // envenenando o eixo do feixe. Normaliza na CPU (escalando pelo
         // maior componente p/ não transbordar), como as caústicas;
         // vetor zero mantém a última direção válida.
-        const escala = Math.max(...direcaoSol.map((v) => Math.abs(v)));
+        const escala = Math.max(...dir.map((v) => Math.abs(v)));
         if (escala > 0) {
-          const [x, y, z] = direcaoSol.map((v) => v / escala);
+          const [x, y, z] = dir.map((v) => v / escala);
           const norma = Math.hypot(x, y, z);
           raiosMat.uniforms.uDirecaoSol.value.set(x / norma, y / norma, z / norma);
         }

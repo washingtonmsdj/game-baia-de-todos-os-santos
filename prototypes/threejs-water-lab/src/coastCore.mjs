@@ -12,7 +12,7 @@
 //   - sampler(): chão da costa (fundo, decks, passarelas, saídas);
 //   - hullClear()/resolveBoat(): casco do barco contra terra e estruturas.
 // Sem documento válido, ok=false e quem chama segue como antes.
-import { malhaPlanaDegenerada } from './geometriaQuadCore.mjs';
+import { AREA_MINIMA_M2, malhaPlanaDegenerada, lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX } from './geometriaQuadCore.mjs';
 
 export const COAST_SCHEMA = 'boas/coast-authored-v1';
 
@@ -53,7 +53,32 @@ const cascoValido = (c) => finite(c?.comprimento_m) && c.comprimento_m > 0 &&
   c.comprimento_m <= CASCO_MAX_M && finite(c?.boca_m) && c.boca_m > 0 &&
   c.boca_m <= CASCO_MAX_M;
 
-const lista = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
+// Proxy revogado lançava TypeError cru no IsArray em vez de reprovar
+// nomeado rio abaixo.
+const lista = (v) => {
+  try { return Array.isArray(v) || ArrayBuffer.isView(v); } catch { return false; }
+};
+// Fotografia de lista numérica (positions/indices): array lido por
+// índice uma única vez (hostil vale sentinela e reprova nomeado),
+// typed array copiado; o conferido é o publicado — mutante validava
+// são e a releitura entregava 1e308/Infinity ao Float32 do recorte.
+const fotoNumeros = (v) => {
+  if (ehLista(v)) return itensLista(v);
+  if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
+    // Mesmo teto da lista: typed array absurdo não vira cópia
+    // gigante no boot; acima vale sentinela e reprova nomeado.
+    if (v.length > LISTA_GEOMETRIA_MAX) return CAMPO_ILEGIVEL;
+    try { return Array.from(v); } catch { return v; }
+  }
+  return v;
+};
+// itensLista pode devolver a sentinela (length hostil/acima do
+// teto): mapear direto lançava TypeError cru no validador em vez
+// de reprovar nomeado rio abaixo.
+const fotoItens = (lista, fn) => {
+  const itens = itensLista(lista);
+  return ehLista(itens) ? itens.map(fn) : itens;
+};
 const finitos = (v) => { for (let i = 0; i < v.length; i++) if (!coordOk(v[i])) return false; return true; };
 const indicesValidos = (idx, vertices) => {
   if (!lista(idx) || !idx.length || idx.length % 3) return false;
@@ -64,10 +89,11 @@ const indicesValidos = (idx, vertices) => {
 const anelValido = (ring) => {
   // Laço por índice: every() pula buraco de array esparso e o cálculo
   // de área lançava TypeError em vez de reprovar o anel nomeado.
-  if (!Array.isArray(ring) || ring.length < 3) return false;
+  // ehLista: Array.isArray em proxy revogado lançava TypeError cru.
+  if (!ehLista(ring) || ring.length < 3) return false;
   for (let i = 0; i < ring.length; i++) {
     const p = ring[i];
-    if (!Array.isArray(p) || p.length < 2 || !coordOk(p[0]) || !coordOk(p[1]))
+    if (!ehLista(p) || p.length < 2 || !coordOk(p[0]) || !coordOk(p[1]))
       return false;
   }
   // Anel degenerado (todos os pontos iguais/colineares) passava e
@@ -80,73 +106,185 @@ const anelValido = (ring) => {
   }
   return Math.abs(area2) > 1e-9;
 };
+// Área projetada em planta (XZ): é a que o sampler de chão enxerga.
+// Malha 'chao' vertical tem área 3D real, mas projeção zero — o
+// sampler pula todo triângulo (d≈0) e devolve null em todo ponto.
+const areaProjetadaXZM2 = (positions, indices) => {
+  let total = 0;
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    total += Math.abs((positions[b] - positions[a]) * (positions[c + 2] - positions[a + 2]) -
+      (positions[b + 2] - positions[a + 2]) * (positions[c] - positions[a])) / 2;
+    if (total > AREA_MINIMA_M2) return total;
+  }
+  return total;
+};
 const celulaValida = (cell, quem) => {
   // cell 0/negativa/NaN: laço de grade infinito ou índice NaN;
   // cell ínfima (1e-308) idem pelo outro lado: extensão/cell explode.
-  if (!finite(cell) || cell < 1) throw new Error(quem + ': cell inválida ' + cell);
+  // Rótulo seguro: cell Symbol lançava TypeError na própria mensagem.
+  if (!finite(cell) || cell < 1)
+    throw new Error(quem + ': cell inválida ' +
+      (typeof cell === 'number' ? cell : typeof cell));
 };
 
-export function validateCoast(doc) {
+// Fronteira fotografada campo a campo, uma única vez (régua SSOT de
+// geometriaQuadCore, mesma do validador de ruas): getter hostil em
+// schema/meshes/agua/boat/collision e proxy revogado lançavam o erro
+// cru em vez de reprovar nomeado, e positions mutante era relido 7x
+// entre geometria/degenerada/área. Ilegível vale sentinela e reprova
+// no nome do campo; o conferido é o fotografado. A MESMA foto alimenta
+// validateCoast e createCoast: validar a foto e construir relendo o
+// doc cru deixava getter mutante lançar na construção (meshes válido
+// na validação, boom depois) e publicar water_level/anel nunca
+// validados.
+const fotoAnel = (ring) => ehLista(ring)
+  ? fotoItens(ring, (pt) => ehLista(pt)
+      ? [lerCampo(pt, 0), lerCampo(pt, 1)] : pt)
+  : ring;
+// Bounds do oceano da costa: metadado opcional fotografado campo a
+// campo, uma única vez. O runtime relia `doc.ocean_bounds_costa` cru:
+// getter hostil lançava na montagem do mundo da água e bounds lixo
+// (NaN/invertido) sobrescrevia os bounds sãos do mundo, caindo no
+// padrão da água em vez do declarado. Inválido/ilegível vale null
+// declarado (fallback p/ os bounds do mundo, como o null do dado);
+// tetos são os mesmos do gate da água (50 km de coordenada, 20 km de
+// extensão — folga p/ cidade maior em qualquer tier).
+export function fotoOceanBoundsCosta(valor) {
+  if (!valor || typeof valor !== 'object') return null;
+  const b = {
+    minX: lerCampo(valor, 'minX'), maxX: lerCampo(valor, 'maxX'),
+    minZ: lerCampo(valor, 'minZ'), maxZ: lerCampo(valor, 'maxZ'),
+  };
+  const ok = [b.minX, b.maxX, b.minZ, b.maxZ].every(coordOk) &&
+    b.maxX > b.minX && b.maxZ > b.minZ &&
+    b.maxX - b.minX <= 20000 && b.maxZ - b.minZ <= 20000;
+  return ok ? Object.freeze(b) : null;
+}
+function fotografarCoast(doc) {
+  const sea = lerCampo(doc, 'sea_clip');
+  const meshesBrutas = lerCampo(doc, 'meshes');
+  const boat = lerCampo(doc, 'boat');
+  const obstBrutos = lerCampo(boat, 'obstaculos');
+  const cascoBruto = lerCampo(boat, 'casco');
+  return {
+    schema: lerCampo(doc, 'schema'),
+    approved: lerCampo(doc, 'approved'),
+    waterLevel: lerCampo(doc, 'water_level_m'),
+    oceanBoundsCosta: fotoOceanBoundsCosta(
+      lerCampo(doc, 'ocean_bounds_costa')),
+    aguaOuter: fotoAnel(lerCampo(lerCampo(doc, 'agua'), 'outer')),
+    trianglesXz: fotoNumeros(lerCampo(sea, 'triangles_xz')),
+    seaIndices: fotoNumeros(lerCampo(sea, 'indices')),
+    meshes: ehLista(meshesBrutas)
+      ? fotoItens(meshesBrutas, (m) => ({
+          id: lerCampo(m, 'id'), kind: lerCampo(m, 'kind'),
+          collision: lerCampo(m, 'collision'),
+          material: lerCampo(m, 'material'),
+          setor: lerCampo(m, 'setor'),
+          positions: fotoNumeros(lerCampo(m, 'positions')),
+          indices: fotoNumeros(lerCampo(m, 'indices')),
+        }))
+      : meshesBrutas,
+    boatIlegivel: boat === CAMPO_ILEGIVEL,
+    obst: ehLista(obstBrutos)
+      ? fotoItens(obstBrutos, fotoAnel) : obstBrutos,
+    casco: cascoBruto === undefined ? undefined : {
+      comprimento_m: lerCampo(cascoBruto, 'comprimento_m'),
+      boca_m: lerCampo(cascoBruto, 'boca_m'),
+    },
+  };
+}
+
+function validarFotoCoast(foto) {
   const problems = [];
-  if (!doc || typeof doc !== 'object') return { ok: false, problems: ['documento ausente'] };
-  if (doc.schema !== COAST_SCHEMA) problems.push(`schema esperado ${COAST_SCHEMA}`);
-  if (doc.approved !== false && doc.approved !== true) problems.push('approved deve ser boolean');
+  if (foto.schema !== COAST_SCHEMA)
+    problems.push(`schema esperado ${COAST_SCHEMA}`);
+  if (foto.approved !== false && foto.approved !== true)
+    problems.push('approved deve ser boolean');
   // Mesmo faixa do gate da água (water.js): nível absurdo ia ao
   // spawn/nado com fail-open.
-  if (!finite(doc.water_level_m) || doc.water_level_m < -10 || doc.water_level_m > 10)
+  if (!finite(foto.waterLevel) || foto.waterLevel < -10 || foto.waterLevel > 10)
     problems.push('water_level_m ausente/fora da faixa');
   // Validação rasa deixava createCoast quebrar (indices ausentes, NaN no
   // anel, mesh fora do intervalo) em vez de devolver ok=false declarado.
-  if (!anelValido(doc?.agua?.outer)) problems.push('agua.outer inválido');
-  const sea = doc?.sea_clip;
-  if (!lista(sea?.triangles_xz) || sea.triangles_xz.length % 2 || !finitos(sea.triangles_xz) ||
-      !(sea?.indices?.length === 0 && sea.triangles_xz.length === 0) &&
-      !indicesValidos(sea?.indices, (sea?.triangles_xz?.length ?? 0) / 2))
+  if (!anelValido(foto.aguaOuter))
+    problems.push('agua.outer inválido');
+  const trianglesXz = foto.trianglesXz;
+  const seaIndices = foto.seaIndices;
+  if (!lista(trianglesXz) || trianglesXz.length % 2 || !finitos(trianglesXz) ||
+      !(lista(seaIndices) && seaIndices.length === 0 && trianglesXz.length === 0) &&
+      !indicesValidos(seaIndices, (lista(trianglesXz) ? trianglesXz.length : 0) / 2))
     problems.push('sea_clip inválido');
   // meshes vazio aprovava e createCoast declarava costa pronta sem
   // chão/parede nenhum (sampler sempre null, terreno recortado sem
   // substituto) — mesma régua de ruas/meio-fio/travessia e do setor
   // vazio do pacote setorizado: reprova nomeado, fallback declarado.
-  if (!Array.isArray(doc.meshes) || !doc.meshes.length)
+  const meshes = foto.meshes;
+  if (!ehLista(meshes) || !meshes.length)
     problems.push('meshes ausente/vazio');
-  else for (const m of doc.meshes) {
+  else {
+    // Só espuma/parede (visual/lateral) ou 'chao' vertical escapava
+    // da régua do meshes vazio: costa ok=true com sampler null em
+    // todo ponto — fundo/deck fingidos. Exige ao menos uma malha da
+    // camada chao com área projetada utilizável pelo sampler.
+    let temChaoUtilizavel = false;
     // Rótulo seguro: id/kind/material sem protótipo lançava TypeError
     // no template da própria mensagem, em vez de reprovar nomeado.
     const rotulo = (v) => typeof v === 'string' && v ? v : typeof v;
-    if (!lista(m?.positions) || !m.positions.length || m.positions.length % 3 ||
-        !finitos(m.positions) || !indicesValidos(m?.indices, m.positions.length / 3))
-      problems.push(`mesh inválida: ${rotulo(m?.kind ?? m?.id)}`);
-    // Malha inteiramente degenerada (vértices iguais/colineares)
-    // aprovava: fundo/parede/deck de área zero declarados prontos,
-    // sampler sempre null e colisão rejeitada rio abaixo. Mesma
-    // régua das ruas/meio-fio/lateral (geometriaQuadCore).
-    else if (malhaPlanaDegenerada(m.positions, m.indices))
-      problems.push(`mesh degenerada: ${rotulo(m?.id ?? m?.kind)}`);
-    // hasOwn: kind 'constructor'/'__proto__' herdaria do Object e
-    // passaria como vocabulário válido.
-    const contrato = typeof m?.kind === 'string' &&
-      Object.hasOwn(COAST_MESH_KINDS, m.kind) ? COAST_MESH_KINDS[m.kind] : null;
-    if (!contrato || m.collision !== contrato.collision ||
-        m.material !== contrato.material)
-      problems.push(`mesh kind/collision/material inválido: ${rotulo(m?.id)} ` +
-        `${rotulo(m?.kind)} collision=${rotulo(m?.collision)} ` +
-        `material=${rotulo(m?.material)}`);
+    for (const m of meshes) {
+      const geometriaOk = lista(m.positions) && m.positions.length > 0 &&
+        m.positions.length % 3 === 0 && finitos(m.positions) &&
+        indicesValidos(m.indices, m.positions.length / 3);
+      if (!geometriaOk)
+        problems.push(`mesh inválida: ${rotulo(m.kind ?? m.id)}`);
+      // Malha inteiramente degenerada (vértices iguais/colineares)
+      // aprovava: fundo/parede/deck de área zero declarados prontos,
+      // sampler sempre null e colisão rejeitada rio abaixo. Mesma
+      // régua das ruas/meio-fio/lateral (geometriaQuadCore).
+      else if (malhaPlanaDegenerada(m.positions, m.indices))
+        problems.push(`mesh degenerada: ${rotulo(m.id ?? m.kind)}`);
+      // hasOwn: kind 'constructor'/'__proto__' herdaria do Object e
+      // passaria como vocabulário válido.
+      const contrato = typeof m.kind === 'string' &&
+        Object.hasOwn(COAST_MESH_KINDS, m.kind) ? COAST_MESH_KINDS[m.kind] : null;
+      if (!contrato || m.collision !== contrato.collision ||
+          m.material !== contrato.material)
+        problems.push(`mesh kind/collision/material inválido: ${rotulo(m.id)} ` +
+          `${rotulo(m.kind)} collision=${rotulo(m.collision)} ` +
+          `material=${rotulo(m.material)}`);
+      if (geometriaOk && contrato?.camada === 'chao' &&
+          areaProjetadaXZM2(m.positions, m.indices) > AREA_MINIMA_M2)
+        temChaoUtilizavel = true;
+    }
+    if (!temChaoUtilizavel)
+      problems.push('meshes sem chão utilizável (camada chao com área projetada)');
   }
-  const obst = doc?.boat?.obstaculos;
+  if (foto.boatIlegivel) problems.push('boat inválido');
+  const obst = foto.obst;
   // some()/map() pulam buraco esparso: obstáculo fantasma aprovava no
-  // gate e hullClear lançava ao ler bounds de undefined.
-  if (obst !== undefined && (!Array.isArray(obst) ||
-      obst.length !== [...obst].filter((r) => anelValido(r)).length))
+  // gate e hullClear lançava ao ler bounds de undefined. A fotografia
+  // por índice mantém o buraco como sentinela e reprova igual.
+  if (obst !== undefined && (!ehLista(obst) ||
+      obst.length !== obst.filter((r) => anelValido(r)).length))
     problems.push('boat.obstaculos inválido');
-  const casco = doc?.boat?.casco;
-  if (casco !== undefined && !cascoValido(casco))
+  if (foto.casco !== undefined && !cascoValido(foto.casco))
     problems.push('boat.casco inválido');
   return { ok: problems.length === 0, problems };
 }
 
+export function validateCoast(doc) {
+  if (!doc || typeof doc !== 'object') return { ok: false, problems: ['documento ausente'] };
+  return validarFotoCoast(fotografarCoast(doc));
+}
+
 // ---------------------------------------------------------------- polígono
-export function createRingQuery(ring, cell = 32) {
+export function createRingQuery(ringBruto, cell = 32) {
   celulaValida(cell, 'createRingQuery');
+  // Fronteira direta fotografada uma única vez (mesma régua do doc):
+  // getter hostil/revogado lançava o erro cru e ponto mutante
+  // validava são e era relido em bounds/grade/contains/publicado.
+  const ring = fotoAnel(ringBruto);
   if (!anelValido(ring)) throw new Error('createRingQuery: anel inválido/degenerado');
   // Bounds em laço: Math.min(...xs) estourava a pilha (RangeError) em
   // anel denso (~200 mil pontos, coastline expandida) e derrubava
@@ -214,12 +352,15 @@ function subtractConvex(poly, tri) {
 
 export function createSeaIndex(seaClip, cell = 16) {
   celulaValida(cell, 'createSeaIndex');
-  if (!lista(seaClip?.triangles_xz) || seaClip.triangles_xz.length % 2 ||
-      !finitos(seaClip.triangles_xz) ||
-      !(seaClip?.indices?.length === 0 && seaClip.triangles_xz.length === 0) &&
-      !indicesValidos(seaClip?.indices, seaClip.triangles_xz.length / 2))
+  // Fronteira direta fotografada uma única vez (mesma régua do doc):
+  // getter hostil/revogado lançava o erro cru e vértice/índice
+  // mutante validava são e construía outro triângulo.
+  const v = fotoNumeros(lerCampo(seaClip, 'triangles_xz'));
+  const idx = fotoNumeros(lerCampo(seaClip, 'indices'));
+  if (!lista(v) || v.length % 2 || !finitos(v) ||
+      !(lista(idx) && idx.length === 0 && v.length === 0) &&
+      !indicesValidos(idx, v.length / 2))
     throw new Error('createSeaIndex: sea_clip inválido');
-  const v = seaClip.triangles_xz, idx = seaClip.indices;
   const tris = [];
   for (let k = 0; k < idx.length; k += 3) {
     let t = [0, 1, 2].map((j) => [v[idx[k + j] * 2], v[idx[k + j] * 2 + 1]]);
@@ -259,7 +400,23 @@ export function createSeaIndex(seaClip, cell = 16) {
 // Remove da malha (positions XYZ, indices) o que fica sobre o mar, em planta.
 // Triângulos fora do mar passam intactos (mesmos índices de vértice).
 export function clipMeshBySea(positions, indices, sea, opcoes = {}) {
-  const { isWater = null } = opcoes ?? {};
+  // Fronteira fotografada uma única vez (régua SSOT de
+  // geometriaQuadCore): getter hostil em positions/indices/isWater/
+  // sea.near/sea.tris lançava o erro cru, e mutante validava são e
+  // era relido dezenas de vezes no recorte (vértice 1e308 virava
+  // Infinity no Float32 publicado; coordenada do mar mutante mudava
+  // o recorte no meio). Ilegível vale sentinela e reprova nomeado.
+  const isWaterBruto = lerCampo(opcoes, 'isWater');
+  const isWater = isWaterBruto === undefined ? null : isWaterBruto;
+  const posFoto = fotoNumeros(positions), idxFoto = fotoNumeros(indices);
+  const nearMar = lerCampo(sea, 'near');
+  const trisBrutos = lerCampo(sea, 'tris');
+  const trisMar = ehLista(trisBrutos)
+    ? fotoItens(trisBrutos, (t) => ehLista(t)
+        ? fotoItens(t, (p) => ehLista(p)
+            ? [lerCampo(p, 0), lerCampo(p, 1)] : p)
+        : t)
+    : trisBrutos;
   // Fronteira da malha de entrada (terreno do slice/cena, fora do
   // validateCoast): índice fora do intervalo/fracionário/esparso e
   // vértice NaN/absurdo não reprovavam — o triângulo quebrado saía
@@ -267,32 +424,35 @@ export function clipMeshBySea(positions, indices, sea, opcoes = {}) {
   // colisão/visual, e o recorte declarava sucesso. Mesma régua das
   // malhas da costa (lista/finitos/indicesValidos, teto de 50 km);
   // malha vazia segue válida (sem triângulo, sem recorte).
-  if (!lista(positions) || positions.length % 3 || !finitos(positions) ||
-      !lista(indices) || indices.length % 3 ||
-      (indices.length && !indicesValidos(indices, positions.length / 3)))
+  if (!lista(posFoto) || posFoto.length % 3 || !finitos(posFoto) ||
+      !lista(idxFoto) || idxFoto.length % 3 ||
+      (idxFoto.length && !indicesValidos(idxFoto, posFoto.length / 3)))
     throw new Error('clipMeshBySea: malha inválida (positions/indices)');
   // Laço por índice: some() pula buraco esparso e o triângulo faltante
   // lançava opaco no recorte em vez de reprovar o índice nomeado.
-  let seaOk = !!sea && typeof sea.near === 'function' && Array.isArray(sea.tris);
-  if (seaOk) for (let i = 0; i < sea.tris.length && seaOk; i++) {
-    const t = sea.tris[i];
-    if (!Array.isArray(t) || t.length !== 3) { seaOk = false; break; }
+  let seaOk = typeof nearMar === 'function' && ehLista(trisMar);
+  if (seaOk) for (let i = 0; i < trisMar.length && seaOk; i++) {
+    const t = trisMar[i];
+    if (!ehLista(t) || t.length !== 3) { seaOk = false; break; }
     for (let j = 0; j < 3; j++)
-      if (!Array.isArray(t[j]) || !coordOk(t[j][0]) || !coordOk(t[j][1])) seaOk = false;
+      if (!ehLista(t[j]) || !coordOk(t[j][0]) || !coordOk(t[j][1])) seaOk = false;
   }
   if (!seaOk) throw new Error('clipMeshBySea: índice do mar inválido');
   if (isWater !== null && typeof isWater !== 'function')
     throw new Error('clipMeshBySea: isWater deve ser função');
-  const P = positions, out = [], extra = [];
+  const P = posFoto, indicesFoto = idxFoto, out = [], extra = [];
   const base = P.length / 3;
   let removed = 0, cut = 0, kept = 0;
-  for (let k = 0; k < indices.length; k += 3) {
-    const ia = indices[k], ib = indices[k + 1], ic = indices[k + 2];
+  for (let k = 0; k < indicesFoto.length; k += 3) {
+    const ia = indicesFoto[k], ib = indicesFoto[k + 1], ic = indicesFoto[k + 2];
     const a = [P[ia * 3], P[ia * 3 + 1], P[ia * 3 + 2]], b = [P[ib * 3], P[ib * 3 + 1], P[ib * 3 + 2]], c = [P[ic * 3], P[ic * 3 + 1], P[ic * 3 + 2]];
-    const cand = sea.near(Math.min(a[0], b[0], c[0]), Math.min(a[2], b[2], c[2]), Math.max(a[0], b[0], c[0]), Math.max(a[2], b[2], c[2]));
-    let candOk = Array.isArray(cand);
+    // Candidatos fotografados: getter hostil/mutante na lista do
+    // índice lançava cru ou validava um triângulo e recortava outro.
+    const candBruto = nearMar(Math.min(a[0], b[0], c[0]), Math.min(a[2], b[2], c[2]), Math.max(a[0], b[0], c[0]), Math.max(a[2], b[2], c[2]));
+    const cand = ehLista(candBruto) ? itensLista(candBruto) : candBruto;
+    let candOk = ehLista(cand);
     if (candOk) for (let i = 0; i < cand.length; i++)
-      if (!Number.isInteger(cand[i]) || cand[i] < 0 || cand[i] >= sea.tris.length) candOk = false;
+      if (!Number.isInteger(cand[i]) || cand[i] < 0 || cand[i] >= trisMar.length) candOk = false;
     if (!candOk)
       throw new Error('clipMeshBySea: índice do mar devolveu candidato inválido');
     if (!cand.length) { out.push(ia, ib, ic); kept++; continue; }
@@ -306,7 +466,7 @@ export function clipMeshBySea(positions, indices, sea, opcoes = {}) {
     let pieces = [[[a[0], a[2]], [b[0], b[2]], [c[0], c[2]]]];
     let touched = false;
     for (const i of cand) {
-      const t = sea.tris[i];
+      const t = trisMar[i];
       const next = [];
       for (const p of pieces) {
         // rejeição rápida por bbox
@@ -350,13 +510,26 @@ export function clipMeshBySea(positions, indices, sea, opcoes = {}) {
 // ---------------------------------------------------------------- chão da costa
 export function createMeshSampler(meshes, cell = 4) {
   celulaValida(cell, 'createMeshSampler');
-  if (!Array.isArray(meshes)) throw new Error('createMeshSampler: meshes deve ser array');
+  // Fronteira fotografada uma única vez (régua SSOT de
+  // geometriaQuadCore, mesma do clipMeshBySea): getter hostil em
+  // positions/indices/índice da lista e lista revogada lançavam o
+  // erro cru, kind Symbol quebrava o rótulo da própria mensagem e
+  // positions mutante validava são (y=2) e era relido na montagem
+  // dos triângulos (sampler publicava y=999). Ilegível vale
+  // sentinela e reprova nomeado; o conferido é o amostrado.
+  if (!ehLista(meshes)) throw new Error('createMeshSampler: meshes deve ser array');
+  const rotulo = (v) => typeof v === 'string' && v ? v : typeof v;
+  const listaMeshes = itensLista(meshes);
+  if (!ehLista(listaMeshes))
+    throw new Error('createMeshSampler: meshes deve ser array');
   const tris = [];
-  for (const m of meshes) {
-    if (!lista(m?.positions) || m.positions.length % 3 || !finitos(m.positions) ||
-        !indicesValidos(m?.indices, m.positions.length / 3))
-      throw new Error('createMeshSampler: mesh inválida: ' + (m?.kind ?? m?.id ?? '?'));
-    const P = m.positions, I = m.indices;
+  for (const m of listaMeshes) {
+    const P = fotoNumeros(lerCampo(m, 'positions'));
+    const I = fotoNumeros(lerCampo(m, 'indices'));
+    if (!lista(P) || P.length % 3 || !finitos(P) ||
+        !indicesValidos(I, P.length / 3))
+      throw new Error('createMeshSampler: mesh inválida: ' +
+        rotulo(lerCampo(m, 'kind') ?? lerCampo(m, 'id')));
     for (let k = 0; k < I.length; k += 3) tris.push([I[k], I[k + 1], I[k + 2]].map((i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]));
   }
   const grid = new Map();
@@ -388,14 +561,37 @@ export function createMeshSampler(meshes, cell = 4) {
 
 // ---------------------------------------------------------------- barco
 export function createBoatClearance(doc, water) {
-  if (!water || typeof water.contains !== 'function' || !anelValido(water.ring))
+  // Fronteira direta fotografada uma única vez (mesma régua do doc):
+  // getter hostil em doc.boat/water.ring lançava o erro cru e casco
+  // mutante validava 6 m e media 100 m no hullClear. Ilegível
+  // reprova nomeado; o conferido é o usado.
+  const containsBruto = lerCampo(water, 'contains');
+  const ringAgua = fotoAnel(lerCampo(water, 'ring'));
+  if (typeof containsBruto !== 'function' || !anelValido(ringAgua))
     throw new Error('createBoatClearance: polígono de água inválido');
-  if (doc?.boat?.obstaculos !== undefined && !Array.isArray(doc.boat.obstaculos))
+  // Consulta que lança vale sem prova de água (terra, fail-closed),
+  // nunca exceção no frame — mesma régua do restore da água.
+  const contemAgua = (x, z) => {
+    try { return !!containsBruto.call(water, x, z); } catch { return false; }
+  };
+  const boatBruto = lerCampo(doc, 'boat');
+  if (boatBruto === CAMPO_ILEGIVEL)
+    throw new Error('createBoatClearance: boat inválido');
+  const obstBrutos = lerCampo(boatBruto, 'obstaculos');
+  if (obstBrutos !== undefined && !ehLista(obstBrutos))
     throw new Error('createBoatClearance: boat.obstaculos inválido');
-  // Spread materializa buraco esparso em undefined p/ createRingQuery
-  // reprovar nomeado, em vez de map() pular e hullClear lançar depois.
-  const obst = [...(doc?.boat?.obstaculos ?? [])].map((r) => createRingQuery(r, 8));
-  const hull = doc?.boat?.casco ?? { comprimento_m: 6, boca_m: 2.2 };
+  // Fotografia por índice materializa buraco esparso em sentinela p/
+  // createRingQuery reprovar nomeado, em vez de map() pular e
+  // hullClear lançar depois.
+  const obstFoto = obstBrutos === undefined ? [] : itensLista(obstBrutos);
+  if (!ehLista(obstFoto))
+    throw new Error('createBoatClearance: boat.obstaculos inválido');
+  const obst = obstFoto.map((r) => createRingQuery(r, 8));
+  const cascoBruto = lerCampo(boatBruto, 'casco');
+  const hull = cascoBruto == null
+    ? { comprimento_m: 6, boca_m: 2.2 }
+    : { comprimento_m: lerCampo(cascoBruto, 'comprimento_m'),
+        boca_m: lerCampo(cascoBruto, 'boca_m') };
   if (!cascoValido(hull))
     throw new Error('createBoatClearance: boat.casco inválido');
   const L = hull.comprimento_m / 2, B = hull.boca_m / 2;
@@ -414,7 +610,7 @@ export function createBoatClearance(doc, water) {
   // Índice de arestas do anel de água por célula: o anel é grande e o
   // teste exato só olha arestas perto do casco.
   const CELL = 32, edgeGrid = new Map();
-  const ring = water.ring ?? [];
+  const ring = ringAgua;
   const ringEdges = arestas(ring);
   ringEdges.forEach(([a, b], i) => {
     const x0 = Math.floor(Math.min(a[0], b[0]) / CELL), x1 = Math.floor(Math.max(a[0], b[0]) / CELL);
@@ -438,7 +634,7 @@ export function createBoatClearance(doc, water) {
     const viola = (tipo, ponto) => { penetracao++; if (!hit) { hit = tipo; at = ponto; } };
     // Terra: canto fora do polígono de água ou aresta do casco cruzando a
     // margem (polígono não-convexo: cantos dentro não bastam).
-    for (const p of poly) if (!water.contains(p[0], p[1])) viola('terra', p);
+    for (const p of poly) if (!contemAgua(p[0], p[1])) viola('terra', p);
     const xs = poly.map((p) => p[0]), zs = poly.map((p) => p[1]);
     const perto = new Set(edgeGrid.get('big') || []);
     for (let gx = Math.floor(Math.min(...xs) / CELL); gx <= Math.floor(Math.max(...xs) / CELL); gx++)
@@ -475,12 +671,33 @@ export function createBoatClearance(doc, water) {
   // piora a penetração ou empurra 0,25 m na direção que limpa — nunca
   // prende (aceitar empate é o que tira o barco plantado no centro de
   // uma estaca, onde todo passo curto mantém a mesma penetração).
-  function resolveBoat(prev, next) {
-    if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object')
+  // Fotografia da pose campo a campo, uma leitura por campo (mesma
+  // régua do fotoEstado do núcleo água/barco): prev/next crus faziam
+  // getter hostil/revogado lançar no frame e mutante validar na água
+  // e devolver estado relido em terra com collided:false. Extras
+  // enumeráveis preservados; ilegível vale ausente declarado.
+  const fotoPose = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    const foto = {};
+    let chaves = [];
+    try { chaves = Reflect.ownKeys(obj); } catch { chaves = []; }
+    for (const chave of chaves) {
+      let enumeravel = false;
+      try {
+        enumeravel = Object.prototype.propertyIsEnumerable.call(obj, chave);
+      } catch { enumeravel = false; }
+      if (!enumeravel) continue;
+      try { foto[chave] = obj[chave]; } catch { /* ausente declarado */ }
+    }
+    return foto;
+  };
+  function resolveBoat(prevBruto, nextBruto) {
+    const prev = fotoPose(prevBruto), next = fotoPose(nextBruto);
+    if (!prev || !next)
       return { state: prev ?? next ?? null, collided: true, hit: 'pose-invalida', preso: true };
     // speed não-finita não atravessa o resolve (estado envenenado).
-    if (!finite(prev.speed)) prev = { ...prev, speed: 0 };
-    if (!finite(next.speed)) next = { ...next, speed: 0 };
+    if (!finite(prev.speed)) prev.speed = 0;
+    if (!finite(next.speed)) next.speed = 0;
     const cNext = hullClear(next.x, next.z, next.heading);
     if (cNext.ok) return { state: next, collided: false };
     const cPrev = hullClear(prev.x, prev.z, prev.heading);
@@ -510,18 +727,32 @@ export function createBoatClearance(doc, water) {
 }
 
 export function createCoast(doc) {
-  const check = validateCoast(doc);
+  if (!doc || typeof doc !== 'object')
+    return { ok: false, problems: ['documento ausente'] };
+  // Uma fotografia só: o validado é o construído (anel, sea_clip,
+  // malhas do sampler, obstáculos/casco e waterLevel) e é a mesma
+  // foto (`meshes`) que o runtime usa p/ visual/colisão — reler
+  // `doc.meshes` cru deixava doc mutado após a validação entrar na
+  // colisão/visual sem gate (fundo y=999, malha invasora) divergindo
+  // do sampler, e getter hostil lançar na montagem. `doc` segue
+  // publicado só p/ os metadados fora do núcleo (boat.spawn, saidas);
+  // ocean_bounds_costa sai na foto (`oceanBoundsCosta`).
+  const foto = fotografarCoast(doc);
+  const check = validarFotoCoast(foto);
   if (!check.ok) return { ok: false, problems: check.problems };
-  const water = createRingQuery(doc.agua.outer);
-  const sea = createSeaIndex(doc.sea_clip);
-  const groundMeshes = doc.meshes.filter(
+  const water = createRingQuery(foto.aguaOuter);
+  const sea = createSeaIndex(
+    { triangles_xz: foto.trianglesXz, indices: foto.seaIndices });
+  const groundMeshes = foto.meshes.filter(
     (m) => COAST_MESH_KINDS[m.kind]?.camada === 'chao');
   const sample = createMeshSampler(groundMeshes);
-  const boat = createBoatClearance(doc, water);
+  const boat = createBoatClearance(
+    { boat: { obstaculos: foto.obst, casco: foto.casco } }, water);
   return {
-    ok: true, problems: [], doc, water, sea, sample, boat,
+    ok: true, problems: [], doc, meshes: foto.meshes, water, sea, sample, boat,
     isWater: (x, z) => water.contains(x, z),
-    waterLevel: doc.water_level_m,
+    waterLevel: foto.waterLevel,
+    oceanBoundsCosta: foto.oceanBoundsCosta,
     clip: (positions, indices) => clipMeshBySea(positions, indices, sea, { isWater: water.contains }),
   };
 }

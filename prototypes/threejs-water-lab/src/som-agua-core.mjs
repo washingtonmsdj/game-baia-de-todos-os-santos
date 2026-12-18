@@ -48,9 +48,25 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const smooth = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
+// Fotografia única e protegida da config: getter hostil derrubava
+// validador/mix/criação com o erro cru, e getter mutante validava
+// um ganho e o mix usava outro. Campo ilegível vale ausente (reprova
+// nomeado no gate); o validado é o usado, lido uma única vez.
+export function fotografarConfigAudio(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  const foto = {};
+  for (const chave of ['schema', 'approved', 'masterGain', 'shoreGain',
+    'openWaterGain', 'underwaterGain', 'boatGain', 'audibleDistanceM',
+    'fullDistanceM', 'heightScaleM', 'boatFullSpeedMps']) {
+    try { foto[chave] = doc[chave]; } catch { foto[chave] = undefined; }
+  }
+  return foto;
+}
+
 export function validateWaterAmbientAudio(doc) {
   const errors = [];
-  if (!doc || typeof doc !== 'object') return { ok: false, errors: ['documento ausente'] };
+  doc = fotografarConfigAudio(doc);
+  if (!doc) return { ok: false, errors: ['documento ausente'] };
   if (doc.schema !== WATER_AMBIENT_AUDIO_SCHEMA) errors.push(`schema esperado ${WATER_AMBIENT_AUDIO_SCHEMA}`);
   if (typeof doc.approved !== 'boolean') errors.push('approved deve ser boolean');
   for (const key of ['masterGain', 'shoreGain', 'openWaterGain', 'underwaterGain', 'boatGain']) {
@@ -78,8 +94,10 @@ export function validateWaterAmbientAudio(doc) {
 
 export function audioQualityPreset(quality = 'medium') {
   // Só chave própria: 'constructor'/'__proto__' herdados do Object
-  // viravam preset fantasma (truthy sem layers).
-  return Object.hasOwn(AUDIO_QUALITY, quality) ? AUDIO_QUALITY[quality] : null;
+  // viravam preset fantasma (truthy sem layers). Não-texto nem entra:
+  // objeto com toString hostil lançava no hasOwn.
+  return typeof quality === 'string' && Object.hasOwn(AUDIO_QUALITY, quality)
+    ? AUDIO_QUALITY[quality] : null;
 }
 
 const ZERO_MIX = Object.freeze({
@@ -98,14 +116,30 @@ export function ambientWaterMix(opcoes = {}) {
   // opaco na desestruturação; fora do contrato vale o padrão
   // inteiro declarado (mesma régua de planoCsm2/configSombra).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const {
-    distanceToWaterM = null, shoreBearingRad = null,
-    mode = 'A PÉ', aboard = false, overWater = false,
-    boatSpeedMps = 0, currentSpeedMps = 0,
-    eyeHeightAboveWaterM = null, underwaterBlend = 0,
-    muted = false, volume = 1,
-    quality = 'medium', config = CANDIDATE_WATER_AMBIENT_AUDIO,
-  } = opcoes;
+  // Getter hostil derrubava o mix inteiro na desestruturação (elo
+  // restante da régua do audioBus/climaAudio): campo ilegível vale
+  // o padrão declarado dele, sem apagar os sãos ao lado; leitura
+  // única por campo (getter mutante não troca o fato no meio).
+  const campo = (chave, padrao) => {
+    try {
+      const valor = opcoes[chave];
+      return valor === undefined ? padrao : valor;
+    } catch { return padrao; }
+  };
+  const distanceToWaterM = campo('distanceToWaterM', null);
+  const shoreBearingRad = campo('shoreBearingRad', null);
+  const mode = campo('mode', 'A PÉ');
+  const aboard = campo('aboard', false);
+  const overWater = campo('overWater', false);
+  const boatSpeedMps = campo('boatSpeedMps', 0);
+  const currentSpeedMps = campo('currentSpeedMps', 0);
+  const eyeHeightAboveWaterM = campo('eyeHeightAboveWaterM', null);
+  const underwaterBlend = campo('underwaterBlend', 0);
+  const muted = campo('muted', false);
+  const volume = campo('volume', 1);
+  const quality = campo('quality', 'medium');
+  const config = fotografarConfigAudio(
+    campo('config', CANDIDATE_WATER_AMBIENT_AUDIO));
   const preset = audioQualityPreset(quality);
   if (!preset || preset.layers.length === 0) return { ...ZERO_MIX };
   if (!validateWaterAmbientAudio(config).ok) return { ...ZERO_MIX };

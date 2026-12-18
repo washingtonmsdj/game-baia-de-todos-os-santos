@@ -6,8 +6,41 @@ import { optimizeSectorScene, aggregateInstancingStats } from './cityInstancing.
 import { STREAMING_PADRAO, timeoutValido, CONCORRENCIA_MAX, idSetorValido } from './sectorStreamingCore.mjs';
 import { validarEntradaAsset } from './assetsCore.mjs';
 import { mensagemDeErro } from '../erroCore.mjs';
+import { lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL }
+  from '../geometriaQuadCore.mjs';
 // Distância é a do gate (SSOT): a cópia local não defendia bounds
 // invertidos/absurdos e divergia da prontidão declarada.
+
+// Fotografia única do manifesto/opções: o construtor validava o
+// objeto do chamador, mas update/readiness/loader releriam o mesmo
+// objeto para sempre — mutar id/bounds/raios/concurrency depois da
+// validação órfãva o setor residente (loaded com id antigo, entrada
+// nova fora do desejado, nunca descarregava) e derrubava a prontidão
+// com a cidade carregada. Getter hostil/mutante idem: validava um
+// valor e o runtime usava outro. Campo ilegível vale ausente e
+// reprova no nome dele; chave desconhecida hostil é omitida.
+const fotografarObjeto = (obj) => {
+  const foto = {};
+  if (!obj || typeof obj !== 'object' || ehLista(obj)) return foto;
+  let chaves = [];
+  try { chaves = Object.keys(obj); } catch { return foto; }
+  for (const chave of chaves) {
+    const valor = lerCampo(obj, chave);
+    if (valor !== CAMPO_ILEGIVEL) foto[chave] = valor;
+  }
+  return foto;
+};
+const fotografarBounds = (bounds) => {
+  if (!ehLista(bounds)) return bounds;
+  const pontos = itensLista(bounds);
+  if (!ehLista(pontos)) return pontos;
+  return pontos.map((ponto) => ehLista(ponto) ? itensLista(ponto) : ponto);
+};
+const fotografarSetorManifesto = (entry) => {
+  const foto = fotografarObjeto(entry);
+  if ('bounds' in foto) foto.bounds = fotografarBounds(foto.bounds);
+  return foto;
+};
 
 export class StreamingCity {
   constructor(manifest,onProgress=()=>{},options={}) {
@@ -17,16 +50,28 @@ export class StreamingCity {
       throw new Error('StreamingCity: onProgress deve ser função');
     if(!options||typeof options!=='object')
       throw new Error('StreamingCity: options inválidas');
+    const opcoesFoto=fotografarObjeto(options);
     // Padrao-ligado so vale omitido ou true de verdade (regua das
     // opcoes das ruas autorais): instancing:'false'/1/[] e truthy e
     // ligava o merge que o escape ?instancing=0 declarou desligado.
-    this.instancingEnabled=options.instancing===undefined||options.instancing===true;
-    this.manifest=manifest;
+    this.instancingEnabled=opcoesFoto.instancing===undefined||opcoesFoto.instancing===true;
+    const manifestoFoto=fotografarObjeto(manifest);
+    manifestoFoto.source=fotografarObjeto(manifestoFoto.source);
+    manifestoFoto.coordinates=fotografarObjeto(manifestoFoto.coordinates);
+    const settingsFoto=fotografarObjeto(manifestoFoto.settings);
+    settingsFoto.streaming=fotografarObjeto(settingsFoto.streaming);
+    manifestoFoto.settings=settingsFoto;
+    if(ehLista(manifestoFoto.sectors)) {
+      const setoresBrutos=itensLista(manifestoFoto.sectors);
+      manifestoFoto.sectors=ehLista(setoresBrutos)
+        ? setoresBrutos.map(fotografarSetorManifesto) : setoresBrutos;
+    }
+    this.manifest=manifestoFoto;
     this.object=new THREE.Group();
     this.object.name='Cidade oficial | setores de runtime';
-    this.object.userData={sourceFile:manifest.source?.file??null,sourceSha256:manifest.source?.sha256??null,
-      sourceKind:'official_blender_sector_package',release:manifest.release,coordinateMapping:manifest.coordinates?.runtime??null};
-    this.options=manifest.settings?.streaming;
+    this.object.userData={sourceFile:manifestoFoto.source.file??null,sourceSha256:manifestoFoto.source.sha256??null,
+      sourceKind:'official_blender_sector_package',release:manifestoFoto.release,coordinateMapping:manifestoFoto.coordinates.runtime??null};
+    this.options=settingsFoto.streaming;
     // Manifesto invalido nao vira streaming morto silencioso:
     // concorrencia 0 fazia initialize() resolver sem carregar nada e
     // o boot declarar pronto sem cidade; id duplicado colidia nos
@@ -43,11 +88,11 @@ export class StreamingCity {
     // loadOfficialCity devolvia cidade vazia como se tivesse subido
     // (mesma régua de ruas/costa/chão oficial: pacote vazio reprova
     // nomeado, fallback declarado — nunca boot sem cidade em silêncio).
-    if(!Array.isArray(manifest.sectors)||!manifest.sectors.length)
+    if(!Array.isArray(manifestoFoto.sectors)||!manifestoFoto.sectors.length)
       throw new Error('StreamingCity: manifesto sem sectors');
     const ids=new Set();
     const urls=new Set();
-    for(const entry of manifest.sectors){
+    for(const entry of manifestoFoto.sectors){
       // Id é texto não-vazio (idSetorValido, SSOT de ruas/costa):
       // 1 e '1' são distintos no Set/Map, mas colidem em toda chave
       // de texto (scene.name, hooks de colisão/visual concatenados)
@@ -87,8 +132,18 @@ export class StreamingCity {
          b[0][0]>b[1][0]||b[0][1]>b[1][1]||b[0][2]>b[1][2])
         throw new Error('StreamingCity: bounds inválidos no setor '+entry.id);
     }
-    this.carregarSetor=options.carregarSetor??loadGlbAsset;
-    this.agora=options.agora??(()=>Date.now());
+    // O validado é o usado: congela a fotografia p/ loader/hooks
+    // também não trocarem identidade/bounds do setor residente.
+    for(const entry of manifestoFoto.sectors) {
+      for(const ponto of entry.bounds) Object.freeze(ponto);
+      Object.freeze(entry.bounds); Object.freeze(entry);
+    }
+    Object.freeze(manifestoFoto.sectors);
+    Object.freeze(settingsFoto.streaming); Object.freeze(settingsFoto);
+    Object.freeze(manifestoFoto.source); Object.freeze(manifestoFoto.coordinates);
+    Object.freeze(manifestoFoto);
+    this.carregarSetor=opcoesFoto.carregarSetor??loadGlbAsset;
+    this.agora=opcoesFoto.agora??(()=>Date.now());
     if(typeof this.carregarSetor!=='function'||typeof this.agora!=='function')
       throw new Error('StreamingCity: carregarSetor/agora devem ser funções');
     this.loaded=new Map(); this.pending=new Map(); this.errors=new Map();
@@ -277,12 +332,29 @@ export class StreamingCity {
   // incluirRaioCarga, uso do boot — C9), respeita options.concurrency,
   // retenta setor com erro e rejeita nomeado em falha/timeout. Não
   // move o interesse da câmera: só soma os exigidos ao desejado.
-  async ensureReadyAt(position,{incluirRaioCarga:incluirRaioCargaCru=false,timeoutMs=30000}={}) {
+  async ensureReadyAt(position,opcoesEspera={}) {
+    // Opções lidas protegidas, uma única vez (mesma régua do núcleo
+    // de setores): opções null ou getter hostil em
+    // timeoutMs/incluirRaioCarga derrubava a espera com erro cru em
+    // vez do padrão declarado do campo; mutante validava um prazo e
+    // o timer usava outro.
+    const campoEspera=(nome,padrao)=>{
+      try {
+        const v=opcoesEspera?.[nome];
+        return v===undefined?padrao:v;
+      } catch { return padrao; }
+    };
     // Só booleano de verdade liga o raio (mesma régua do restore e
     // do núcleo de setores): 'false' truthy carregava o raio inteiro.
-    const incluirRaioCarga=incluirRaioCargaCru===true;
-    const pos=Array.isArray(position)?{x:position[0],z:position[2]}:position;
-    if(!pos||!Number.isFinite(pos.x)||!Number.isFinite(pos.z))
+    const incluirRaioCarga=campoEspera('incluirRaioCarga',false)===true;
+    const timeoutMs=campoEspera('timeoutMs',30000);
+    // Fotografia única da posição pela régua SSOT do gate: a cópia
+    // local relia x/z crus — getter hostil derrubava com o erro cru,
+    // mutante validava x=50 e exigia/carregava o setor de x=1050
+    // (restore pronto no ponto errado) e coordenada absurda caía em
+    // "sem ground-cell" em vez de posição inválida nomeada.
+    const pos=normalizePositionXZ(position);
+    if(!pos)
       throw new Error('ensureReadyAt(cidade): posição inválida');
     // Timeout inválido desligava o prazo e pendurava o restore;
     // >= 2^31 transborda o setTimeout p/ ~1 ms (timeoutValido, SSOT).

@@ -3,7 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { orientedFootprint, estimateEaveY, encodeSourceBoxes,
   indicesVerticesReferenciados, estadoLOD,
   transformacaoEmPe, amostrarComExtremosSuportados,
-  MAX_AMOSTRAS_PEGADA } from '../windowPlacements.mjs';
+  MAX_AMOSTRAS_PEGADA, nomeObjeto, listaLegivel,
+  comprimentoLista, lerCampoProtegido,
+  capacidadeSequenciaGeometria } from '../windowPlacements.mjs';
 import { primcountGeometriaInstanciada } from '../espuma-margem.mjs';
 
 // Instancing/merge de runtime dos setores visuais da cidade.
@@ -63,7 +65,31 @@ function attributeSignature(geometry) {
   return `${geometry.index ? 'indexed' : 'plain'}|${parts.join(',')}`;
 }
 
-function eligible(mesh, relative = null, root = null) {
+// Cadeia de ancestrais fotografada campo a campo, uma única vez,
+// p/ eligible/sem-reflexo/cadeia-de-ordem: cada um relia `parent`
+// cru por conta própria, e getter mutante que devolve a raiz nas
+// primeiras leituras (estadoLOD aprova) e o próprio mesh depois
+// travava o passe do setor p/ sempre nos laços de ancestral
+// semântico/visível — sem exceção p/ o catch por mesh conter.
+// Ilegível/ciclo vale sem prova só neste mesh (fica solto), mesma
+// régua do estadoLOD/coleta de janelas; o fotografado é o usado.
+function cadeiaAncestrais(mesh) {
+  const cadeia = [];
+  const vistos = new Set([mesh]);
+  let atual = mesh;
+  for (;;) {
+    const pai = lerCampoProtegido(atual, 'parent');
+    if (!pai.ok) return null;
+    if (!pai.valor) return cadeia;
+    if (vistos.has(pai.valor)) return null;
+    vistos.add(pai.valor);
+    cadeia.push(pai.valor);
+    atual = pai.valor;
+  }
+}
+
+function eligible(mesh, relative = null, root = null, cadeia = null) {
+  if (!cadeia) return false;
   // C6: nó espelhado (determinante negativo) inverte o winding no merge
   // e o frontFace por instância não corrige: fica mesh comum (1 draw
   // call) até existir dado que exija espelho tratado.
@@ -78,9 +104,14 @@ function eligible(mesh, relative = null, root = null) {
   // filho nao fundido/semantico sumia da cena sem declarar. Pai com
   // filhos fica mesh comum; os filhos ainda podem fundir por si.
   if (mesh.children?.length) return false;
-  if (Array.isArray(mesh.material) || !mesh.material) return false;
-  if (mesh.material.transparent &&
-      !DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`)) return false;
+  // Material lido uma vez e protegido: lista revogada lançava na
+  // checagem de tipo e derrubava o passe do setor; ilegível fica
+  // mesh comum, como o multi-material.
+  let materialMesh;
+  try { materialMesh = mesh.material; } catch { return false; }
+  if (listaLegivel(materialMesh) !== false || !materialMesh) return false;
+  if (materialMesh.transparent &&
+      !DETAIL_NAME.test(`${nomeObjeto(mesh)} ${nomeObjeto(materialMesh)}`)) return false;
   const geometry = mesh.geometry;
   const position = geometry?.attributes?.position;
   if (!position?.count) return false;
@@ -100,6 +131,30 @@ function eligible(mesh, relative = null, root = null) {
         attr.count !== position.count) {
       return false;
     }
+    // Count divergente da capacidade real do array também é
+    // geometria malformada: todos os atributos com count truncado
+    // (12 num array de 36 vértices) passavam na igualdade acima e o
+    // mergeAttributes estourava RangeError, derrubando o passe do
+    // setor inteiro em vez de conter o mesh quebrado como solto —
+    // idem array maior que count*itemSize. Interleaved guarda a
+    // capacidade no buffer (data.count/stride/offset), não no
+    // array subjacente inteiro.
+    if (!Number.isInteger(attr.count) || attr.count < 0 ||
+        !Number.isInteger(attr.itemSize) || attr.itemSize < 1) {
+      return false;
+    }
+    if (attr.isInterleavedBufferAttribute) {
+      const data = attr.data;
+      if (!data || !ArrayBuffer.isView(data.array) ||
+          !Number.isInteger(data.stride) || data.stride < 1 ||
+          !Number.isInteger(data.count) ||
+          !Number.isInteger(attr.offset) || attr.offset < 0 ||
+          attr.offset + attr.itemSize > data.stride ||
+          attr.count !== data.count) return false;
+    } else if (!ArrayBuffer.isView(attr.array) ||
+        attr.array.length !== attr.count * attr.itemSize) {
+      return false;
+    }
   }
   if (geometry.index) {
     const indices = geometry.index.array;
@@ -107,6 +162,17 @@ function eligible(mesh, relative = null, root = null) {
     for (let i = 0; i < indices.length; i++) {
       if (!(indices[i] >= 0 && indices[i] < position.count) ||
           indices[i] % 1 !== 0) return false;
+    }
+    // index.count acima da capacidade do array: o drawRange
+    // inteiro que o merge exige submete intervalo fora do buffer
+    // e o WebGL rejeita o draw do mesh solto, mas o merge
+    // concatenava o array real e ressuscitava o prédio no
+    // substituto (ver capacidadeSequenciaGeometria). Count
+    // truncado abaixo da capacidade desenha o trecho e segue
+    // fundindo, como antes.
+    const capacidade = capacidadeSequenciaGeometria(geometry);
+    if (capacidade === null || geometry.index.count > capacidade) {
+      return false;
     }
   }
   if (!geometry.boundingBox) geometry.computeBoundingBox();
@@ -167,8 +233,8 @@ function eligible(mesh, relative = null, root = null) {
   if (Object.keys(geometry.morphAttributes || {}).length) return false;
   // Merge/instancing descartaria estes estados sem declarar: drawRange
   // parcial viraria geometria inteira (triângulo que o autor cortou
-  // volta), customDepth/Distance e callbacks de render somem no
-  // substituto. Fica mesh comum até existir tratamento.
+  // volta), customDepth/Distance e callbacks de render/sombra somem
+  // no substituto. Fica mesh comum até existir tratamento.
   const totalDraw = geometry.index ? geometry.index.count
     : geometry.attributes.position.count;
   const range = geometry.drawRange;
@@ -185,9 +251,14 @@ function eligible(mesh, relative = null, root = null) {
   // limite) não desenha instância nenhuma no renderer, mas o
   // merge/instancing ressuscitava o volume cortado inteiro no
   // substituto (mesma família do drawRange acima; a coleta de
-  // janelas usa a mesma régua). Contagem finita >= 1 segue
-  // fundindo.
-  if (primcountGeometriaInstanciada(geometry) === 0) return false;
+  // janelas usa a mesma régua). Primcount > 1 idem pelo outro
+  // lado: o mesh comum desenha instanceCount cópias sobrepostas
+  // (vidro transparente de detalhe acumula o alfa 3x na sonda),
+  // mas a geometria fundida é regular (1 cópia por volume) e o
+  // InstancedMesh substituto ignora geometry.instanceCount
+  // (o renderer usa object.count) — as cópias sumiam sem
+  // declarar. Só primcount efetivo exatamente 1 funde/instancia.
+  if (primcountGeometriaInstanciada(geometry) !== 1) return false;
   // Triângulo incompleto (resto count % 3): o renderer ignora o
   // resto de cada mesh, mas o merge concatena as sequências e os
   // restos de meshes distintos se juntam num triângulo fantasma
@@ -197,9 +268,10 @@ function eligible(mesh, relative = null, root = null) {
   // a malformada fica solta, defeito contido nela.
   if (totalDraw % 3 !== 0) return false;
   if (mesh.customDepthMaterial || mesh.customDistanceMaterial) return false;
-  if (Object.hasOwn(mesh, 'onBeforeRender') || Object.hasOwn(mesh, 'onAfterRender')) return false;
+  if (Object.hasOwn(mesh, 'onBeforeRender') || Object.hasOwn(mesh, 'onAfterRender') ||
+      Object.hasOwn(mesh, 'onBeforeShadow') || Object.hasOwn(mesh, 'onAfterShadow')) return false;
   // Grupos com material unico sao 1 call; merge sem grupos preserva triangulos.
-  if (EXCLUDED_NAME.test(mesh.name || '')) return false;
+  if (EXCLUDED_NAME.test(nomeObjeto(mesh))) return false;
   const userData = mesh.userData || {};
   // Já fundido por este passe: refundir trocava as sourceBoxes por
   // prédio por uma caixa gigante do grupo e apagava sourceNames/
@@ -208,7 +280,7 @@ function eligible(mesh, relative = null, root = null) {
   if (userData.boasRuntimeMerged) return false;
   if (EXCLUDED_USERDATA.some((key) => key in userData)) return false;
   if ('boas_location_id' in userData &&
-      !DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`)) return false;
+      !DETAIL_NAME.test(`${nomeObjeto(mesh)} ${nomeObjeto(mesh.material)}`)) return false;
   // Volumes OSM estaticos: game_role sem consumidor em runtime (grep r11);
   // fundir preserva triangulos e a identidade vai em sourceNames/sourceBoxes.
   // Qualquer outro game_role segue protegido.
@@ -224,19 +296,25 @@ function eligible(mesh, relative = null, root = null) {
   // setor — esconder/mover o grupo semântico não afetava mais a peça.
   // Só entre o mesh e a raiz do setor: acima dela o substituto segue
   // sob o mesmo ancestral, então não bloqueia.
-  for (let node = mesh.parent; node && node !== root; node = node.parent) {
+  for (const node of cadeia) {
+    if (node === root) break;
     // Layers do ancestral não restringem o desenho do mesh: no
     // projectObject do Three o teste é por nó e os filhos são
     // sempre percorridos — grupo máscara 0/só layer 2 com mesh na
     // layer 0 desenha igual, e o substituto na raiz com a máscara
     // do mesh desenha para as mesmas câmeras. Barrar o merge pela
     // máscara do ancestral só perdia a otimização.
-    if (EXCLUDED_NAME.test(node.name || '')) return false;
+    if (EXCLUDED_NAME.test(nomeObjeto(node))) return false;
     const dados = node.userData || {};
     if (EXCLUDED_USERDATA.some((key) => key in dados)) return false;
     if (dados.game_role && dados.game_role !== 'static_building_blockout') return false;
   }
-  for (let node = mesh; node; node = node.parent) if (node.visible === false) return false;
+  const visivelMesh = lerCampoProtegido(mesh, 'visible');
+  if (!visivelMesh.ok || visivelMesh.valor === false) return false;
+  for (const node of cadeia) {
+    const visivel = lerCampoProtegido(node, 'visible');
+    if (!visivel.ok || visivel.valor === false) return false;
+  }
   // Elegível devolve a caixa exata no espaço do setor (centro do
   // balde); inelegível, false.
   return caixaSetor;
@@ -252,9 +330,10 @@ function eligible(mesh, relative = null, root = null) {
 // entra aqui. Quem lê a marca é o passe de reflexo; aqui ela só
 // separa o balde (marcado não funde com não-marcado, senão um dos
 // dois lados perdia a semântica) e é regravada no substituto.
-function semReflexoDeclarado(mesh, root) {
+function semReflexoDeclarado(mesh, root, cadeia) {
   if (mesh.userData?.boasSemReflexo) return true;
-  for (let node = mesh.parent; node && node !== root; node = node.parent) {
+  for (const node of cadeia) {
+    if (node === root) break;
     if (node.userData?.boasSemReflexo) return true;
   }
   return false;
@@ -296,12 +375,20 @@ function baseOrtogonal(relative) {
 // mas o substituto com um único wrapper interno caía para a ordem
 // da raiz nessa câmera. Sem grupo entre mesh e raiz, cadeia vazia
 // — o substituto herda a mesma ordem do mesh original.
-function cadeiaOrdemGrupos(mesh, root) {
+function cadeiaOrdemGrupos(mesh, root, ancestrais) {
   const cadeia = [];
-  for (let node = mesh.parent; node && node !== root; node = node.parent) {
-    if (node.isGroup) {
-      cadeia.unshift({ renderOrder: node.renderOrder,
-        layersMask: node.layers.mask });
+  for (const node of ancestrais) {
+    if (node === root) break;
+    const ehGrupo = lerCampoProtegido(node, 'isGroup');
+    if (!ehGrupo.ok) return null;
+    if (ehGrupo.valor) {
+      const ordem = lerCampoProtegido(node, 'renderOrder');
+      const layers = lerCampoProtegido(node, 'layers');
+      const mascara = layers.ok
+        ? lerCampoProtegido(layers.valor, 'mask') : layers;
+      if (!ordem.ok || !mascara.ok) return null;
+      cadeia.unshift({ renderOrder: ordem.valor,
+        layersMask: mascara.valor });
     }
   }
   return cadeia;
@@ -314,23 +401,38 @@ function cadeiaOrdemGrupos(mesh, root) {
 // contivesse o mesh quebrado como solto. Contagem que não é número
 // finito positivo vale 0 triângulos declarados, sem coerção.
 function trianglesOf(geometry) {
-  const count = geometry?.index ? geometry.index.count
-    : geometry?.attributes?.position?.count;
-  return Number.isFinite(count) && count > 0 ? Math.floor(count / 3) : 0;
+  try {
+    const count = geometry?.index ? geometry.index.count
+      : geometry?.attributes?.position?.count;
+    // Count inflado acima da capacidade do buffer declarava
+    // triângulo que não existe no dado (360 num array de 36):
+    // vale a capacidade real da sequência, como no merge/coleta.
+    const capacidade = capacidadeSequenciaGeometria(geometry);
+    if (capacidade === null) return 0;
+    const efetivo = Math.min(count, capacidade);
+    return Number.isFinite(efetivo) && efetivo > 0
+      ? Math.floor(efetivo / 3) : 0;
+  } catch { return 0; }
 }
 
-// Instâncias que o renderer desenha de um InstancedMesh presente no
-// setor (ele não funde, mas entra nos stats): primcount efetivo é
-// GLsizei (conversão p/ int32, mesma régua da coleta de janelas) —
-// count Infinity/'false'/2^31 desenha 0, mas os stats multiplicavam
-// o valor cru e publicavam trianglesBefore Infinity/NaN. Acesso/
-// conversão que lança (getter/BigInt) idem: 0 declarado. count
-// acima da capacidade alocada do instanceMatrix idem: instância
-// sem matriz no buffer colapsa na origem, mas os stats contavam
-// os triângulos dela (capacidade 1, count 10: 120 em vez de 12).
+// Instâncias que o renderer desenha de um mesh presente no setor
+// (ele pode não fundir, mas entra nos stats): no InstancedMesh o
+// primcount efetivo é GLsizei (conversão p/ int32, mesma régua da
+// coleta de janelas) — count Infinity/'false'/2^31 desenha 0, mas
+// os stats multiplicavam o valor cru e publicavam trianglesBefore
+// Infinity/NaN. Acesso/conversão que lança (getter/BigInt) idem:
+// 0 declarado. count acima da capacidade alocada do
+// instanceMatrix idem: instância sem matriz no buffer colapsa na
+// origem, mas os stats contavam os triângulos dela (capacidade 1,
+// count 10: 120 em vez de 12). Mesh comum com geometria
+// instanciada desenha primcountGeometriaInstanciada cópias: os
+// stats contavam 1 (24 triângulos declarados contra 72 desenhados
+// com instanceCount 3 em 2 meshes).
 function instanciasEfetivas(object) {
-  if (!object.isInstancedMesh) return 1;
   try {
+    if (!object.isInstancedMesh) {
+      return primcountGeometriaInstanciada(object.geometry);
+    }
     const efetivo = object.count | 0;
     const capacidade = object.instanceMatrix?.count | 0;
     const desenhadas = Math.min(efetivo, capacidade);
@@ -344,7 +446,7 @@ function instanciasEfetivas(object) {
 // suportados, ver amostrarComExtremosSuportados) p/ o fundido não
 // perder canto/beiral que o solto enxerga; geometria degenerada cai
 // na bbox com razao 0 (janela rejeita, identidade fica).
-function sourceBoxOf(mesh, relative) {
+function sourceBoxOf(mesh, relative, geometry = mesh.geometry) {
   // Caixa exata dos vértices desenhados, não o bbox presetado:
   // eligible() aceita bbox maior que a geometria (padding do
   // accessor), mas esse padding entrava em sourceBoxes min/max e a
@@ -354,8 +456,8 @@ function sourceBoxOf(mesh, relative) {
   // referenciados pelo índice: vértice solto do dado não desenha e
   // esticava caixa/pegada até ele, derrubando a razão de pegada e
   // as janelas do prédio fundido (36 -> 0 na sonda).
-  const pos = mesh.geometry.attributes.position;
-  const indices = indicesVerticesReferenciados(mesh.geometry);
+  const pos = geometry.attributes.position;
+  const indices = indicesVerticesReferenciados(geometry);
   const box = new THREE.Box3();
   const v = new THREE.Vector3();
   for (const i of indices) {
@@ -364,7 +466,7 @@ function sourceBoxOf(mesh, relative) {
       box.expandByPoint(v);
     }
   }
-  const base = { name: mesh.name || '(sem nome)',
+  const base = { name: nomeObjeto(mesh) || '(sem nome)',
     min: { x: box.min.x, y: box.min.y, z: box.min.z },
     max: { x: box.max.x, y: box.max.y, z: box.max.z } };
   const ponto = { x: 0, y: 0, z: 0 };
@@ -421,8 +523,8 @@ function esferaVerticesReferenciados(geometry) {
 // — prédio alinhado fundia com normal diagonal 0,707 e iluminação
 // torta. Completa p/ 3 componentes no clone (ausente = 0, como no
 // shader; tangent itemSize 3 mantém o w=1 implícito).
-function cloneParaMerge(mesh, relative) {
-  const clone = mesh.geometry.clone();
+function cloneParaMerge(geometry, relative) {
+  const clone = geometry.clone();
   for (const nome of ['normal', 'tangent']) {
     const attr = clone.attributes[nome];
     if (!attr || typeof attr.getComponent !== 'function') continue;
@@ -444,26 +546,65 @@ function cloneParaMerge(mesh, relative) {
 }
 
 export function optimizeSectorScene(scene, entry = {}, options = {}) {
-  // entry/options null lançavam ao ler id/minGroup em vez de cair
-  // no padrão declarado ({}), como o ausente.
-  entry = entry ?? {};
-  options = options ?? {};
-  const stats = { sector: entry.id ?? scene.name ?? null, role: entry.role ?? null,
+  // Fotografia protegida da entrada/opções, campo a campo e uma
+  // única vez: getter hostil em id/role/minGroup/bucketM lançava e
+  // derrubava a carga do setor inteiro (o load descarta a cena e
+  // entra em retry), role Symbol lançava na interpolação do
+  // skipped e getter mutante era relido entre conferir e usar.
+  // Campo ilegível vale ausente/padrão declarado dele.
+  const lerCampo = (objeto, campo) => {
+    try { return objeto?.[campo]; } catch { return undefined; }
+  };
+  const idBruto = lerCampo(entry, 'id');
+  const roleBruto = lerCampo(entry, 'role');
+  const minGroupBruto = lerCampo(options, 'minGroup');
+  const bucketMBruto = lerCampo(options, 'bucketM');
+  // sector entra no nome do substituto (interpolação): id/nome
+  // Symbol lançava TypeError no meio do passe. Só texto/número
+  // declara setor; resto vale o nome do setor ou null.
+  const sector = typeof idBruto === 'string' || typeof idBruto === 'number'
+    ? idBruto : nomeObjeto(scene) || null;
+  // Só visual-cell otimiza (cabeçalho do módulo; ground/water
+  // ficam intactos): role ausente/vazio/não-texto fundia igual
+  // (3 -> 1 na sonda), e o manifesto não valida role na carga —
+  // setor de chão com role faltando/quebrado perdia a identidade
+  // no merge em vez de ficar intacto. Sem role texto não-vazio
+  // não há prova de visual-cell: skipped declarado, sem fundir.
+  const role = typeof roleBruto === 'string' && roleBruto ? roleBruto : null;
+  const stats = { sector, role,
     enabled: true, meshesBefore: 0, meshesAfter: 0, removedMeshes: 0,
     mergedGroups: 0, instancedGroups: 0, instancedMeshes: 0,
     trianglesBefore: 0, trianglesAfter: 0, skipped: null };
-  scene.traverse((object) => {
-    if (!object.isMesh) return;
-    stats.meshesBefore++;
-    stats.trianglesBefore += trianglesOf(object.geometry) *
-      instanciasEfetivas(object);
-  });
+  // Contenção por mesh no passe inteiro: isMesh/geometry/userData/
+  // visible/renderOrder/layers hostis num mesh lançavam na
+  // pré-passagem/agrupamento e derrubavam o merge do setor inteiro,
+  // inclusive os prédios sãos ao lado (material revogado já era
+  // contido no eligible). Mesh ilegível fica solto/sem prova só
+  // nele; o são segue fundindo. Traverse que lança no meio vale
+  // coleta parcial declarada do que já foi provado.
+  const registrarStats = () => {
+    try { scene.userData.instancing = stats; } catch { /* cena ilegível */ }
+    return stats;
+  };
+  try {
+    scene.traverse((object) => {
+      const ehMesh = lerCampoProtegido(object, 'isMesh');
+      if (ehMesh.ok && !ehMesh.valor) return;
+      stats.meshesBefore++;
+      if (!ehMesh.ok) return;
+      const geometria = lerCampoProtegido(object, 'geometry');
+      if (geometria.ok) {
+        stats.trianglesBefore += trianglesOf(geometria.valor) *
+          instanciasEfetivas(object);
+      }
+    });
+  } catch { /* coleta parcial dos stats */ }
   stats.meshesAfter = stats.meshesBefore;
   stats.trianglesAfter = stats.trianglesBefore;
-  if (entry.role && entry.role !== 'visual-cell') {
-    stats.enabled = false; stats.skipped = `role-${entry.role}`;
-    scene.userData.instancing = stats;
-    return stats;
+  if (role !== 'visual-cell') {
+    stats.enabled = false;
+    stats.skipped = role ? `role-${role}` : 'role-ausente';
+    return registrarStats();
   }
   // Opções fora do contrato não podem desligar as réguas do passe:
   // minGroup NaN/0/1 fazia mesh solitário virar InstancedMesh x1
@@ -473,76 +614,156 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
   // Fora do domínio vale o padrão declarado; valor são (minGroup
   // inteiro >= MIN_GROUP, balde finito até 4x o maior balde interno)
   // segue exato.
-  const minGroup = Number.isInteger(options.minGroup) &&
-    options.minGroup >= MIN_GROUP ? options.minGroup : MIN_GROUP;
-  const bucketM = Number.isFinite(options.bucketM) &&
-    options.bucketM > 0 && options.bucketM <= 1024
-    ? options.bucketM : BUCKET_M;
-  scene.updateMatrixWorld(true);
-  const rootInverse = new THREE.Matrix4().copy(scene.matrixWorld).invert();
+  const minGroup = Number.isInteger(minGroupBruto) &&
+    minGroupBruto >= MIN_GROUP ? minGroupBruto : MIN_GROUP;
+  const bucketM = Number.isFinite(bucketMBruto) &&
+    bucketMBruto > 0 && bucketMBruto <= 1024
+    ? bucketMBruto : BUCKET_M;
+  let rootInverse;
+  try {
+    // Só a raiz aqui: atualizar a subárvore inteira de uma vez
+    // fazia matrixWorld/children hostil de um mesh abortar a pose
+    // de todos os sãos. Cada candidato atualiza a própria cadeia
+    // no agrupamento, contido nele.
+    scene.updateWorldMatrix(true, false);
+    rootInverse = new THREE.Matrix4().copy(scene.matrixWorld).invert();
+  } catch {
+    // Pose do setor não provada não funde nada: skipped declarado,
+    // sem derrubar a carga do setor.
+    stats.enabled = false;
+    stats.skipped = 'pose-ilegivel';
+    return registrarStats();
+  }
   const geometryUse = new Map();
-  scene.traverse((object) => {
-    // Mesh sem geometria não tem uuid p/ contar uso (ver
-    // trianglesOf): fica solto pelo eligible(), sem derrubar aqui.
-    if (object.isMesh && object.geometry) {
-      geometryUse.set(object.geometry.uuid,
-        (geometryUse.get(object.geometry.uuid) || 0) + 1);
-    }
-  });
+  // Geometria ilegível em algum mesh: não dá p/ provar que a
+  // geometria fundida não é compartilhada com ele, então o passe
+  // não descarta geometria nenhuma (dispose só libera GPU; reter
+  // é o lado seguro declarado).
+  let geometriaIlegivel = false;
+  try {
+    scene.traverse((object) => {
+      // Mesh sem geometria não tem uuid p/ contar uso (ver
+      // trianglesOf): fica solto pelo eligible(), sem derrubar aqui.
+      const ehMesh = lerCampoProtegido(object, 'isMesh');
+      if (!ehMesh.ok) { geometriaIlegivel = true; return; }
+      if (!ehMesh.valor) return;
+      const geometria = lerCampoProtegido(object, 'geometry');
+      if (!geometria.ok) { geometriaIlegivel = true; return; }
+      if (!geometria.valor) return;
+      const uuid = lerCampoProtegido(geometria.valor, 'uuid');
+      if (!uuid.ok) { geometriaIlegivel = true; return; }
+      geometryUse.set(uuid.valor,
+        (geometryUse.get(uuid.valor) || 0) + 1);
+    });
+  } catch { geometriaIlegivel = true; }
 
   const groups = new Map();
   const candidates = [];
-  scene.traverse((object) => { if (object.isMesh) candidates.push(object); });
+  try {
+    scene.traverse((object) => {
+      const ehMesh = lerCampoProtegido(object, 'isMesh');
+      if (ehMesh.ok && ehMesh.valor) candidates.push(object);
+    });
+  } catch { /* candidatos parciais já coletados */ }
   for (const mesh of candidates) {
-    const relative = new THREE.Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld);
-    const caixaSetor = eligible(mesh, relative, scene);
+   try {
+    const atualizarMatriz = lerCampoProtegido(mesh, 'updateWorldMatrix');
+    if (!atualizarMatriz.ok) continue;
+    if (typeof atualizarMatriz.valor === 'function') {
+      try { atualizarMatriz.valor.call(mesh, true, false); }
+      catch { continue; }
+    }
+    const matrizMundo = lerCampoProtegido(mesh, 'matrixWorld');
+    if (!matrizMundo.ok || !matrizMundo.valor) continue;
+    const relative = new THREE.Matrix4()
+      .multiplyMatrices(rootInverse, matrizMundo.valor);
+    const ancestrais = cadeiaAncestrais(mesh);
+    if (!ancestrais) continue;
+    const caixaSetor = eligible(mesh, relative, scene, ancestrais);
     if (!caixaSetor) continue;
     // Centro do balde da caixa exata dos vértices desenhados, não do
     // bbox presetado (padding do accessor deslocava o centro e
     // prédio distante caía no balde do vizinho — ver eligible()).
     const center = caixaSetor.getCenter(new THREE.Vector3());
-    const meshBucketM = OSM_NAME.test(mesh.material.name || '') ? OSM_BUCKET_M
-      : DETAIL_NAME.test(`${mesh.name || ''} ${mesh.material.name || ''}`) ? DETAIL_BUCKET_M : bucketM;
+    const meshBucketM = OSM_NAME.test(nomeObjeto(mesh.material)) ? OSM_BUCKET_M
+      : DETAIL_NAME.test(`${nomeObjeto(mesh)} ${nomeObjeto(mesh.material)}`) ? DETAIL_BUCKET_M : bucketM;
     const bucket = `${meshBucketM}:${Math.floor(center.x / meshBucketM)},${Math.floor(center.z / meshBucketM)}`;
     // C7: cast/receive fora da chave — shadowMap desligado no main e sem
     // decisão de sombra (D5/FPS); a marcação morta só fragmentava grupo.
     // frustumCulled entra: é semântica viva — peça com culling desligado
     // (bounds não cobrem o desenho) fundida em substituto com culling
     // ligado sumia quando o balde saía da tela.
-    const cadeiaOrdem = cadeiaOrdemGrupos(mesh, scene);
+    const cadeiaOrdem = cadeiaOrdemGrupos(mesh, scene, ancestrais);
+    if (!cadeiaOrdem) continue;
     // Sem-reflexo declarado entra na chave: marcado e não-marcado no
     // mesmo balde geravam um substituto só, e a marca regravada nele
     // excluiria também quem devia refletir (ou a ausência dela
     // incluiria quem foi excluído).
-    const semReflexo = semReflexoDeclarado(mesh, scene);
-    const key = [mesh.material.uuid, attributeSignature(mesh.geometry), bucket,
-      mesh.renderOrder, mesh.layers.mask, mesh.frustumCulled ? 1 : 0,
+    const semReflexo = semReflexoDeclarado(mesh, scene, ancestrais);
+    // Fotografia dos campos que o grupo/substituto/remoção usam,
+    // uma única vez: reler material/geometry/renderOrder/layers/
+    // frustumCulled/userData crus rio abaixo lançava no getter
+    // hostil/mutante e derrubava o passe depois do eligible são.
+    // Ilegível vale sem prova só neste mesh (fica solto).
+    const materialFoto = lerCampoProtegido(mesh, 'material');
+    const geometriaFoto = lerCampoProtegido(mesh, 'geometry');
+    const renderOrderFoto = lerCampoProtegido(mesh, 'renderOrder');
+    const layersFoto = lerCampoProtegido(mesh, 'layers');
+    const frustumFoto = lerCampoProtegido(mesh, 'frustumCulled');
+    const userDataFoto = lerCampoProtegido(mesh, 'userData');
+    if (!materialFoto.ok || !materialFoto.valor ||
+        !geometriaFoto.ok || !geometriaFoto.valor ||
+        !renderOrderFoto.ok || !layersFoto.ok || !frustumFoto.ok ||
+        !userDataFoto.ok) continue;
+    const materialUuid = lerCampoProtegido(materialFoto.valor, 'uuid');
+    const geometriaUuid = lerCampoProtegido(geometriaFoto.valor, 'uuid');
+    const mascaraFoto = lerCampoProtegido(layersFoto.valor, 'mask');
+    const locationFoto = lerCampoProtegido(userDataFoto.valor,
+      'boas_location_id');
+    if (!materialUuid.ok || !geometriaUuid.ok || !mascaraFoto.ok ||
+        !locationFoto.ok) continue;
+    const key = [materialUuid.valor,
+      attributeSignature(geometriaFoto.valor), bucket,
+      renderOrderFoto.valor, mascaraFoto.valor,
+      frustumFoto.valor ? 1 : 0,
       semReflexo ? 'sem-reflexo' : 'com-reflexo',
       cadeiaOrdem.length
         ? cadeiaOrdem.map((g) => `${g.renderOrder}:${g.layersMask}`).join('>')
         : 'raiz'].join('|');
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ mesh, relative, cadeiaOrdem, semReflexo });
+    groups.get(key).push({ mesh, relative, cadeiaOrdem, semReflexo,
+      material: materialFoto.valor, geometry: geometriaFoto.valor,
+      geometryUuid: geometriaUuid.valor,
+      renderOrder: renderOrderFoto.valor, layersMask: mascaraFoto.valor,
+      frustumCulled: frustumFoto.valor,
+      locationId: locationFoto.valor ?? null });
+   } catch { /* mesh ilegível fica solto; vizinho são segue */ }
   }
 
-  const removed = new Set();
+  const removed = new Map();
   const additions = [];
   for (const items of groups.values()) {
     if (items.length < minGroup) continue;
-    const first = items[0].mesh;
+   // Grupo que lança (geometria congelada na esfera, clone/merge
+   // hostil) fica solto inteiro, sem derrubar os grupos sãos nem
+   // deixar stats contando substituto que não nasceu.
+   const contadoresAntes = [stats.mergedGroups, stats.instancedGroups,
+     stats.instancedMeshes];
+   try {
+    const first = items[0];
     const material = first.material;
     // Sem teto: sourceNames é a identidade pareada com sourceBoxes/
     // sourceLocationIds (janela filtra fonte por nome); truncar em 50
     // fazia a fonte 51+ cair em nome inventado e perder a fachada.
-    const sourceNames = items.map(({ mesh }) => mesh.name || '(sem nome)');
-    const caixasFonte = items.map(({ mesh, relative }) =>
-      sourceBoxOf(mesh, relative));
+    const sourceNames = items.map(({ mesh }) => nomeObjeto(mesh) || '(sem nome)');
+    const caixasFonte = items.map(({ mesh, relative, geometry }) =>
+      sourceBoxOf(mesh, relative, geometry));
     const userData = { boasRuntimeMerged: true, sourceCount: items.length,
       // Grupo inteiro marcado (a chave separou): o substituto herda a
       // exclusão do reflexo; grupo não-marcado não ganha a chave.
       ...(items[0].semReflexo ? { boasSemReflexo: true } : {}),
-      sourceNames, materialName: material.name || null,
-      sourceLocationIds: items.map(({ mesh }) => mesh.userData?.boas_location_id ?? null),
+      sourceNames, materialName: nomeObjeto(material) || null,
+      sourceLocationIds: items.map(({ locationId }) => locationId),
       // Caixas-fonte orientadas no espaco da cena do setor, compactas
       // (Float32Array, C5): janelas de fachada coletam por predio mesmo
       // depois do merge, na orientacao real da pegada (C2), sem reter um
@@ -550,7 +771,8 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
       // sourceLocationIds.
       sourceBoxes: encodeSourceBoxes(caixasFonte) };
     let replacement = null;
-    const sameGeometry = items.every(({ mesh }) => mesh.geometry.uuid === first.geometry.uuid);
+    const sameGeometry = items.every(({ geometryUuid }) =>
+      geometryUuid === first.geometryUuid);
     // Geometria idêntica só instancia com base ortogonal em todos os
     // itens; um cisalhado no grupo manda o grupo inteiro p/ merge
     // (normal correta, mesmo 1 draw call, sourceBoxes intactas).
@@ -571,11 +793,12 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
       items.forEach(({ relative }, index) => replacement.setMatrixAt(index, relative));
       replacement.instanceMatrix.needsUpdate = true;
       replacement.computeBoundingSphere?.();
-      replacement.name = `instanced runtime ${stats.sector} ${material.name || 'material'} x${items.length}`;
+      replacement.name = `instanced runtime ${stats.sector} ${nomeObjeto(material) || 'material'} x${items.length}`;
       stats.instancedGroups++;
       stats.instancedMeshes += items.length;
     } else {
-      const clones = items.map(({ mesh, relative }) => cloneParaMerge(mesh, relative));
+      const clones = items.map(({ geometry, relative }) =>
+        cloneParaMerge(geometry, relative));
       const merged = mergeGeometries(clones, false);
       clones.forEach((geometry) => geometry.dispose());
       if (!merged) continue;
@@ -590,11 +813,11 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
       }
       merged.boundingSphere = uniao.getBoundingSphere(new THREE.Sphere());
       replacement = new THREE.Mesh(merged, material);
-      replacement.name = `merged runtime ${stats.sector} ${material.name || 'material'} x${items.length}`;
+      replacement.name = `merged runtime ${stats.sector} ${nomeObjeto(material) || 'material'} x${items.length}`;
       stats.mergedGroups++;
     }
     replacement.renderOrder = first.renderOrder;
-    replacement.layers.mask = first.layers.mask;
+    replacement.layers.mask = first.layersMask;
     replacement.frustumCulled = first.frustumCulled;
     replacement.userData = userData;
     // Grupos ancestrais com ordem própria: o substituto nasce sob
@@ -606,9 +829,16 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     // ordem exatamente para as mesmas câmeras.
     let node = replacement;
     const cadeiaOrdem = items[0].cadeiaOrdem;
-    const redundante = cadeiaOrdem.length === 1 && scene.isGroup &&
-      cadeiaOrdem[0].renderOrder === scene.renderOrder &&
-      cadeiaOrdem[0].layersMask === scene.layers.mask;
+    const cenaEhGrupo = lerCampoProtegido(scene, 'isGroup');
+    const cenaOrdem = lerCampoProtegido(scene, 'renderOrder');
+    const cenaLayers = lerCampoProtegido(scene, 'layers');
+    const cenaMascara = cenaLayers.ok
+      ? lerCampoProtegido(cenaLayers.valor, 'mask')
+      : { ok: false, valor: undefined };
+    const redundante = cadeiaOrdem.length === 1 && cenaEhGrupo.ok &&
+      cenaEhGrupo.valor && cenaOrdem.ok && cenaMascara.ok &&
+      cadeiaOrdem[0].renderOrder === cenaOrdem.valor &&
+      cadeiaOrdem[0].layersMask === cenaMascara.valor;
     if (!redundante) {
       for (let i = cadeiaOrdem.length - 1; i >= 0; i--) {
         const wrapper = new THREE.Group();
@@ -620,13 +850,16 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
       }
     }
     additions.push(node);
-    for (const { mesh } of items) removed.add(mesh);
+    for (const item of items) removed.set(item.mesh, item);
+   } catch {
+     [stats.mergedGroups, stats.instancedGroups, stats.instancedMeshes] =
+       contadoresAntes;
+   }
   }
 
   if (!additions.length) {
     stats.skipped = 'sem-grupo';
-    scene.userData.instancing = stats;
-    return stats;
+    return registrarStats();
   }
   // C5: contagens pré-computadas (O(R)) — antes additions.some +
   // [...removed].filter por mesh removido era O(R²) com alocação no
@@ -638,27 +871,30 @@ export function optimizeSectorScene(scene, entry = {}, options = {}) {
     });
   }
   const removedGeometryUse = new Map();
-  for (const mesh of removed) {
-    removedGeometryUse.set(mesh.geometry.uuid,
-      (removedGeometryUse.get(mesh.geometry.uuid) || 0) + 1);
+  for (const item of removed.values()) {
+    removedGeometryUse.set(item.geometryUuid,
+      (removedGeometryUse.get(item.geometryUuid) || 0) + 1);
   }
   const disposedGeometries = new Set();
-  for (const mesh of removed) {
-    mesh.removeFromParent();
+  for (const [mesh, item] of removed) {
+    try { mesh.removeFromParent(); } catch { /* já fora/sem pai legível */ }
     // Só descarta geometria original fundida e sem outro usuário na cena;
-    // geometria de InstancedMesh continua viva na instância.
-    if (!additionGeometries.has(mesh.geometry) &&
-        !disposedGeometries.has(mesh.geometry) &&
-        geometryUse.get(mesh.geometry.uuid) <= removedGeometryUse.get(mesh.geometry.uuid)) {
-      disposedGeometries.add(mesh.geometry);
-      mesh.geometry.dispose();
+    // geometria de InstancedMesh continua viva na instância. Com
+    // geometria ilegível em algum mesh do setor não há prova de
+    // uso exclusivo: não descarta nenhuma.
+    if (!geometriaIlegivel &&
+        !additionGeometries.has(item.geometry) &&
+        !disposedGeometries.has(item.geometry) &&
+        geometryUse.get(item.geometryUuid) <=
+          removedGeometryUse.get(item.geometryUuid)) {
+      disposedGeometries.add(item.geometry);
+      try { item.geometry.dispose(); } catch { /* descarte contido */ }
     }
   }
   for (const object of additions) scene.add(object);
   stats.removedMeshes = removed.size;
   stats.meshesAfter = stats.meshesBefore - removed.size + additions.length;
-  scene.userData.instancing = stats;
-  return stats;
+  return registrarStats();
 }
 
 export function aggregateInstancingStats(statsList) {
@@ -671,7 +907,14 @@ export function aggregateInstancingStats(statsList) {
   // segura >= 0 soma; o resto vale o ausente declarado (0), e
   // stats ilegível (getter que lança) é pulado sem derrubar o
   // snapshot. Lista que não é array vale vazia.
-  for (const stats of Array.isArray(statsList) ? statsList : []) {
+  // Lista revogada/length hostil lançava na checagem/iterador e
+  // índice hostil idem: ilegível vale vazia/ausente, stats são ao
+  // lado segue somando.
+  const totalStats = listaLegivel(statsList) === true
+    ? (comprimentoLista(statsList) ?? 0) : 0;
+  for (let indiceStats = 0; indiceStats < totalStats; indiceStats++) {
+    let stats;
+    try { stats = statsList[indiceStats]; } catch { continue; }
     let enabled;
     try { enabled = stats?.enabled; } catch { continue; }
     if (enabled !== true) continue;

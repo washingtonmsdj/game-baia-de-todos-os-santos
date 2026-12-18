@@ -5,8 +5,15 @@
 // sprite redondo procedural no fragmento. THREE injetado (duck-typed,
 // como slope-map/campo-costa): testável em Node sem renderer.
 import {
-  CANDIDATE_SUBMERSO, validateSubmerso, gerarParticulasSubmersas,
+  resolverConfigSubmerso, gerarParticulasSubmersas,
 } from './submerso-core.mjs';
+
+// Leitura protegida da fronteira do adaptador (opções/update/câmera):
+// getter hostil vale ausente declarado, uma leitura por campo — o
+// núcleo já fotografa a config; faltava a casca não reler o cru.
+const lerCampoParticulas = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return undefined; }
+};
 
 const vertexShader = /* glsl */`
 uniform float uTempo;
@@ -61,8 +68,10 @@ void main() {
 `;
 
 export function criarParticulasSubmersas(THREE, opcoes) {
-  const { config = CANDIDATE_SUBMERSO } = opcoes ?? {};
-  const cfg = validateSubmerso(config).ok ? config : CANDIDATE_SUBMERSO;
+  // Só a fotografia resolvida pelo núcleo é consumida (uniformes,
+  // geração e snapshot): config mutante não troca approved/
+  // particulas entre validar e publicar.
+  const cfg = resolverConfigSubmerso(lerCampoParticulas(opcoes, 'config'));
   const p = cfg.particulas;
   const dados = gerarParticulasSubmersas(cfg);
   const geometry = new THREE.BufferGeometry();
@@ -101,7 +110,9 @@ export function criarParticulasSubmersas(THREE, opcoes) {
   // tempo: relógio da água (congela junto no A/B); cameraPos: {x,y,z}
   // ou [x,y,z]; blend: fogBlend do runtime (0 superfície, 1 submerso).
   function update(opcoes) {
-    const { tempo = 0, cameraPos = null, blend = 0 } = opcoes ?? {};
+    const tempo = lerCampoParticulas(opcoes, 'tempo') ?? 0;
+    const cameraPos = lerCampoParticulas(opcoes, 'cameraPos') ?? null;
+    const blend = lerCampoParticulas(opcoes, 'blend') ?? 0;
     // Dispose é terminal (mesma régua do reflexo/runtime da água):
     // update tardio não ressuscita o Points sobre geometria/material
     // já descartados nem volta a declarar draw call no snapshot.
@@ -119,8 +130,11 @@ export function criarParticulasSubmersas(THREE, opcoes) {
     material.uniforms.uTempo.value = Number.isFinite(tempo)
       && Number.isFinite(Math.fround(tempo)) ? tempo : 0;
     material.uniforms.uBlend.value = blendAtual;
-    const cam = Array.isArray(cameraPos)
-      ? cameraPos : [cameraPos?.x, cameraPos?.y, cameraPos?.z];
+    let ehArray = false;
+    try { ehArray = Array.isArray(cameraPos); } catch { ehArray = false; }
+    const cam = ehArray
+      ? [0, 1, 2].map((i) => lerCampoParticulas(cameraPos, i))
+      : ['x', 'y', 'z'].map((c) => lerCampoParticulas(cameraPos, c));
     // every() pula buraco de array esparso e array curto ([x,y])
     // passava: set() misturava câmera nova com a antiga (ou gravava
     // undefined no uniforme). Só os 3 índices, lidos por posição.
@@ -149,8 +163,10 @@ export function criarParticulasSubmersas(THREE, opcoes) {
     disposed = true;
     blendAtual = 0;
     object.visible = false;
-    geometry.dispose?.();
-    material.dispose?.();
+    // Cada descarte protegido: geometry que lança não vaza o
+    // material (dispose é terminal, não há segunda tentativa).
+    try { geometry.dispose?.(); } catch { /* segue p/ o material */ }
+    try { material.dispose?.(); } catch { /* terminal declarado */ }
   }
 
   return { object, update, snapshot, dispose };

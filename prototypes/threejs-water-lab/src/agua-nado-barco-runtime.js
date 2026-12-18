@@ -1,7 +1,7 @@
 // Adaptador Three.js — copiar para prototypes/threejs-water-lab/src/
 // Não substitui UrbanPlayer: sobrepõe água/nado/barco ao corpo físico existente.
 import * as THREE from 'three';
-import {createWaterMesh,sampleWaterHeight,setHaloFoamYield,setWaterPalette,setCoastField,setWake,setWaterSkyGradient,setUnderwaterBlend,setCorrentesVisuais} from './water.js';
+import {createWaterMesh,sampleWaterHeight,setHaloFoamYield,setWaterPalette,setCoastField,setWake,setWaterSkyGradient,setUnderwaterBlend,setCorrentesVisuais,setQualidadeEfeitosAgua} from './water.js';
 import {CANDIDATE_SUBMERSO,validateSubmerso,corComAbsorcao,transmitanciaOlho,anguloCriticoRad} from './submerso-core.mjs';
 import {criarParticulasSubmersas} from './particulas-submersas.mjs';
 import {CANDIDATE_RAIOS_LENTE,validateRaiosLente} from './raios-lente-core.mjs';
@@ -27,6 +27,7 @@ import {instalarUnlockPorGesto} from './audioBus.js';
 import {CANDIDATE_COASTLINE_DISTANCE,validateCoastlineDistance} from './distancia-coastline-core.mjs';
 import {CANDIDATE_SHORE_EDGE,validateShoreEdge,createShoreMargin} from './borda-cais-core.mjs';
 import {mensagemDeErro} from './erroCore.mjs';
+import {CAMPO_ILEGIVEL,campoEvento,ligarOuvinte,desligarOuvinte} from './dialogoFoco.js';
 import {normalizarRumo} from './avatarAnimCore.js';
 import {COORD_MAX_M} from './geometriaQuadCore.mjs';
 
@@ -96,13 +97,13 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   // direção absurda/zero zerava o sol e elevação 1e308 ia p/ caústicas/
   // espuma. Fonte viva que lança idem: cai no padrão declarado.
   const resolverCeu=()=>{let e=null;try{e=typeof ceuFonte==='function'?ceuFonte():ceuFonte;}catch{e=null;}
-    return validarEstadoCeu(e).ok?e:estadoCeu();};
+    const v=validarEstadoCeu(e);return v.ok?v.estado:estadoCeu();};
   // C14: update() roda por substep de fisica (ate 15x/frame lento);
   // uniform+gradiente so reaplicam quando a chave do estado muda.
   // definirCeu troca a fonte e forca reaplicacao (chave zerada).
   let chaveSolCeu=null;
   const aplicarSolCeu=()=>{const e=resolverCeu();
-    const chave=[e.clima,e.elevacaoDeg,e.azimuteDeg,...e.direcaoSol].join('|');
+    const chave=[e.clima,e.elevacaoDeg,e.azimuteDeg,e.corSol,...e.direcaoSol].join('|');
     if(chave!==chaveSolCeu){chaveSolCeu=chave;
       mesh.material.uniforms.uSunDirection?.value.set(e.direcaoSol[0],e.direcaoSol[1],e.direcaoSol[2]).normalize();
       setWaterSkyGradient(mesh,e);}
@@ -469,9 +470,35 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const definirPodeInteragir=(fn)=>{if(disposed)return false;podeInteragirFn=typeof fn==='function'?fn:null;if(!interacaoPermitida())keys.clear();return interacaoPermitida();};
   const aoTeclaBaixo=(e)=>{
     if(disposed||!interacaoPermitida())return;
-    keys.add(e.code);
-    if(e.code==='KeyR')aboard=false; // saída de emergência: reset não volta ao barco
-    if(e.code==='KeyF'&&player&&!e.repeat){const [x,,z]=player.feet;
+    // Mesma fronteira de teclado do jogador/veículo (SSOT
+    // dialogoFoco): atalho com Ctrl/Meta/Alt é do navegador/SO, não
+    // comando — Ctrl+F (buscar na página) embarcava/desembarcava e
+    // Ctrl+R saía do barco; campo editável retém a tecla e botão do
+    // HUD focado retém Space/Enter (ativação nativa, sem subir o
+    // nado junto). Campo ilegível não derruba o handler global nem
+    // inventa comando, flag coagida ('false' truthy) não bloqueia a
+    // tecla sã, modificador/alvo ilegível bloqueia fail-closed e
+    // repeat ilegível não prova primeiro aperto do F.
+    const modificadores=['ctrlKey','metaKey','altKey']
+      .map(campo=>campoEvento(e,campo));
+    if(modificadores.some(v=>v===CAMPO_ILEGIVEL||v===true))return;
+    const alvo=campoEvento(e,'target');
+    if(alvo===CAMPO_ILEGIVEL)return;
+    let tag=null;
+    if(alvo){
+      const editavel=campoEvento(alvo,'isContentEditable');
+      tag=campoEvento(alvo,'tagName');
+      if(editavel===CAMPO_ILEGIVEL||tag===CAMPO_ILEGIVEL
+        ||editavel===true
+        ||['INPUT','SELECT','TEXTAREA'].includes(tag))return;
+    }
+    const codigo=campoEvento(e,'code');
+    if(typeof codigo!=='string')return;
+    if(tag==='BUTTON'&&['Space','Enter'].includes(codigo))return;
+    keys.add(codigo);
+    if(codigo==='KeyR')aboard=false; // saída de emergência: reset não volta ao barco
+    const repeat=codigo==='KeyF'?campoEvento(e,'repeat'):null;
+    if(codigo==='KeyF'&&player&&repeat!==CAMPO_ILEGIVEL&&repeat!==true){const [x,,z]=player.feet;
       if(aboard){const spot=pontoDesembarque();
         if(!spot){embarkBlock='desembarque-sem-ponto-valido';}
         else{aboard=false;embarkBlock=null;
@@ -482,20 +509,38 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
         if(chk.canEmbark){aboard=true;embarkBlock=null;}
         else embarkBlock=chk.blockedByLand?'embarque-bloqueado-por-terra':'embarque-longe-do-barco';}}
   };
-  const aoTeclaCima=(e)=>keys.delete(e.code);
+  const aoTeclaCima=(e)=>{
+    if(disposed)return;
+    const codigo=campoEvento(e,'code');
+    // Soltura ilegível limpa tudo: W preso aceleraria o barco p/ sempre.
+    if(typeof codigo==='string')keys.delete(codigo);
+    else keys.clear();
+  };
   const aoBlur=()=>keys.clear(); // tecla presa não fica no barco p/ sempre
-  addEventListener('keydown',aoTeclaBaixo);
-  addEventListener('keyup',aoTeclaCima);
-  addEventListener('blur',aoBlur);
+  // Registro pela mesma régua: ouvinte global/documento hostil ou
+  // quebrado vale sem aquele ouvinte declarado, não derruba a
+  // criação; documento capturado p/ remover do mesmo alvo. Trocar
+  // de aba não dispara blur e o keyup solto fora nunca chega: sem
+  // limpar na visibilidade (como jogador/veículo), voltar p/ a aba
+  // encontrava o W preso e o barco acelerava sozinho.
+  const documentoBruto=campoEvento(globalThis,'document');
+  const documentoOuvinte=documentoBruto
+    &&(typeof documentoBruto==='object'
+      ||typeof documentoBruto==='function')?documentoBruto:null;
+  ligarOuvinte(globalThis,'keydown',aoTeclaBaixo);
+  ligarOuvinte(globalThis,'keyup',aoTeclaCima);
+  ligarOuvinte(globalThis,'blur',aoBlur);
+  ligarOuvinte(documentoOuvinte,'visibilitychange',aoBlur);
   // C5: dispose completo — listeners, rAF adaptativo, cena, GPU,
   // reflexo/partículas/raios/áudio e registro de caústicas/espuma.
   const dispose=()=>{
     if(disposed)return false;
     disposed=true;
     adaptiveEnabled=false;adaptiveMotivo='descartado';
-    removeEventListener('keydown',aoTeclaBaixo);
-    removeEventListener('keyup',aoTeclaCima);
-    removeEventListener('blur',aoBlur);
+    desligarOuvinte(globalThis,'keydown',aoTeclaBaixo);
+    desligarOuvinte(globalThis,'keyup',aoTeclaCima);
+    desligarOuvinte(globalThis,'blur',aoBlur);
+    desligarOuvinte(documentoOuvinte,'visibilitychange',aoBlur);
     keys.clear();
     if(adaptiveRafId!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(adaptiveRafId);
     adaptiveRafId=null;
@@ -588,6 +633,14 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   }
   return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return {...reflection.snapshot,adaptive:adaptiveSnapshot()}},get reflectionAdaptive(){return adaptiveSnapshot()},sampleReflectionFps,setReflectionAdaptive,setTimeFrozen,
     setWaterPalette:(opts)=>disposed?false:setWaterPalette(mesh,opts),
+    // Forças por tier dos efeitos Reddit 1/3/4 (SSOT TIERS_CEU):
+    // integrador chama junto do aplicarTierCeu, manual/adaptativo.
+    definirQualidadeEfeitos:(tier)=>disposed?false:setQualidadeEfeitosAgua(mesh,tier),
+    // Fotografia, nunca o snapshot vivo (mesma régua do
+    // aplicarTierCeu/current/boatSpawn): mutar o retorno não
+    // declara força fora da tabela nem approved:true por cima
+    // do uniforme do tier aplicado.
+    get qualidadeEfeitos(){const q=mesh.userData.qualidadeEfeitos;return q&&typeof q==='object'?{...q}:null},
     get waterPalette(){return {fresnelCap:mesh.material.uniforms.uFresnelCap.value,
       reflectTint:[mesh.material.uniforms.uReflectTint.value.x,
         mesh.material.uniforms.uReflectTint.value.y,

@@ -163,7 +163,17 @@ html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}body{background:#
 /* Acessibilidade (varredura a11y/pt-BR): foco visivel tambem fora do
    menu inicial (acoes do HUD, pausa, ajuda, diagnostico) — antes so
    .menu-* tinha outline proprio e o resto dependia do padrao do
-   navegador sobre fundo escuro. Movimento reduzido cobre as barras
-   de boot/objetivo, nao so a do menu. */
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+   navegador sobre fundo escuro. A lista espelha os focaveis do trap
+   (dialogoFoco): link de creditos (a[href]), textarea, contenteditable
+   e painel [tabindex] tambem recebem o foco pelo Tab e ficavam so com
+   o outline padrao. Movimento reduzido cobre as barras de
+   boot/objetivo, nao so a do menu. */
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible,a[href]:focus-visible,summary:focus-visible,[contenteditable]:not([contenteditable="false"]):focus-visible,[tabindex]:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.boot-barra span,.objetivo-trilho span{transition:none}}
+/* Acoes do HUD em viewport estreita/zoom: a fileira tem ~400px, nao
+   quebrava (flex sem wrap) e ainda encolhia com scale(.92) — em
+   360px o botao Pausa saia cortado da tela (body overflow:hidden),
+   inalcançavel pelo toque. Quebra em duas linhas dentro da
+   viewport, sem escala (alvo de toque inteiro), e o diagnostico
+   desce p/ nao cobrir a segunda linha. */
+@media(max-width:700px){.actions{flex-wrap:wrap;max-width:calc(100vw - 20px);transform:none}.hud details:has(>#diagnostics){top:142px}}

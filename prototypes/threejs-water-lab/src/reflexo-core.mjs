@@ -24,9 +24,11 @@ export const CANDIDATE_WATER_REFLECTION = Object.freeze({
   roughness: 0.14,       // espalha o glitter do sol (0=espelho)
   fadeStartM: 260,       // além disso o planar perde p/ o céu (resolução)
   fadeEndM: 950,
-  skyZenith: [0.30, 0.52, 0.78],
-  skyHorizon: [0.74, 0.84, 0.90],
-  sunColor: [1.0, 0.95, 0.81],
+  // Freeze fundo: arrays aninhados mutáveis invalidavam/mudavam a
+  // candidata p/ todo consumidor (mesma régua das correntes).
+  skyZenith: Object.freeze([0.30, 0.52, 0.78]),
+  skyHorizon: Object.freeze([0.74, 0.84, 0.90]),
+  sunColor: Object.freeze([1.0, 0.95, 0.81]),
 });
 
 // Planar é o custo: resolução do alvo + frequência máxima do passe.
@@ -71,6 +73,25 @@ const normalize = (v) => {
   return [s[0] / len, s[1] / len, s[2] / len];
 };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Leitura protegida campo a campo, uma única vez: getter hostil na
+// entrada/opções/config derrubava o núcleo na desestruturação crua
+// (mipBias/glitter/shouldRender lançavam), apagando os campos sãos
+// ao lado. Ilegível vale o padrão declarado do campo.
+const campo = (obj, nome, padrao) => {
+  try {
+    const v = obj?.[nome];
+    return v === undefined ? padrao : v;
+  } catch { return padrao; }
+};
+// Fotografia do vec3: índice hostil/mutante não lança nem troca a
+// direção entre validar e normalizar.
+const vec3Foto = (v) => {
+  try {
+    if (!Array.isArray(v) || v.length !== 3) return null;
+    const foto = [v[0], v[1], v[2]];
+    return foto.every(finite) ? foto : null;
+  } catch { return null; }
+};
 const smoothstep = (borda0, borda1, x) => smooth((x - borda0) / (borda1 - borda0));
 
 // Filtragem do planar (água item 5 ⭐, §2.7): constantes únicas do
@@ -87,7 +108,8 @@ export const REFLEXO_FILTRO = Object.freeze({
 // Bias de mip da amostra planar (espelho do GLSL). Sem distância
 // válida = 0 (amostra nítida, comportamento anterior).
 export function reflectionMipBias(entrada) {
-  const { distanciaM = 0, rugosidade = 0 } = entrada ?? {};
+  const distanciaM = campo(entrada, 'distanciaM', 0);
+  const rugosidade = campo(entrada, 'rugosidade', 0);
   if (!finite(distanciaM) || distanciaM < 0) return 0;
   const rug = finite(rugosidade) ? Math.max(rugosidade, 0) : 0;
   const bias = Math.log2(1 + distanciaM / REFLEXO_FILTRO.alcanceMipM)
@@ -95,27 +117,52 @@ export function reflectionMipBias(entrada) {
   return Math.min(Math.max(bias, 0), REFLEXO_FILTRO.biasMax);
 }
 
+// Fotografia única da config: validar e usar leem o mesmo fato.
+// Exportada p/ o adaptador (reflexo-three) usar a foto validada nos
+// uniformes/força, sem reler a config crua após validar (mutante
+// validava strength 0,85 e publicava 1e308 no uniforme).
+export function fotografarConfigReflexo(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  return {
+    schema: campo(doc, 'schema'),
+    approved: campo(doc, 'approved'),
+    f0: campo(doc, 'f0'),
+    strength: campo(doc, 'strength'),
+    distortion: campo(doc, 'distortion'),
+    roughness: campo(doc, 'roughness'),
+    fadeStartM: campo(doc, 'fadeStartM'),
+    fadeEndM: campo(doc, 'fadeEndM'),
+    skyZenith: vec3Foto(campo(doc, 'skyZenith')),
+    skyHorizon: vec3Foto(campo(doc, 'skyHorizon')),
+    sunColor: vec3Foto(campo(doc, 'sunColor')),
+  };
+}
+
 export function validateWaterReflection(doc) {
   const errors = [];
-  if (!doc || typeof doc !== 'object') return { ok: false, errors: ['documento ausente'] };
-  if (doc.schema !== WATER_REFLECTION_SCHEMA) errors.push(`schema esperado ${WATER_REFLECTION_SCHEMA}`);
-  if (typeof doc.approved !== 'boolean') errors.push('approved deve ser boolean');
-  if (!finite(doc.f0) || doc.f0 < 0 || doc.f0 > 0.2) errors.push('f0 deve ser 0..0,2');
-  if (!finite(doc.strength) || doc.strength <= 0 || doc.strength > 1) errors.push('strength deve ser (0,1]');
-  if (!finite(doc.distortion) || doc.distortion < 0 || doc.distortion > 0.25) errors.push('distortion deve ser 0..0,25');
-  if (!finite(doc.roughness) || doc.roughness <= 0 || doc.roughness > 1) errors.push('roughness deve ser (0,1]');
+  const foto = fotografarConfigReflexo(doc);
+  if (!foto) return { ok: false, errors: ['documento ausente'] };
+  const { schema, approved, f0, strength, distortion, roughness,
+    fadeStartM, fadeEndM } = foto;
+  if (schema !== WATER_REFLECTION_SCHEMA) errors.push(`schema esperado ${WATER_REFLECTION_SCHEMA}`);
+  if (typeof approved !== 'boolean') errors.push('approved deve ser boolean');
+  if (!finite(f0) || f0 < 0 || f0 > 0.2) errors.push('f0 deve ser 0..0,2');
+  if (!finite(strength) || strength <= 0 || strength > 1) errors.push('strength deve ser (0,1]');
+  if (!finite(distortion) || distortion < 0 || distortion > 0.25) errors.push('distortion deve ser 0..0,25');
+  if (!finite(roughness) || roughness <= 0 || roughness > 1) errors.push('roughness deve ser (0,1]');
   // Teto de sanidade (mesma régua dos demais gates da água): sem
   // ele, fadeEndM absurdo do dado (world.water_reflection) passava
   // e o planar nunca perdia p/ o céu — peso cheio a quilômetros,
   // justamente o que o fade existe p/ cortar (resolução da textura).
   // Candidato 260/950 m; teto generoso, não ajuste fino.
-  if (!finite(doc.fadeStartM) || !finite(doc.fadeEndM)
-      || doc.fadeStartM < 0 || doc.fadeEndM <= doc.fadeStartM
-      || doc.fadeEndM > 5000) {
+  if (!finite(fadeStartM) || !finite(fadeEndM)
+      || fadeStartM < 0 || fadeEndM <= fadeStartM
+      || fadeEndM > 5000) {
     errors.push('fade exige 0 <= fadeStartM < fadeEndM <= 5000');
   }
   for (const key of ['skyZenith', 'skyHorizon', 'sunColor']) {
-    if (!isVec3(doc[key]) || doc[key].some((c) => c < 0 || c > 1)) {
+    const cor = foto[key];
+    if (!cor || cor.some((c) => c < 0 || c > 1)) {
       errors.push(`${key} deve ser [r,g,b] em 0..1`);
     }
   }
@@ -123,9 +170,16 @@ export function validateWaterReflection(doc) {
 }
 
 export function qualityPreset(quality = 'medium') {
-  // Só chave própria: 'constructor'/'__proto__' herdados do Object
-  // viravam preset fantasma (truthy sem planar/resolution).
-  return Object.hasOwn(REFLECTION_QUALITY, quality)
+  // Só texto do vocabulário, mesma régua da espuma/cáusticas:
+  // objeto com toString hostil lançava na conversão p/ chave e
+  // objeto coagido ({toString:()=>'high'}) escolhia o preset mais
+  // caro (1024px/30 Hz) sem qualidade declarada — justamente no
+  // PC fraco que o tier existe p/ proteger (GTX 750 é piso, não
+  // teto: high só p/ quem declarou high). Só chave própria:
+  // 'constructor'/'__proto__' herdados do Object viravam preset
+  // fantasma (truthy sem planar/resolution).
+  return typeof quality === 'string'
+    && Object.hasOwn(REFLECTION_QUALITY, quality)
     ? REFLECTION_QUALITY[quality] : null;
 }
 
@@ -141,13 +195,15 @@ export function fresnelSchlick(cosTheta, f0 = CANDIDATE_WATER_REFLECTION.f0) {
 // halo do sol. É o fallback quando não há textura planar (off, longe,
 // fora do frustum espelhado) e o fundo que o planar modula.
 export function skyReflectionColor(reflectDir, opcoes) {
-  const {
-    sunDirection = [0.35, 0.84, 0.42], sunElevationDeg = 57,
-    config = CANDIDATE_WATER_REFLECTION, cores = null,
-  } = opcoes ?? {};
-  if (!isVec3(reflectDir) || !validateWaterReflection(config).ok) return [0, 0, 0];
-  const r = normalize(reflectDir);
-  const sun = isVec3(sunDirection) ? normalize(sunDirection) : null;
+  const sunDirection = campo(opcoes, 'sunDirection', [0.35, 0.84, 0.42]);
+  const sunElevationDeg = campo(opcoes, 'sunElevationDeg', 57);
+  const config = campo(opcoes, 'config', CANDIDATE_WATER_REFLECTION);
+  const cores = campo(opcoes, 'cores', null);
+  const dirFoto = vec3Foto(reflectDir);
+  if (!dirFoto || !validateWaterReflection(config).ok) return [0, 0, 0];
+  const r = normalize(dirFoto);
+  const sunFoto = vec3Foto(sunDirection);
+  const sun = sunFoto ? normalize(sunFoto) : null;
   if (!r) return [0, 0, 0];
   // Gradiente compartilhado com o domo (visualLife/ceu-core): MESMA
   // fórmula do fragmento do céu e do shader da água — horizonte ->
@@ -155,28 +211,32 @@ export function skyReflectionColor(reflectDir, opcoes) {
   // smoothstep(-0,08;0,16;h). `cores` = {zenite,horizonte,quente}
   // em [r,g,b] 0..1 (quem chama converte do estadoCeu); sem cores,
   // o par do config com quente = horizonte (gradiente de 2 cores).
-  const corOk = (v, padrao) => (isVec3(v) ? v.map(clamp01) : padrao);
-  const zenite = corOk(cores?.zenite, config.skyZenith);
-  const horizonte = corOk(cores?.horizonte, config.skyHorizon);
-  const quente = corOk(cores?.quente, horizonte);
+  const corOk = (v, padrao) => { const f = vec3Foto(v); return f ? f.map(clamp01) : padrao; };
+  const zenite = corOk(campo(cores, 'zenite'), vec3Foto(campo(config, 'skyZenith')));
+  const horizonte = corOk(campo(cores, 'horizonte'), vec3Foto(campo(config, 'skyHorizon')));
+  const quente = corOk(campo(cores, 'quente'), horizonte);
+  const sunColor = vec3Foto(campo(config, 'sunColor'));
+  if (!zenite || !horizonte || !sunColor) return [0, 0, 0];
   const h = r[1];
   const tTopo = smoothstep(0.02, 0.55, h);
   const tQuente = smoothstep(-0.08, 0.16, h);
-  const daylight = smooth((sunElevationDeg + 4) / 34); // noite apaga
+  const daylight = smooth(((finite(sunElevationDeg) ? sunElevationDeg : 57) + 4) / 34); // noite apaga
   const halo = sun ? Math.pow(Math.max(dot(r, sun), 0), 24) * 0.55 : 0;
   return [0, 1, 2].map((i) => clamp01(
     ((quente[i] + ((horizonte[i] + (zenite[i] - horizonte[i]) * tTopo) - quente[i]) * tQuente)
-      + config.sunColor[i] * halo) * (0.12 + 0.88 * daylight),
+      + sunColor[i] * halo) * (0.12 + 0.88 * daylight),
   ));
 }
 
 // Glitter do sol: GGX simplificado sobre o half-vector. Rugosidade
 // maior espalha e enfraquece o caminho de luz na baía.
 export function sunGlitter(entrada) {
-  const { normal, viewDir, sunDirection = [0.35, 0.84, 0.42],
-    roughness = CANDIDATE_WATER_REFLECTION.roughness } = entrada ?? {};
-  if (![normal, viewDir, sunDirection].every(isVec3) || !finite(roughness) || roughness <= 0) return 0;
-  const n = normalize(normal); const v = normalize(viewDir); const l = normalize(sunDirection);
+  const roughness = campo(entrada, 'roughness', CANDIDATE_WATER_REFLECTION.roughness);
+  const nFoto = vec3Foto(campo(entrada, 'normal'));
+  const vFoto = vec3Foto(campo(entrada, 'viewDir'));
+  const lFoto = vec3Foto(campo(entrada, 'sunDirection', [0.35, 0.84, 0.42]));
+  if (!nFoto || !vFoto || !lFoto || !finite(roughness) || roughness <= 0) return 0;
+  const n = normalize(nFoto); const v = normalize(vFoto); const l = normalize(lFoto);
   if (!n || !v || !l) return 0;
   const h = normalize([v[0] + l[0], v[1] + l[1], v[2] + l[2]]);
   if (!h) return 0;
@@ -199,32 +259,38 @@ export function sunGlitter(entrada) {
 // planarWeight = quanto da textura espelhada entra; skyWeight = resto
 // do reflexo analítico. Submerso não reflete a superfície por cima.
 export function reflectionWeights(entrada) {
-  const {
-    normal = [0, 1, 0], viewDir = [0, 1, 0], distanceM = 0,
-    sunElevationDeg = 57, underwaterBlend = 0,
-    quality = 'medium', config = CANDIDATE_WATER_REFLECTION,
-  } = entrada ?? {};
+  const distanceM = campo(entrada, 'distanceM', 0);
+  const sunElevationDeg = campo(entrada, 'sunElevationDeg', 57);
+  const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
+  const quality = campo(entrada, 'quality', 'medium');
+  const config = campo(entrada, 'config', CANDIDATE_WATER_REFLECTION);
   const zero = { fresnel: 0, planarWeight: 0, skyWeight: 0, distortion: 0 };
   const preset = qualityPreset(quality);
   if (!preset || !validateWaterReflection(config).ok) return zero;
-  if (!isVec3(normal) || !isVec3(viewDir)) return zero;
-  const n = normalize(normal); const v = normalize(viewDir);
+  const nFoto = vec3Foto(campo(entrada, 'normal', [0, 1, 0]));
+  const vFoto = vec3Foto(campo(entrada, 'viewDir', [0, 1, 0]));
+  if (!nFoto || !vFoto) return zero;
+  const n = normalize(nFoto); const v = normalize(vFoto);
   if (!n || !v) return zero;
   if (!finite(underwaterBlend) || !finite(sunElevationDeg)) return zero;
   const view = 1 - clamp01(underwaterBlend);
   if (view <= 0) return zero;
-  const fresnel = fresnelSchlick(dot(n, v), config.f0);
+  const cfgF0 = campo(config, 'f0'); const cfgStrength = campo(config, 'strength');
+  const cfgDistortion = campo(config, 'distortion');
+  const cfgFadeStart = campo(config, 'fadeStartM'); const cfgFadeEnd = campo(config, 'fadeEndM');
+  if (![cfgF0, cfgStrength, cfgDistortion, cfgFadeStart, cfgFadeEnd].every(finite)) return zero;
+  const fresnel = fresnelSchlick(dot(n, v), cfgF0);
   const daylight = 0.15 + 0.85 * smooth((sunElevationDeg + 4) / 34);
   const distFade = finite(distanceM)
-    ? 1 - smooth((distanceM - config.fadeStartM) / (config.fadeEndM - config.fadeStartM))
+    ? 1 - smooth((distanceM - cfgFadeStart) / (cfgFadeEnd - cfgFadeStart))
     : 0;
   const planarWeight = preset.planar
-    ? clamp01(fresnel * config.strength * distFade * view * daylight) : 0;
+    ? clamp01(fresnel * cfgStrength * distFade * view * daylight) : 0;
   return {
     fresnel,
     planarWeight,
     skyWeight: clamp01(fresnel * view * daylight - planarWeight),
-    distortion: preset.planar ? config.distortion * (0.4 + 0.6 * distFade) : 0,
+    distortion: preset.planar ? cfgDistortion * (0.4 + 0.6 * distFade) : 0,
   };
 }
 
@@ -236,13 +302,18 @@ export function reflectionWeights(entrada) {
 // longe o planar estabiliza em vez de ferver. Fora de 0..1 = fora do
 // frustum espelhado: quem chama usa o céu gradiente.
 export function distortReflectionUv(uv, slopeXZ = [0, 0], distortion = 0, distanciaM = 0) {
-  if (!Array.isArray(uv) || uv.length !== 2 || !uv.every(finite)) return null;
-  const [sx, sz] = Array.isArray(slopeXZ) ? slopeXZ : [0, 0];
+  let uvFoto; let sx; let sz;
+  try {
+    if (!Array.isArray(uv) || uv.length !== 2) return null;
+    uvFoto = [uv[0], uv[1]];
+    [sx, sz] = Array.isArray(slopeXZ) ? [slopeXZ[0], slopeXZ[1]] : [0, 0];
+  } catch { return null; }
+  if (!uvFoto.every(finite)) return null;
   const d = finite(distortion) ? distortion : 0;
   const dist = finite(distanciaM) && distanciaM > 0 ? distanciaM : 0;
   const calma = 1 / (1 + dist / REFLEXO_FILTRO.alcanceCalmaM);
-  const out = [uv[0] - (finite(sx) ? sx : 0) * d * calma,
-    uv[1] - (finite(sz) ? sz : 0) * d * calma];
+  const out = [uvFoto[0] - (finite(sx) ? sx : 0) * d * calma,
+    uvFoto[1] - (finite(sz) ? sz : 0) * d * calma];
   return out[0] >= 0 && out[0] <= 1 && out[1] >= 0 && out[1] <= 1 ? out : null;
 }
 
@@ -271,17 +342,19 @@ export function reflectionViewFactor(viewCos) {
 // câmera olhando reto para baixo (top-down) também não — ver
 // reflectionViewFactor.
 export function shouldRenderReflection(entrada) {
-  const {
-    frame = 0, quality = 'medium', cameraY = null, waterLevel = 0.35,
-    underwaterBlend = 0, viewCos = null,
-  } = entrada ?? {};
+  const frame = campo(entrada, 'frame', 0);
+  const quality = campo(entrada, 'quality', 'medium');
+  const cameraY = campo(entrada, 'cameraY', null);
+  const waterLevel = campo(entrada, 'waterLevel', 0.35);
+  const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
+  const viewCos = campo(entrada, 'viewCos', null);
   const preset = qualityPreset(quality);
   if (!preset?.planar) return false;
   if (!finite(frame) || frame < 0) return false;
   if (clamp01(underwaterBlend) > 0.02) return false;
   if (finite(cameraY) && finite(waterLevel) && cameraY <= waterLevel + 0.05) return false;
   if (reflectionViewFactor(viewCos) <= 0) return false;
-  return Math.floor(frame) % preset.updateEvery === 0;
+  return Math.floor(frame) % campo(preset, 'updateEvery') === 0;
 }
 
 // Gate do passe planar por tempo acumulado (patch lane 5 r10).
@@ -294,7 +367,10 @@ export function shouldRenderReflection(entrada) {
 export function stepReflectionTimeGate(accS, dtS, quality = 'medium') {
   // quality pode ser nome do preset ou {planar,updateHz} (gate
   // adaptativo da rodada 11 troca o Hz sem trocar o preset).
-  const preset = quality && typeof quality === 'object' ? quality : qualityPreset(quality);
+  const presetBruto = quality && typeof quality === 'object' ? quality : qualityPreset(quality);
+  const preset = presetBruto
+    ? { planar: campo(presetBruto, 'planar'), updateHz: campo(presetBruto, 'updateHz') }
+    : null;
   // Hz fora da faixa que o adaptador aceita (1..60, setUpdateHz) é
   // sem gate provado: Infinity/'15'/1e308 davam intervalo 0 e due a
   // cada substep (passe planar sem teto, o custo que o gate existe
@@ -326,15 +402,15 @@ export function stepReflectionTimeGate(accS, dtS, quality = 'medium') {
 // já pesada pelo Fresnel. O planar, quando existe, substitui a parte
 // skyWeight*... no shader; aqui é a referência testável do fallback.
 export function sampleAnalyticReflection(entrada) {
-  const {
-    normal = [0, 1, 0], viewDir = [0, 1, 0],
-    sunDirection = [0.35, 0.84, 0.42], sunElevationDeg = 57,
-    underwaterBlend = 0, quality = 'medium',
-    config = CANDIDATE_WATER_REFLECTION,
-  } = entrada ?? {};
-  if (!isVec3(normal) || !isVec3(viewDir)
-    || !validateWaterReflection(config).ok) return [0, 0, 0];
-  const n = normalize(normal); const v = normalize(viewDir);
+  const sunDirection = campo(entrada, 'sunDirection', [0.35, 0.84, 0.42]);
+  const sunElevationDeg = campo(entrada, 'sunElevationDeg', 57);
+  const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
+  const quality = campo(entrada, 'quality', 'medium');
+  const config = campo(entrada, 'config', CANDIDATE_WATER_REFLECTION);
+  const nFoto = vec3Foto(campo(entrada, 'normal', [0, 1, 0]));
+  const vFoto = vec3Foto(campo(entrada, 'viewDir', [0, 1, 0]));
+  if (!nFoto || !vFoto || !validateWaterReflection(config).ok) return [0, 0, 0];
+  const n = normalize(nFoto); const v = normalize(vFoto);
   if (!n || !v) return [0, 0, 0];
   const d = dot(n, v);
   const reflectDir = [2 * d * n[0] - v[0], 2 * d * n[1] - v[1], 2 * d * n[2] - v[2]];
@@ -342,9 +418,11 @@ export function sampleAnalyticReflection(entrada) {
     normal: n, viewDir: v, sunElevationDeg, underwaterBlend, quality, config,
   });
   const sky = skyReflectionColor(reflectDir, { sunDirection, sunElevationDeg, config });
-  const glitter = sunGlitter({ normal: n, viewDir: v, sunDirection, roughness: config.roughness });
+  const glitter = sunGlitter({ normal: n, viewDir: v, sunDirection, roughness: campo(config, 'roughness') });
+  const sunColor = vec3Foto(campo(config, 'sunColor'));
+  if (!sunColor) return [0, 0, 0];
   const w = weights.planarWeight + weights.skyWeight;
-  return [0, 1, 2].map((i) => clamp01(sky[i] * w + config.sunColor[i] * glitter * w));
+  return [0, 1, 2].map((i) => clamp01(sky[i] * w + sunColor[i] * glitter * w));
 }
 
 // Qualidade adaptativa do passe (rodada 11): degraus em volta do
@@ -370,35 +448,58 @@ export function createAdaptiveReflectionState(nivel = 1) {
     ? Math.min(REFLECTION_ADAPTIVE_LEVELS.length - 1, Math.max(0, nivel)) : 1;
   return { nivel: n, streakBaixo: 0, streakAlto: 0, cooldown: 0, trocas: 0 };
 }
+// Tetos de sanidade do adaptativo (mesma régua do ALVO_FPS_MAX da
+// qualidade adaptativa): sem eles, cooldown 1e308 nunca expira
+// (1e308-1 === 1e308 em float) e a adaptação trava p/ sempre,
+// cfg com avaliações/limiar absurdos nunca desce/sobe, e FPS
+// 1e308 subia o degrau sem FPS medido nenhum. Tetos generosos:
+// avaliação é janela de ~2 s, 100 avaliações/cooldown já são
+// minutos de confirmação; contagem de estado idem.
+export const REFLECTION_ADAPTIVE_FPS_MAX = 1000;
+const ADAPTIVE_CONTAGEM_MAX = 10000;
+const ADAPTIVE_AVALIACOES_MAX = 100;
+
 export function stepAdaptiveReflection(state, fps, cfg = REFLECTION_ADAPTIVE) {
   // Estado/cfg corrompidos não envenenam nem travam: nivel fora da
   // tabela devolvia nivel undefined (runtime quebrava no snapshot),
   // streak/cooldown NaN congelavam a adaptação p/ sempre e cfg
   // null lançava. Saneia campo a campo sobre os padrões SSOT.
-  const contagem = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
-  const base = createAdaptiveReflectionState(state?.nivel);
+  const contagem = (v) => (Number.isFinite(v) && v > 0
+    ? Math.min(Math.floor(v), ADAPTIVE_CONTAGEM_MAX) : 0);
+  const base = createAdaptiveReflectionState(campo(state, 'nivel'));
   const s = {
     nivel: base.nivel,
-    streakBaixo: contagem(state?.streakBaixo),
-    streakAlto: contagem(state?.streakAlto),
-    cooldown: contagem(state?.cooldown),
-    trocas: contagem(state?.trocas),
+    streakBaixo: contagem(campo(state, 'streakBaixo')),
+    streakAlto: contagem(campo(state, 'streakAlto')),
+    cooldown: contagem(campo(state, 'cooldown')),
+    trocas: contagem(campo(state, 'trocas')),
   };
-  const limiar = (v, padrao) => (finite(v) && v > 0 ? v : padrao);
-  const avaliacoes = (v, padrao) => (Number.isInteger(v) && v > 0 ? v : padrao);
+  const limiar = (v, padrao) => (finite(v) && v > 0
+    && v <= REFLECTION_ADAPTIVE_FPS_MAX ? v : padrao);
+  const avaliacoes = (v, padrao) => (Number.isInteger(v) && v > 0
+    && v <= ADAPTIVE_AVALIACOES_MAX ? v : padrao);
+  const cooldownCfg = campo(cfg, 'cooldownAvaliacoes',
+    REFLECTION_ADAPTIVE.cooldownAvaliacoes);
   cfg = {
-    desceAbaixoFps: limiar(cfg?.desceAbaixoFps, REFLECTION_ADAPTIVE.desceAbaixoFps),
-    sobeAcimaFps: limiar(cfg?.sobeAcimaFps, REFLECTION_ADAPTIVE.sobeAcimaFps),
-    avaliacoesPDescer: avaliacoes(cfg?.avaliacoesPDescer, REFLECTION_ADAPTIVE.avaliacoesPDescer),
-    avaliacoesPSubir: avaliacoes(cfg?.avaliacoesPSubir, REFLECTION_ADAPTIVE.avaliacoesPSubir),
-    cooldownAvaliacoes: contagem(cfg?.cooldownAvaliacoes ?? REFLECTION_ADAPTIVE.cooldownAvaliacoes),
+    desceAbaixoFps: limiar(campo(cfg, 'desceAbaixoFps'), REFLECTION_ADAPTIVE.desceAbaixoFps),
+    sobeAcimaFps: limiar(campo(cfg, 'sobeAcimaFps'), REFLECTION_ADAPTIVE.sobeAcimaFps),
+    avaliacoesPDescer: avaliacoes(campo(cfg, 'avaliacoesPDescer'), REFLECTION_ADAPTIVE.avaliacoesPDescer),
+    avaliacoesPSubir: avaliacoes(campo(cfg, 'avaliacoesPSubir'), REFLECTION_ADAPTIVE.avaliacoesPSubir),
+    cooldownAvaliacoes: Number.isInteger(cooldownCfg) && cooldownCfg >= 0
+      && cooldownCfg <= ADAPTIVE_AVALIACOES_MAX
+      ? cooldownCfg : REFLECTION_ADAPTIVE.cooldownAvaliacoes,
   };
   if (cfg.sobeAcimaFps <= cfg.desceAbaixoFps) {
     cfg.desceAbaixoFps = REFLECTION_ADAPTIVE.desceAbaixoFps;
     cfg.sobeAcimaFps = REFLECTION_ADAPTIVE.sobeAcimaFps;
   }
   const nivelAtual = REFLECTION_ADAPTIVE_LEVELS[s.nivel];
-  if (!finite(fps) || fps <= 0) return { state: s, mudou: false, nivel: nivelAtual };
+  // FPS acima do teto de sanidade não é medição (mesma régua do
+  // piso de frame da qualidade adaptativa): amostra inválida não
+  // move nada, em vez de contar janela boa e subir o degrau.
+  if (!finite(fps) || fps <= 0 || fps > REFLECTION_ADAPTIVE_FPS_MAX) {
+    return { state: s, mudou: false, nivel: nivelAtual };
+  }
   // Durante o cooldown a janela e ignorada (streak nao acumula):
   // senao streak+cooldown expirando juntos sobem na 3a janela.
   if (s.cooldown > 0) { s.cooldown -= 1; return { state: s, mudou: false, nivel: nivelAtual }; }

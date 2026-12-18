@@ -3,6 +3,8 @@
 // Contrato: vetor em m/s no plano XZ do runtime (X,Z,-Y), maré modula
 // intensidade/direção; fora de zona = zero (sem corrente inventada).
 
+import { ehLista } from './geometriaQuadCore.mjs';
+
 export const CURRENT_SCHEMA = 'boas/water-currents-v1';
 const TAU = Math.PI * 2;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -18,6 +20,12 @@ const smooth = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
 // período 1e308/0,001 s virava fator/nível sem sentido físico.
 // Coordenada usa o mesmo teto da coastline (cidade + baía).
 export const CORRENTE_LIMITES = Object.freeze({
+  // Contagem de zonas: o sampler roda por frame e o vetor base é
+  // assado por texel do campo-costa — zones esparsa/proxy com
+  // length de dezenas de milhões travava boot/frame/bake no laço
+  // (sonda: >10 s sem retornar). Candidato tem 1 zona; 256 é folga
+  // de sobra p/ canais da baía inteira.
+  zonasMax: 256,
   coordMaxM: 50000,
   extensaoZonaMaxM: 5000,
   featherMaxM: 1000,
@@ -28,29 +36,58 @@ export const CORRENTE_LIMITES = Object.freeze({
 });
 const coordOk = (v) => Number.isFinite(v)
   && Math.abs(v) <= CORRENTE_LIMITES.coordMaxM;
-const parCoordOk = (v) => Array.isArray(v) && v.length >= 2
-  && coordOk(v[0]) && coordOk(v[1]);
+// Teto único de iteração sobre zones (validador, sampler e, via
+// CORRENTE_LIMITES, maré/bake visuais): length declarado absurdo
+// nunca vira laço absurdo; o validador reprova acima do teto e os
+// consumidores diretos param nele (defesa em profundidade).
+const totalZonas = (total) => (Number.isInteger(total) && total > 0
+  ? Math.min(total, CORRENTE_LIMITES.zonasMax) : 0);
+// Leitura protegida campo a campo, uma única vez: getter hostil vale
+// ilegível (sentinela, distinto de ausente) e reprova/ignora nomeado,
+// sem derrubar validador/sampler/maré nem apagar o campo são ao lado;
+// getter mutante não valida um valor e usa outro.
+const ILEGIVEL = Symbol('ilegivel');
+const ler = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return ILEGIVEL; }
+};
+// ehLista (SSOT geometriaQuadCore): Array.isArray cru lança em proxy
+// revogado — zones/zona/bounds/direction/tide revogados derrubavam
+// validador, sampler e maré com TypeError em vez de valerem
+// malformados ignorados/reprovados nomeados. length idem: lido
+// protegido e fotografado, nunca cru no laço/conferência.
+const lerPar = (v) => (ehLista(v)
+  ? [ler(v, 0), ler(v, 1)] : null);
+const parCoordOk = (v) => {
+  const par = lerPar(v);
+  return par !== null && coordOk(par[0]) && coordOk(par[1]);
+};
 
 function falloff(zone, x, z) {
   // Feather presente mas absurdo/ilegível reprova a zona (fail-closed),
   // não cai no padrão inventando outra forma de falloff.
-  if (zone.feather_m != null && !(Number.isFinite(zone.feather_m)
-      && zone.feather_m > 0
-      && zone.feather_m <= CORRENTE_LIMITES.featherMaxM)) return 0;
-  const feather = Number.isFinite(zone.feather_m) && zone.feather_m > 0
-    ? Math.max(0.001, zone.feather_m) : 8;
-  if (zone.shape === 'circle') {
-    if (!parCoordOk(zone.center) || !Number.isFinite(zone.radius_m)
-        || zone.radius_m <= 0
-        || zone.radius_m > CORRENTE_LIMITES.extensaoZonaMaxM / 2) return 0;
-    const d = Math.hypot(x - zone.center[0], z - zone.center[1]);
-    if (d >= zone.radius_m) return 0;
-    return smooth((zone.radius_m - d) / feather);
+  const featherM = ler(zone, 'feather_m');
+  if (featherM != null && !(Number.isFinite(featherM)
+      && featherM > 0
+      && featherM <= CORRENTE_LIMITES.featherMaxM)) return 0;
+  const feather = Number.isFinite(featherM) && featherM > 0
+    ? Math.max(0.001, featherM) : 8;
+  const shape = ler(zone, 'shape');
+  if (shape === 'circle') {
+    const centro = lerPar(ler(zone, 'center'));
+    const raio = ler(zone, 'radius_m');
+    if (!centro || !coordOk(centro[0]) || !coordOk(centro[1])
+        || !Number.isFinite(raio)
+        || raio <= 0
+        || raio > CORRENTE_LIMITES.extensaoZonaMaxM / 2) return 0;
+    const d = Math.hypot(x - centro[0], z - centro[1]);
+    if (d >= raio) return 0;
+    return smooth((raio - d) / feather);
   }
-  if (zone.shape === 'rect') {
-    if (!Array.isArray(zone.bounds) || zone.bounds.length !== 4
-        || !zone.bounds.every(coordOk)) return 0;
-    const [minX, minZ, maxX, maxZ] = zone.bounds;
+  if (shape === 'rect') {
+    const bounds = ler(zone, 'bounds');
+    if (!ehLista(bounds) || ler(bounds, 'length') !== 4) return 0;
+    const [minX, minZ, maxX, maxZ] = [0, 1, 2, 3].map((i) => ler(bounds, i));
+    if (![minX, minZ, maxX, maxZ].every(coordOk)) return 0;
     if (maxX - minX > CORRENTE_LIMITES.extensaoZonaMaxM
         || maxZ - minZ > CORRENTE_LIMITES.extensaoZonaMaxM) return 0;
     if (x < minX || x > maxX || z < minZ || z > maxZ) return 0;
@@ -70,30 +107,39 @@ function falloff(zone, x, z) {
 // reverse próprio passava até no validador.
 export function mareValida(tide) {
   if (tide == null) return true;
-  if (typeof tide !== 'object' || Array.isArray(tide)) return false;
-  const period = tide.period_s ?? 21600; // ~6h semidiurna
-  const phase0 = tide.phase0 ?? 0;
+  if (typeof tide !== 'object' || ehLista(tide)) return false;
+  const period = ler(tide, 'period_s') ?? 21600; // ~6h semidiurna
+  const phase0 = ler(tide, 'phase0') ?? 0;
+  const reverse = ler(tide, 'reverse');
   return Number.isFinite(period)
     && period >= CORRENTE_LIMITES.periodoMareMinS
     && period <= CORRENTE_LIMITES.periodoMareMaxS
     && Number.isFinite(phase0)
     && Math.abs(phase0) <= CORRENTE_LIMITES.faseMareMaxRad
-    && (tide.reverse == null || typeof tide.reverse === 'boolean');
+    && (reverse == null || typeof reverse === 'boolean');
 }
 
 // Maré malformada/tempo não-finito = fator 0 (sem corrente): nunca
 // NaN, que envenenaria a deriva do barco/nadador no runtime.
 export function tideFactor(tide, t_s) {
   if (tide == null) return 1;
-  if (!mareValida(tide) || !Number.isFinite(t_s)) return 0;
-  const period = tide.period_s ?? 21600;
-  const phase0 = tide.phase0 ?? 0;
+  if (typeof tide !== 'object' || ehLista(tide)
+      || !Number.isFinite(t_s)) return 0;
+  // Fotografia única: o validado é o usado (mutante não troca a maré).
+  const foto = {
+    period_s: ler(tide, 'period_s'),
+    phase0: ler(tide, 'phase0'),
+    reverse: ler(tide, 'reverse'),
+  };
+  if (!mareValida(foto)) return 0;
+  const period = foto.period_s ?? 21600;
+  const phase0 = foto.phase0 ?? 0;
   const s = Math.sin(TAU * (t_s / Math.max(1, period)) + phase0);
-  return tide.reverse ? s : 0.5 + 0.5 * s;
+  return foto.reverse === true ? s : 0.5 + 0.5 * s;
 }
 
-const parFinito = (v) => Array.isArray(v) && v.length >= 2
-  && Number.isFinite(v[0]) && Number.isFinite(v[1]);
+const parFinito = (par) => par !== null
+  && Number.isFinite(par[0]) && Number.isFinite(par[1]);
 
 // Zona que o sampler de fato pode amostrar (sem id/maré: id é
 // identidade do dado e maré malformada tem semântica própria de
@@ -102,29 +148,32 @@ const parFinito = (v) => Array.isArray(v) && v.length >= 2
 // inválidos é ignorada pelo gameplay e pelo vetor assado, então
 // também não pode roubar fator/nível da maré de uma zona válida.
 export function zonaCorrenteAmostravel(zone) {
-  if (!zone || typeof zone !== 'object' || Array.isArray(zone)) return false;
-  if (!parFinito(zone.direction)
-    || !Number.isFinite(zone.speed_m_s) || zone.speed_m_s < 0
-    || zone.speed_m_s > CORRENTE_LIMITES.velocidadeMaxMS) return false;
-  const escala = Math.max(Math.abs(zone.direction[0]),
-    Math.abs(zone.direction[1]));
+  if (!zone || typeof zone !== 'object' || ehLista(zone)) return false;
+  const direcao = lerPar(ler(zone, 'direction'));
+  const velocidade = ler(zone, 'speed_m_s');
+  if (!parFinito(direcao)
+    || !Number.isFinite(velocidade) || velocidade < 0
+    || velocidade > CORRENTE_LIMITES.velocidadeMaxMS) return false;
+  const escala = Math.max(Math.abs(direcao[0]), Math.abs(direcao[1]));
   if (!(escala > 0)
-    || escala * Math.hypot(zone.direction[0] / escala,
-      zone.direction[1] / escala) < 1e-6) return false;
-  if (zone.feather_m != null && !(Number.isFinite(zone.feather_m)
-      && zone.feather_m > 0
-      && zone.feather_m <= CORRENTE_LIMITES.featherMaxM)) return false;
-  if (zone.shape === 'circle') {
-    return parCoordOk(zone.center)
-      && Number.isFinite(zone.radius_m) && zone.radius_m > 0
-      && zone.radius_m <= CORRENTE_LIMITES.extensaoZonaMaxM / 2;
+    || escala * Math.hypot(direcao[0] / escala,
+      direcao[1] / escala) < 1e-6) return false;
+  const featherM = ler(zone, 'feather_m');
+  if (featherM != null && !(Number.isFinite(featherM)
+      && featherM > 0
+      && featherM <= CORRENTE_LIMITES.featherMaxM)) return false;
+  const shape = ler(zone, 'shape');
+  if (shape === 'circle') {
+    const raio = ler(zone, 'radius_m');
+    return parCoordOk(ler(zone, 'center'))
+      && Number.isFinite(raio) && raio > 0
+      && raio <= CORRENTE_LIMITES.extensaoZonaMaxM / 2;
   }
-  if (zone.shape === 'rect') {
-    if (!Array.isArray(zone.bounds) || zone.bounds.length !== 4) return false;
-    for (let i = 0; i < 4; i += 1) {
-      if (!coordOk(zone.bounds[i])) return false;
-    }
-    const [minX, minZ, maxX, maxZ] = zone.bounds;
+  if (shape === 'rect') {
+    const bounds = ler(zone, 'bounds');
+    if (!ehLista(bounds) || ler(bounds, 'length') !== 4) return false;
+    const [minX, minZ, maxX, maxZ] = [0, 1, 2, 3].map((i) => ler(bounds, i));
+    if (![minX, minZ, maxX, maxZ].every(coordOk)) return false;
     return minX < maxX && minZ < maxZ
       && maxX - minX <= CORRENTE_LIMITES.extensaoZonaMaxM
       && maxZ - minZ <= CORRENTE_LIMITES.extensaoZonaMaxM;
@@ -134,48 +183,66 @@ export function zonaCorrenteAmostravel(zone) {
 
 export function validateCurrents(doc) {
   const errors = [];
-  if (!doc || doc.schema !== CURRENT_SCHEMA) errors.push('schema');
+  if (!doc || ler(doc, 'schema') !== CURRENT_SCHEMA) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata sem
   // gate humano; ausente segue dado antigo, presente só booleano.
-  if (doc?.approved !== undefined && typeof doc.approved !== 'boolean') {
+  const approved = ler(doc, 'approved');
+  if (approved !== undefined && typeof approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
-  if (doc?.zones != null && !Array.isArray(doc.zones)) errors.push('zones');
+  const zones = ler(doc, 'zones');
+  if (zones != null && !ehLista(zones)) errors.push('zones');
   const ids = new Set();
-  for (const [i, z] of (Array.isArray(doc?.zones) ? doc.zones : []).entries()) {
+  const lista = ehLista(zones) ? zones : [];
+  const total = ler(lista, 'length');
+  if (ehLista(zones) && (!Number.isInteger(total) || total < 0)
+      && !errors.includes('zones')) errors.push('zones');
+  if (Number.isInteger(total) && total > CORRENTE_LIMITES.zonasMax) {
+    errors.push(`zones acima do teto de ${CORRENTE_LIMITES.zonasMax}`);
+  }
+  for (let i = 0; i < totalZonas(total); i += 1) {
+    const z = ler(lista, i);
     if (!z || typeof z !== 'object') { errors.push(`zones[${i}]`); continue; }
     // Identidade aparada e única (mesma régua dos marcos/minimapa):
     // duas zonas com o mesmo id — inclusive ' canal ' × 'canal' —
     // passavam no gate, somavam no sampler (podendo se anular) e o
     // zonaId da maré visual não identificava zona nenhuma; id só de
     // espaços idem. Lido uma vez: getter mutante não troca a identidade.
-    const id = z.id;
+    const id = ler(z, 'id');
     const idAparado = typeof id === 'string' ? id.trim() : '';
     if (!idAparado) errors.push(`zones[${i}].id`);
     else if (ids.has(idAparado)) errors.push(`zones[${i}].id duplicado`);
     else ids.add(idAparado);
-    if (!['circle', 'rect'].includes(z.shape)) errors.push(`zones[${i}].shape`);
-    if (z.shape === 'circle'
-        && !(Number.isFinite(z.radius_m) && z.radius_m > 0
-          && z.radius_m <= CORRENTE_LIMITES.extensaoZonaMaxM / 2
-          && parCoordOk(z.center)))
+    const shape = ler(z, 'shape');
+    if (!['circle', 'rect'].includes(shape)) errors.push(`zones[${i}].shape`);
+    const raio = ler(z, 'radius_m');
+    if (shape === 'circle'
+        && !(Number.isFinite(raio) && raio > 0
+          && raio <= CORRENTE_LIMITES.extensaoZonaMaxM / 2
+          && parCoordOk(ler(z, 'center'))))
       errors.push(`zones[${i}].circle`);
-    if (z.shape === 'rect'
-        && !(Array.isArray(z.bounds) && z.bounds.length === 4
-          && z.bounds.every(coordOk)
-          && z.bounds[0] < z.bounds[2] && z.bounds[1] < z.bounds[3]
-          && z.bounds[2] - z.bounds[0] <= CORRENTE_LIMITES.extensaoZonaMaxM
-          && z.bounds[3] - z.bounds[1] <= CORRENTE_LIMITES.extensaoZonaMaxM))
+    const boundsBrutos = ler(z, 'bounds');
+    const bounds = ehLista(boundsBrutos) && ler(boundsBrutos, 'length') === 4
+      ? [0, 1, 2, 3].map((j) => ler(boundsBrutos, j)) : null;
+    if (shape === 'rect'
+        && !(bounds && bounds.every(coordOk)
+          && bounds[0] < bounds[2] && bounds[1] < bounds[3]
+          && bounds[2] - bounds[0] <= CORRENTE_LIMITES.extensaoZonaMaxM
+          && bounds[3] - bounds[1] <= CORRENTE_LIMITES.extensaoZonaMaxM))
       errors.push(`zones[${i}].bounds`);
-    if (!parFinito(z.direction) || Math.hypot(z.direction[0], z.direction[1]) < 1e-6)
+    const direcao = lerPar(ler(z, 'direction'));
+    if (!parFinito(direcao)
+        || Math.hypot(direcao[0], direcao[1]) < 1e-6)
       errors.push(`zones[${i}].direction`);
-    if (!(Number.isFinite(z.speed_m_s) && z.speed_m_s >= 0
-        && z.speed_m_s <= CORRENTE_LIMITES.velocidadeMaxMS))
+    const velocidade = ler(z, 'speed_m_s');
+    if (!(Number.isFinite(velocidade) && velocidade >= 0
+        && velocidade <= CORRENTE_LIMITES.velocidadeMaxMS))
       errors.push(`zones[${i}].speed_m_s fora 0..3 (jogável)`);
-    if (z.feather_m != null && !(Number.isFinite(z.feather_m)
-        && z.feather_m > 0 && z.feather_m <= CORRENTE_LIMITES.featherMaxM))
+    const featherM = ler(z, 'feather_m');
+    if (featherM != null && !(Number.isFinite(featherM)
+        && featherM > 0 && featherM <= CORRENTE_LIMITES.featherMaxM))
       errors.push(`zones[${i}].feather_m`);
-    if (!mareValida(z.tide)) errors.push(`zones[${i}].tide`);
+    if (!mareValida(ler(z, 'tide'))) errors.push(`zones[${i}].tide`);
   }
   return { ok: errors.length === 0, errors };
 }
@@ -191,7 +258,11 @@ export const CORRENTE_CAP_SEGURANCA_MS = 2.5;
 export function sampleCurrent(doc, x, z, t_s = 0) {
   let vx = 0, vz = 0;
   if (!Number.isFinite(x) || !Number.isFinite(z)) return { vx, vz, speed: 0 };
-  for (const zone of Array.isArray(doc?.zones) ? doc.zones : []) {
+  const zones = ler(doc, 'zones');
+  const lista = ehLista(zones) ? zones : [];
+  const total = ler(lista, 'length');
+  for (let i = 0; i < totalZonas(total); i += 1) {
+    const zone = ler(lista, i);
     // Zona fora do contrato amostrável é malformada, não corrente
     // saturada/revertida: velocidade fora de 0..3, direção nula e
     // geometria/feather inválidos não contribuem — gameplay e vetor
@@ -204,14 +275,17 @@ export function sampleCurrent(doc, x, z, t_s = 0) {
     // cru transborda p/ Infinity e componente/Infinity zerava a
     // corrente inteira (gameplay e vetor visual assado) de dado
     // aceito pelo gate. Escala é só magnitude: o rumo não muda.
-    const escala = Math.max(Math.abs(zone.direction[0]),
-      Math.abs(zone.direction[1]));
+    const direcao = lerPar(ler(zone, 'direction'));
+    if (!parFinito(direcao)) continue;
+    const escala = Math.max(Math.abs(direcao[0]), Math.abs(direcao[1]));
     if (!(escala > 0)) continue;
-    const ux = zone.direction[0] / escala;
-    const uz = zone.direction[1] / escala;
+    const ux = direcao[0] / escala;
+    const uz = direcao[1] / escala;
     const norma = Math.hypot(ux, uz);
     if (escala * norma < 1e-6) continue;
-    const speed = zone.speed_m_s * w * tideFactor(zone.tide, t_s);
+    const velocidade = ler(zone, 'speed_m_s');
+    if (!Number.isFinite(velocidade)) continue;
+    const speed = velocidade * w * tideFactor(ler(zone, 'tide'), t_s);
     if (!Number.isFinite(speed)) continue;
     vx += (ux / norma) * speed;
     vz += (uz / norma) * speed;
@@ -238,16 +312,18 @@ export function sampleCurrent(doc, x, z, t_s = 0) {
 // gigante (aba oculta/engasgo) — 2,5 m/s × 3600 s = 7.650 m no barco.
 const FATOR_DERIVA = { swim: 1, dive: 0.7, boat: 0.85 };
 export function driftForMode(mode, current, dt_s) {
-  const factor = Object.hasOwn(FATOR_DERIVA, mode) ? FATOR_DERIVA[mode] : 0;
-  if (!Number.isFinite(current?.vx) || !Number.isFinite(current?.vz)
+  const factor = typeof mode === 'string' && Object.hasOwn(FATOR_DERIVA, mode)
+    ? FATOR_DERIVA[mode] : 0;
+  let vx = ler(current, 'vx');
+  let vz = ler(current, 'vz');
+  if (!Number.isFinite(vx) || !Number.isFinite(vz)
       || !Number.isFinite(dt_s) || dt_s <= 0)
     return { dx: 0, dz: 0, factor };
   const passo = Math.min(dt_s, 0.25);
   // Normalização escalada pelo maior componente: hypot cru de vetor
   // extremo transborda p/ Infinity e cap/Infinity zerava a deriva em
   // vez de saturar preservando o rumo.
-  const escala = Math.max(Math.abs(current.vx), Math.abs(current.vz));
-  let { vx, vz } = current;
+  const escala = Math.max(Math.abs(vx), Math.abs(vz));
   if (escala > 0) {
     const ux = vx / escala;
     const uz = vz / escala;
@@ -262,14 +338,17 @@ export function driftForMode(mode, current, dt_s) {
 
 // Dado inicial candidato (NÃO aprovado): canal da baía em frente ao
 // waterfront, direção ao longo da costa; validar com spawn/píer B56 e
-// passe visual antes de promover a production.json.
-export const CANDIDATE_CURRENTS = {
+// passe visual antes de promover a production.json. Congelado fundo
+// (mesma régua dos candidatos irmãos): importador mutando approved/
+// zona/bounds/direção/maré promovia a candidata e mudava a corrente
+// de todo consumidor em silêncio, com o validador ainda verde.
+export const CANDIDATE_CURRENTS = Object.freeze({
   schema: CURRENT_SCHEMA,
   approved: false,
-  zones: [{
+  zones: Object.freeze([Object.freeze({
     id: 'canal-waterfront-candidato', shape: 'rect',
-    bounds: [-700, -260, -180, 420], feather_m: 60,
-    direction: [0.25, 1], speed_m_s: 0.55,
-    tide: { period_s: 21600, phase0: 0, reverse: true },
-  }],
-};
+    bounds: Object.freeze([-700, -260, -180, 420]), feather_m: 60,
+    direction: Object.freeze([0.25, 1]), speed_m_s: 0.55,
+    tide: Object.freeze({ period_s: 21600, phase0: 0, reverse: true }),
+  })]),
+});

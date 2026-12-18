@@ -34,51 +34,100 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const suave = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-export function validateRaiosLente(doc) {
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// núcleos irmãos da água): getter hostil/mutante na config, na
+// entrada ou no estado derrubava o núcleo inteiro ou validava um
+// valor e usava outro. Campo ilegível vale ausente — no gate isso
+// reprova nomeado (approved ilegível idem, via sentinela: ausente
+// segue dado antigo, ilegível não é ausente) e o consumidor cai no
+// candidato declarado; são ao lado segue valendo.
+const ler = (obj, campo, ilegivel = undefined) => {
+  try { return obj?.[campo]; } catch { return ilegivel; }
+};
+
+// Exportada p/ o adaptador Three usar a mesma fotografia validada
+// (reler a config crua após o gate deixava mutante trocar caixa/
+// gotas/approved e hostil derrubar a criação/snapshot).
+export const fotografarConfigRaiosLente = (doc) => {
+  const r = ler(doc, 'raios');
+  const l = ler(doc, 'lente');
+  return {
+    schema: ler(doc, 'schema'),
+    approved: ler(doc, 'approved', 'ilegivel'),
+    enabled: ler(doc, 'enabled'),
+    raios: {
+      quantidade: ler(r, 'quantidade'),
+      caixaM: ler(r, 'caixaM'),
+      comprimentoM: ler(r, 'comprimentoM'),
+      larguraM: ler(r, 'larguraM'),
+      alphaMax: ler(r, 'alphaMax'),
+      profundidadeMaxM: ler(r, 'profundidadeMaxM'),
+      elevacaoMinDeg: ler(r, 'elevacaoMinDeg'),
+    },
+    lente: {
+      duracaoS: ler(l, 'duracaoS'),
+      intensidadeMax: ler(l, 'intensidadeMax'),
+      gotas: ler(l, 'gotas'),
+    },
+  };
+};
+
+function validarFoto(doc) {
   const errors = [];
-  if (!doc || doc.schema !== RAIOS_LENTE_SCHEMA) errors.push('schema');
+  if (doc.schema !== RAIOS_LENTE_SCHEMA) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata no
   // snapshot sem gate humano; ausente segue dado antigo (régua
   // da borda-cais), presente só vale booleano de verdade.
-  if (doc?.approved !== undefined && typeof doc.approved !== 'boolean') {
+  if (doc.approved !== undefined && typeof doc.approved !== 'boolean') {
     errors.push('approved deve ser boolean');
   }
-  if (typeof doc?.enabled !== 'boolean') errors.push('enabled não-boolean');
-  const r = doc?.raios;
-  if (!r || !Number.isInteger(r.quantidade) || r.quantidade < 0 || r.quantidade > 16) {
+  if (typeof doc.enabled !== 'boolean') errors.push('enabled não-boolean');
+  const r = doc.raios;
+  if (!Number.isInteger(r.quantidade) || r.quantidade < 0 || r.quantidade > 16) {
     errors.push('raios.quantidade fora 0..16');
   }
-  if (!finite(r?.caixaM) || r.caixaM < 8 || r.caixaM > 90) errors.push('raios.caixaM fora 8..90');
-  if (!finite(r?.comprimentoM) || r.comprimentoM <= 0 || r.comprimentoM > 40) {
+  if (!finite(r.caixaM) || r.caixaM < 8 || r.caixaM > 90) errors.push('raios.caixaM fora 8..90');
+  if (!finite(r.comprimentoM) || r.comprimentoM <= 0 || r.comprimentoM > 40) {
     errors.push('raios.comprimentoM fora (0,40]');
   }
-  if (!finite(r?.larguraM) || r.larguraM <= 0 || r.larguraM > 8) errors.push('raios.larguraM fora (0,8]');
-  if (!finite(r?.alphaMax) || r.alphaMax < 0 || r.alphaMax > 0.6) errors.push('raios.alphaMax fora 0..0.6');
-  if (!finite(r?.profundidadeMaxM) || r.profundidadeMaxM <= 0 || r.profundidadeMaxM > 30) {
+  if (!finite(r.larguraM) || r.larguraM <= 0 || r.larguraM > 8) errors.push('raios.larguraM fora (0,8]');
+  if (!finite(r.alphaMax) || r.alphaMax < 0 || r.alphaMax > 0.6) errors.push('raios.alphaMax fora 0..0.6');
+  if (!finite(r.profundidadeMaxM) || r.profundidadeMaxM <= 0 || r.profundidadeMaxM > 30) {
     errors.push('raios.profundidadeMaxM fora (0,30]');
   }
-  if (!finite(r?.elevacaoMinDeg) || r.elevacaoMinDeg < 0 || r.elevacaoMinDeg > 60) {
+  if (!finite(r.elevacaoMinDeg) || r.elevacaoMinDeg < 0 || r.elevacaoMinDeg > 60) {
     errors.push('raios.elevacaoMinDeg fora 0..60');
   }
-  const l = doc?.lente;
-  if (!finite(l?.duracaoS) || l.duracaoS <= 0 || l.duracaoS > 4) errors.push('lente.duracaoS fora (0,4]');
-  if (!finite(l?.intensidadeMax) || l.intensidadeMax < 0 || l.intensidadeMax > 1) {
+  const l = doc.lente;
+  if (!finite(l.duracaoS) || l.duracaoS <= 0 || l.duracaoS > 4) errors.push('lente.duracaoS fora (0,4]');
+  if (!finite(l.intensidadeMax) || l.intensidadeMax < 0 || l.intensidadeMax > 1) {
     errors.push('lente.intensidadeMax fora 0..1');
   }
-  if (!l || !Number.isInteger(l.gotas) || l.gotas < 0 || l.gotas > 400) {
+  if (!Number.isInteger(l.gotas) || l.gotas < 0 || l.gotas > 400) {
     errors.push('lente.gotas fora 0..400');
   }
   return { ok: errors.length === 0, errors };
 }
 
-const configOk = (config) => (validateRaiosLente(config).ok ? config : CANDIDATE_RAIOS_LENTE);
+export function validateRaiosLente(doc) {
+  return validarFoto(fotografarConfigRaiosLente(doc));
+}
+
+// O config validado é a fotografia usada: reler o original depois
+// do gate deixava getter mutante trocar caixa/alpha/duração.
+const configOk = (config) => {
+  const foto = fotografarConfigRaiosLente(config);
+  return validarFoto(foto).ok ? foto : CANDIDATE_RAIOS_LENTE;
+};
 
 // Intensidade global dos raios 0..alphaMax: produto de blend submerso
 // (mesmo fogBlend do item 7 — fonte única), sol alto o bastante e
 // olho raso o bastante. Desligado/noite/fundo/superfície = 0 exato,
 // que é o que mantém o custo zero fora da condição.
 export function intensidadeRaios(entrada, config = CANDIDATE_RAIOS_LENTE) {
-  const { blend = 0, elevacaoDeg = 0, profundidadeOlhoM = 0 } = entrada ?? {};
+  const blend = ler(entrada, 'blend') ?? 0;
+  const elevacaoDeg = ler(entrada, 'elevacaoDeg') ?? 0;
+  const profundidadeOlhoM = ler(entrada, 'profundidadeOlhoM') ?? 0;
   const cfg = configOk(config);
   if (!cfg.enabled || cfg.raios.quantidade === 0) return 0;
   if (!finite(blend) || !finite(elevacaoDeg) || !finite(profundidadeOlhoM)) return 0;
@@ -93,7 +142,7 @@ export function intensidadeRaios(entrada, config = CANDIDATE_RAIOS_LENTE) {
 // inclinação pelo sol são do vertex shader; aqui a distribuição.
 export function gerarAncorasRaios(config = CANDIDATE_RAIOS_LENTE, semente = 0x9A105) {
   const { quantidade, caixaM, larguraM } = configOk(config).raios;
-  let estado = (semente >>> 0) || 1;
+  let estado = (finite(semente) ? (semente >>> 0) : 0) || 1;
   const rand = () => { // mulberry32, mesmo gerador do submerso-core
     estado = (estado + 0x6D2B79F5) >>> 0;
     let z = estado;
@@ -126,7 +175,8 @@ export function posicaoAncora(ancora, cameraPos, config = CANDIDATE_RAIOS_LENTE)
     const rel = (((a - c) % caixaM) + caixaM * 1.5) % caixaM - caixaM / 2;
     return finite(rel) ? c + rel : c;
   };
-  return [eixo(ancora?.x, cameraPos?.[0]), eixo(ancora?.z, cameraPos?.[2])];
+  return [eixo(ler(ancora, 'x'), ler(cameraPos, 0)),
+    eixo(ler(ancora, 'z'), ler(cameraPos, 2))];
 }
 
 // Alpha de um raio no fragmento (espelho da conta do shader): véu
@@ -153,14 +203,15 @@ export function registrarTransicaoLente(estado, submerso, tempoS) {
   const agora = finite(tempoS) ? tempoS : 0;
   // Booleano estrito: 'false' (URL/save) é truthy e declarava
   // submerso — emergência de verdade nunca disparava a lente.
-  const era = estado?.submerso === true;
+  const era = ler(estado, 'submerso') === true;
+  const emergiuEmS = ler(estado, 'emergiuEmS') ?? null;
   const eh = submerso === true;
   return {
     submerso: eh,
     // Re-mergulhar dentro da janela apaga o envelope: gota na lente
     // é da transição p/ fora — submerso de novo, o overlay seguia
     // desenhando por cima da cena submersa até duracaoS vencer.
-    emergiuEmS: eh ? null : (era ? agora : (estado?.emergiuEmS ?? null)),
+    emergiuEmS: eh ? null : (era ? agora : emergiuEmS),
   };
 }
 
@@ -171,9 +222,10 @@ export function intensidadeLente(estado, tempoS, config = CANDIDATE_RAIOS_LENTE)
   if (!cfg.enabled || cfg.lente.gotas === 0) return 0;
   // Estado manual incoerente (submerso com emergência carimbada)
   // não desenha lente submersa: mesma régua da transição.
-  if (estado?.submerso === true) return 0;
-  if (!finite(tempoS) || !finite(estado?.emergiuEmS)) return 0;
-  const t = (tempoS - estado.emergiuEmS) / cfg.lente.duracaoS;
+  if (ler(estado, 'submerso') === true) return 0;
+  const emergiuEmS = ler(estado, 'emergiuEmS');
+  if (!finite(tempoS) || !finite(emergiuEmS)) return 0;
+  const t = (tempoS - emergiuEmS) / cfg.lente.duracaoS;
   if (t < 0 || t >= 1) return 0;
   return cfg.lente.intensidadeMax * suave(0, 0.08, t) * (1 - t) ** 1.35;
 }

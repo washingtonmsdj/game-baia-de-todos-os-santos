@@ -32,8 +32,17 @@ export function sampleWaterHeight(x, z, time, waterLevel = WATER_LEVEL) {
 
 export function sampleWaterNormal(x, z, time, target) {
   const { normal } = amostrarSuperficie(x, z, time);
-  const alvo = typeof target?.set === 'function' ? target : new THREE.Vector3();
-  return alvo.set(normal.x, normal.y, normal.z);
+  // Alvo ilegível (getter/set que lançam) vale ausente: a normal
+  // sã não cai junto com o recipiente do chamador.
+  const set = lerAgua(target, 'set');
+  if (typeof set === 'function') {
+    try {
+      const resultado = set.call(target, normal.x, normal.y, normal.z);
+      return resultado && (typeof resultado === 'object'
+        || typeof resultado === 'function') ? resultado : target;
+    } catch { /* cai no vetor novo abaixo */ }
+  }
+  return new THREE.Vector3(normal.x, normal.y, normal.z);
 }
 
 // Superfície completa (altura+normal+compressão do Jacobiano) p/ quem
@@ -45,8 +54,133 @@ export function sampleWaterSurface(x, z, time, waterLevel = WATER_LEVEL) {
 // 60 m: além disso a faixa rasa/espuma já é zero no shader, então o
 // valor exato não importa e o pré-filtro por bbox corta o custo.
 export const SHORE_DIST_CAP_M = 60;
+// Teto de leitura dos segmentos de margem: coastline densa real
+// fica na casa de ~150 mil; 1 milhão dá folga p/ cidade maior sem
+// deixar lista esparsa/absurda do dado travar o boot no loop.
+export const SHORE_SEGMENTS_MAX = 1_000_000;
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+
+// Fronteira única da água (criação, margem e setters): leitura
+// protegida campo a campo, uma única vez. Getter hostil derrubava
+// criação/setter com o erro cru e getter mutante validava um dado
+// e usava outro — bounds validados sãos geravam geometria NaN,
+// wake validado numa posição publicava outra e ativo mutante
+// abria o gate no shader declarando inativo no snapshot. A
+// fotografia é o dado validado E o usado; campo ilegível vale
+// ausente/inválido declarado, vizinho são segue valendo.
+const ILEGIVEL_AGUA = Symbol('ilegivel-agua');
+function lerAgua(obj, campo) {
+  try { return obj?.[campo]; } catch { return ILEGIVEL_AGUA; }
+}
+function objetoAgua(valor) {
+  return valor && (typeof valor === 'object' || typeof valor === 'function')
+    ? valor : null;
+}
+function listaAgua(valor) {
+  try { return Array.isArray(valor) ? valor : null; } catch { return null; }
+}
+function fotografarAgua(obj, campos) {
+  const foto = {};
+  for (const campo of campos) foto[campo] = lerAgua(obj, campo);
+  return foto;
+}
+// Uniformes + userData de um setter, fotografados: mesh/material/
+// uniforme ilegível reprova sem tocar em nada (antes lançava no
+// meio, com uniforme já trocado e snapshot velho).
+function destinoAgua(mesh, nomes, opcionais = []) {
+  const material = lerAgua(mesh, 'material');
+  const uniforms = objetoAgua(lerAgua(material, 'uniforms'));
+  const userData = objetoAgua(lerAgua(mesh, 'userData'));
+  if (!uniforms || !userData) return null;
+  const foto = {};
+  for (const nome of nomes) {
+    const uniforme = objetoAgua(lerAgua(uniforms, nome));
+    if (!uniforme || lerAgua(uniforme, 'value') === ILEGIVEL_AGUA) return null;
+    foto[nome] = uniforme;
+  }
+  for (const nome of opcionais) {
+    const bruto = lerAgua(uniforms, nome);
+    if (bruto === undefined) { foto[nome] = null; continue; }
+    const uniforme = objetoAgua(bruto);
+    if (!uniforme || lerAgua(uniforme, 'value') === ILEGIVEL_AGUA) return null;
+    foto[nome] = uniforme;
+  }
+  return { uniforms: foto, userData };
+}
+// Escrita transacional dos setters: captura o anterior, aplica
+// campo a campo protegido e, se qualquer escrita lançar/não
+// pegar (congelado, setter hostil), desfaz as já feitas — shader
+// e snapshot nunca divergem por setter que falhou no meio.
+// Escritas: {obj, campo, valor}, {vetor, valores} (set do three)
+// ou {cor, hex} (setHex do three).
+function aplicarAgua(escritas) {
+  const componentes = ['x', 'y', 'z', 'w'];
+  const preparadas = [];
+  for (const escrita of escritas) {
+    if (escrita.cor) {
+      const cor = objetoAgua(escrita.cor);
+      const setHex = lerAgua(cor, 'setHex');
+      const anterior = [lerAgua(cor, 'r'), lerAgua(cor, 'g'), lerAgua(cor, 'b')];
+      if (!cor || typeof setHex !== 'function'
+        || anterior.some((v) => v === ILEGIVEL_AGUA)) return false;
+      preparadas.push({ ...escrita, cor, setHex, anterior });
+    } else if (escrita.vetor) {
+      const vetor = objetoAgua(escrita.vetor);
+      const set = lerAgua(vetor, 'set');
+      if (!vetor || typeof set !== 'function') return false;
+      const chaves = componentes.slice(0, escrita.valores.length);
+      let anterior = chaves.map((chave) => lerAgua(vetor, chave));
+      if (anterior.some((v) => v === ILEGIVEL_AGUA)) return false;
+      if (!anterior.every(finite)) {
+        const v = listaAgua(lerAgua(vetor, 'v'));
+        anterior = v && lerAgua(v, 'length') >= escrita.valores.length
+          ? escrita.valores.map((_, i) => lerAgua(v, i)) : null;
+      }
+      preparadas.push({ ...escrita, vetor, set, chaves, anterior });
+    } else {
+      const obj = objetoAgua(escrita.obj);
+      const anterior = lerAgua(obj, escrita.campo);
+      if (!obj || anterior === ILEGIVEL_AGUA) return false;
+      preparadas.push({ ...escrita, obj, anterior });
+    }
+  }
+  const desfazer = (ate) => {
+    for (let i = ate - 1; i >= 0; i -= 1) {
+      const e = preparadas[i];
+      try {
+        if (e.cor) [e.cor.r, e.cor.g, e.cor.b] = e.anterior;
+        else if (e.vetor) { if (e.anterior) e.set.call(e.vetor, ...e.anterior); }
+        else e.obj[e.campo] = e.anterior;
+      } catch { /* melhor esforço: o retorno já é false */ }
+    }
+  };
+  for (let i = 0; i < preparadas.length; i += 1) {
+    const e = preparadas[i];
+    let pegou = false;
+    try {
+      if (e.cor) {
+        e.setHex.call(e.cor, e.hex);
+        pegou = [lerAgua(e.cor, 'r'), lerAgua(e.cor, 'g'), lerAgua(e.cor, 'b')]
+          .every(finite);
+      } else if (e.vetor) {
+        e.set.call(e.vetor, ...e.valores);
+        const atuais = e.chaves.map((chave) => lerAgua(e.vetor, chave));
+        if (atuais.every(finite)) {
+          pegou = atuais.every((v, j) => v === e.valores[j]);
+        } else {
+          const v = listaAgua(lerAgua(e.vetor, 'v'));
+          pegou = !v || e.valores.every((valor, j) => lerAgua(v, j) === valor);
+        }
+      } else {
+        e.obj[e.campo] = e.valor;
+        pegou = lerAgua(e.obj, e.campo) === e.valor;
+      }
+    } catch { pegou = false; }
+    if (!pegou) { desfazer(i); return false; }
+  }
+  return true;
+}
 
 // Distância de cada vértice (XZ) ao segmento de margem mais próximo,
 // com teto. Segmentos: {ax,az,bx,bz} em metros runtime — o mesmo
@@ -62,40 +196,69 @@ export function computeShoreDistances(positions, segments, cap = SHORE_DIST_CAP_
   // coastline (50 km); fora dele o segmento não existe e, sem
   // nenhum válido, o fallback declarado volta (null).
   const coordOk = (v) => finite(v) && Math.abs(v) <= 50000;
-  const segs = (Array.isArray(segments) ? segments : []).filter((s) => s
-    && coordOk(s.ax) && coordOk(s.az) && coordOk(s.bx) && coordOk(s.bz));
+  // Segmento fotografado uma vez (só campos do contrato: spread
+  // cru invocava getter de chave desconhecida): ilegível não
+  // existe, o são ao lado segue medindo.
+  const listaSegs = listaAgua(segments) ?? [];
+  const segs = [];
+  const totalSegs = lerAgua(listaSegs, 'length');
+  // Sem teto de contagem, lista esparsa com length de 50 milhões
+  // travava o boot >20 s fotografando buraco (posições já tinham
+  // teto; segmentos não). Leitura para no teto e o truncamento é
+  // declarado no retorno — válido dentro do teto segue exato,
+  // mesma régua do teto de zonas das correntes.
+  const truncado = Number.isInteger(totalSegs)
+    && totalSegs > SHORE_SEGMENTS_MAX;
+  if (Number.isInteger(totalSegs) && totalSegs >= 0) {
+    const limiteSegs = Math.min(totalSegs, SHORE_SEGMENTS_MAX);
+    for (let i = 0; i < limiteSegs; i += 1) {
+      const bruto = lerAgua(listaSegs, i);
+      // Buraco/não-objeto não é segmento (fotografar daria tudo
+      // ilegível e cairia no coordOk): pula sem custo de fotografia.
+      if (!bruto || typeof bruto !== 'object') continue;
+      const s = fotografarAgua(bruto, ['ax', 'az', 'bx', 'bz']);
+      if (coordOk(s.ax) && coordOk(s.az) && coordOk(s.bx) && coordOk(s.bz)) {
+        segs.push(s);
+      }
+    }
+  }
   if (!segs.length) return null;
   if (!finite(cap) || cap <= 0 || cap > 50000) cap = SHORE_DIST_CAP_M;
   // Posicoes nao-array-like (null/string do dado) lancavam ou
   // inventavam vertices: sem posicao provada, sem margem (null).
-  if (!positions || typeof positions.length !== 'number'
-    || !Number.isFinite(positions.length) || positions.length < 3
-    || typeof positions === 'string') return null;
-  // Bounds malformados não podem filtrar tudo em silêncio (comparação
-  // com undefined é falsa): sem bounds sãos, sem pré-filtro.
-  const boundsOk = bounds && [bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ]
-    .every(finite) && bounds.maxX >= bounds.minX && bounds.maxZ >= bounds.minZ;
+  const totalPosicoes = typeof positions === 'string'
+    ? null : lerAgua(positions, 'length');
+  if (!finite(totalPosicoes) || totalPosicoes < 3
+    || totalPosicoes > 50331648) return null;
+  // Bounds fotografados; malformados não podem filtrar tudo em
+  // silêncio (comparação com undefined é falsa): sem bounds sãos,
+  // sem pré-filtro.
+  const fotoBounds = fotografarAgua(bounds, ['minX', 'maxX', 'minZ', 'maxZ']);
+  const boundsOk = [fotoBounds.minX, fotoBounds.maxX, fotoBounds.minZ, fotoBounds.maxZ]
+    .every(finite) && fotoBounds.maxX >= fotoBounds.minX
+    && fotoBounds.maxZ >= fotoBounds.minZ;
   // Segmento a mais de `cap` de toda a malha não muda nenhum vértice
   // (ex.: oceano termina ~80 m antes da costa) — fora antes do loop.
-  const near = boundsOk ? segs.filter((s) => Math.min(s.ax, s.bx) - cap <= bounds.maxX
-    && Math.max(s.ax, s.bx) + cap >= bounds.minX
-    && Math.min(s.az, s.bz) - cap <= bounds.maxZ
-    && Math.max(s.az, s.bz) + cap >= bounds.minZ) : segs;
+  const near = boundsOk ? segs.filter((s) => Math.min(s.ax, s.bx) - cap <= fotoBounds.maxX
+    && Math.max(s.ax, s.bx) + cap >= fotoBounds.minX
+    && Math.min(s.az, s.bz) - cap <= fotoBounds.maxZ
+    && Math.max(s.az, s.bz) + cap >= fotoBounds.minZ) : segs;
   const boxes = near.map((s) => ({
-    ...s,
+    ax: s.ax, az: s.az,
     minX: Math.min(s.ax, s.bx) - cap, maxX: Math.max(s.ax, s.bx) + cap,
     minZ: Math.min(s.az, s.bz) - cap, maxZ: Math.max(s.az, s.bz) + cap,
     dx: s.bx - s.ax, dz: s.bz - s.az,
   }));
   for (const b of boxes) b.len2 = b.dx * b.dx + b.dz * b.dz;
-  const count = Math.floor(positions.length / 3);
+  const count = Math.floor(totalPosicoes / 3);
   const out = new Float32Array(count);
   let min = cap;
   for (let i = 0; i < count; i += 1) {
-    const x = positions[i * 3];
-    const z = positions[i * 3 + 2];
+    // Vértice ilegível vale longe (cap), sem derrubar os sãos.
+    const x = lerAgua(positions, i * 3);
+    const z = lerAgua(positions, i * 3 + 2);
     let best2 = cap * cap;
-    for (const b of boxes) {
+    for (const b of finite(x) && finite(z) ? boxes : []) {
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
       const t = b.len2 > 0
         ? Math.min(1, Math.max(0, ((x - b.ax) * b.dx + (z - b.az) * b.dz) / b.len2))
@@ -108,7 +271,10 @@ export function computeShoreDistances(positions, segments, cap = SHORE_DIST_CAP_
     out[i] = Math.sqrt(best2);
     if (out[i] < min) min = out[i];
   }
-  return { distances: out, segmentCount: segs.length, minDistM: min, capM: cap };
+  return {
+    distances: out, segmentCount: segs.length, minDistM: min, capM: cap,
+    truncado,
+  };
 }
 
 const vertexShader = /* glsl */`
@@ -171,6 +337,12 @@ uniform float uCorrenteAtiva;
 uniform float uChuva;
 uniform vec3 uCorReflexaoTotal;
 uniform float uBrilhoJanela;
+// Forças escaláveis por tier (Reddit itens 1/3/4, SSOT
+// TIERS_CEU em qualidadeAdaptativa.js): alta gasta cheio,
+// media reduz a força sem sumir com o efeito. 1 = cheio.
+uniform float uEspumaBandas;
+uniform float uSssCrista;
+uniform float uDitherForca;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vCrest;
@@ -267,7 +439,7 @@ void main() {
   vec3 N = normalize(vWorldNormal + vec3(-slopeDetalhe.x, 0.0, -slopeDetalhe.y));
   vec3 V = normalize(cameraPosition - vWorldPos);
   float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float fresnel = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
+  float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
   // Glitter GGX com rugosidade = base + variância aposentada (espelho
   // de rugosidadeDeVariancia/lobeGGX em slope-map.mjs): longe/rasante
   // o caminho de sol alonga em vez de virar ponto cintilante.
@@ -300,7 +472,7 @@ void main() {
   // é Beer-Lambert por canal: raso turquesa (in-scatter raso) virando
   // fundo escuro contínuo, vermelho morrendo primeiro.
   vec3 bodyProxy = mix(uDeepColor, uShallowColor,
-    clamp(.16 + N.y * .36 + micro * .10 + shoreBand * .45, 0.0, 1.0));
+    clamp(.05 + N.y * .22 + micro * .10 + shoreBand * .45, 0.0, 1.0));
   vec3 bodyBeer = (uDeepColor + (uShallowColor - uDeepColor) * optica.rgb)
     * (0.94 + micro * .10);
   vec3 body = mix(bodyProxy, bodyBeer, uCampoProfundidade);
@@ -328,12 +500,24 @@ void main() {
   // Sem halo (setor fora/quality off) uHaloFoam=0 e nada muda.
   float haloYield = mix(1.0,
     smoothstep(uHaloWidthM * .35, uHaloWidthM * 1.5, shoreDist), uHaloFoam);
-  float shoreFoam = shoreBand * smoothstep(.46, .79, foamNoise) * haloYield;
+  // Bandas animadas de lavagem (Reddit item 3): frentes de
+  // espuma viajando p/ a margem — fase pela profundidade
+  // verdadeira do fundo (posição-mundo via campo assado, não
+  // depth de tela, que degrada em ângulo rasante), quebrada
+  // pelo ruído. Sem profundidade medida, fase pela distância
+  // à margem. Força por tier: 0 = espuma anterior exata.
+  float faseBanda = mix(shoreDist, profundidade * 3.0, uCampoProfundidade);
+  float bandaLavagem = 0.5 + 0.5 * sin(
+    faseBanda * 4.5 - uTime * 2.2 + foamNoise * 6.2831);
+  float fatorBandas = mix(1.0, 0.55 + 0.45 * bandaLavagem, uEspumaBandas);
+  float shoreFoam = shoreBand * smoothstep(.46, .79, foamNoise)
+    * haloYield * fatorBandas;
   // Espuma de interseção: anel onde o fundo está a <0,35 m (estaca,
   // píer, pé do cais), quebrada pelo mesmo ruído assado e cedendo a
   // faixa interna ao halo como a espuma de margem.
   float intersecaoFoam = espumaIntersecaoMascara
-    * smoothstep(.35, .75, foamNoise) * haloYield * uCampoProfundidade;
+    * smoothstep(.35, .75, foamNoise) * haloYield * uCampoProfundidade
+    * fatorBandas;
   float foam = max(max(crestFoam, shoreFoam * .68), intersecaoFoam * .8);
   // Anéis de chuva também clareiam levemente (impacto na superfície).
   foam = max(foam, mascaraChuva * .30 * uChuva);
@@ -343,8 +527,20 @@ void main() {
   foam = max(foam, wake.x);
   body = mix(body, uShallowColor * 1.12, wake.y * .38);
   vec3 color = mix(body, reflected, fresnel * uFresnelCap);
+  // SSS de crista (Reddit item 4, Barré-Brisebois): translucidez
+  // falsa contra o sol — verde luminoso na crista vista de
+  // frente p/ o sol das 17h, que GGX+reflexo não dão. Máscara
+  // da altura/compressão que o vértice já calcula; força por
+  // tier (uSssCrista). Espuma por cima apaga (mix abaixo).
+  float mascaraCrista = clamp(vCrest + vCompressao * 2.0, 0.0, 1.0);
+  float sss = pow(max(dot(V, -uSunDirection), 0.0), 3.0)
+    * mascaraCrista * uSssCrista;
+  color += uShallowColor * uSunColor * sss * 0.55;
   color += uSunColor * sun * 2.75;
-  color = mix(color, vec3(.84, .93, .95), foam * .74);
+  // Espuma tingida pelo quente do céu (P1 2026-12-18): no entardecer
+  // ela pega o laranja do uSkyWarm em vez de branco-azulado fixo.
+  vec3 corEspuma = mix(vec3(.84, .93, .95), uSkyWarm, .38);
+  color = mix(color, corEspuma, foam * .74);
   float alphaProxy = mix(mix(.82, .985, smoothstep(0.0, 26.0, shoreDist)), .995, fresnel);
   // Com profundidade: alpha do corpo Beer-Lambert (raso transparente,
   // fundo real aparece) × soft edge (some a linha dura na interseção).
@@ -380,6 +576,13 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
+  // Dither 1/255 pós-ACES (Reddit item 1, mesmo IGN do domo em
+  // ceu-three): a superfície lisa da baía ao entardecer é
+  // gradiente puro e bandava igual ao céu. Depois do fog, que
+  // é a última mistura de cor. Força por tier (uDitherForca).
+  gl_FragColor.rgb += (fract(52.9829189 * fract(
+    dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5)
+    * (uDitherForca / 255.0);
 }
 `;
 
@@ -406,7 +609,13 @@ function obterSlopeMap() {
 const ceuPadrao = estadoCeu();
 
 export function createWaterMesh(entrada) {
-  const world = entrada && typeof entrada === 'object' ? entrada : {};
+  // Entrada fotografada campo a campo: getter hostil em qualquer
+  // campo derrubava a criação e mutante validava um bounds e
+  // gerava geometria de outro (NaN com boundsDoDado=true).
+  const world = fotografarAgua(
+    entrada && typeof entrada === 'object' ? entrada : {},
+    ['oceanBounds', 'waterLevel', 'shoreSegments', 'estadoCeu',
+      'skyGradient', 'coastField']);
   // Bounds/nível vêm do dado (manifesto settings.world, doc da costa
   // ocean_bounds_costa) sem gate rio acima: bounds invertidos/NaN/
   // 1e308 geravam geometria invertida ou 100% não-finita (água some
@@ -415,13 +624,14 @@ export function createWaterMesh(entrada) {
   // passava no check do spawn (comparação falsa). Inválido cai no
   // padrão declarado; tetos generosos (oceano candidato ~1×2,5 km,
   // nível 0,35 m; coordenada no mesmo teto de 50 km da coastline).
-  const b = world?.oceanBounds;
-  const boundsOk = Boolean(b) && [b.minX, b.maxX, b.minZ, b.maxZ].every(
+  const b = fotografarAgua(world.oceanBounds,
+    ['minX', 'maxX', 'minZ', 'maxZ']);
+  const boundsOk = [b.minX, b.maxX, b.minZ, b.maxZ].every(
     (v) => finite(v) && Math.abs(v) <= 50000)
     && b.maxX > b.minX && b.maxZ > b.minZ
     && b.maxX - b.minX <= 20000 && b.maxZ - b.minZ <= 20000;
   const bounds = boundsOk ? b : DEFAULT_OCEAN_BOUNDS;
-  const waterLevel = finite(world?.waterLevel)
+  const waterLevel = finite(world.waterLevel)
     && world.waterLevel >= -10 && world.waterLevel <= 10
     ? world.waterLevel : WATER_LEVEL;
   const width = bounds.maxX - bounds.minX;
@@ -460,18 +670,19 @@ export function createWaterMesh(entrada) {
       uHaloFoam: { value: 0 },
       uHaloWidthM: { value: 2.4 },
       uSunDirection: { value: new THREE.Vector3(0.35, 0.84, 0.42).normalize() },
-      uDeepColor: { value: new THREE.Color('#063f55') },
-      uShallowColor: { value: new THREE.Color('#13859a') },
+      uDeepColor: { value: new THREE.Color('#042f42') },
+      uShallowColor: { value: new THREE.Color('#0e6e7e') },
       // Gradiente do céu: nasce do estadoCeu padrão (dia) — mesma
       // paleta do domo; clima/hora ao vivo via setWaterSkyGradient.
       uSkyZenith: { value: new THREE.Color(ceuPadrao.corZenite) },
       uSkyHorizon: { value: new THREE.Color(ceuPadrao.corHorizonte) },
       uSkyWarm: { value: new THREE.Color(ceuPadrao.corFogQuente) },
-      uSunColor: { value: new THREE.Color('#fff2cf') },
-      // Calibracao r8/r12: padrao identico ao historico (cap .80,
-      // tint neutro); candidata suave cap .65 + tint teal leve so
-      // vira padrao com foto de costa real/playtest, nao placeholder.
-      uFresnelCap: { value: 0.80 },
+      uSunColor: { value: new THREE.Color(ceuPadrao.corSol) },
+      // P1 2026-12-18 (decisão Ordax, referência Space): cap .92 +
+      // F0 .03 p/ céu refletido mandar no rasante. Candidata antiga
+      // cap .65 + tint teal descartada (direção contrária ao visual
+      // aprovado). approved=false até aceite visual/GPU no PC.
+      uFresnelCap: { value: 0.92 },
       uReflectTint: { value: new THREE.Vector3(1, 1, 1) },
       uSlopeMap: { value: obterSlopeMap() },
       uSlopeEscala: { value: obterSlopeMap().userData.slopeMap.escalaSlope },
@@ -501,6 +712,12 @@ export function createWaterMesh(entrada) {
       uChuva: { value: 0 },
       uCorReflexaoTotal: { value: new THREE.Color(CANDIDATE_SUBMERSO.corReflexaoTotal) },
       uBrilhoJanela: { value: CANDIDATE_SUBMERSO.brilhoJanela },
+      // Forças por tier (Reddit itens 1/3/4): nascem cheias;
+      // quem aplica o tier é o integrador via
+      // setQualidadeEfeitosAgua (SSOT TIERS_CEU).
+      uEspumaBandas: { value: 1 },
+      uSssCrista: { value: 1 },
+      uDitherForca: { value: 1 },
     },
   });
   const mesh = new THREE.Mesh(geometry, material);
@@ -530,17 +747,31 @@ export function createWaterMesh(entrada) {
     mareFator: 1, nivelMareM: 0, chuva: 0, approved: false,
   };
   mesh.userData.wake = { ativo: false, carimbosVivos: 0, splashVivo: false };
+  // Congelado como o retorno do aplicarTierCeu: snapshot mutável
+  // por referência declarava força fora da tabela SSOT (99) e
+  // approved:true com o uniforme do tier media — divergência
+  // silenciosa shader x snapshot e promoção fingida da candidata.
+  mesh.userData.qualidadeEfeitos = Object.freeze({
+    espumaBandas: 1, sssCrista: 1, dither: 1, approved: false,
+  });
   mesh.userData.submerso = { blend: 0, janelaSnell: true, approved: false };
   mesh.userData.ceuGradiente = {
     zenite: ceuPadrao.corZenite, horizonte: ceuPadrao.corHorizonte,
     quente: ceuPadrao.corFogQuente, fonte: 'ceu-core:dia',
   };
-  if (world.estadoCeu || world.skyGradient) {
-    setWaterSkyGradient(mesh, world.estadoCeu ?? world.skyGradient);
+  // Campo ilegível vale ausente: o são ao lado segue valendo.
+  const estadoCeuEntrada = world.estadoCeu === ILEGIVEL_AGUA
+    ? null : world.estadoCeu;
+  const skyGradient = world.skyGradient === ILEGIVEL_AGUA
+    ? null : world.skyGradient;
+  if (estadoCeuEntrada || skyGradient) {
+    setWaterSkyGradient(mesh, estadoCeuEntrada ?? skyGradient);
   }
   // Campo já assado por quem chama (runtime monta 1×): liga na criação.
-  if (world.coastField?.field) {
-    setCoastField(mesh, world.coastField.field, world.coastField.texture ?? null);
+  const coastField = fotografarAgua(world.coastField, ['field', 'texture']);
+  if (coastField.field && coastField.field !== ILEGIVEL_AGUA) {
+    setCoastField(mesh, coastField.field,
+      coastField.texture === ILEGIVEL_AGUA ? null : coastField.texture ?? null);
   }
   return mesh;
 }
@@ -549,30 +780,83 @@ export function createWaterMesh(entrada) {
 // se há halo de verdade é o runtime (meshes foam do water-core
 // carregados + quality); aqui só uniform + registro p/ snapshot.
 export function setHaloFoamYield(mesh, active, widthM = 2.4) {
-  const u = mesh?.material?.uniforms;
-  if (!u?.uHaloFoam) return false;
+  const destino = destinoAgua(mesh, ['uHaloFoam', 'uHaloWidthM']);
+  if (!destino) return false;
+  const u = destino.uniforms;
   // Booleano estrito: 'false' é truthy e cedia a faixa interna
   // ao halo declarado desligado (uniforme e snapshot idem).
   const ativo = active === true;
-  u.uHaloFoam.value = ativo ? 1 : 0;
+  const escritas = [{ obj: u.uHaloFoam, campo: 'value', valor: ativo ? 1 : 0 }];
   // Teto da faixa é o do validateShoreFoam (widthM ≤ 30 m não é
   // margem): 1e308 ia cru ao uniforme e a cessão engolia a água
   // inteira. Fora do domínio mantém a largura anterior declarada.
   if (typeof widthM === 'number' && Number.isFinite(widthM)
     && widthM > 0 && widthM <= 30) {
-    u.uHaloWidthM.value = widthM;
+    escritas.push({ obj: u.uHaloWidthM, campo: 'value', valor: widthM });
   }
-  mesh.userData.haloFoam = ativo;
-  return true;
+  escritas.push({ obj: destino.userData, campo: 'haloFoam', valor: ativo });
+  return aplicarAgua(escritas);
 }
 
-// Paleta do refletido (calibracao r8/r12): cap do fresnel + tint do
-// refletido, validados; invalido nao mexe. Padrao .80/neutro =
-// visual historico; candidata suave .65 + tint teal leve.
+// Forças escaláveis dos efeitos Reddit itens 1/3/4 por tier de
+// qualidade (SSOT TIERS_CEU: espumaBandas/sssCrista/dither).
+// Campo ausente mantém o vigente são; vigente fora de 0..1
+// (uniforme envenenado por escrita direta: NaN/'false'/absurdo)
+// vale o nascimento cheio declarado (1) — sem isso o setter
+// parcial são era barrado p/ sempre pela conferência do NaN e
+// o campo são ao lado nunca aplicava. Campo presente fora de
+// 0..1 reprova tudo sem mexer (shader e snapshot nunca divergem).
+export function setQualidadeEfeitosAgua(mesh, opcoes) {
+  const foto = fotografarAgua(opcoes, ['espumaBandas', 'sssCrista', 'dither']);
+  const destino = destinoAgua(mesh,
+    ['uEspumaBandas', 'uSssCrista', 'uDitherForca']);
+  if (!destino) return false;
+  const mapa = [
+    ['espumaBandas', 'uEspumaBandas'],
+    ['sssCrista', 'uSssCrista'],
+    ['dither', 'uDitherForca'],
+  ];
+  const vigenteSa = (uniforme) => {
+    const valor = lerAgua(destino.uniforms[uniforme], 'value');
+    return typeof valor === 'number' && Number.isFinite(valor)
+      && valor >= 0 && valor <= 1 ? valor : 1;
+  };
+  const vigente = {
+    espumaBandas: vigenteSa('uEspumaBandas'),
+    sssCrista: vigenteSa('uSssCrista'),
+    dither: vigenteSa('uDitherForca'),
+  };
+  for (const [campo] of mapa) {
+    const valor = foto[campo];
+    if (valor === undefined) continue;
+    if (valor === ILEGIVEL_AGUA || typeof valor !== 'number'
+      || !Number.isFinite(valor) || valor < 0 || valor > 1) return false;
+    vigente[campo] = valor;
+  }
+  const escritas = mapa.map(([campo, uniforme]) => ({
+    obj: destino.uniforms[uniforme], campo: 'value', valor: vigente[campo],
+  }));
+  escritas.push({
+    obj: destino.userData,
+    campo: 'qualidadeEfeitos',
+    valor: Object.freeze({ ...vigente, approved: false }),
+  });
+  return aplicarAgua(escritas);
+}
+
+// Paleta do refletido: cap do fresnel + tint do refletido,
+// validados; invalido nao mexe. Padrao .92/neutro (P1 2026-12-18).
 export function setWaterPalette(mesh, opcoes) {
-  const { fresnelCap = null, reflectTint = null } = opcoes ?? {};
-  const u = mesh?.material?.uniforms;
-  if (!u?.uFresnelCap || !u?.uReflectTint) return false;
+  // Opções fotografadas: campo ilegível vale ausente e o são ao
+  // lado segue aplicando; tint mutante é lido 1× por componente.
+  const foto = fotografarAgua(opcoes, ['fresnelCap', 'reflectTint']);
+  const fresnelCap = foto.fresnelCap === ILEGIVEL_AGUA
+    ? null : foto.fresnelCap ?? null;
+  const reflectTint = foto.reflectTint === ILEGIVEL_AGUA
+    ? null : foto.reflectTint ?? null;
+  const destino = destinoAgua(mesh, ['uFresnelCap', 'uReflectTint']);
+  if (!destino) return false;
+  const u = destino.uniforms;
   // Validar TUDO antes de aplicar: cap válido + tint inválido
   // retornava false com o uniforme já trocado e o userData velho
   // (shader e snapshot divergindo, contra o "inválido não mexe").
@@ -583,17 +867,36 @@ export function setWaterPalette(mesh, opcoes) {
   }
   let tint = null;
   if (reflectTint !== null) {
-    tint = Array.isArray(reflectTint) ? reflectTint
-      : [reflectTint?.x, reflectTint?.y, reflectTint?.z];
-    if (tint.length !== 3 || [0, 1, 2].some((i) => typeof tint[i] !== 'number'
-      || !Number.isFinite(tint[i]) || tint[i] < 0 || tint[i] > 2)) return false;
+    const lista = listaAgua(reflectTint);
+    tint = lista
+      ? (lerAgua(lista, 'length') === 3
+        ? [lerAgua(lista, 0), lerAgua(lista, 1), lerAgua(lista, 2)] : [])
+      : [lerAgua(reflectTint, 'x'), lerAgua(reflectTint, 'y'),
+        lerAgua(reflectTint, 'z')];
+    if (tint.length !== 3 || tint.some((v) => typeof v !== 'number'
+      || !Number.isFinite(v) || v < 0 || v > 2)) return false;
   }
-  if (fresnelCap !== null) u.uFresnelCap.value = fresnelCap;
-  if (tint) u.uReflectTint.value.set(tint[0], tint[1], tint[2]);
-  mesh.userData.fresnelCap = u.uFresnelCap.value;
-  mesh.userData.reflectTint = [u.uReflectTint.value.x,
-    u.uReflectTint.value.y, u.uReflectTint.value.z];
-  return true;
+  const tintAtual = fotografarAgua(lerAgua(u.uReflectTint, 'value'),
+    ['x', 'y', 'z']);
+  // Vigente fora do domínio (uniforme envenenado por escrita
+  // direta: NaN/'false'/absurdo) vale o nascimento declarado
+  // (cap 0,92, tint neutro 1) e é regravado — sem isso o setter
+  // parcial são era barrado p/ sempre pelo irmão envenenado e o
+  // campo são nunca aplicava (mesma régua do
+  // setQualidadeEfeitosAgua).
+  const capVigente = lerAgua(u.uFresnelCap, 'value');
+  const capFinal = fresnelCap ?? (finite(capVigente)
+    && capVigente >= 0 && capVigente <= 1 ? capVigente : 0.92);
+  const tintFinal = tint ?? [tintAtual.x, tintAtual.y, tintAtual.z]
+    .map((v) => (finite(v) && v >= 0 && v <= 2 ? v : 1));
+  const escritas = [
+    { obj: u.uFresnelCap, campo: 'value', valor: capFinal },
+    { vetor: lerAgua(u.uReflectTint, 'value'), valores: tintFinal },
+  ];
+  escritas.push(
+    { obj: destino.userData, campo: 'fresnelCap', valor: capFinal },
+    { obj: destino.userData, campo: 'reflectTint', valor: [...tintFinal] });
+  return aplicarAgua(escritas);
 }
 
 // Liga o campo assado da costa (campo-costa-core) nesta malha: shoreDist
@@ -601,7 +904,13 @@ export function setWaterPalette(mesh, opcoes) {
 // cobertura de fundo medida (hasDepth) — sem fundo, nada de raso
 // inventado. texture opcional: sem ela, cria da field aqui.
 export function setCoastField(mesh, field, texture = null) {
-  const u = mesh?.material?.uniforms;
+  // uCorrenteAtiva é opcional nas malhas antigas de teste/runtime:
+  // ausente segue ausente, ilegível reprova sem mexer (snapshot
+  // declararia corrente que o shader não recebeu).
+  const destino = destinoAgua(mesh, ['uCampoCosta', 'uCampoAtivo',
+    'uCampoProfundidade', 'uCampoBounds', 'uCampoCaps'], ['uCorrenteAtiva']);
+  if (!destino) return false;
+  const u = destino.uniforms;
   // Mesma régua única da amostra/textura (campoCostaValido): a
   // conferência local antiga só olhava bounds/caps, então campo
   // manual com dado fora de RGBA8, resolução/capCorrente absurdos
@@ -610,28 +919,38 @@ export function setCoastField(mesh, field, texture = null) {
   // pulava a validação que criarTexturaCampoCosta já fazia.
   // Inválido não mexe (mesma régua dos setters irmãos).
   const valido = campoCostaValido(field);
-  if (!u?.uCampoCosta || !valido) return false;
+  if (!valido) return false;
   const { bounds } = valido;
-  const tex = texture ?? criarTexturaCampoCosta(THREE, field);
+  // Textura criada da fotografia validada, não do campo cru:
+  // mutante validava um retângulo e texturizava outro dado.
+  const tex = texture ?? criarTexturaCampoCosta(THREE, valido);
   if (!tex) return false;
-  u.uCampoCosta.value = tex;
-  u.uCampoAtivo.value = 1;
-  // Booleano estrito já na régua: 'false' (truthy) não liga
-  // Beer-Lambert/corrente sem fundo medido/corrente assada.
-  u.uCampoProfundidade.value = valido.hasDepth ? 1 : 0;
-  if (u.uCorrenteAtiva) u.uCorrenteAtiva.value = valido.hasCurrent ? 1 : 0;
-  u.uCampoBounds.value.set(bounds.minX, bounds.minZ,
-    1 / (bounds.maxX - bounds.minX), 1 / (bounds.maxZ - bounds.minZ));
-  u.uCampoCaps.value.set(valido.capDistM, valido.capDepthM);
-  mesh.userData.campoCosta = {
+  const escritas = [
+    { obj: u.uCampoCosta, campo: 'value', valor: tex },
+    { obj: u.uCampoAtivo, campo: 'value', valor: 1 },
+    // Booleano estrito já na régua: 'false' (truthy) não liga
+    // Beer-Lambert/corrente sem fundo medido/corrente assada.
+    { obj: u.uCampoProfundidade, campo: 'value',
+      valor: valido.hasDepth ? 1 : 0 },
+    { vetor: lerAgua(u.uCampoBounds, 'value'),
+      valores: [bounds.minX, bounds.minZ,
+        1 / (bounds.maxX - bounds.minX), 1 / (bounds.maxZ - bounds.minZ)] },
+    { vetor: lerAgua(u.uCampoCaps, 'value'),
+      valores: [valido.capDistM, valido.capDepthM] },
+  ];
+  if (u.uCorrenteAtiva) {
+    escritas.push({ obj: u.uCorrenteAtiva, campo: 'value',
+      valor: valido.hasCurrent ? 1 : 0 });
+  }
+  escritas.push({ obj: destino.userData, campo: 'campoCosta', valor: {
     ativo: true,
     profundidade: valido.hasDepth,
     corrente: valido.hasCurrent,
     width: valido.width, height: valido.height,
     texelM: valido.texelM, depthCoverage: valido.depthCoverage,
     segmentCount: valido.segmentCount,
-  };
-  return true;
+  } });
+  return aplicarAgua(escritas);
 }
 
 // Gradiente de céu refletido (item 5 ⭐): aceita o estado do ceu-core
@@ -641,30 +960,64 @@ export function setCoastField(mesh, field, texture = null) {
 // é o integrador (visualLife.setClima -> estadoCeu({clima}) -> aqui);
 // sem chamada, vale o dia padrão do ceu-core, nunca cor inventada.
 export function setWaterSkyGradient(mesh, cores = {}) {
-  const u = mesh?.material?.uniforms;
-  if (!u?.uSkyZenith || !u?.uSkyHorizon || !u?.uSkyWarm) return false;
-  const zenite = cores?.corZenite ?? cores?.zenite;
-  const horizonte = cores?.corHorizonte ?? cores?.horizonte;
-  const quente = cores?.corFogQuente ?? cores?.quente;
+  const destino = destinoAgua(mesh, ['uSkyZenith', 'uSkyHorizon', 'uSkyWarm'],
+    ['uSunColor']);
+  if (!destino) return false;
+  const u = destino.uniforms;
+  // Cores/schema/clima fotografados uma vez: getter hostil em
+  // schema/clima lançava depois de já trocar as cores do shader.
+  // P0 2026-12-18: corSol viaja na MESMA chave — glitter/janela de
+  // Snell seguem o corSol do estadoCeu (laranja no entardecer), não
+  // o amarelo-pálido fixo. Ausente (manual antiga) mantém o sol
+  // vigente; presente inválida não mexe em nada.
+  const foto = fotografarAgua(cores, ['corZenite', 'zenite', 'corHorizonte',
+    'horizonte', 'corFogQuente', 'quente', 'corSol', 'schema', 'clima']);
+  const zenite = foto.corZenite ?? foto.zenite;
+  const horizonte = foto.corHorizonte ?? foto.horizonte;
+  const quente = foto.corFogQuente ?? foto.quente;
+  const corSol = foto.corSol === ILEGIVEL_AGUA ? null : foto.corSol ?? null;
+  const corSolAnterior = lerAgua(
+    lerAgua(destino.userData, 'ceuGradiente'), 'corSol');
   const hexOk = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffff;
   if (![zenite, horizonte, quente].every(hexOk)) return false;
-  u.uSkyZenith.value.setHex(zenite);
-  u.uSkyHorizon.value.setHex(horizonte);
-  u.uSkyWarm.value.setHex(quente);
-  mesh.userData.ceuGradiente = {
-    zenite, horizonte, quente,
-    fonte: cores?.schema === 'boas/ceu-v1' ? `ceu-core:${cores.clima}` : 'manual',
-  };
-  return true;
+  if (corSol !== null && !hexOk(corSol)) return false;
+  const escritas = [
+    { cor: lerAgua(u.uSkyZenith, 'value'), hex: zenite },
+    { cor: lerAgua(u.uSkyHorizon, 'value'), hex: horizonte },
+    { cor: lerAgua(u.uSkyWarm, 'value'), hex: quente },
+  ];
+  if (hexOk(corSol) && u.uSunColor) {
+    escritas.push({ cor: lerAgua(u.uSunColor, 'value'), hex: corSol });
+  }
+  escritas.push(
+    { obj: destino.userData, campo: 'ceuGradiente', valor: {
+      zenite, horizonte, quente,
+      corSol: hexOk(corSol) ? corSol
+        : (hexOk(corSolAnterior) ? corSolAnterior : null),
+      fonte: foto.schema === 'boas/ceu-v1'
+        ? `ceu-core:${typeof foto.clima === 'string' ? foto.clima : 'ilegivel'}`
+        : 'manual',
+    } });
+  return aplicarAgua(escritas);
 }
 
 // Copia o snapshot do wake-core p/ os uniformes desta malha (runtime
 // chama 1×/frame; 16 vec4, custo trivial). Snapshot inativo desliga
 // o gate no shader — parado sem trilha/splash = visual anterior.
 export function setWake(mesh, snapshot) {
-  const u = mesh?.material?.uniforms;
-  if (!u?.uWakeBarco || !snapshot?.barco || !snapshot?.centro) return false;
-  const { barco, centro } = snapshot;
+  const destino = destinoAgua(mesh, ['uWakeBarco', 'uWakeParams',
+    'uWakeCentro', 'uWakeHistorico', 'uWakeSplash']);
+  if (!destino) return false;
+  const u = destino.uniforms;
+  // Snapshot fotografado campo a campo: o validado é o publicado
+  // (ativo/barco mutantes abriam gate numa posição e declaravam
+  // outra no userData; getter hostil derrubava o frame).
+  const foto = fotografarAgua(snapshot, ['ativo', 'barco', 'centro',
+    'historico', 'splash', 'carimbosVivos', 'splashVivo']);
+  const barco = fotografarAgua(foto.barco, ['x', 'z', 'heading',
+    'velocidade', 'intensidade', 'alcanceM']);
+  const centro = fotografarAgua(foto.centro, ['x', 'z', 'raioM']);
+  if (!objetoAgua(foto.barco) || !objetoAgua(foto.centro)) return false;
   // Snapshot manual/corrompido ia cru aos uniformes (NaN/1e308 em
   // posição, intensidade e raio — Infinity no float32 do shader),
   // ao contrário dos setters irmãos validados. Barco/centro sem
@@ -682,58 +1035,82 @@ export function setWake(mesh, snapshot) {
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const intensidade = clamp(barco.intensidade, 0, 1);
   const raioM = clamp(centro.raioM, 0, 50000);
-  const vec4Ok = (v) => Array.isArray(v) && v.length >= 4
-    && coordOk(v[0]) && coordOk(v[1]) && finite(v[2]) && finite(v[3]);
-  const morto = [0, 0, -1e9, 0];
-  u.uWakeBarco.value.set(barco.x, barco.z,
-    Math.sin(barco.heading), Math.cos(barco.heading));
-  u.uWakeParams.value.set(clamp(barco.velocidade, -9, 9), intensidade,
-    clamp(barco.alcanceM, 0, 64), snapshot.ativo === true ? 1 : 0);
-  u.uWakeCentro.value.set(centro.x, centro.z, raioM, 0);
-  const historico = u.uWakeHistorico.value;
-  for (let i = 0; i < historico.length; i += 1) {
-    const c = snapshot.historico?.[i];
-    const v = vec4Ok(c) ? [c[0], c[1], c[2], clamp(c[3], 0, 1)] : morto;
-    historico[i].set(v[0], v[1], v[2], v[3]);
-  }
-  const splash = snapshot.splash;
-  const s = vec4Ok(splash)
-    ? [splash[0], splash[1], splash[2], clamp(splash[3], 0, 1)] : morto;
-  u.uWakeSplash.value.set(s[0], s[1], s[2], s[3]);
-  mesh.userData.wake = {
-    ativo: snapshot.ativo === true,
-    intensidade,
-    carimbosVivos: finite(snapshot.carimbosVivos)
-      ? clamp(Math.floor(snapshot.carimbosVivos), 0, historico.length) : 0,
-    splashVivo: snapshot.splashVivo === true && vec4Ok(splash),
-    raioM,
+  const fotografarVec4 = (v) => {
+    const lista = listaAgua(v);
+    if (!lista || !(lerAgua(lista, 'length') >= 4)) return null;
+    const fotoVec = [lerAgua(lista, 0), lerAgua(lista, 1),
+      lerAgua(lista, 2), lerAgua(lista, 3)];
+    return coordOk(fotoVec[0]) && coordOk(fotoVec[1])
+      && finite(fotoVec[2]) && finite(fotoVec[3])
+      ? [fotoVec[0], fotoVec[1], fotoVec[2], clamp(fotoVec[3], 0, 1)] : null;
   };
-  return true;
+  const morto = [0, 0, -1e9, 0];
+  const historicoUniforme = listaAgua(lerAgua(u.uWakeHistorico, 'value'));
+  if (!historicoUniforme
+    || lerAgua(historicoUniforme, 'length') !== WAKE.historicoN) return false;
+  const slots = Array.from({ length: WAKE.historicoN },
+    (_, i) => lerAgua(historicoUniforme, i));
+  const historicoFoto = listaAgua(foto.historico);
+  const escritas = [
+    { vetor: lerAgua(u.uWakeBarco, 'value'),
+      valores: [barco.x, barco.z,
+        Math.sin(barco.heading), Math.cos(barco.heading)] },
+    { vetor: lerAgua(u.uWakeParams, 'value'),
+      valores: [clamp(barco.velocidade, -9, 9), intensidade,
+        clamp(barco.alcanceM, 0, 64), foto.ativo === true ? 1 : 0] },
+    { vetor: lerAgua(u.uWakeCentro, 'value'),
+      valores: [centro.x, centro.z, raioM, 0] },
+  ];
+  for (let i = 0; i < slots.length; i += 1) {
+    const c = historicoFoto ? lerAgua(historicoFoto, i) : null;
+    escritas.push({ vetor: slots[i],
+      valores: fotografarVec4(c) ?? morto });
+  }
+  const splash = fotografarVec4(foto.splash);
+  escritas.push({ vetor: lerAgua(u.uWakeSplash, 'value'),
+    valores: splash ?? morto });
+  escritas.push({ obj: destino.userData, campo: 'wake', valor: {
+    ativo: foto.ativo === true,
+    intensidade,
+    carimbosVivos: finite(foto.carimbosVivos)
+      ? clamp(Math.floor(foto.carimbosVivos), 0, slots.length) : 0,
+    splashVivo: foto.splashVivo === true && splash !== null,
+    raioM,
+  } });
+  return aplicarAgua(escritas);
 }
 
 // Blend submerso da superfície (item 7 ⭐): o runtime chama com o
 // mesmo fogBlend que governa fog/caústica/espuma — uma fonte só.
 // Blend inválido não mexe; fora de 0..1 é clampado, nunca NaN no shader.
 export function setUnderwaterBlend(mesh, blend) {
-  const u = mesh?.material?.uniforms;
-  if (!u?.uUnderwaterBlend) return false;
+  const destino = destinoAgua(mesh, ['uUnderwaterBlend']);
+  if (!destino) return false;
   if (typeof blend !== 'number' || !Number.isFinite(blend)) return false;
-  u.uUnderwaterBlend.value = Math.min(1, Math.max(0, blend));
-  mesh.userData.submerso = {
-    blend: u.uUnderwaterBlend.value, janelaSnell: true, approved: false,
-  };
-  return true;
+  const valor = Math.min(1, Math.max(0, blend));
+  return aplicarAgua([
+    { obj: destino.uniforms.uUnderwaterBlend, campo: 'value', valor },
+    { obj: destino.userData, campo: 'submerso', valor: {
+      blend: valor, janelaSnell: true, approved: false,
+    } },
+  ]);
 }
 
 // Correntes/marés/chuva visuais (item 8): o runtime chama 1×/frame
 // com estadoMare(currentsDoc, time) + chuva do clima (ceu-core).
 // Inválido não mexe; valores clampados, nunca NaN no shader.
 export function setCorrentesVisuais(mesh, opcoes) {
-  const {
-    mareFator = null, nivelMareM = null, chuva = null,
-  } = opcoes ?? {};
-  const u = mesh?.material?.uniforms;
-  if (!u?.uMareFator || !u?.uNivelMareM || !u?.uChuva) return false;
+  // Opções fotografadas: campo ilegível vale ausente e o são ao
+  // lado segue aplicando (getter hostil derrubava o frame).
+  const foto = fotografarAgua(opcoes, ['mareFator', 'nivelMareM', 'chuva']);
+  const mareFator = foto.mareFator === ILEGIVEL_AGUA
+    ? null : foto.mareFator ?? null;
+  const nivelMareM = foto.nivelMareM === ILEGIVEL_AGUA
+    ? null : foto.nivelMareM ?? null;
+  const chuva = foto.chuva === ILEGIVEL_AGUA ? null : foto.chuva ?? null;
+  const destino = destinoAgua(mesh, ['uMareFator', 'uNivelMareM', 'uChuva']);
+  if (!destino) return false;
+  const u = destino.uniforms;
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   // Validar TUDO antes de aplicar: fator válido + nível/chuva
   // inválido retornava false com uniforme já trocado e userData
@@ -742,14 +1119,31 @@ export function setCorrentesVisuais(mesh, opcoes) {
   if ((mareFator !== null && !finite(mareFator))
     || (nivelMareM !== null && !finite(nivelMareM))
     || (chuva !== null && !finite(chuva))) return false;
-  if (mareFator !== null) u.uMareFator.value = clamp(mareFator, -1, 1);
-  if (nivelMareM !== null) u.uNivelMareM.value = clamp(nivelMareM, -0.3, 0.3);
-  if (chuva !== null) u.uChuva.value = clamp(chuva, 0, 1);
-  mesh.userData.correntesVisuais = {
-    mareFator: u.uMareFator.value,
-    nivelMareM: u.uNivelMareM.value,
-    chuva: u.uChuva.value,
-    approved: false,
+  // Vigente fora do domínio (uniforme envenenado por escrita
+  // direta: NaN/'false'/absurdo) vale o nascimento declarado
+  // (maré 1, nível 0, chuva 0) e é regravado — sem isso o
+  // setter parcial são era barrado p/ sempre pelo irmão
+  // envenenado (mesma régua do setQualidadeEfeitosAgua).
+  const vigenteSa = (uniforme, lo, hi, nascimento) => {
+    const valor = lerAgua(u[uniforme], 'value');
+    return finite(valor) && valor >= lo && valor <= hi ? valor : nascimento;
   };
-  return true;
+  const mareFinal = mareFator !== null
+    ? clamp(mareFator, -1, 1) : vigenteSa('uMareFator', -1, 1, 1);
+  const nivelFinal = nivelMareM !== null
+    ? clamp(nivelMareM, -0.3, 0.3) : vigenteSa('uNivelMareM', -0.3, 0.3, 0);
+  const chuvaFinal = chuva !== null
+    ? clamp(chuva, 0, 1) : vigenteSa('uChuva', 0, 1, 0);
+  const escritas = [
+    { obj: u.uMareFator, campo: 'value', valor: mareFinal },
+    { obj: u.uNivelMareM, campo: 'value', valor: nivelFinal },
+    { obj: u.uChuva, campo: 'value', valor: chuvaFinal },
+  ];
+  escritas.push({ obj: destino.userData, campo: 'correntesVisuais', valor: {
+    mareFator: mareFinal,
+    nivelMareM: nivelFinal,
+    chuva: chuvaFinal,
+    approved: false,
+  } });
+  return aplicarAgua(escritas);
 }

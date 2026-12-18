@@ -22,14 +22,68 @@
 //   parede a partir do visual.
 import { COORD_MAX_M, malhaPlanaDegenerada } from './geometriaQuadCore.mjs';
 
-export const LATERAL_ROLES = new Set([
+// Vocabulário congelado + Set privado: exportar o Set mutável
+// deixava importador apagar 'lateral_collision' (parede virava chão
+// de suporte) ou somar 'terrain' (chão virava parede) para todo
+// consumidor, em silêncio — Object.freeze não trava add/delete de
+// Set. A lista pública é só leitura; quem decide é o Set privado.
+export const LATERAL_ROLES = Object.freeze([
   'lateral_collision', 'collision_lateral', 'wall_collision', 'parede',
 ]);
+const ROLES_LATERAIS = new Set(LATERAL_ROLES);
 export const PLAYER_RADIUS_M = 0.32;
 export const NPC_RADIUS_M = 0.45;
 
 export function isLateralRole(role) {
-  return LATERAL_ROLES.has(String(role || '').trim().toLowerCase());
+  // Role só vale texto: String(role) coagia objeto com toString
+  // hostil (lançava no boot) e objeto que devolve 'lateral_collision'
+  // virava parede sem role declarado no dado.
+  return typeof role === 'string' &&
+    ROLES_LATERAIS.has(role.trim().toLowerCase());
+}
+
+// Fotografia protegida da mesh, campo a campo e uma única vez (mesma
+// régua dos núcleos irmãos de suporte/chão): getter hostil em
+// config/mesh/positions derrubava a partição inteira — inclusive a
+// mesh sã ao lado — em vez de rejeitar nomeado, e getter mutante
+// validava chão em y=0 e entregava y=999 ao suporte/Rapier. A cópia
+// fotografada é a validada e a entregue; campo ilegível vale ausente
+// (rejeita nomeado na validação), são ao lado segue valendo. Só os
+// campos do contrato viajam: chave desconhecida nem é lida.
+const ILEGIVEL = Symbol('campo-ilegivel');
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL; }
+};
+const texto = (v) => (typeof v === 'string' && v.length ? v : null);
+const identidade = (v) => texto(v) ?? (Number.isFinite(v) ? v : null);
+function fotografarArray(v) {
+  if (!Array.isArray(v)) return null;
+  const n = ler(v, 'length');
+  if (!Number.isInteger(n) || n < 0) return null;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const item = ler(v, i);
+    out[i] = item === ILEGIVEL ? undefined : item;
+  }
+  return out;
+}
+function fotografarMesh(mesh) {
+  if (!mesh || (typeof mesh !== 'object' && typeof mesh !== 'function'))
+    return null;
+  return {
+    id: identidade(ler(mesh, 'id')),
+    name: texto(ler(mesh, 'name')),
+    role: texto(ler(mesh, 'role')),
+    sourceRole: texto(ler(mesh, 'sourceRole')),
+    sourceObject: identidade(ler(mesh, 'sourceObject')),
+    sourceRevision: texto(ler(mesh, 'sourceRevision')),
+    source: texto(ler(mesh, 'source')),
+    edge: texto(ler(mesh, 'edge')),
+    crossing: texto(ler(mesh, 'crossing')),
+    approved: ler(mesh, 'approved') === true,
+    positions: fotografarArray(ler(mesh, 'positions')),
+    indices: fotografarArray(ler(mesh, 'indices')),
+  };
 }
 
 function validateMesh(mesh) {
@@ -72,14 +126,18 @@ function validateMesh(mesh) {
 }
 
 export function meshBounds(mesh) {
-  const p = mesh?.positions || [];
-  if (p.length < 3) return null;
+  // Mesma fotografia/régua da validação: string iterava caractere a
+  // caractere coagido ('123456' virava bounds) e finito absurdo
+  // publicava bounds de 1e308. Ilegível/absurdo vale null declarado.
+  const p = fotografarArray(ler(mesh, 'positions'));
+  if (!p || p.length < 3 || p.length % 3 !== 0) return null;
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i + 2 < p.length; i += 3) {
-    for (let a = 0; a < 3; a++) {
-      lo[a] = Math.min(lo[a], p[i + a]);
-      hi[a] = Math.max(hi[a], p[i + a]);
-    }
+  for (let i = 0; i < p.length; i++) {
+    const v = p[i];
+    if (!Number.isFinite(v) || Math.abs(v) > COORD_MAX_M) return null;
+    const a = i % 3;
+    lo[a] = Math.min(lo[a], v);
+    hi[a] = Math.max(hi[a], v);
   }
   return { lo, hi };
 }
@@ -92,8 +150,8 @@ export function partitionCollision(config) {
   const take = (mesh, origin) => {
     const errors = validateMesh(mesh);
     const report = {
-      id: mesh?.id || mesh?.sourceObject || mesh?.role || '(sem id)',
-      role: mesh?.role || null, origin,
+      id: mesh?.id ?? mesh?.sourceObject ?? mesh?.role ?? '(sem id)',
+      role: mesh?.role ?? null, origin,
       triangles: Array.isArray(mesh?.indices) ? mesh.indices.length / 3 : 0,
       bounds: errors.length ? null : meshBounds(mesh),
       ok: errors.length === 0, errors,
@@ -106,23 +164,29 @@ export function partitionCollision(config) {
   // TypeError de iterável — ou iterava os caracteres da string como
   // meshes — em vez de rejeitar nomeado como mesh inválida. Quem
   // chama no boot (jogador/mundo) caía inteiro por dado quebrado.
+  // Lista ilegível (getter hostil no config) idem: rejeita nomeada
+  // sem apagar a outra camada sã; item ilegível vale mesh ausente.
   const lista = (chave) => {
-    const valor = config?.[chave];
-    if (valor === undefined) return [];
-    if (Array.isArray(valor)) return valor;
+    const valor = ler(config, chave);
+    if (valor === undefined) return { itens: [], declarada: false };
+    const itens = fotografarArray(valor);
+    if (itens) return { itens, declarada: true };
     reports.push({
       id: chave, role: null, origin: chave, triangles: 0, bounds: null,
       ok: false, errors: [`${chave} deve ser lista de meshes`],
     });
-    return [];
+    return { itens: [], declarada: true };
   };
-  for (const mesh of lista('surfaces')) take(mesh, 'surfaces');
-  for (const mesh of lista('lateralCollision')) {
+  const surfaces = lista('surfaces');
+  const lateralCollision = lista('lateralCollision');
+  for (const mesh of surfaces.itens) take(fotografarMesh(mesh), 'surfaces');
+  for (const meshCrua of lateralCollision.itens) {
+    const mesh = fotografarMesh(meshCrua);
     // Na camada própria o role é obrigatório e explícito: sem role não
     // há como distinguir parede autoral de visual vazado para o runtime.
     if (!isLateralRole(mesh?.role)) {
       reports.push({
-        id: mesh?.id || '(sem id)', role: mesh?.role || null,
+        id: mesh?.id ?? '(sem id)', role: mesh?.role ?? null,
         origin: 'lateralCollision', triangles: 0, bounds: null, ok: false,
         errors: ['role lateral ausente: esperado lateral_collision'],
       });
@@ -140,7 +204,7 @@ export function partitionCollision(config) {
       // Ausência declarada: runtime sem camada lateral não tem parede.
       // Presente mas malformada conta declarada (e rejeitada acima),
       // não ausência — o aviso de "não declarada" seria mentira dupla.
-      lateralDeclared: config?.lateralCollision !== undefined,
+      lateralDeclared: lateralCollision.declarada,
     },
   };
 }
@@ -151,6 +215,10 @@ export function lateralClearanceGate(minDistM) {
   if (minDistM === null || minDistM === undefined) {
     return { player: true, npc: true };
   }
+  // Distância ilegível não é folga provada: '0.5' coagido aprovava,
+  // Symbol lançava na comparação e Infinity fingia sem-hit (o
+  // sem-hit declarado é null, acima). Fail-closed.
+  if (!Number.isFinite(minDistM)) return { player: false, npc: false };
   return { player: minDistM > PLAYER_RADIUS_M, npc: minDistM > NPC_RADIUS_M };
 }
 
@@ -158,21 +226,32 @@ export function lateralClearanceGate(minDistM) {
 // antes de ele virar config do runtime.
 export function validateLateralDocument(doc) {
   const errors = [], warnings = [];
-  if (doc?.schema !== 'boas/lateral-collision-v1') {
+  if (ler(doc, 'schema') !== 'boas/lateral-collision-v1') {
     errors.push('schema esperado boas/lateral-collision-v1');
   }
-  if (!doc?.source?.file || !doc?.source?.revision || !doc?.source?.sha256) {
+  // Proveniência só em texto: getter hostil em source derrubava o
+  // validador e file/revision/sha256 não-texto (número/objeto)
+  // aprovava como proveniência declarada.
+  const source = ler(doc, 'source');
+  if (!texto(ler(source, 'file')) || !texto(ler(source, 'revision')) ||
+      !texto(ler(source, 'sha256'))) {
     errors.push('source {file, revision, sha256} obrigatório (proveniência)');
   }
-  if (!Array.isArray(doc?.meshes) || doc.meshes.length === 0) {
+  // meshes string iterava caractere a caractere como mesh: lista
+  // ilegível/não-array vale vazia nomeada, sem inventar mesh.
+  const meshes = fotografarArray(ler(doc, 'meshes'));
+  if (!meshes || meshes.length === 0) {
     errors.push('meshes vazio: camada lateral sem geometria não é camada');
   }
-  for (const mesh of doc?.meshes || []) {
-    if (!isLateralRole(mesh?.role)) errors.push(`mesh ${mesh?.id || '?'} sem role lateral`);
-    if (!mesh?.sourceObject) warnings.push(`mesh ${mesh?.id || '?'} sem sourceObject`);
-    errors.push(...validateMesh(mesh).map(e => `mesh ${mesh?.id || '?'}: ${e}`));
+  for (const meshCrua of meshes || []) {
+    const mesh = fotografarMesh(meshCrua);
+    const rotulo = mesh?.id ?? '?';
+    if (!isLateralRole(mesh?.role)) errors.push(`mesh ${rotulo} sem role lateral`);
+    if (!mesh?.sourceObject) warnings.push(`mesh ${rotulo} sem sourceObject`);
+    errors.push(...validateMesh(mesh).map(e => `mesh ${rotulo}: ${e}`));
   }
-  if (doc?.approved !== false && doc?.approved !== true) {
+  const approved = ler(doc, 'approved');
+  if (approved !== false && approved !== true) {
     warnings.push('approved não declarado; tratar como candidata (false)');
   }
   return { ok: errors.length === 0, errors, warnings };

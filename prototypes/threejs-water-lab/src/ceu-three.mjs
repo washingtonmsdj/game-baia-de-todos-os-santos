@@ -32,7 +32,17 @@
 // hora atualiza todos de uma vez, sem tocar material a material).
 // 0 draw calls novos; material sem o helper segue no fog de cor
 // média (scene.fog), então esquecer um material degrada, não quebra.
-// Fog de altura ficou fora: relatório manda só se o playtest pedir.
+// Item 2 da pesquisa Reddit (2026-12-18) somou forward-scatter
+// (pow do mu tingindo p/ o quente) e fog de altura barato
+// (névoa sobre a baía, força por tier em TIERS_CEU.fogAltura).
+//
+// Dither 1/255 pós-ACES (item 1 da mesma pesquisa): IGN
+// (interleaved gradient noise) somado DEPOIS do colorspace no
+// domo — mata o banding do gradiente do céu por ~3 ALU, sem
+// passe novo. Força por tier (TIERS_CEU.dither, 1 em todos:
+// banding é pior na resolução baixa). Água tem o mesmo dither
+// no próprio shader (water.js); cidade é textura/detalhe e
+// não é superfície lisa de gradiente.
 //
 // Nuvens (item 5, §2.6): camada fbm 2D no fragmento do PRÓPRIO domo
 // (0 draw calls novos), projetada num plano (uv=dir.xz/(dir.y+0.18)),
@@ -46,8 +56,8 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import {
-  calibracaoIluminacao, chaveIBL, estadoCeu, gerarRuidoNuvem,
-  mesclarEstadosCeu, validarEstadoCeu,
+  calibracaoIluminacao, campoOpcoesCeu, chaveIBL, estadoCeu,
+  gerarRuidoNuvem, mesclarEstadosCeu, validarEstadoCeu,
 } from './ceu-core.mjs';
 import { TIERS_CEU } from './qualidadeAdaptativa.js';
 import { mensagemDeErro } from './bootScreen.js';
@@ -55,11 +65,16 @@ import { mensagemDeErro } from './bootScreen.js';
 // Tier válido é o da tabela SSOT, pelo nome: objeto forjado/velho
 // ({}, NaN nos campos) envenenava tierAtual/ruido e devolvia
 // mapaSombra NaN p/ o integrador. Desconhecido = recusa sem tocar
-// no estado (fail-closed, como tier não-objeto já era).
-const tierCanonico = (tier) => (
-  tier && typeof tier === 'object' && Object.hasOwn(TIERS_CEU, tier.nivel)
-    ? TIERS_CEU[tier.nivel] : null
-);
+// no estado (fail-closed, como tier não-objeto já era). Nível lido
+// protegido e só texto: getter hostil/proxy revogado em `nivel`
+// lançava o erro cru na criação e no aplicarTierCeu, e nível
+// coagido ({toString:()=>'media'}) escolhia tier sem declarar.
+const tierCanonico = (tier) => {
+  if (!tier || typeof tier !== 'object') return null;
+  const nivel = campoOpcoesCeu(tier, 'nivel', null);
+  return typeof nivel === 'string' && Object.hasOwn(TIERS_CEU, nivel)
+    ? TIERS_CEU[nivel] : null;
+};
 
 // Parâmetro numérico de criação fora do domínio (NaN/negativo/string
 // de URL/save) entrava cru: escalaDomo NaN apagava o domo (matriz
@@ -71,6 +86,81 @@ const numeroNaFaixa = (valor, padrao, minimo, maximo) => (
   Number.isFinite(valor) && valor >= minimo
     ? Math.min(valor, maximo) : padrao
 );
+
+// Fronteira da cena no adaptador: campo que lança (getter hostil,
+// proxy revogado) vale ilegível declarado — distinto de ausente —
+// e escrita que lança/engole (objeto congelado, setter hostil) vale
+// sem aquela marca, sem derrubar a travessia inteira nem o vizinho
+// são ao lado. Mesma régua dos adaptadores irmãos (sombra/espuma).
+const ILEGIVEL_CEU = Symbol('ilegivel-ceu');
+function lerCeu(objeto, chave) {
+  try { return objeto?.[chave]; } catch { return ILEGIVEL_CEU; }
+}
+// Teto de fotografia da lista (mesma régua das listas irmãs):
+// children/material esparso com length de dezenas de milhões
+// (dado corrompido/hostil) travava a varredura do setor por
+// dezenas de segundos fotografando buraco. A leitura para no
+// teto — item são dentro dele segue entrando; setor real tem
+// ordens de magnitude menos filhos/materiais que isto, em
+// qualquer tier (GTX 750 é piso, não teto).
+const ITENS_CEU_MAX = 1_000_000;
+function itensCeu(valor) {
+  let lista;
+  try { lista = Array.isArray(valor) ? valor : null; } catch { return null; }
+  if (!lista) return null;
+  const tamanho = lerCeu(lista, 'length');
+  if (!Number.isInteger(tamanho) || tamanho < 0) return null;
+  const itens = [];
+  const teto = Math.min(tamanho, ITENS_CEU_MAX);
+  for (let i = 0; i < teto; i++) itens.push(lerCeu(lista, i));
+  return itens;
+}
+// Travessia própria pelos filhos fotografados: o traverse do Three
+// lê name/children crus e um nó hostil (getter em name/children,
+// legado congelado) abortava a varredura no meio — o legado são ao
+// lado seguia visível e o material são do setor sem fog direcional,
+// e no main a exceção ainda desligava o céu inteiro da sessão.
+// Nó ilegível vale sem prova e pula só ele/a subárvore dele.
+function percorrerCeu(raiz, visitar) {
+  const vistos = new Set();
+  // Pilha explícita, não recursão: cadeia de filhos profunda
+  // (hierarquia corrompida/hostil) estourava a pilha com
+  // RangeError escapando da varredura inteira — ocultar legado
+  // e fog do setor caíam com o erro cru. Pré-ordem preservada
+  // empilhando os filhos ao contrário.
+  const pilha = [raiz];
+  while (pilha.length > 0) {
+    const objeto = pilha.pop();
+    if (!objeto || (typeof objeto !== 'object'
+      && typeof objeto !== 'function') || vistos.has(objeto)) continue;
+    vistos.add(objeto);
+    try { visitar(objeto); } catch { /* nó hostil não derruba irmãos */ }
+    const filhos = itensCeu(lerCeu(objeto, 'children')) ?? [];
+    for (let i = filhos.length - 1; i >= 0; i--) pilha.push(filhos[i]);
+  }
+}
+
+// Descarte de recurso nosso (alvo PMREM, textura de ruído, domo):
+// dispose que lança/ilegível vale sem aquele descarte, nunca aborta
+// a transição inteira — desligar o IBL lançava antes de restaurar o
+// environment, regenerar declarava erro com o alvo novo já instalado
+// e o dispose terminal morria antes de tirar o domo da cena (retry
+// era no-op e o céu morto seguia visível).
+function descartarCeu(recurso) {
+  const descartar = lerCeu(recurso, 'dispose');
+  if (typeof descartar !== 'function') return;
+  try { descartar.call(recurso); } catch { /* recurso já solto */ }
+}
+// Bloco de escrita num dono (fog, fundo, luz, renderer): getter/
+// setter hostil lançava no meio — no dispose, com descartado já
+// virado, o retry era no-op e o domo morto seguia na cena; no
+// aplicarEstado, o estado já tinha trocado e os donos sãos depois
+// do hostil nunca recebiam o clima novo. Cada bloco vale por si;
+// o são ao lado aplica/restaura exato. Retorna se a escrita entrou
+// (identidade do que criamos só muda com escrita provada).
+function tentarCeu(acao) {
+  try { acao(); return true; } catch { return false; }
+}
 
 export const NOME_CEU_PREETHAM = 'ceu-preetham';
 // Objetos do céu antigo no visualLife, nomeados na criação
@@ -97,13 +187,16 @@ export function normalizarTamanhoIBL(tamanho) {
 // segue dono dos objetos e o setClima dele continua inofensivo sobre
 // objetos ocultos. Retorna quantos escondeu (0 = legado já removido).
 export function ocultarCeuLegado(scene) {
-  if (!scene?.traverse) return 0;
   let escondidos = 0;
-  scene.traverse((objeto) => {
-    if (NOMES_CEU_LEGADO.includes(objeto.name) && objeto.visible) {
-      objeto.visible = false;
-      escondidos++;
-    }
+  percorrerCeu(scene, (objeto) => {
+    const nome = lerCeu(objeto, 'name');
+    const visible = lerCeu(objeto, 'visible');
+    if (!NOMES_CEU_LEGADO.includes(nome) || !visible
+      || visible === ILEGIVEL_CEU) return;
+    // Só conta o que escondeu de verdade: escrita conferida por
+    // releitura, congelado/setter que engole não finge oculto.
+    try { objeto.visible = false; } catch { return; }
+    if (lerCeu(objeto, 'visible') === false) escondidos++;
   });
   return escondidos;
 }
@@ -123,11 +216,24 @@ const GLSL_FOG_DIRECIONAL = /* glsl */`
     vec3 boasFogCor = mix( fogColor,
       mix( uBoasFogCorFria, uBoasFogCorQuente, boasFogPeso ),
       uBoasFogForca );
+    // Forward-scatter (Reddit item 2): olhando p/ o sol o fog
+    // acende laranja além da mistura quente/fria — pow concentra
+    // no azimute do sol sem clarear o resto do horizonte.
+    boasFogCor += uBoasFogCorQuente
+      * ( pow( max( boasFogMu, 0.0 ), 8.0 ) * 0.35 * uBoasFogForca );
     #ifdef FOG_EXP2
       float boasFogFator = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
     #else
       float boasFogFator = smoothstep( fogNear, fogFar, vFogDepth );
     #endif
+    // Fog de altura (Reddit item 2): névoa sobre a baía — fator
+    // extra perto do nível da água, decaindo com a altura do
+    // fragmento; força por tier (uBoasFogAlturaForca, SSOT
+    // TIERS_CEU.fogAltura). Compõe sem passar de 1.
+    float boasFogAltura = uBoasFogAlturaForca * 0.35
+      * exp( -max( vBoasFogPosMundo.y, 0.0 ) / 45.0 )
+      * boasFogFator;
+    boasFogFator = 1.0 - ( 1.0 - boasFogFator ) * ( 1.0 - boasFogAltura );
     gl_FragColor.rgb = mix( gl_FragColor.rgb, boasFogCor, boasFogFator );
   #endif
 `;
@@ -138,6 +244,10 @@ export function criarFogDirecional() {
     uBoasFogCorQuente: { value: new THREE.Color(0xff9a4d) },
     uBoasFogCorFria: { value: new THREE.Color(0xc7e3ee) },
     uBoasFogForca: { value: 0 },
+    // Fog de altura por tier (TIERS_CEU.fogAltura): nasce no
+    // máximo e o aplicarTierCeu ajusta; sem tier, comportamento
+    // cheio declarado (escalável: alta gasta, media reduz).
+    uBoasFogAlturaForca: { value: 1 },
   };
   // Map material->anteriores, não userData: clone de material copia
   // userData (JSON) mas não onBeforeCompile — marcador em userData
@@ -151,9 +261,18 @@ export function criarFogDirecional() {
   // (material.fog=false: céu, disco, lâmpadas) e shader customizado
   // (água/reflexo têm fog próprio — não injetar por cima).
   function aplicar(material) {
-    if (!material || material.isShaderMaterial === true
-        || material.isRawShaderMaterial === true) return false;
-    if (material.fog !== true || aplicados.has(material)) return false;
+    if (!material || (typeof material !== 'object'
+      && typeof material !== 'function')) return false;
+    // Campo ilegível é sem prova de elegível: getter hostil em
+    // isShaderMaterial/fog lançava o erro cru e derrubava a
+    // varredura do setor inteiro, inclusive o material são ao lado.
+    const shader = lerCeu(material, 'isShaderMaterial');
+    const raw = lerCeu(material, 'isRawShaderMaterial');
+    const fog = lerCeu(material, 'fog');
+    if (shader === ILEGIVEL_CEU || raw === ILEGIVEL_CEU
+      || fog === ILEGIVEL_CEU) return false;
+    if (shader === true || raw === true) return false;
+    if (fog !== true || aplicados.has(material)) return false;
     // Callback anterior só vale função de verdade: onBeforeCompile/
     // customProgramCacheKey malformados ('false' da família URL/save
     // sombreando o protótipo) lançavam na compilação/no aplicar —
@@ -161,10 +280,16 @@ export function criarFogDirecional() {
     // material meio-aplicado e o retry barrado pelo registro.
     // Malformado cai no padrão inócuo; o remover restaura função
     // válida, nunca a string que o renderer chamaria.
-    const anterior = typeof material.onBeforeCompile === 'function'
-      ? material.onBeforeCompile : () => {};
-    const chaveAnterior = typeof material.customProgramCacheKey === 'function'
-      ? material.customProgramCacheKey : () => '';
+    const anteriorBruto = lerCeu(material, 'onBeforeCompile');
+    const chaveBruta = lerCeu(material, 'customProgramCacheKey');
+    // Callback ilegível não vira padrão inócuo: aplicar por cima
+    // perderia o callback de quem chamou sem declaração.
+    if (anteriorBruto === ILEGIVEL_CEU
+      || chaveBruta === ILEGIVEL_CEU) return false;
+    const anterior = typeof anteriorBruto === 'function'
+      ? anteriorBruto : () => {};
+    const chaveAnterior = typeof chaveBruta === 'function'
+      ? chaveBruta : () => '';
     const ligado = (shader, renderer) => {
       anterior(shader, renderer);
       // Sem as duas âncoras (ex.: SpriteMaterial), não injeta nada:
@@ -188,6 +313,7 @@ uniform vec3 uBoasFogDirecaoSol;
 uniform vec3 uBoasFogCorQuente;
 uniform vec3 uBoasFogCorFria;
 uniform float uBoasFogForca;
+uniform float uBoasFogAlturaForca;
 ` + shader.fragmentShader).replace(
         '#include <fog_fragment>', GLSL_FOG_DIRECIONAL);
     };
@@ -203,6 +329,12 @@ uniform float uBoasFogForca;
       material.onBeforeCompile = ligado;
       material.customProgramCacheKey = chaveLigada;
       material.needsUpdate = true;
+      // Setter que engole sem lançar também não finge aplicado:
+      // sem a escrita conferida, desfaz e não registra.
+      if (lerCeu(material, 'onBeforeCompile') !== ligado
+        || lerCeu(material, 'customProgramCacheKey') !== chaveLigada) {
+        throw new Error('escrita nao conferida');
+      }
     } catch {
       try { material.onBeforeCompile = anterior; } catch { /* congelado */ }
       try { material.customProgramCacheKey = chaveAnterior; } catch { /* idem */ }
@@ -225,6 +357,11 @@ uniform float uBoasFogForca;
       material.onBeforeCompile = registro.anterior;
       material.customProgramCacheKey = registro.chaveAnterior;
       material.needsUpdate = true;
+      if (lerCeu(material, 'onBeforeCompile') !== registro.anterior
+        || lerCeu(material, 'customProgramCacheKey')
+          !== registro.chaveAnterior) {
+        throw new Error('escrita nao conferida');
+      }
     } catch {
       try { material.onBeforeCompile = registro.ligado; } catch { /* congelado */ }
       try { material.customProgramCacheKey = registro.chaveLigada; } catch { /* idem */ }
@@ -245,11 +382,13 @@ uniform float uBoasFogForca;
   // integração chama nos pontos de criação/clone/streaming.
   function aplicarEmObjeto(raiz) {
     let novos = 0;
-    raiz?.traverse?.((objeto) => {
-      const materiais = Array.isArray(objeto.material)
-        ? objeto.material : [objeto.material];
-      for (const material of materiais) {
-        if (material && aplicar(material)) novos++;
+    percorrerCeu(raiz, (objeto) => {
+      // Material ilegível/índice hostil no array pula só ele: o
+      // são ao lado no mesmo setor segue recebendo o fog.
+      const material = lerCeu(objeto, 'material');
+      const materiais = itensCeu(material) ?? [material];
+      for (const item of materiais) {
+        if (item && item !== ILEGIVEL_CEU && aplicar(item)) novos++;
       }
     });
     return novos;
@@ -261,26 +400,25 @@ uniform float uBoasFogForca;
   // compartilhados (mix NaN no fragmento de todo material com fog).
   // Reprovado = no-op declarado, uniforms anteriores intactos.
   function atualizar(estado) {
-    let direcaoSol; let corQuente; let corFria; let forca;
-    try {
-      if (!validarEstadoCeu(estado).ok) return false;
-      direcaoSol = [estado.direcaoSol[0], estado.direcaoSol[1],
-        estado.direcaoSol[2]];
-      corQuente = estado.corFogQuente;
-      corFria = estado.corFogFria;
-      forca = estado.forcaFogDirecional;
-    } catch { return false; } // getter que lança = estado quebrado
-    // Getter mutante entre a validação e a leitura não envenena:
-    // confere o capturado antes de tocar em qualquer uniform.
-    if (!direcaoSol.every(Number.isFinite)
-        || Math.abs(Math.hypot(...direcaoSol) - 1) > 1e-6
-        || !Number.isInteger(corQuente) || corQuente < 0 || corQuente > 0xffffff
-        || !Number.isInteger(corFria) || corFria < 0 || corFria > 0xffffff
-        || !Number.isFinite(forca) || forca < 0 || forca > 1) return false;
-    uniforms.uBoasFogDirecaoSol.value.set(...direcaoSol);
-    uniforms.uBoasFogCorQuente.value.setHex(corQuente);
-    uniforms.uBoasFogCorFria.value.setHex(corFria);
-    uniforms.uBoasFogForca.value = forca;
+    // Uniforms da fotografia que o gate conferiu, sem reler o
+    // objeto cru (getter mutante validava um estado e gravava outro).
+    const validacao = validarEstadoCeu(estado);
+    if (!validacao.ok) return false;
+    const foto = validacao.estado;
+    uniforms.uBoasFogDirecaoSol.value.set(...foto.direcaoSol);
+    uniforms.uBoasFogCorQuente.value.setHex(foto.corFogQuente);
+    uniforms.uBoasFogCorFria.value.setHex(foto.corFogFria);
+    uniforms.uBoasFogForca.value = foto.forcaFogDirecional;
+    return true;
+  }
+
+  // Força do fog de altura por tier de qualidade (0..1): fora
+  // do domínio não mexe (uniforme anterior intacto, sem NaN no
+  // fragmento de todo material com fog).
+  function definirForcaAltura(valor) {
+    if (typeof valor !== 'number' || !Number.isFinite(valor)
+      || valor < 0 || valor > 1) return false;
+    uniforms.uBoasFogAlturaForca.value = valor;
     return true;
   }
 
@@ -291,9 +429,11 @@ uniform float uBoasFogForca;
     remover,
     removerTodos,
     atualizar,
+    definirForcaAltura,
     snapshot: () => ({
       materiais: total,
       forca: uniforms.uBoasFogForca.value,
+      forcaAltura: uniforms.uBoasFogAlturaForca.value,
       direcaoSol: uniforms.uBoasFogDirecaoSol.value.toArray(),
     }),
   };
@@ -312,7 +452,12 @@ export function criarHookFogSetorCeu(opcoes = {}) {
   // opaco na desestruturação; fora do contrato vale o padrão
   // inteiro declarado (mesma régua de planoCsm2/configSombra).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { obterCeu = null, resumo = null, aoCarregarSetor = null } = opcoes;
+  // Getter hostil nas opções derrubava a criação do hook (o resumo
+  // hostil já era protegido, a fronteira não): campo a campo pela
+  // régua única do núcleo, ilegível vale ausente e o são ao lado vale.
+  const obterCeu = campoOpcoesCeu(opcoes, 'obterCeu', null);
+  const resumo = campoOpcoesCeu(opcoes, 'resumo', null);
+  const aoCarregarSetor = campoOpcoesCeu(opcoes, 'aoCarregarSetor', null);
   // Resumo/callbacks malformados não podem derrubar a carga que o
   // hook existe p/ proteger: resumo primitivo/congelado ou com
   // getter que lança fazia o próprio coletor de erro lançar p/ o
@@ -404,38 +549,71 @@ vec3 boasNuvens( vec3 direcao, vec3 direcaoSol, vec3 corCeu ) {
 `;
 const ANCORA_NUVEM_SKY = 'gl_FragColor = vec4( retColor, 1.0 );';
 
+// Dither 1/255 pós-ACES (Reddit item 1): IGN somado depois do
+// colorspace — o gradiente do céu é a maior superfície lisa da
+// cena e é onde o banding de 8 bits aparece primeiro. Amplitude
+// de 1 LSB: some a faixa sem virar grão visível. Fora da captura
+// PMREM (uniform zerado durante o fromScene, como as nuvens).
+const GLSL_DITHER_CEU = /* glsl */`
+uniform float uBoasDitherForca;
+float boasDitherIGN( vec2 fragCoord ) {
+  return fract( 52.9829189
+    * fract( dot( fragCoord, vec2( 0.06711056, 0.00583715 ) ) ) );
+}
+`;
+const ANCORA_COLORSPACE_SKY = '#include <colorspace_fragment>';
+
 export function criarCeuThree(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  let {
-  scene,
-  renderer = null,
-  camera = null,
-  luzSol = null,
-  luzHemisferio = null,
-  clima = 'dia',
-  hora = null,
-  diaDoAno = 351,
-  escalaDomo = null,
-  distanciaLuzSol = 260,
-  aplicarExposicao = true,
-  aplicarFog = true,
+  // Getter hostil em qualquer opção (clima, ibl, tier...) derrubava
+  // a criação inteira na desestruturação, apagando a scene sã ao
+  // lado: campo a campo pela régua única do núcleo, uma vez cada,
+  // ilegível vale o padrão declarado dele (scene ilegível = ausente,
+  // e o erro nomeado abaixo continua sendo o contrato).
+  const campo = (chave, padrao) => campoOpcoesCeu(opcoes, chave, padrao);
+  const scene = campo('scene', null);
+  const renderer = campo('renderer', null);
+  const camera = campo('camera', null);
+  const luzSol = campo('luzSol', null);
+  const luzHemisferio = campo('luzHemisferio', null);
+  const clima = campo('clima', 'dia');
+  const hora = campo('hora', null);
+  const diaDoAno = campo('diaDoAno', 351);
+  let escalaDomo = campo('escalaDomo', null);
+  let distanciaLuzSol = campo('distanciaLuzSol', 260);
+  let aplicarExposicao = campo('aplicarExposicao', true);
+  let aplicarFog = campo('aplicarFog', true);
   // IBL (item 3). ibl=false desliga (tier baixo/debug ?ibl=0 na
   // integração); criarPMREM injetável p/ teste headless sem WebGL.
-  ibl = true,
+  let ibl = campo('ibl', true);
   // Nuvens fbm 2D (item 5). nuvens=false nem injeta o shader (zero
   // custo, domo idêntico ao item 2); tamanhoRuidoNuvem 128 é o
   // degrau de boot/tier baixo.
-  nuvens = true,
-  tamanhoRuidoNuvem = 256,
-  escalaNuvem = 0.35,
-  tamanhoIBL = 256,
-  sigmaIBL = 0.04, // espalha o disco solar no env (menos pico especular)
-  criarPMREM = null,
+  let nuvens = campo('nuvens', true);
+  const tamanhoRuidoNuvem = campo('tamanhoRuidoNuvem', 256);
+  let escalaNuvem = campo('escalaNuvem', 0.35);
+  const tamanhoIBL = campo('tamanhoIBL', 256);
+  let sigmaIBL = campo('sigmaIBL', 0.04); // espalha o disco no env
+  // Fábrica não-função ('false' de save/URL/config) vale ausente e
+  // cai no PMREMGenerator/renderer, mesma régua da fábrica do
+  // barramento de áudio: truthy cru lançava 'criarPMREM is not a
+  // function' a cada chave e barrava o caminho são p/ sempre.
+  const criarPMREMBruto = campo('criarPMREM', null);
+  const criarPMREM = typeof criarPMREMBruto === 'function'
+    ? criarPMREMBruto : null;
   // Tier de qualidade (item 8): objeto de TIERS_CEU
   // (qualidadeAdaptativa.js, fonte única) ou null = padrões acima.
-  tier = null,
-  } = opcoes;
-  if (!scene?.add) throw new Error('criarCeuThree: scene obrigatoria');
+  let tier = campo('tier', null);
+  // scene.add/camera.far fotografados uma vez e protegidos: getter
+  // hostil lançava o erro cru na criação, antes de qualquer estado,
+  // apagando os donos sãos ao lado. add ilegível vale ausente e o
+  // erro nomeado continua sendo o contrato; far ilegível vale o
+  // padrão de escalaDomoParaFar.
+  const adicionarNaCena = lerCeu(scene, 'add');
+  if (typeof adicionarNaCena !== 'function') {
+    throw new Error('criarCeuThree: scene obrigatoria');
+  }
+  const farCamera = lerCeu(camera, 'far');
   // Fronteira booleana estrita (família URL/save): 'false' truthy não
   // liga nuvem/IBL nem autoriza tocar fog/exposição da cena.
   aplicarExposicao = aplicarExposicao === true;
@@ -443,7 +621,7 @@ export function criarCeuThree(opcoes = {}) {
   ibl = ibl === true;
   nuvens = nuvens === true;
   escalaDomo = numeroNaFaixa(
-    escalaDomo, escalaDomoParaFar(camera?.far), Number.MIN_VALUE, 50000);
+    escalaDomo, escalaDomoParaFar(farCamera), Number.MIN_VALUE, 50000);
   distanciaLuzSol = numeroNaFaixa(distanciaLuzSol, 260, Number.MIN_VALUE, 50000);
   escalaNuvem = numeroNaFaixa(escalaNuvem, 0.35, Number.MIN_VALUE, 10);
   sigmaIBL = numeroNaFaixa(sigmaIBL, 0.04, 0, 1);
@@ -452,31 +630,67 @@ export function criarCeuThree(opcoes = {}) {
   // C12: estado anterior da cena/luzes/renderer, fotografado ANTES de
   // aplicar o primeiro estado, p/ o dispose restaurar (como já era
   // feito com scene.environment). Sem isso recriar o céu empilhava
-  // fog/fundo/exposição/luzes do céu morto.
+  // fog/fundo/exposição/luzes do céu morto. Fotografia campo a
+  // campo, uma leitura por campo e protegida (mesma régua do
+  // aplicarEstado/dispose): dono hostil já na criação lançava o
+  // erro cru e o céu nem nascia, apagando o vizinho são ao lado.
+  // Campo ilegível/fora do domínio vale sem aquela restauração
+  // declarada (null), nunca exceção nem valor inventado; ilegível
+  // também não é ausência — fog/fundo ilegíveis não são recriados
+  // por cima no aplicarEstado, que relê o dono protegido.
+  const numeroFoto = (valor) => (Number.isFinite(valor) ? valor : null);
+  const corFoto = (cor) => {
+    const getHex = lerCeu(cor, 'getHex');
+    if (typeof getHex !== 'function') return null;
+    let hex;
+    try { hex = getHex.call(cor); } catch { return null; }
+    return Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff
+      ? hex : null;
+  };
+  const posicaoFoto = (posicao) => {
+    const x = numeroFoto(lerCeu(posicao, 'x'));
+    const y = numeroFoto(lerCeu(posicao, 'y'));
+    const z = numeroFoto(lerCeu(posicao, 'z'));
+    return x === null || y === null || z === null ? null : [x, y, z];
+  };
+  const fogAnterior = lerCeu(scene, 'fog');
+  const fundoAnterior = lerCeu(scene, 'background');
+  const fundoEhCor = fundoAnterior && fundoAnterior !== ILEGIVEL_CEU
+    && lerCeu(fundoAnterior, 'isColor') === true;
+  const corFundoAnterior = fundoEhCor ? corFoto(fundoAnterior) : null;
   const anterior = {
-    fog: scene.fog
-      ? { objeto: scene.fog, cor: scene.fog.color?.getHex?.() ?? null,
-          near: scene.fog.near, far: scene.fog.far }
+    fog: fogAnterior && fogAnterior !== ILEGIVEL_CEU
+      ? { objeto: fogAnterior,
+          cor: corFoto(lerCeu(fogAnterior, 'color')),
+          near: numeroFoto(lerCeu(fogAnterior, 'near')),
+          far: numeroFoto(lerCeu(fogAnterior, 'far')) }
       : null,
-    background: scene.background?.isColor
-      ? { objeto: scene.background, cor: scene.background.getHex() }
-      : (scene.background ?? null),
-    exposicao: renderer?.toneMappingExposure ?? null,
-    luzSol: luzSol ? { posicao: luzSol.position.toArray(),
-      cor: luzSol.color.getHex(), intensidade: luzSol.intensity } : null,
-    luzHemisferio: luzHemisferio ? { cor: luzHemisferio.color.getHex(),
-      intensidade: luzHemisferio.intensity } : null,
+    background: !fundoAnterior || fundoAnterior === ILEGIVEL_CEU
+      ? null
+      : (corFundoAnterior !== null
+        ? { objeto: fundoAnterior, cor: corFundoAnterior }
+        : fundoAnterior),
+    exposicao: numeroFoto(lerCeu(renderer, 'toneMappingExposure')),
+    luzSol: luzSol ? {
+      posicao: posicaoFoto(lerCeu(luzSol, 'position')),
+      cor: corFoto(lerCeu(luzSol, 'color')),
+      intensidade: numeroFoto(lerCeu(luzSol, 'intensity')),
+    } : null,
+    luzHemisferio: luzHemisferio ? {
+      cor: corFoto(lerCeu(luzHemisferio, 'color')),
+      intensidade: numeroFoto(lerCeu(luzHemisferio, 'intensity')),
+    } : null,
   };
   let descartado = false;
 
   const domo = new Sky();
   domo.name = NOME_CEU_PREETHAM;
-  domo.scale.setScalar(escalaDomo ?? escalaDomoParaFar(camera?.far));
+  domo.scale.setScalar(escalaDomo);
   domo.frustumCulled = false;
   domo.renderOrder = -10; // desenha primeiro; depthWrite já é false no addon
   // Reflexo planar deve refletir o domo real (ganho colateral na água):
   // fica na layer 0, fora das listas de exclusão do reflexo-three.
-  scene.add(domo);
+  adicionarNaCena.call(scene, domo);
 
   // Fog direcional (item 4): uniforms vivos a cada aplicarEstado;
   // materiais entram via aplicarFogMaterial/aplicarFogEmObjeto.
@@ -505,7 +719,7 @@ export function criarCeuThree(opcoes = {}) {
     const antiga = texturaRuidoNuvem;
     texturaRuidoNuvem = textura;
     uniformsNuvem.uBoasNuvemRuido.value = textura;
-    antiga?.dispose?.();
+    descartarCeu(antiga);
     ruidoAtual = { tamanho: ruido.tamanho, oitavas: ruido.oitavas };
   }
   let tempoNuvem = 0;
@@ -538,6 +752,33 @@ export function criarCeuThree(opcoes = {}) {
     }
   }
 
+  // Dither pós-ACES no domo (Reddit item 1), independente das
+  // nuvens: âncora ausente = dither inativo DECLARADO no
+  // snapshot, céu intacto. Força nasce 1 (tier ajusta depois).
+  const uniformsDither = { uBoasDitherForca: { value: 1 } };
+  let ditherAtivo = false;
+  if (domo.material.fragmentShader.includes(ANCORA_COLORSPACE_SKY)) {
+    Object.assign(domo.material.uniforms, uniformsDither);
+    domo.material.fragmentShader = GLSL_DITHER_CEU
+      + domo.material.fragmentShader.replace(
+        ANCORA_COLORSPACE_SKY,
+        `${ANCORA_COLORSPACE_SKY}\n\t\t\tgl_FragColor.rgb += ( boasDitherIGN( gl_FragCoord.xy ) - 0.5 )`
+        + ' * ( uBoasDitherForca / 255.0 );');
+    ditherAtivo = true;
+  }
+  // Forças escaláveis do tier (Reddit itens 1–2): dither e fog
+  // de altura seguem TIERS_CEU; campo ausente/fora do domínio
+  // mantém o vigente (tier velho sem os campos não zera efeito).
+  function aplicarForcasTier(t) {
+    if (!t) return;
+    if (typeof t.dither === 'number' && Number.isFinite(t.dither)
+      && t.dither >= 0 && t.dither <= 1) {
+      uniformsDither.uBoasDitherForca.value = t.dither;
+    }
+    fogDirecional.definirForcaAltura(t.fogAltura);
+  }
+  aplicarForcasTier(tier);
+
   if (tier && nuvensAtivas
     && (tier.tamanhoRuidoNuvem !== ruidoAtual.tamanho || tier.oitavasNuvem !== ruidoAtual.oitavas)) {
     subirRuidoNuvem({ tamanho: tier.tamanhoRuidoNuvem, oitavas: tier.oitavasNuvem });
@@ -547,8 +788,14 @@ export function criarCeuThree(opcoes = {}) {
   // --- IBL PMREM -----------------------------------------------------
   // environment anterior (se houver) é de quem chamou: guardado p/
   // restaurar no dispose/desligar, nunca descartado por nós.
-  const environmentAnterior = scene.environment ?? null;
-  const intensidadeEnvironmentAnterior = scene.environmentIntensity ?? 1;
+  // Environment anterior pela mesma fotografia protegida: getter
+  // hostil lançava na criação; ilegível fica marcado p/ o desligar
+  // não apagar por cima do que não deu p/ ler.
+  const environmentAnteriorBruto = lerCeu(scene, 'environment');
+  const environmentAnterior = environmentAnteriorBruto === undefined
+    ? null : environmentAnteriorBruto;
+  const intensidadeEnvironmentAnterior = numeroFoto(
+    lerCeu(scene, 'environmentIntensity')) ?? 1;
   let tamanho = normalizarTamanhoIBL(tier?.tamanhoIBL || tamanhoIBL);
   // Opt-out de criação (?ibl=0) é separado do tier: aplicarTierCeu
   // com pmrem=true religava o IBL que o usuário desligou (o main
@@ -584,7 +831,11 @@ export function criarCeuThree(opcoes = {}) {
     const chave = chaveIBL(estado);
     if (!forcar && alvoIBL && chave === chaveAtualIBL) return false;
     if (!forcar && chave === chaveErroIBL) return false;
-    if (!criarPMREM && !renderer?.isWebGLRenderer) {
+    // Renderer lido protegido e só `true` de verdade: getter
+    // hostil em isWebGLRenderer lançava na criação (antes de
+    // qualquer estado) e 'false' truthy fingia WebGL p/ o
+    // PMREMGenerator quebrar depois. Ilegível = sem WebGL provado.
+    if (!criarPMREM && lerCeu(renderer, 'isWebGLRenderer') !== true) {
       chaveErroIBL = chave;
       registrarErroIBL('sem-renderer-webgl', { avisar: false }); // headless esperado
       return false;
@@ -603,23 +854,53 @@ export function criarCeuThree(opcoes = {}) {
       // muda com o item 5). fromScene é síncrono: desliga e restaura.
       const nuvemAtivaAntes = uniformsNuvem.uBoasNuvemAtiva.value;
       uniformsNuvem.uBoasNuvemAtiva.value = 0;
+      // Dither também fora da captura: ruído de 1 LSB não entra
+      // no IBL (é correção de saída 8 bits, não luz da cena).
+      const ditherAntes = uniformsDither.uBoasDitherForca.value;
+      uniformsDither.uBoasDitherForca.value = 0;
       let novoAlvo;
       try {
         novoAlvo = pmrem.fromScene(cenaCaptura, sigmaIBL, 0.1, 100, { size: tamanho });
       } finally {
         uniformsNuvem.uBoasNuvemAtiva.value = nuvemAtivaAntes;
+        uniformsDither.uBoasDitherForca.value = ditherAntes;
       }
       cenaCaptura.remove(domoCaptura); // geometria/material são do domo: não descartar
-      if (!novoAlvo?.texture) throw new Error('pmrem-sem-textura');
+      // Textura fotografada uma vez e instalação conferida ANTES
+      // de trocar alvo/chave/gerações: setter hostil/que engole em
+      // scene.environment lançava (ou fingia) com alvoIBL já
+      // trocado — snapshot declarava IBL ativo + calibração com
+      // IBL (hemi cortada) sem environment instalado nenhum, e o
+      // alvo velho vazava sem descarte. Sem instalação provada o
+      // novo alvo é descartado, o anterior segue valendo e o erro
+      // fica declarado (mesma régua atômica do fog/fundo).
+      const texturaNova = lerCeu(novoAlvo, 'texture');
+      if (!texturaNova || texturaNova === ILEGIVEL_CEU) {
+        descartarCeu(novoAlvo);
+        throw new Error('pmrem-sem-textura');
+      }
+      const instalou = tentarCeu(() => {
+        scene.environment = texturaNova;
+      }) && lerCeu(scene, 'environment') === texturaNova;
+      if (!instalou) {
+        // Desfaz uma instalação parcial (setter que grava mas o
+        // getter não prova): volta o vigente anterior conhecido
+        // antes de descartar o alvo novo.
+        const vigenteAnterior = texturaInstaladaIBL
+          ?? (environmentAnterior !== ILEGIVEL_CEU
+            ? environmentAnterior : null);
+        tentarCeu(() => { scene.environment = vigenteAnterior; });
+        descartarCeu(novoAlvo);
+        throw new Error('environment-nao-instalou');
+      }
       const alvoAntigo = alvoIBL;
       alvoIBL = novoAlvo;
       chaveAtualIBL = chave;
       geracoesIBL++;
       erroIBL = null;
       chaveErroIBL = null;
-      scene.environment = novoAlvo.texture;
-      texturaInstaladaIBL = novoAlvo.texture;
-      alvoAntigo?.dispose?.();
+      texturaInstaladaIBL = texturaNova;
+      descartarCeu(alvoAntigo);
       return true;
     } catch (erro) {
       // Falha não derruba o céu: mantém alvo anterior se houver e
@@ -631,7 +912,7 @@ export function criarCeuThree(opcoes = {}) {
   }
 
   function desligarIBL() {
-    alvoIBL?.dispose?.();
+    const alvo = alvoIBL;
     alvoIBL = null;
     chaveAtualIBL = null;
     // So restaura se o vigente ainda for a textura que instalamos:
@@ -639,15 +920,33 @@ export function criarCeuThree(opcoes = {}) {
     // p/ desfazer — o booleano antigo restaurava o anterior por
     // cima do environment/intensidade de terceiro ao desligar/
     // dispose (mesma regua de identidade do fog/fundo no dispose).
-    if (texturaInstaladaIBL && scene.environment === texturaInstaladaIBL) {
-      scene.environment = environmentAnterior;
-      scene.environmentIntensity = intensidadeEnvironmentAnterior;
+    if (texturaInstaladaIBL
+      && lerCeu(scene, 'environment') === texturaInstaladaIBL) {
+      if (environmentAnterior !== ILEGIVEL_CEU) {
+        tentarCeu(() => { scene.environment = environmentAnterior; });
+      }
+      tentarCeu(() => {
+        scene.environmentIntensity = intensidadeEnvironmentAnterior;
+      });
     }
     texturaInstaladaIBL = null;
+    descartarCeu(alvo); // por último: lançar aqui não segura a restauração
   }
 
   let estadoAtual = null;
   let calibracaoAtual = null;
+  // Saída pública é fotografia, nunca o estadoAtual vivo: mutar o
+  // retorno de estado()/aplicarEstado envenenava o estado interno
+  // (snapshot declarando elevação 999/direção NaN) e o próximo
+  // aplicarTierCeu/definirIBLHabilitado lançava 'estado invalido'
+  // ao reaplicar o próprio estado — mesma régua do retorno do
+  // tier. Cópia rasa + os dois vetores da foto validada; custo
+  // trivial por chamada, em qualquer tier (GTX 750 é piso).
+  const copiarEstadoAtual = () => (estadoAtual ? {
+    ...estadoAtual,
+    direcaoSol: [...estadoAtual.direcaoSol],
+    ventoNuvem: [...estadoAtual.ventoNuvem],
+  } : estadoAtual);
   // Fog/fundo criados por nós (quando a cena não tinha, ou o anterior
   // sumiu): dispose só desfaz se o objeto vigente ainda for o nosso —
   // troca externa posterior não é nossa p/ apagar. fogNosso/fundoNosso
@@ -664,14 +963,21 @@ export function criarCeuThree(opcoes = {}) {
 
   function aplicarEstado(estado, opcoes = {}) {
     if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-    const { forcarIBL = false, adiarIBL = false } = opcoes;
+    // Getter hostil nas opções dos métodos derrubava a chamada,
+    // apagando o campo são ao lado: régua única do núcleo do céu.
+    const forcarIBL = campoOpcoesCeu(opcoes, 'forcarIBL', false);
+    const adiarIBL = campoOpcoesCeu(opcoes, 'adiarIBL', false);
     // Dispose é terminal: céu morto não volta a escrever fog/fundo/
     // luzes/exposição da cena (definirClima pós-dispose ressuscitava).
-    if (descartado) return estadoAtual;
+    if (descartado) return copiarEstadoAtual();
     const validacao = validarEstadoCeu(estado);
     if (!validacao.ok) {
       throw new Error(`criarCeuThree: estado invalido (${validacao.erros.join(', ')})`);
     }
+    // Daqui p/ baixo só a fotografia conferida: reler o objeto cru
+    // gravava o que o getter mutante entregasse na segunda leitura
+    // (turbidity NaN no uniforme) e estadoAtual vivo mudava sozinho.
+    estado = validacao.estado;
     estadoAtual = estado;
     const u = domo.material.uniforms;
     u.turbidity.value = estado.turbidity;
@@ -686,8 +992,10 @@ export function criarCeuThree(opcoes = {}) {
     calibracaoAtual = calibracaoIluminacao(estado, { iblAtivo: iblAtivo() });
     // Intensidade so sobre a nossa textura instalada: environment
     // de terceiro no lugar nao recebe a calibracao do nosso IBL.
-    if (iblAtivo() && scene.environment === texturaInstaladaIBL) {
-      scene.environmentIntensity = calibracaoAtual.intensidadeIBL;
+    if (iblAtivo() && lerCeu(scene, 'environment') === texturaInstaladaIBL) {
+      tentarCeu(() => {
+        scene.environmentIntensity = calibracaoAtual.intensidadeIBL;
+      });
     }
 
     // Fundo = cor do horizonte: cobre abaixo do horizonte e qualquer
@@ -695,46 +1003,74 @@ export function criarCeuThree(opcoes = {}) {
     // ausência dele, que recria): fundo de terceiro trocado no meio
     // da vida fica intacto. Fundo não-cor da criação (textura) é
     // substituído e devolvido no dispose, como já era.
-    if (scene.background === fundoNosso && scene.background?.isColor) {
-      scene.background.setHex(estado.corHorizonte);
-    } else if (scene.background === fundoNosso || scene.background == null) {
-      fundoCriado = new THREE.Color(estado.corHorizonte);
-      fundoNosso = fundoCriado;
-      scene.background = fundoCriado;
+    // Donos fotografados uma vez e escritos bloco a bloco: fundo/
+    // fog/luz ilegível vale sem aquela escrita declarada, nunca
+    // exceção com o estado já trocado nem vizinho são apagado.
+    // Ilegível também não é ausência: não recria por cima do que
+    // não deu p/ ler (pode ser fundo/fog de terceiro).
+    const fundoAtual = lerCeu(scene, 'background');
+    if (fundoAtual === fundoNosso
+      && lerCeu(fundoAtual, 'isColor') === true) {
+      tentarCeu(() => fundoAtual.setHex(estado.corHorizonte));
+    } else if (fundoAtual === fundoNosso || fundoAtual == null) {
+      const novoFundo = new THREE.Color(estado.corHorizonte);
+      if (tentarCeu(() => { scene.background = novoFundo; })) {
+        fundoCriado = novoFundo;
+        fundoNosso = novoFundo;
+      }
     }
 
     if (aplicarFog) {
-      if (!scene.fog) {
-        fogCriado = new THREE.Fog(estado.corFog, estado.fogNear, estado.fogFar);
-        fogNosso = fogCriado;
-        scene.fog = fogCriado;
+      let fogAtual = lerCeu(scene, 'fog');
+      if (fogAtual == null) {
+        const novoFog = new THREE.Fog(
+          estado.corFog, estado.fogNear, estado.fogFar);
+        if (tentarCeu(() => { scene.fog = novoFog; })) {
+          fogCriado = novoFog;
+          fogNosso = novoFog;
+          fogAtual = novoFog;
+        }
       }
-      if (scene.fog === fogNosso) {
-        scene.fog.color.setHex(estado.corFog);
-        scene.fog.near = estado.fogNear;
-        scene.fog.far = estado.fogFar;
+      if (fogAtual === fogNosso) {
+        const corFog = lerCeu(fogAtual, 'color');
+        tentarCeu(() => corFog.setHex(estado.corFog));
+        tentarCeu(() => { fogAtual.near = estado.fogNear; });
+        tentarCeu(() => { fogAtual.far = estado.fogFar; });
       }
     }
 
     if (luzSol) {
       // Mesmo vetor do domo/água/cáusticas: mata os três sóis.
-      const alvo = luzSol.target?.position ?? { x: 0, y: 0, z: 0 };
-      luzSol.position.set(
-        alvo.x + estado.direcaoSol[0] * distanciaLuzSol,
-        alvo.y + estado.direcaoSol[1] * distanciaLuzSol,
-        alvo.z + estado.direcaoSol[2] * distanciaLuzSol,
-      );
-      luzSol.color.setHex(estado.corSol);
-      luzSol.intensity = calibracaoAtual.intensidadeSol;
+      // Alvo ilegível/coordenada não-finita vale origem declarada,
+      // como luz sem target já valia.
+      const posAlvo = lerCeu(lerCeu(luzSol, 'target'), 'position');
+      const coordAlvo = (chave) => {
+        const valor = lerCeu(posAlvo, chave);
+        return Number.isFinite(valor) ? valor : 0;
+      };
+      const posSol = lerCeu(luzSol, 'position');
+      tentarCeu(() => posSol.set(
+        coordAlvo('x') + estado.direcaoSol[0] * distanciaLuzSol,
+        coordAlvo('y') + estado.direcaoSol[1] * distanciaLuzSol,
+        coordAlvo('z') + estado.direcaoSol[2] * distanciaLuzSol,
+      ));
+      const corSol = lerCeu(luzSol, 'color');
+      tentarCeu(() => corSol.setHex(estado.corSol));
+      tentarCeu(() => { luzSol.intensity = calibracaoAtual.intensidadeSol; });
     }
     if (luzHemisferio) {
-      luzHemisferio.color.setHex(estado.corCeuHemi);
-      luzHemisferio.intensity = calibracaoAtual.intensidadeHemi;
+      const corHemi = lerCeu(luzHemisferio, 'color');
+      tentarCeu(() => corHemi.setHex(estado.corCeuHemi));
+      tentarCeu(() => {
+        luzHemisferio.intensity = calibracaoAtual.intensidadeHemi;
+      });
       // groundColor fica como quem chamou calibrou (não é do céu) —
       // é o bounce do solo que o hemi residual representa com IBL.
     }
     if (aplicarExposicao && renderer) {
-      renderer.toneMappingExposure = calibracaoAtual.exposicao;
+      tentarCeu(() => {
+        renderer.toneMappingExposure = calibracaoAtual.exposicao;
+      });
     }
     // Fog direcional + nuvens seguem o mesmo estado (vivo: clima,
     // hora e mistura movem os dois sem tocar material/domo de novo).
@@ -749,14 +1085,14 @@ export function criarCeuThree(opcoes = {}) {
       uniformsNuvem.uBoasNuvemCorSombra.value.setHex(estado.corNuvemSombra);
       uniformsNuvem.uBoasNuvemCorSol.value.setHex(estado.corSol);
     }
-    return estadoAtual;
+    return copiarEstadoAtual();
   }
 
   aplicarEstado(estadoCeu({ clima, hora, diaDoAno }));
 
   return {
     objeto: domo,
-    estado: () => estadoAtual,
+    estado: copiarEstadoAtual,
     calibracao: () => ({ ...calibracaoAtual }),
 
     // Troca de clima/hora: recalcula do núcleo e reaplica tudo (chamar
@@ -765,7 +1101,8 @@ export function criarCeuThree(opcoes = {}) {
     // Regenera o PMREM só se a chave mudou (clima sempre muda).
     definirClima(novoClima, opcoes = {}) {
       if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-      const { hora: novaHora = null, diaDoAno: novoDia = null } = opcoes;
+      const novaHora = campoOpcoesCeu(opcoes, 'hora', null);
+      const novoDia = campoOpcoesCeu(opcoes, 'diaDoAno', null);
       // Preserva a hora viva (simétrico a definirHora): trocar clima
       // via settings não pode resetar ?hora/ciclo p/ o preset (C6).
       return aplicarEstado(estadoCeu({
@@ -776,7 +1113,8 @@ export function criarCeuThree(opcoes = {}) {
     },
     definirHora(novaHora, opcoes = {}) {
       if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-      const { clima: novoClima = null, diaDoAno: novoDia = null } = opcoes;
+      const novoClima = campoOpcoesCeu(opcoes, 'clima', null);
+      const novoDia = campoOpcoesCeu(opcoes, 'diaDoAno', null);
       return aplicarEstado(estadoCeu({
         clima: novoClima ?? estadoAtual.clima,
         // Hora inválida preserva a viva (não reseta p/ o preset).
@@ -788,15 +1126,23 @@ export function criarCeuThree(opcoes = {}) {
     // salto): quem chama anima t 0->1. PMREM adiado durante a mistura
     // (hitch por frame não) e regenerado no t final se a chave mudou.
     aplicarMistura(estadoA, estadoB, t) {
-      const fim = !(t > 0 && t < 1);
-      return aplicarEstado(mesclarEstadosCeu(estadoA, estadoB, t), { adiarIBL: !fim });
+      // t normalizado UMA vez, na mesma régua do mesclarEstadosCeu
+      // (só número finito, clamp 0..1; resto vale 0): decidir o
+      // adiamento pelo t cru divergia da mistura aplicada —
+      // '0.5'/[0.5] coagiam nas comparações e fingiam meio de
+      // transição (IBL adiado p/ sempre, PMREM do clima anterior
+      // com o estado já no extremo) e Symbol/valueOf hostil
+      // lançava o erro cru antes de a mistura sanear.
+      const tt = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+      const fim = !(tt > 0 && tt < 1);
+      return aplicarEstado(mesclarEstadosCeu(estadoA, estadoB, tt), { adiarIBL: !fim });
     },
     aplicarEstado,
 
     // Regeneração manual (boot tardio do renderer, troca de tier).
     atualizarIBL(opcoes = {}) {
       if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-      const { forcar = true } = opcoes;
+      const forcar = campoOpcoesCeu(opcoes, 'forcar', true);
       if (descartado) return false;
       const gerou = gerarIBL(estadoAtual, { forcar });
       if (gerou || forcar) aplicarEstado(estadoAtual, { adiarIBL: true });
@@ -810,9 +1156,17 @@ export function criarCeuThree(opcoes = {}) {
     // forçada. mapaSombra volta no retorno p/ o integrador aplicar
     // na luz (item 6); céu não mexe em shadowMap.
     aplicarTierCeu(tierPedido) {
-      if (descartado) return tierAtual;
+      // Retorno é fotografia, nunca o tierAtual vivo: na recusa/
+      // dispose ele vazava por referência e o chamador podia
+      // mutar nivel/pmrem/fogAltura/mapaSombra por fora da tabela
+      // SSOT — snapshot declarava alta/fog 99 com uniforme media
+      // e definirIBLHabilitado furava o pmrem:false do media.
+      const retornoTierAtual = () => (tierAtual
+        ? { ...tierAtual, ruido: { ...ruidoAtual }, iblAtivo: iblAtivo() }
+        : null);
+      if (descartado) return retornoTierAtual();
       const novoTier = tierCanonico(tierPedido);
-      if (!novoTier) return tierAtual;
+      if (!novoTier) return retornoTierAtual();
       const mudouRuido = nuvensAtivas
         && (novoTier.tamanhoRuidoNuvem !== ruidoAtual.tamanho
           || novoTier.oitavasNuvem !== ruidoAtual.oitavas);
@@ -824,6 +1178,7 @@ export function criarCeuThree(opcoes = {}) {
       const mudouTamanho = tamanhoNovo !== tamanho;
       tamanho = tamanhoNovo;
       tierAtual = { ...novoTier };
+      aplicarForcasTier(novoTier);
       if (novoTier.pmrem === false || !iblPermitido) {
         if (iblHabilitado) { iblHabilitado = false; desligarIBL(); }
         aplicarEstado(estadoAtual, { adiarIBL: true });
@@ -831,7 +1186,7 @@ export function criarCeuThree(opcoes = {}) {
         iblHabilitado = true;
         aplicarEstado(estadoAtual, { forcarIBL: mudouTamanho });
       }
-      return { ...tierAtual, ruido: { ...ruidoAtual }, iblAtivo: iblAtivo() };
+      return retornoTierAtual();
     },
     tierCeu: () => (tierAtual ? { ...tierAtual } : null),
     definirIBLHabilitado(habilitado) {
@@ -866,16 +1221,22 @@ export function criarCeuThree(opcoes = {}) {
     // com o tempo decorrido (s). Chamar 1×/frame antes do render.
     atualizar(cameraAtual = camera, tempoSegundos = null) {
       if (descartado) return;
-      const pos = cameraAtual?.position;
       // Câmera quebrada num quadro (NaN/undefined/string da família
       // save/URL, ou finito absurdo) ia crua p/ o domo: posição NaN
       // apaga o céu inteiro (vértice NaN) e 1e308 o joga p/ fora do
       // far. Só move com coordenada sã nos tetos da câmera (50 km
       // xz, 5 km y); fora disso o domo fica na última posição sã.
+      // Getter hostil em position/coordenada lançava o erro cru no
+      // frame e nem a deriva das nuvens avançava: fotografia
+      // protegida campo a campo, uma leitura por coordenada
+      // (mutante conferido é o gravado), ilegível vale sem mover.
+      const pos = lerCeu(cameraAtual, 'position');
       const coordSa = (v, teto) => Number.isFinite(v) && Math.abs(v) <= teto;
-      if (pos && coordSa(pos.x, 50000) && coordSa(pos.y, 5000)
-          && coordSa(pos.z, 50000)) {
-        domo.position.set(pos.x, pos.y, pos.z);
+      const x = lerCeu(pos, 'x');
+      const y = lerCeu(pos, 'y');
+      const z = lerCeu(pos, 'z');
+      if (coordSa(x, 50000) && coordSa(y, 5000) && coordSa(z, 50000)) {
+        domo.position.set(x, y, z);
       }
       if (Number.isFinite(tempoSegundos)) {
         // Wrap em 10000 s: vento×10000 é inteiro em todos os presets
@@ -915,9 +1276,13 @@ export function criarCeuThree(opcoes = {}) {
         silverLining: estadoAtual.forcaSilverLining,
         vento: [...estadoAtual.ventoNuvem],
         tempo: tempoNuvem,
-        texturaRuido: texturaRuidoNuvem?.image?.width ?? 0,
+        texturaRuido: (() => {
+          const largura = lerCeu(lerCeu(texturaRuidoNuvem, 'image'), 'width');
+          return Number.isFinite(largura) ? largura : 0;
+        })(),
         erro: erroNuvem,
       },
+      dither: { ativo: ditherAtivo, forca: uniformsDither.uBoasDitherForca.value },
       tier: tierAtual ? { ...tierAtual, ruido: { ...ruidoAtual } } : null,
       ibl: {
         permitido: iblPermitido,
@@ -940,52 +1305,94 @@ export function criarCeuThree(opcoes = {}) {
       descartado = true;
       fogDirecional.removerTodos();
       desligarIBL();
+      // Restauração campo a campo sobre a fotografia: campo que a
+      // criação não provou (null) não é restaurado nem inventado, e
+      // escrita hostil num campo não apaga o são ao lado.
       if (aplicarFog) {
-        if (fogCriado && scene.fog === fogCriado) {
-          // O vigente é o nosso: volta o anterior (se havia) ou nada.
-          scene.fog = anterior.fog?.objeto ?? null;
-          if (anterior.fog) {
-            if (anterior.fog.cor !== null) scene.fog.color.setHex(anterior.fog.cor);
-            scene.fog.near = anterior.fog.near;
-            scene.fog.far = anterior.fog.far;
+        const restaurarFogAnterior = () => {
+          if (!anterior.fog) return;
+          const fog = anterior.fog.objeto;
+          if (anterior.fog.cor !== null) {
+            const cor = lerCeu(fog, 'color');
+            tentarCeu(() => cor.setHex(anterior.fog.cor));
           }
-        } else if (anterior.fog && scene.fog === anterior.fog.objeto) {
-          if (anterior.fog.cor !== null) scene.fog.color.setHex(anterior.fog.cor);
-          scene.fog.near = anterior.fog.near;
-          scene.fog.far = anterior.fog.far;
+          if (anterior.fog.near !== null) {
+            tentarCeu(() => { fog.near = anterior.fog.near; });
+          }
+          if (anterior.fog.far !== null) {
+            tentarCeu(() => { fog.far = anterior.fog.far; });
+          }
+        };
+        const fogVigente = lerCeu(scene, 'fog');
+        if (fogCriado && fogVigente === fogCriado) {
+          // O vigente é o nosso: volta o anterior (se havia) ou nada.
+          if (tentarCeu(() => {
+            scene.fog = anterior.fog?.objeto ?? null;
+          }) && lerCeu(scene, 'fog') === (anterior.fog?.objeto ?? null)) {
+            restaurarFogAnterior();
+          }
+        } else if (anterior.fog && fogVigente === anterior.fog.objeto) {
+          restaurarFogAnterior();
         }
-        // Fog vigente de terceiro: preservado, não é nosso p/ apagar.
+        // Fog vigente de terceiro/ilegível: preservado, não é nosso.
       }
-      if (fundoCriado && scene.background === fundoCriado) {
-        scene.background = anterior.background?.objeto
-          ?? anterior.background ?? null;
-        if (anterior.background?.objeto) {
-          scene.background.setHex(anterior.background.cor);
+      {
+        const fundoVigente = lerCeu(scene, 'background');
+        if (fundoCriado && fundoVigente === fundoCriado) {
+          const destino = anterior.background?.objeto
+            ?? anterior.background ?? null;
+          if (tentarCeu(() => { scene.background = destino; })
+            && anterior.background?.objeto
+            && lerCeu(scene, 'background') === destino) {
+            tentarCeu(() => destino.setHex(anterior.background.cor));
+          }
+        } else if (anterior.background?.objeto
+          && fundoVigente === anterior.background.objeto) {
+          tentarCeu(() => fundoVigente.setHex(anterior.background.cor));
         }
-      } else if (anterior.background?.objeto
-        && scene.background === anterior.background.objeto) {
-        scene.background.setHex(anterior.background.cor);
+        // Fundo vigente de terceiro/ilegível: preservado idem.
       }
-      // Fundo vigente de terceiro: preservado idem.
-      if (aplicarExposicao && renderer && anterior.exposicao !== null) {
-        renderer.toneMappingExposure = anterior.exposicao;
-      }
+      tentarCeu(() => {
+        if (aplicarExposicao && renderer && anterior.exposicao !== null) {
+          renderer.toneMappingExposure = anterior.exposicao;
+        }
+      });
       if (luzSol && anterior.luzSol) {
-        luzSol.position.set(...anterior.luzSol.posicao);
-        luzSol.color.setHex(anterior.luzSol.cor);
-        luzSol.intensity = anterior.luzSol.intensidade;
+        if (anterior.luzSol.posicao) {
+          const posicao = lerCeu(luzSol, 'position');
+          tentarCeu(() => posicao.set(...anterior.luzSol.posicao));
+        }
+        if (anterior.luzSol.cor !== null) {
+          const cor = lerCeu(luzSol, 'color');
+          tentarCeu(() => cor.setHex(anterior.luzSol.cor));
+        }
+        if (anterior.luzSol.intensidade !== null) {
+          tentarCeu(() => {
+            luzSol.intensity = anterior.luzSol.intensidade;
+          });
+        }
       }
       if (luzHemisferio && anterior.luzHemisferio) {
-        luzHemisferio.color.setHex(anterior.luzHemisferio.cor);
-        luzHemisferio.intensity = anterior.luzHemisferio.intensidade;
+        if (anterior.luzHemisferio.cor !== null) {
+          const cor = lerCeu(luzHemisferio, 'color');
+          tentarCeu(() => cor.setHex(anterior.luzHemisferio.cor));
+        }
+        if (anterior.luzHemisferio.intensidade !== null) {
+          tentarCeu(() => {
+            luzHemisferio.intensity = anterior.luzHemisferio.intensidade;
+          });
+        }
       }
-      texturaRuidoNuvem?.dispose?.();
+      descartarCeu(texturaRuidoNuvem);
       texturaRuidoNuvem = null;
-      pmrem?.dispose?.();
+      descartarCeu(pmrem);
       pmrem = null;
-      domo.removeFromParent();
-      domo.geometry.dispose();
-      domo.material.dispose();
+      tentarCeu(() => {
+        const remover = lerCeu(domo, 'removeFromParent');
+        if (typeof remover === 'function') remover.call(domo);
+      });
+      descartarCeu(domo.geometry);
+      descartarCeu(domo.material);
     },
   };
 }

@@ -13,13 +13,38 @@
 // C3: tetos rateados proporcionalmente por caixa e por face antes de
 // gerar — prédio/setor que estoura o teto mantém janela nas 4 faces e
 // em todos os andares, sem fronteira reta da ordem de travessia.
-import { ORCAMENTO_JANELAS } from './janelasOrcamentoCore.mjs';
+import { ORCAMENTO_JANELAS, listaLegivel,
+  comprimentoLista } from './janelasOrcamentoCore.mjs';
+export { listaLegivel, comprimentoLista };
 import { COORD_MAX_M } from './minimapaCorredor.js';
 
 export function hash01(text) {
   let hash = 2166136261;
   for (const char of String(text || '')) { hash ^= char.codePointAt(0); hash = Math.imul(hash, 16777619); }
   return (hash >>> 0) / 4294967295;
+}
+
+// Nome de mesh/material/grupo só vale texto: Symbol/BigInt/objeto no
+// name lançava TypeError na interpolação/RegExp do merge e da coleta
+// de janelas, derrubando o passe do setor inteiro (mesh são ao lado
+// incluso); getter hostil idem. Ilegível/não-texto vale '' (sem nome
+// declarado), e quem decide fachada/exclusão segue pela régua dele.
+export function nomeObjeto(objeto) {
+  try {
+    const nome = objeto?.name;
+    return typeof nome === 'string' ? nome : '';
+  } catch { return ''; }
+}
+
+// Leitura protegida de campo, uma única vez, p/ as fronteiras
+// deste módulo e da coleta: getter hostil em geometria/índice/
+// matriz/LOD derrubava o passe inteiro (inclusive o prédio são
+// ao lado) e getter mutante era relido entre validar e usar.
+// Ilegível vale { ok: false } e quem chama decide o degradado
+// declarado dele (sem prova), sem apagar o vizinho são.
+export function lerCampoProtegido(objeto, campo) {
+  try { return { ok: true, valor: objeto?.[campo] }; }
+  catch { return { ok: false, valor: undefined }; }
 }
 
 const RAZAO_PEGADA_MIN = 0.55;
@@ -39,7 +64,15 @@ const RAZAO_PEGADA_MIN = 0.55;
 // incompleto do índice
 // (count % 3: o renderer ignora) — 48 -> 0 na sonda. Índice
 // inválido (fora da posição/não-inteiro) invalida o triângulo
-// inteiro. `intervalos` (opcional) limita aos trechos da sequência
+// inteiro. Sequência varrida sem teto travava o passe: índice
+// esparso com length/count de 50 milhões levava >8 s fotografando
+// buraco e position.count Infinity (sem índice) nunca retornava.
+// Teto de sanidade por mesh (não de qualidade: cidade maior escala
+// por mais setores/meshes, em qualquer tier) sobre o total
+// varrido dos trechos — drawRange pequeno de geometria grande
+// segue valendo; acima do teto vale sem prova ([]: mesh fica
+// solto/sem janela, desenho intacto), nunca truncar no meio e
+// inventar pegada parcial. `intervalos` (opcional) limita aos trechos da sequência
 // de índices/vértices que o renderer realmente desenha (drawRange ×
 // grupos de material visível, na coleta de janelas): volume em grupo
 // count 0 ou de material invisível não desenha, mas entrava na
@@ -47,10 +80,25 @@ const RAZAO_PEGADA_MIN = 0.55;
 // (36 -> 0 na sonda). Sem intervalos, a sequência inteira — o merge
 // de cidade só funde drawRange inteiro com material único (grupos
 // ignorados pelo renderer nesse caso).
+export const INDICES_REFERENCIADOS_MAX = 1_000_000;
 export function indicesVerticesReferenciados(geometry, intervalos = null) {
-  const posicao = geometry?.attributes?.position;
-  const totalVertices = posicao?.count;
-  if (!(totalVertices > 0)) return [];
+  // Fotografia protegida da geometria: attributes/position/count/
+  // itemSize/index/array/morph lidos crus lançavam no getter
+  // hostil e derrubavam coleta e merge do setor inteiro, embora
+  // o mesh quebrado devesse ficar contido nele (sem vértice
+  // referenciado provado). Campo ilegível vale sem prova: [].
+  const atributos = lerCampoProtegido(geometry, 'attributes');
+  const posicaoBruta = atributos.ok
+    ? lerCampoProtegido(atributos.valor, 'position') : atributos;
+  if (!posicaoBruta.ok) return [];
+  const posicao = posicaoBruta.valor;
+  const totalBruto = lerCampoProtegido(posicao, 'count');
+  const itemSizeBruto = lerCampoProtegido(posicao, 'itemSize');
+  if (!totalBruto.ok || !itemSizeBruto.ok) return [];
+  const totalVertices = totalBruto.valor;
+  if (!Number.isSafeInteger(totalVertices) || totalVertices <= 0) {
+    return [];
+  }
   // Posição sem xyz por vértice não descreve volume: itemSize 1/2
   // desenha plano (componente ausente vale 0 no GL), mas
   // fromBufferAttribute lê o componente do vértice seguinte e
@@ -58,26 +106,95 @@ export function indicesVerticesReferenciados(geometry, intervalos = null) {
   // z=0, janela flutuando). itemSize 4 segue válido (xyz + w
   // ignorado pelo shader); fora de inteiro 3..4, nenhum vértice
   // referenciado é prova de fachada/caixa.
-  if (!Number.isInteger(posicao.itemSize) ||
-      posicao.itemSize < 3 || posicao.itemSize > 4) return [];
-  const array = geometry.index ? (geometry.index.array || []) : null;
-  const totalTriplos = array ? array.length : totalVertices;
-  const trechos = intervalos === null ? [[0, totalTriplos]]
-    : (intervalos || []).map(([inicio, fim]) => [
-        Math.min(totalTriplos, Math.max(0, Math.floor(inicio))),
-        Math.min(totalTriplos, Math.max(0, Math.floor(fim))),
-      ]).filter(([inicio, fim]) => fim - inicio >= 3);
+  const itemSize = itemSizeBruto.valor;
+  if (!Number.isInteger(itemSize) ||
+      itemSize < 3 || itemSize > 4) return [];
+  const indiceBruto = lerCampoProtegido(geometry, 'index');
+  if (!indiceBruto.ok) return [];
+  const indice = indiceBruto.valor;
+  let array = null, totalArray = 0, countIndice = 0;
+  if (indice) {
+    const arrayBruto = lerCampoProtegido(indice, 'array');
+    const countBruto = lerCampoProtegido(indice, 'count');
+    if (!arrayBruto.ok || !countBruto.ok) return [];
+    array = arrayBruto.valor || [];
+    const comprimento = lerCampoProtegido(array, 'length');
+    if (!comprimento.ok || !Number.isSafeInteger(comprimento.valor) ||
+        comprimento.valor < 0) return [];
+    totalArray = comprimento.valor;
+    countIndice = countBruto.valor;
+  }
+  // Quem manda na sequência submetida é index.count, não o tamanho
+  // do array: índice truncado (count 12 num array de 36) desenha só
+  // os 12 primeiros, mas a caixa-fonte do merge e a esfera de
+  // culling liam o array inteiro e incluíam vértice que o renderer
+  // nunca submete (spike além do count esticava a caixa do prédio
+  // fundido). Count ilegível não é prova de desenho.
+  const totalTriplos = array
+    ? Math.min(totalArray,
+        Number.isInteger(countIndice) && countIndice >= 0
+          ? countIndice : 0)
+    : totalVertices;
+  // Intervalos fotografados por índice: lista/entrada hostil ou
+  // não-iterável lançava na desestruturação; ilegível vale trecho
+  // ausente, o trecho são ao lado segue valendo.
+  const trechos = [];
+  if (intervalos === null) trechos.push([0, totalTriplos]);
+  else if (listaLegivel(intervalos) === true) {
+    const totalIntervalos = comprimentoLista(intervalos) ?? 0;
+    for (let i = 0; i < totalIntervalos; i++) {
+      const entrada = lerCampoProtegido(intervalos, i);
+      if (!entrada.ok) continue;
+      const inicioBruto = lerCampoProtegido(entrada.valor, 0);
+      const fimBruto = lerCampoProtegido(entrada.valor, 1);
+      if (!inicioBruto.ok || !fimBruto.ok ||
+          !Number.isFinite(inicioBruto.valor) ||
+          !Number.isFinite(fimBruto.valor)) continue;
+      const inicio = Math.min(totalTriplos,
+        Math.max(0, Math.floor(inicioBruto.valor)));
+      const fim = Math.min(totalTriplos,
+        Math.max(0, Math.floor(fimBruto.valor)));
+      if (fim - inicio >= 3) trechos.push([inicio, fim]);
+    }
+  }
+  let totalVarrido = 0;
+  for (const [inicio, fim] of trechos) {
+    totalVarrido += fim - inicio;
+    if (totalVarrido > INDICES_REFERENCIADOS_MAX) return [];
+  }
   // Coincidência/colinearidade exata só sem morph: com
   // morphAttributes os vértices coincidentes/colineares na base
   // podem se separar no desenho. Sem tolerância: triângulo fino
   // com área não-zero desenha a lasca e segue contando — só o
   // produto vetorial exatamente zero é área zero provada.
-  const confereDegenerado = posicao.itemSize >= 3 &&
-    !geometry.morphAttributes?.position?.length;
+  // Morph ilegível não prova ausência: não confere degenerado
+  // (o triângulo segue referenciado, como com morph declarado).
+  const morphBruto = lerCampoProtegido(geometry, 'morphAttributes');
+  const morphPosicao = morphBruto.ok
+    ? lerCampoProtegido(morphBruto.valor, 'position') : morphBruto;
+  const morphLength = morphPosicao.ok
+    ? lerCampoProtegido(morphPosicao.valor, 'length') : morphPosicao;
+  const confereDegenerado = itemSize >= 3 &&
+    morphLength.ok && !morphLength.valor;
+  const getX = lerCampoProtegido(posicao, 'getX').valor;
+  const getY = lerCampoProtegido(posicao, 'getY').valor;
+  const getZ = lerCampoProtegido(posicao, 'getZ').valor;
   const degenerado = (a, b, c) => {
-    const ax = posicao.getX(a), ay = posicao.getY(a), az = posicao.getZ(a);
-    const bx = posicao.getX(b), by = posicao.getY(b), bz = posicao.getZ(b);
-    const cx = posicao.getX(c), cy = posicao.getY(c), cz = posicao.getZ(c);
+    // Componente ilegível/não-finito não prova área zero nem
+    // área: o triângulo sai referenciado e quem amostra descarta
+    // o vértice não-finito, sem derrubar o passe.
+    let ax, ay, az, bx, by, bz, cx, cy, cz;
+    try {
+      ax = getX.call(posicao, a); ay = getY.call(posicao, a);
+      az = getZ.call(posicao, a);
+      bx = getX.call(posicao, b); by = getY.call(posicao, b);
+      bz = getZ.call(posicao, b);
+      cx = getX.call(posicao, c); cy = getY.call(posicao, c);
+      cz = getZ.call(posicao, c);
+    } catch { return false; }
+    if (![ax, ay, az, bx, by, bz, cx, cy, cz].every(Number.isFinite)) {
+      return false;
+    }
     if ((ax === bx && ay === by && az === bz) ||
         (bx === cx && by === cy && bz === cz) ||
         (ax === cx && ay === cy && az === cz)) return true;
@@ -91,9 +208,14 @@ export function indicesVerticesReferenciados(geometry, intervalos = null) {
   const indices = [];
   for (const [inicio, fim] of trechos) {
     for (let i = inicio; i + 2 < fim; i += 3) {
-      const a = array ? array[i] : i;
-      const b = array ? array[i + 1] : i + 1;
-      const c = array ? array[i + 2] : i + 2;
+      let a = i, b = i + 1, c = i + 2;
+      if (array) {
+        const la = lerCampoProtegido(array, i);
+        const lb = lerCampoProtegido(array, i + 1);
+        const lc = lerCampoProtegido(array, i + 2);
+        if (!la.ok || !lb.ok || !lc.ok) continue;
+        a = la.valor; b = lb.valor; c = lc.valor;
+      }
       if (![a, b, c].every((v) =>
         Number.isInteger(v) && v >= 0 && v < totalVertices)) continue;
       if (a === b || b === c || a === c) continue;
@@ -104,6 +226,66 @@ export function indicesVerticesReferenciados(geometry, intervalos = null) {
     }
   }
   return indices;
+}
+
+// Capacidade real da sequência submetida (índice ou posição sem
+// índice): o renderer clampia o fim do draw só em index.count/
+// position.count, mas o buffer na GPU vem do array — count
+// declarado acima do array (index.count 360 num array de 36,
+// position.count 360 num array de 36 vértices) submete intervalo
+// fora do buffer e a validação do WebGL rejeita o draw inteiro,
+// mas a coleta gerava as 44 janelas do são flutuando e o merge
+// ressuscitava o prédio no substituto (stats ainda declaravam
+// 360 triângulos). Quem chama compara o intervalo submetido
+// (drawRange × grupo) com esta capacidade: drawRange que limita
+// o intervalo p/ dentro do buffer desenha e segue valendo, como
+// o count truncado. Ilegível/sem array vale null (sem prova).
+// Interleaved guarda a capacidade no buffer (stride/offset), não
+// no count declarado, que também pode vir inflado.
+export function capacidadeSequenciaGeometria(geometry) {
+  const indice = lerCampoProtegido(geometry, 'index');
+  if (!indice.ok) return null;
+  if (indice.valor) {
+    const array = lerCampoProtegido(indice.valor, 'array');
+    if (!array.ok || !array.valor) return null;
+    const comprimento = lerCampoProtegido(array.valor, 'length');
+    return comprimento.ok &&
+      Number.isSafeInteger(comprimento.valor) &&
+      comprimento.valor >= 0 ? comprimento.valor : null;
+  }
+  const atributos = lerCampoProtegido(geometry, 'attributes');
+  const posicaoBruta = atributos.ok
+    ? lerCampoProtegido(atributos.valor, 'position') : atributos;
+  if (!posicaoBruta.ok || !posicaoBruta.valor) return null;
+  const posicao = posicaoBruta.valor;
+  const itemSize = lerCampoProtegido(posicao, 'itemSize');
+  if (!itemSize.ok || !Number.isInteger(itemSize.valor) ||
+      itemSize.valor < 1 || itemSize.valor > 4) return null;
+  const dados = lerCampoProtegido(posicao, 'data');
+  if (!dados.ok) return null;
+  if (dados.valor) {
+    const array = lerCampoProtegido(dados.valor, 'array');
+    const stride = lerCampoProtegido(dados.valor, 'stride');
+    const offset = lerCampoProtegido(posicao, 'offset');
+    if (!array.ok || !array.valor || !stride.ok || !offset.ok ||
+        !Number.isInteger(stride.valor) || stride.valor < 1 ||
+        !Number.isInteger(offset.valor) || offset.valor < 0) return null;
+    const comprimento = lerCampoProtegido(array.valor, 'length');
+    if (!comprimento.ok ||
+        !Number.isSafeInteger(comprimento.valor) ||
+        comprimento.valor < 0) return null;
+    const ultimoInicio = comprimento.valor - offset.valor -
+      itemSize.valor;
+    return ultimoInicio < 0 ? 0
+      : Math.floor(ultimoInicio / stride.valor) + 1;
+  }
+  const array = lerCampoProtegido(posicao, 'array');
+  if (!array.ok || !array.valor) return null;
+  const comprimento = lerCampoProtegido(array.valor, 'length');
+  return comprimento.ok &&
+    Number.isSafeInteger(comprimento.valor) &&
+    comprimento.valor >= 0
+    ? Math.floor(comprimento.valor / itemSize.valor) : null;
 }
 
 // LOD desenha UM nível por distância (projectObject chama
@@ -123,17 +305,37 @@ export function indicesVerticesReferenciados(geometry, intervalos = null) {
 // níveis. LOD sem níveis declarados não tem representante: contido.
 export function estadoLOD(object, root = null) {
   if (!object || object === root) return null;
+  // Cadeia de ancestrais fotografada campo a campo: parent/isLOD/
+  // levels hostil lançava e derrubava coleta e merge inteiros, e
+  // ciclo de parent travava o passe p/ sempre. Ilegível/ciclo não
+  // prova representante nem fora de LOD: contido, como o nível
+  // distante, sem apagar o vizinho são.
   let filho = object;
   let dentro = false;
-  for (let node = object.parent; node; node = node.parent) {
-    if (node.isLOD) {
+  const vistos = new Set([object]);
+  let pai = lerCampoProtegido(object, 'parent');
+  if (!pai.ok) return { representante: false };
+  for (let node = pai.valor; node;) {
+    if (vistos.has(node)) return { representante: false };
+    vistos.add(node);
+    const ehLOD = lerCampoProtegido(node, 'isLOD');
+    if (!ehLOD.ok) return { representante: false };
+    if (ehLOD.valor) {
       dentro = true;
-      if (node.levels?.[0]?.object !== filho) {
+      const levels = lerCampoProtegido(node, 'levels');
+      const primeiro = levels.ok
+        ? lerCampoProtegido(levels.valor, 0) : levels;
+      const dono = primeiro.ok
+        ? lerCampoProtegido(primeiro.valor, 'object') : primeiro;
+      if (!dono.ok || dono.valor !== filho) {
         return { representante: false };
       }
     }
     if (node === root) break;
     filho = node;
+    pai = lerCampoProtegido(node, 'parent');
+    if (!pai.ok) return { representante: false };
+    node = pai.valor;
   }
   return dentro ? { representante: true } : null;
 }
@@ -151,9 +353,22 @@ export function estadoLOD(object, root = null) {
 // yaw seguirem coletando. Espelho/escala negativa não inclina a
 // parede e segue válido no solto (o fundido barra espelho à parte).
 export function transformacaoEmPe(elements) {
-  if (!elements || elements.length < 11) return false;
-  const colunas = [0, 1, 2].map((i) => [
-    elements[i * 4], elements[i * 4 + 1], elements[i * 4 + 2]]);
+  // Elementos fotografados uma única vez: getter hostil lançava,
+  // BigInt/Symbol lançava na conversão do Math.hypot e mutante
+  // era relido entre as colunas. Só número finito de verdade
+  // prova prédio em pé; ilegível vale fora da régua.
+  const comprimento = lerCampoProtegido(elements, 'length');
+  if (!comprimento.ok || !(comprimento.valor >= 11)) return false;
+  const colunas = [];
+  for (const i of [0, 1, 2]) {
+    const coluna = [];
+    for (const j of [0, 1, 2]) {
+      const leitura = lerCampoProtegido(elements, i * 4 + j);
+      if (!leitura.ok || !Number.isFinite(leitura.valor)) return false;
+      coluna.push(leitura.valor);
+    }
+    colunas.push(coluna);
+  }
   const comprimentos = colunas.map(([x, y, z]) => Math.hypot(x, y, z));
   if (!comprimentos.every((l) => Number.isFinite(l) && l > 0)) return false;
   const [x, y, z] = colunas;
@@ -192,14 +407,28 @@ export function amostrarComExtremosSuportados(total, maxAmostras, pontoEm) {
   const teto = Number.isInteger(maxAmostras) && maxAmostras > 0
     ? maxAmostras : MAX_AMOSTRAS_PEGADA;
   const stride = Math.max(1, Math.ceil(total / teto));
-  const valido = (p) => p && Number.isFinite(p.x) &&
-    Number.isFinite(p.y) && Number.isFinite(p.z);
+  // Ponto fotografado uma única vez: pontoEm que lança ou campo
+  // hostil/mutante derrubava a amostra inteira ou validava um
+  // ponto e guardava outro. Ilegível vale ponto ausente, o são
+  // ao lado segue amostrado; o fotografado é o usado.
+  const fotografar = (i) => {
+    let bruto;
+    try { bruto = pontoEm(i); } catch { return null; }
+    const x = lerCampoProtegido(bruto, 'x');
+    const y = lerCampoProtegido(bruto, 'y');
+    const z = lerCampoProtegido(bruto, 'z');
+    if (!x.ok || !y.ok || !z.ok || !Number.isFinite(x.valor) ||
+        !Number.isFinite(y.valor) || !Number.isFinite(z.valor)) {
+      return null;
+    }
+    return { x: x.valor, y: y.valor, z: z.valor };
+  };
   const copiar = (p) => ({ x: p.x, y: p.y, z: p.z });
   const amostras = [];
   if (stride === 1) {
     for (let i = 0; i < total; i++) {
-      const ponto = pontoEm(i);
-      if (valido(ponto)) amostras.push(copiar(ponto));
+      const ponto = fotografar(i);
+      if (ponto) amostras.push(ponto);
     }
     return amostras;
   }
@@ -207,10 +436,10 @@ export function amostrarComExtremosSuportados(total, maxAmostras, pontoEm) {
   const suporte = new Map(); // célula XZ de 0,5 m -> contagem (teto 2)
   const celula = (v) => Math.round(v * 2);
   for (let i = 0; i < total; i++) {
-    const ponto = pontoEm(i);
-    if (!valido(ponto)) continue;
+    const ponto = fotografar(i);
+    if (!ponto) continue;
     if (i % stride === 0) {
-      amostras.push(copiar(ponto));
+      amostras.push(ponto);
       indicesAmostrados.add(i);
     }
     const chave = `${celula(ponto.x)},${celula(ponto.z)}`;
@@ -233,8 +462,8 @@ export function amostrarComExtremosSuportados(total, maxAmostras, pontoEm) {
   };
   const limites = DIRECOES_EXTREMAS_PEGADA.map(() => [Infinity, -Infinity]);
   for (let i = 0; i < total; i++) {
-    const ponto = pontoEm(i);
-    if (!valido(ponto) || !suportado(ponto)) continue;
+    const ponto = fotografar(i);
+    if (!ponto || !suportado(ponto)) continue;
     DIRECOES_EXTREMAS_PEGADA.forEach(([dx, dz], d) => {
       const score = ponto.x * dx + ponto.z * dz;
       if (score < limites[d][0]) limites[d][0] = score;
@@ -243,8 +472,8 @@ export function amostrarComExtremosSuportados(total, maxAmostras, pontoEm) {
   }
   const candidatos = new Map();
   for (let i = 0; i < total; i++) {
-    const ponto = pontoEm(i);
-    if (!valido(ponto) || !suportado(ponto)) continue;
+    const ponto = fotografar(i);
+    if (!ponto || !suportado(ponto)) continue;
     DIRECOES_EXTREMAS_PEGADA.forEach(([dx, dz], d) => {
       const score = ponto.x * dx + ponto.z * dz;
       for (const sinal of [-1, 1]) {
@@ -271,8 +500,20 @@ export function amostrarComExtremosSuportados(total, maxAmostras, pontoEm) {
 
 function hullXZ(points) {
   const seen = new Map();
-  for (const p of points || []) {
-    const x = Array.isArray(p) ? p[0] : p?.x, z = Array.isArray(p) ? p[1] : p?.z;
+  if (listaLegivel(points) !== true) return [];
+  const totalPontos = comprimentoLista(points);
+  if (totalPontos === null) return [];
+  for (let indicePonto = 0; indicePonto < totalPontos; indicePonto++) {
+    let p;
+    try { p = points[indicePonto]; } catch { continue; }
+    // Ponto revogado/hostil vale ausente: Array.isArray cru e
+    // índice que lança derrubavam a pegada inteira.
+    let x, z;
+    try {
+      const ehLista = listaLegivel(p);
+      if (ehLista === null) continue;
+      x = ehLista ? p[0] : p?.x; z = ehLista ? p[1] : p?.z;
+    } catch { continue; }
     if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
     seen.set(`${Math.round(x * 1000)},${Math.round(z * 1000)}`, [x, z]);
   }
@@ -310,7 +551,10 @@ export function orientedFootprint(points) {
   const hull = hullXZ(points);
   if (hull.length < 3) return null;
   const area = hullArea(hull);
-  if (!(area > 0)) return null;
+  // Pegada absurda (1e308) transbordava a área p/ Infinity e a
+  // razão saía NaN com centro/meia fora de qualquer teto: sem
+  // área finita não há retângulo provado.
+  if (!(area > 0) || !Number.isFinite(area)) return null;
   let best = null;
   for (let i = 0; i < hull.length; i++) {
     const [x1, z1] = hull[i], [x2, z2] = hull[(i + 1) % hull.length];
@@ -325,6 +569,7 @@ export function orientedFootprint(points) {
       if (pv < minV) minV = pv; if (pv > maxV) maxV = pv;
     }
     const rectArea = (maxU - minU) * (maxV - minV);
+    if (!Number.isFinite(rectArea) || !(rectArea > 0)) continue;
     const yaw = Math.atan2(-uz, ux);
     if (!best || rectArea < best.rectArea - 1e-9 ||
         (Math.abs(rectArea - best.rectArea) <= 1e-9 && Math.abs(yaw) < Math.abs(best.yaw))) {
@@ -346,15 +591,28 @@ export function orientedFootprint(points) {
 // qualificada devolve null (quem chama usa max.y, comportamento antigo
 // só para caixa sem vértices amostrados).
 export function estimateEaveY(samples, footprintArea) {
-  if (!samples?.length || !(footprintArea > 0)) return null;
+  if (listaLegivel(samples) !== true ||
+      !(footprintArea > 0) || !Number.isFinite(footprintArea)) return null;
+  const totalAmostras = comprimentoLista(samples);
+  if (!totalAmostras) return null;
   const bins = new Map();
-  for (const s of samples) {
-    if (!Number.isFinite(s?.x) || !Number.isFinite(s?.y) || !Number.isFinite(s?.z)) continue;
-    const key = Math.round(s.y / 0.25);
-    if (!bins.has(key)) bins.set(key, { maxY: s.y, points: [] });
+  for (let indiceAmostra = 0; indiceAmostra < totalAmostras;
+    indiceAmostra++) {
+    let s;
+    try { s = samples[indiceAmostra]; } catch { continue; }
+    // Amostra fotografada campo a campo, uma única vez: getter
+    // hostil derrubava o beiral (e a coleta) e mutante validava
+    // uma coordenada e binava outra. Ilegível vale ausente.
+    const x = lerCampoProtegido(s, 'x');
+    const y = lerCampoProtegido(s, 'y');
+    const z = lerCampoProtegido(s, 'z');
+    if (!x.ok || !y.ok || !z.ok || !Number.isFinite(x.valor) ||
+        !Number.isFinite(y.valor) || !Number.isFinite(z.valor)) continue;
+    const key = Math.round(y.valor / 0.25);
+    if (!bins.has(key)) bins.set(key, { maxY: y.valor, points: [] });
     const bin = bins.get(key);
-    bin.maxY = Math.max(bin.maxY, s.y);
-    bin.points.push([s.x, s.z]);
+    bin.maxY = Math.max(bin.maxY, y.valor);
+    bin.points.push([x.valor, z.valor]);
   }
   let eave = null;
   for (const bin of bins.values()) {
@@ -368,34 +626,88 @@ export function estimateEaveY(samples, footprintArea) {
 // sourceBoxes compacto (C5): Float32Array, stride fixo, 1 registro por
 // mesh-fonte fundido — sem objeto por prédio retido pela vida do setor.
 // [minX,minY,minZ,maxX,maxY,maxZ,centroX,centroZ,meiaX,meiaZ,yaw,beiral,razaoPegada]
+// Codec é a identidade pareada com sourceNames/sourceLocationIds:
+// registro quebrado (caixa null/hostil/sem centro, yaw/beiral
+// coagidos) lançava no merge inteiro ou era lavado p/ yaw 0/beiral
+// do topo, inventando fachada; e no decode, dado string virava
+// caixa de caracteres, registro parcial truncava a última fonte em
+// silêncio e nome Symbol/string derrubava/trocava a identidade na
+// coleta. Régua única: contagem e ordem sempre preservadas no
+// encode (quebrado vira registro NaN, rejeitado rio abaixo sem
+// deslocar o pareamento), só número finito de verdade entra, e o
+// decode só aceita o formato do codec (Float32/Float64/array de
+// números, múltiplo exato do stride) com nome texto não-vazio ou o
+// inventado por índice já declarado.
 export const SOURCE_BOX_STRIDE = 13;
+const numeroFonte = (valor) => Number.isFinite(valor) ? valor : NaN;
 export function encodeSourceBoxes(boxes) {
-  const data = new Float32Array((boxes?.length || 0) * SOURCE_BOX_STRIDE);
-  (boxes || []).forEach((box, i) => {
+  if (listaLegivel(boxes) !== true) return new Float32Array(0);
+  const totalCaixas = comprimentoLista(boxes);
+  if (totalCaixas === null) return new Float32Array(0);
+  const data = new Float32Array(totalCaixas * SOURCE_BOX_STRIDE);
+  data.fill(NaN);
+  for (let i = 0; i < totalCaixas; i++) {
+    const leitura = lerCampoCaixa(boxes, i);
+    const box = leitura.ok ? leitura.valor : null;
+    if (!box || typeof box !== 'object') continue;
+    const min = fotografarPonto(lerCampoCaixa(box, 'min').valor,
+      ['x', 'y', 'z']);
+    const max = fotografarPonto(lerCampoCaixa(box, 'max').valor,
+      ['x', 'y', 'z']);
+    const center = fotografarPonto(lerCampoCaixa(box, 'center').valor,
+      ['x', 'z']);
+    const half = fotografarPonto(lerCampoCaixa(box, 'halfExtents').valor,
+      ['x', 'z']);
+    const yaw = lerCampoCaixa(box, 'yaw');
+    const eave = lerCampoCaixa(box, 'eaveY');
+    const ratio = lerCampoCaixa(box, 'footprintRatio');
     const o = i * SOURCE_BOX_STRIDE;
-    data[o] = box.min.x; data[o + 1] = box.min.y; data[o + 2] = box.min.z;
-    data[o + 3] = box.max.x; data[o + 4] = box.max.y; data[o + 5] = box.max.z;
-    data[o + 6] = box.center.x; data[o + 7] = box.center.z;
-    data[o + 8] = box.halfExtents.x; data[o + 9] = box.halfExtents.z;
-    data[o + 10] = box.yaw || 0;
-    data[o + 11] = Number.isFinite(box.eaveY) ? box.eaveY : box.max.y;
-    data[o + 12] = Number.isFinite(box.footprintRatio) ? box.footprintRatio : 0;
-  });
+    data[o] = numeroFonte(min?.x); data[o + 1] = numeroFonte(min?.y);
+    data[o + 2] = numeroFonte(min?.z);
+    data[o + 3] = numeroFonte(max?.x); data[o + 4] = numeroFonte(max?.y);
+    data[o + 5] = numeroFonte(max?.z);
+    data[o + 6] = numeroFonte(center?.x);
+    data[o + 7] = numeroFonte(center?.z);
+    data[o + 8] = numeroFonte(half?.x); data[o + 9] = numeroFonte(half?.z);
+    // Ausente vale o padrão declarado da geometria (yaw 0, beiral no
+    // topo, razão 0 rejeita); presente mas inválido não é lavado.
+    data[o + 10] = yaw.ok && yaw.valor === undefined ? 0
+      : numeroFonte(yaw.valor);
+    data[o + 11] = eave.ok && eave.valor === undefined
+      ? numeroFonte(max?.y) : numeroFonte(eave.valor);
+    data[o + 12] = Number.isFinite(ratio.valor) ? ratio.valor : 0;
+  }
   return data;
 }
 export function decodeSourceBoxes(data, names = []) {
-  if (!data?.length) return [];
+  const estadoDados = listaLegivel(data);
+  if (estadoDados === null) return [];
+  const formatoValido = estadoDados ||
+    data instanceof Float32Array || data instanceof Float64Array;
+  const totalDados = formatoValido ? comprimentoLista(data) : null;
+  if (!formatoValido || !totalDados ||
+      totalDados % SOURCE_BOX_STRIDE !== 0) return [];
   // names null (config/save) lançava ao indexar em vez de cair no
-  // padrão declarado (nome inventado por índice), como o ausente.
-  const nomes = names ?? [];
+  // padrão declarado (nome inventado por índice), como o ausente;
+  // string indexava caractere a caractere como nome da fonte e
+  // lista revogada lançava na própria checagem de tipo.
+  const nomes = listaLegivel(names) === true ? names : [];
+  const valor = (indice) => {
+    const leitura = lerCampoCaixa(data, indice);
+    return leitura.ok ? numeroFonte(leitura.valor) : NaN;
+  };
   const boxes = [];
-  for (let o = 0, i = 0; o + SOURCE_BOX_STRIDE <= data.length; o += SOURCE_BOX_STRIDE, i++) {
-    boxes.push({ name: nomes[i] || `fonte-${i}`,
-      min: { x: data[o], y: data[o + 1], z: data[o + 2] },
-      max: { x: data[o + 3], y: data[o + 4], z: data[o + 5] },
-      center: { x: data[o + 6], z: data[o + 7] },
-      halfExtents: { x: data[o + 8], z: data[o + 9] },
-      yaw: data[o + 10], eaveY: data[o + 11], footprintRatio: data[o + 12] });
+  for (let o = 0, i = 0; o < totalDados; o += SOURCE_BOX_STRIDE, i++) {
+    const nome = lerCampoCaixa(nomes, i);
+    boxes.push({
+      name: nome.ok && typeof nome.valor === 'string' && nome.valor
+        ? nome.valor : `fonte-${i}`,
+      min: { x: valor(o), y: valor(o + 1), z: valor(o + 2) },
+      max: { x: valor(o + 3), y: valor(o + 4), z: valor(o + 5) },
+      center: { x: valor(o + 6), z: valor(o + 7) },
+      halfExtents: { x: valor(o + 8), z: valor(o + 9) },
+      yaw: valor(o + 10), eaveY: valor(o + 11),
+      footprintRatio: valor(o + 12) });
   }
   return boxes;
 }
@@ -436,33 +748,88 @@ function ratear(pesos, total) {
 // aqui (prédio gigante/absurdo) ou bbox envenenado por vértice-spike
 // esticava os bounds até o jogador e o setor longe recebia o teto
 // cheio de perto.
+// Leitura protegida campo a campo: getter hostil/mutante na caixa
+// (dado de setor/save) derrubava o cálculo inteiro — nome Symbol
+// lançava na chave do hash e o prédio são ao lado perdia as
+// janelas junto. Cada campo é lido uma única vez e fotografado;
+// ilegível vale declarado-quebrado (rejeita), nome não-texto vale
+// '' (só é semente do hash, não geometria).
+function lerCampoCaixa(objeto, campo) {
+  try { return { ok: true, valor: objeto?.[campo] }; }
+  catch { return { ok: false, valor: undefined }; }
+}
+function fotografarPonto(ponto, campos) {
+  if (!ponto || typeof ponto !== 'object') return null;
+  const foto = {};
+  for (const campo of campos) {
+    const { ok, valor } = lerCampoCaixa(ponto, campo);
+    if (!ok) return null;
+    foto[campo] = valor;
+  }
+  return foto;
+}
+
 export function geometriaCaixaJanela(box) {
-  const { min, max } = box || {};
+  if (!box || typeof box !== 'object') return null;
+  const minBruto = lerCampoCaixa(box, 'min');
+  const maxBruto = lerCampoCaixa(box, 'max');
+  const centerBruto = lerCampoCaixa(box, 'center');
+  const halfBruto = lerCampoCaixa(box, 'halfExtents');
+  const yawBruto = lerCampoCaixa(box, 'yaw');
+  const eaveBruto = lerCampoCaixa(box, 'eaveY');
+  const ratioBruto = lerCampoCaixa(box, 'footprintRatio');
+  const nomeBruto = lerCampoCaixa(box, 'name');
+  const layersMaskBruto = lerCampoCaixa(box, 'layersMask');
+  if (!minBruto.ok || !maxBruto.ok || !centerBruto.ok || !halfBruto.ok ||
+      !yawBruto.ok || !eaveBruto.ok || !ratioBruto.ok ||
+      !layersMaskBruto.ok) return null;
+  // A janela nasce em grupo irmão do prédio, não filho dele: sem
+  // carregar a máscara de layers da fonte, prédio só na layer 2
+  // (exclusão do reflexo) ganhava janela na layer 0 e ela aparecia
+  // p/ câmera que não vê o prédio. Ausente vale a layer padrão do
+  // Three (máscara 1); declarada vale a máscara efetiva do teste
+  // bitwise do renderer (int32), e sem bit efetivo nenhuma câmera
+  // desenha a fonte — caixa rejeitada, como na coleta.
+  let layersMask = 1;
+  if (layersMaskBruto.valor !== undefined) {
+    try { layersMask = layersMaskBruto.valor | 0; }
+    catch { return null; }
+    if (layersMask === 0) return null;
+  }
+  const min = fotografarPonto(minBruto.valor, ['x', 'y', 'z']);
+  const max = fotografarPonto(maxBruto.valor, ['x', 'y', 'z']);
   if (!min || !max) return null;
+  const centerFoto = centerBruto.valor === undefined ? undefined
+    : fotografarPonto(centerBruto.valor, ['x', 'z']);
+  const halfFoto = halfBruto.valor === undefined ? undefined
+    : fotografarPonto(halfBruto.valor, ['x', 'z']);
+  if (centerFoto === null || halfFoto === null) return null;
+  const nome = nomeBruto.ok && typeof nomeBruto.valor === 'string'
+    ? nomeBruto.valor : '';
   // Caixa parcialmente NaN (centro.z, min.x) gerava placement NaN:
   // instancia invisivel queimando orcamento e bounding sphere NaN no
   // grupo inteiro. Geometria invalida rejeita, nao inventa fachada.
   if (![min.x, min.y, min.z, max.x, max.y, max.z].every(Number.isFinite) ||
       min.x > max.x || min.y > max.y || min.z > max.z) return null;
-  if (box.center !== undefined &&
-      !(Number.isFinite(box.center?.x) && Number.isFinite(box.center?.z))) return null;
-  if (box.halfExtents !== undefined &&
-      !(Number.isFinite(box.halfExtents?.x) && box.halfExtents.x > 0 &&
-        Number.isFinite(box.halfExtents?.z) && box.halfExtents.z > 0)) return null;
-  if (box.yaw !== undefined && !Number.isFinite(box.yaw)) return null;
-  if (box.eaveY !== undefined && !Number.isFinite(box.eaveY)) return null;
+  if (centerFoto !== undefined &&
+      !(Number.isFinite(centerFoto.x) && Number.isFinite(centerFoto.z))) return null;
+  if (halfFoto !== undefined &&
+      !(Number.isFinite(halfFoto.x) && halfFoto.x > 0 &&
+        Number.isFinite(halfFoto.z) && halfFoto.z > 0)) return null;
+  if (yawBruto.valor !== undefined && !Number.isFinite(yawBruto.valor)) return null;
+  if (eaveBruto.valor !== undefined && !Number.isFinite(eaveBruto.valor)) return null;
   // Razão declarada mas inválida (NaN) não é "sem razão": rejeita em
   // vez de inventar fachada. Ausente (caixa legada/teste) segue aceita.
   // Razão é área do hull / área do retângulo: >1 é dado malformado
   // (tolerância só para erro de float do próprio cálculo).
-  if (box.footprintRatio !== undefined &&
-      !(Number.isFinite(box.footprintRatio) && box.footprintRatio >= RAZAO_PEGADA_MIN &&
-        box.footprintRatio <= 1 + 1e-6)) return null;
-  const center = box.center && Number.isFinite(box.center.x)
-    ? box.center : { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
-  const half = box.halfExtents && Number.isFinite(box.halfExtents.x)
-    ? box.halfExtents : { x: (max.x - min.x) / 2, z: (max.z - min.z) / 2 };
-  const yaw = Number.isFinite(box.yaw) ? box.yaw : 0;
+  if (ratioBruto.valor !== undefined &&
+      !(Number.isFinite(ratioBruto.valor) && ratioBruto.valor >= RAZAO_PEGADA_MIN &&
+        ratioBruto.valor <= 1 + 1e-6)) return null;
+  const center = centerFoto ??
+    { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
+  const half = halfFoto ??
+    { x: (max.x - min.x) / 2, z: (max.z - min.z) / 2 };
+  const yaw = Number.isFinite(yawBruto.valor) ? yawBruto.valor : 0;
   // Centro finito mas absurdo (setor/sourceBox com translação
   // corrompida, ex. x=1e9) passava em todas as checagens relativas
   // ao bbox e gerava janela queimando a fração mínima do orçamento
@@ -512,15 +879,23 @@ export function geometriaCaixaJanela(box) {
     return null;
   }
   const width = half.x * 2, depth = half.z * 2;
-  const top = Number.isFinite(box.eaveY) ? Math.min(max.y, box.eaveY) : max.y;
+  const top = Number.isFinite(eaveBruto.valor) ? Math.min(max.y, eaveBruto.valor) : max.y;
   // Idem no Y das janelas (min.y..beiral): prédio a y=1e9 com
   // altura sã gerava andar no céu queimando orçamento. Beiral
   // acima do topo segue clampado em top, como na geração.
   if (Math.abs(min.y) > COORD_MAX_M || Math.abs(top) > COORD_MAX_M) return null;
   const height = top - min.y;
   if (!(height >= 5) || !(width >= 3.5) || !(depth >= 3.5)) return null;
-  if (width > 90 || depth > 90 || max.y - min.y > 70) return null;
-  return { min, max, center, half, yaw, width, depth, top };
+  // Teto de altura é da fachada que gera janela (base..beiral, o
+  // mesmo height acima), não do bbox cru: antena/caixa d'água/
+  // cumeeira acima do beiral esticava max.y e o prédio são de
+  // beiral 15 m perdia todas as janelas ao cruzar 70 m de topo
+  // (48 -> 0 na sonda), embora nenhuma janela nasça acima do
+  // beiral. Sem beiral declarado top = max.y e o teto segue
+  // valendo sobre a altura inteira, como antes.
+  if (width > 90 || depth > 90 || height > 70) return null;
+  return { min, max, center, half, yaw, width, depth, top, name: nome,
+    layersMask };
 }
 
 export function caixaElegivelJanela(box) {
@@ -530,8 +905,8 @@ export function caixaElegivelJanela(box) {
 function candidatosDaCaixa(box) {
   const geo = geometriaCaixaJanela(box);
   if (!geo) return null;
-  const { min, name = '' } = box;
-  const { center, half, yaw, width, depth, top } = geo;
+  const { min, center, half, yaw, width, depth, top, name,
+    layersMask } = geo;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   // Faces no referencial do prédio: normal local +Z/-Z/+X/-X.
   const faces = [
@@ -560,20 +935,25 @@ function candidatosDaCaixa(box) {
           rotationY: yaw + (face.eixo === 'z'
             ? (face.sinal > 0 ? 0 : Math.PI)
             : (face.sinal > 0 ? Math.PI / 2 : -Math.PI / 2)),
-          lit: roll > 0.82, seed: roll,
+          lit: roll > 0.82, seed: roll, layersMask,
         });
       }
     }
     return lista;
   });
-  return faces;
+  return { faces, geo };
 }
 
 export function computeWindowPlacements(boxes, opcoes = {}) {
   // Opções null lançavam na desestruturação em vez de cair no
-  // padrão declarado (teto do orçamento), como o ausente.
-  const { maxTotal: maxTotalBruto = ORCAMENTO_JANELAS.total,
-    maxPerBox: maxPerBoxBruto = 140 } = opcoes ?? {};
+  // padrão declarado (teto do orçamento), como o ausente; getter
+  // hostil idem, sem apagar o teto são ao lado.
+  const lerOpcao = (campo, padrao) => {
+    const { ok, valor } = lerCampoCaixa(opcoes ?? {}, campo);
+    return ok && valor !== undefined ? valor : padrao;
+  };
+  const maxTotalBruto = lerOpcao('maxTotal', ORCAMENTO_JANELAS.total);
+  const maxPerBoxBruto = lerOpcao('maxPerBox', 140);
   // Teto é contagem de instâncias: só número de verdade vale, e
   // fracionário vale o piso. Coagido inventava orçamento
   // (maxTotal true -> 1 janela, '10' -> 10) e maxPerBox 10,9
@@ -599,20 +979,31 @@ export function computeWindowPlacements(boxes, opcoes = {}) {
   // módulo π) sai uma vez só — filtrado antes do rateio, p/ a
   // duplicata não queimar orçamento nem quota de outro prédio.
   const placementsVistos = new Set();
-  for (const box of boxes || []) {
+  // Lista que não é array vale vazia (objeto lançava no for-of,
+  // string iterava caractere a caractere como caixa) e elemento
+  // com getter hostil vale ausente: um item ilegível derrubava o
+  // cálculo inteiro e o prédio são ao lado perdia as janelas junto
+  // (mesma régua da caixa com nome Symbol). Leitura por índice,
+  // uma única vez; buraco esparso segue rejeitado como ausente.
+  const totalCaixas = listaLegivel(boxes) === true
+    ? (comprimentoLista(boxes) ?? 0) : 0;
+  for (let indiceCaixa = 0; indiceCaixa < totalCaixas; indiceCaixa++) {
+    const leituraCaixa = lerCampoCaixa(boxes, indiceCaixa);
+    if (!leituraCaixa.ok) continue;
+    const box = leituraCaixa.valor;
     // Valida antes de marcar vista: caixa inválida (razão/beiral/yaw
     // NaN) com a mesma chave da válida envenenava o dedupe e a cópia
     // boa do mesmo prédio perdia todas as janelas.
-    const faces = candidatosDaCaixa(box);
-    if (!faces) continue;
-    const centro = box.center && Number.isFinite(box.center.x)
-      ? box.center : { x: (box.min.x + box.max.x) / 2, z: (box.min.z + box.max.z) / 2 };
-    const meia = box.halfExtents && Number.isFinite(box.halfExtents.x)
-      ? box.halfExtents : { x: (box.max.x - box.min.x) / 2, z: (box.max.z - box.min.z) / 2 };
+    const candidatos = candidatosDaCaixa(box);
+    if (!candidatos) continue;
+    const { faces, geo } = candidatos;
+    // Dedupe pela fotografia validada, não relendo a caixa crua:
+    // getter mutante entre validação e chave envenenava o dedupe.
+    const centro = geo.center;
+    const meia = geo.half;
     // Retângulo não tem eixo privilegiado: yaw+90° com meia-extensões
     // trocadas é o mesmo volume — forma canônica p/ o dedupe enxergar.
-    let yawCanon = Number.isFinite(box.yaw)
-      ? ((box.yaw % Math.PI) + Math.PI) % Math.PI : 0;
+    let yawCanon = ((geo.yaw % Math.PI) + Math.PI) % Math.PI;
     let meiaX = meia.x, meiaZ = meia.z;
     if (yawCanon >= Math.PI / 2) {
       yawCanon -= Math.PI / 2;
@@ -621,15 +1012,18 @@ export function computeWindowPlacements(boxes, opcoes = {}) {
     // Beiral acima do topo é clampado na geração (top = min(max.y,
     // eaveY)); a chave usa o mesmo valor clampado, senão a cópia com
     // eaveY=100 do mesmo prédio escapava do dedupe e duplicava janela.
-    const chave = [centro.x, centro.z, meiaX, meiaZ, box.min.y,
-      Number.isFinite(box.eaveY) ? Math.min(box.max.y, box.eaveY) : box.max.y, yawCanon]
-      .map((v) => Math.round(v * 20)).join('|');
+    // Máscara entra na identidade: o mesmo volume em layers
+    // distintas é desenho p/ câmeras distintas, e dedupar pela
+    // geometria apagava a janela da segunda máscara.
+    const chave = [centro.x, centro.z, meiaX, meiaZ, geo.min.y,
+      geo.top, yawCanon]
+      .map((v) => Math.round(v * 20)).join('|') + `|${geo.layersMask}`;
     if (vistas.has(chave)) continue;
     vistas.add(chave);
     const facesUnicas = faces.map((lista) => lista.filter((p) => {
       const rot = ((p.rotationY % Math.PI) + Math.PI) % Math.PI;
       const chaveP = [p.x, p.y, p.z, rot]
-        .map((v) => Math.round(v * 1000)).join('|');
+        .map((v) => Math.round(v * 1000)).join('|') + `|${p.layersMask}`;
       if (placementsVistos.has(chaveP)) return false;
       placementsVistos.add(chaveP);
       return true;

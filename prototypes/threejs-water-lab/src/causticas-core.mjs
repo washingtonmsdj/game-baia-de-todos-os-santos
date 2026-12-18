@@ -21,15 +21,32 @@ export const QUALITY_FACTOR = Object.freeze({ off: 0, low: 0.55, medium: 0.85, h
 // material que devia estar desligado. Só chave própria:
 // 'constructor'/'__proto__' herdados não são qualidade.
 export function causticsQuality(quality) {
-  return Object.hasOwn(QUALITY_FACTOR, quality) ? quality : 'off';
+  // Só texto do vocabulário: objeto com toString que lança (ou
+  // BigInt) derrubava o hasOwn na conversão p/ chave.
+  return typeof quality === 'string' && Object.hasOwn(QUALITY_FACTOR, quality)
+    ? quality : 'off';
 }
+
+// Getter hostil derrubava validador/intensidade/banda/amostra na
+// leitura crua (elo restante da régua da espuma): campo ilegível
+// vale ausente/padrão declarado dele, sem apagar os sãos ao lado, e
+// cada campo é lido uma única vez (getter mutante não troca o fato
+// entre validar e usar).
+const ler = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return undefined; }
+};
+const campo = (obj, chave, padrao) => {
+  const valor = ler(obj, chave);
+  return valor === undefined ? padrao : valor;
+};
+const ehArray = (v) => { try { return Array.isArray(v); } catch { return false; } };
 
 // NaN vira 0 declarado (mesma régua de espuma/reflexo): clamp de
 // NaN é NaN e o padrão/fator saíam fora do contrato 0..1.
 const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const smooth = (t) => { t = clamp01(t); return t * t * (3 - 2 * t); };
 
-// Candidato (NÃO aprovado): sol quente do water.js (#fff2cf), escala que
+// Candidato (NÃO aprovado): sol quente (corSol do céu, P0 2026-12-18), escala que
 // dá filamento de ~1-3 m no raso. Promover só após passe visual no
 // waterfront/píer B56 com ?water=1 — número bonito no papel não prova cena.
 export const CANDIDATE_CAUSTICS = Object.freeze({
@@ -40,14 +57,14 @@ export const CANDIDATE_CAUSTICS = Object.freeze({
   speed: 0.65,        // multiplicador do tempo
   turbidity: 0.18,    // atenuação extra por metro de profundidade
   maxDepthM: 18,      // além disso nem calcula (baía funda não cintila)
-  color: [1.0, 0.95, 0.81],
+  color: Object.freeze([1.0, 0.95, 0.81]), // freeze fundo (ver campo-costa)
   // Banda da margem (distância horizontal à costa/cais do dado, a
   // mesma shoreDist da água): caústica de fundo raso mora perto da
   // margem, onde a água é transparente e o fundo aparece. Dentro de
   // 8 m reforço leve; fade até zero em 40 m (longe da margem o fundo
   // é fundo e a atenuação por profundidade já apaga — e o GLSL nem
   // calcula o padrão lá). Sem dado de margem, fator 1 (como antes).
-  shoreBandM: [8, 40],
+  shoreBandM: Object.freeze([8, 40]),
   shoreBoost: 1.25,
   // Cais molhado (item 4): banda acima do nível que a água já tocou.
   // Crista média 0,28 m + swash ±0,16 m (sobe/desce com fase espacial,
@@ -74,7 +91,33 @@ export const CANDIDATE_CAUSTICS = Object.freeze({
   sunOffsetCapM: 6,
 });
 
-export function validateCaustics(doc) {
+// Fotografia única da config: validar e usar leem o mesmo fato.
+// Cor/banda fora da forma viram null (inválidas nomeadas no gate),
+// sem reler array/proxy do chamador; campo opcional ilegível vale
+// ausente (dado antigo usa o candidato), obrigatório reprova.
+// Exportada p/ o adaptador Three usar a foto validada (mutante não
+// troca scale/approved entre validar e gravar uniforme/snapshot).
+export function fotografarConfigCausticas(doc) {
+  if (!doc || (typeof doc !== 'object' && typeof doc !== 'function')) return null;
+  const corBruta = ler(doc, 'color');
+  const color = ehArray(corBruta) && ler(corBruta, 'length') === 3
+    ? [ler(corBruta, 0), ler(corBruta, 1), ler(corBruta, 2)] : null;
+  const bandaBruta = ler(doc, 'shoreBandM');
+  const shoreBandM = bandaBruta === undefined ? undefined
+    : ehArray(bandaBruta) && ler(bandaBruta, 'length') === 2
+      ? [ler(bandaBruta, 0), ler(bandaBruta, 1)] : null;
+  const foto = { color, shoreBandM };
+  for (const chave of [
+    'schema', 'approved', 'scale', 'strength', 'speed', 'turbidity',
+    'maxDepthM', 'shoreBoost', 'wetCrestM', 'wetSwashAmpM',
+    'wetSwashSpeed', 'wetTopM', 'wetAlbedoFactor', 'wetRoughness',
+    'wetShoreMaskM', 'normalFloor', 'sunRefraction', 'sunOffsetCapM',
+  ]) foto[chave] = ler(doc, chave);
+  return foto;
+}
+
+export function validateCaustics(docBruto) {
+  const doc = fotografarConfigCausticas(docBruto);
   const errors = [];
   if (!doc || doc.schema !== CAUSTICS_SCHEMA) errors.push('schema');
   // approved coagido ('false' truthy) promovia a candidata sem
@@ -90,22 +133,23 @@ export function validateCaustics(doc) {
   if (!inRange(doc?.maxDepthM, 1, 40)) errors.push('maxDepthM fora 1..40');
   // Por índice: some() pula buraco de array esparso e cor [, ,]
   // aprovava no gate, chegando undefined no uniforme da caústica.
-  if (!Array.isArray(doc?.color) || doc.color.length !== 3 ||
-      [0, 1, 2].some((i) => !inRange(doc.color[i], 0, 1))) errors.push('color [r,g,b] 0..1');
+  if (!doc?.color || [0, 1, 2].some((i) => !inRange(doc.color[i], 0, 1))) {
+    errors.push('color [r,g,b] 0..1');
+  }
   // Campos da banda da margem são opcionais (dado antigo sem eles usa
   // o candidato); presentes, têm de ser coerentes.
   if (doc?.shoreBandM !== undefined &&
-      !(Array.isArray(doc.shoreBandM) && doc.shoreBandM.length === 2 &&
-        inRange(doc.shoreBandM[0], 0, 60) && inRange(doc.shoreBandM[1], 1, 120) &&
+      !(doc.shoreBandM && inRange(doc.shoreBandM[0], 0, 60) &&
+        inRange(doc.shoreBandM[1], 1, 120) &&
         doc.shoreBandM[1] > doc.shoreBandM[0])) errors.push('shoreBandM [interno,externo] crescente');
   if (doc?.shoreBoost !== undefined && !inRange(doc.shoreBoost, 0, 3)) {
     errors.push('shoreBoost fora 0..3');
   }
   // Campos do item 4 opcionais (dado antigo usa o candidato); presentes,
   // coerentes: crista+swash não passa do topo da banda.
-  const opt = (campo, lo, hi) => {
-    if (doc?.[campo] !== undefined && !inRange(doc[campo], lo, hi)) {
-      errors.push(`${campo} fora ${lo}..${hi}`);
+  const opt = (chave, lo, hi) => {
+    if (doc?.[chave] !== undefined && !inRange(doc[chave], lo, hi)) {
+      errors.push(`${chave} fora ${lo}..${hi}`);
     }
   };
   opt('wetCrestM', 0, 1.5); opt('wetSwashAmpM', 0, 1);
@@ -134,10 +178,10 @@ const FAIXAS_CFG = Object.freeze({
   wetSwashSpeed: [0, 5], wetTopM: [0.05, 3], wetShoreMaskM: [0.5, 60],
   normalFloor: [0, 1], sunRefraction: [0, 2], sunOffsetCapM: [0, 30],
 });
-const cfgNum = (config, campo) => {
-  const [lo, hi] = FAIXAS_CFG[campo];
-  const v = config?.[campo];
-  return Number.isFinite(v) && v >= lo && v <= hi ? v : CANDIDATE_CAUSTICS[campo];
+const cfgNum = (config, chave) => {
+  const [lo, hi] = FAIXAS_CFG[chave];
+  const v = ler(config, chave);
+  return Number.isFinite(v) && v >= lo && v <= hi ? v : CANDIDATE_CAUSTICS[chave];
 };
 
 // Filamentos por interferência de senos deformados (2 oitavas). Barato:
@@ -178,13 +222,15 @@ export function shoreCausticsFactor(distM, config = CANDIDATE_CAUSTICS) {
   if (typeof distM !== 'number' || Number.isNaN(distM) || distM < 0) return 1;
   // Banda esparsa/quebrada ([,40]) gerava fator NaN: só banda finita
   // crescente vale, resto cai na candidata (como config inválida).
-  const band = Array.isArray(config?.shoreBandM) && config.shoreBandM.length === 2
-    && Number.isFinite(config.shoreBandM[0])
-    && config.shoreBandM[0] >= 0 && config.shoreBandM[0] <= 60
-    && Number.isFinite(config.shoreBandM[1])
-    && config.shoreBandM[1] >= 1 && config.shoreBandM[1] <= 120
-    && config.shoreBandM[1] > config.shoreBandM[0]
-    ? config.shoreBandM : CANDIDATE_CAUSTICS.shoreBandM;
+  const bandaBruta = ler(config, 'shoreBandM');
+  const banda = ehArray(bandaBruta) && ler(bandaBruta, 'length') === 2
+    ? [ler(bandaBruta, 0), ler(bandaBruta, 1)] : null;
+  const band = banda && Number.isFinite(banda[0])
+    && banda[0] >= 0 && banda[0] <= 60
+    && Number.isFinite(banda[1])
+    && banda[1] >= 1 && banda[1] <= 120
+    && banda[1] > banda[0]
+    ? banda : CANDIDATE_CAUSTICS.shoreBandM;
   const boost = cfgNum(config, 'shoreBoost');
   return boost * (1 - smooth((distM - band[0]) / (band[1] - band[0])));
 }
@@ -201,10 +247,11 @@ export function shoreCausticsFactor(distM, config = CANDIDATE_CAUSTICS) {
 // shoreDistM (campo-costa) mascara longe da margem; sem dado (null),
 // só a altura decide — comportamento declarado, nunca margem inventada.
 export function fatorMolhado(entrada) {
-  const {
-    alturaM, tempo = 0, faseEspacial = 0, shoreDistM = null,
-    config = CANDIDATE_CAUSTICS,
-  } = entrada ?? {};
+  const alturaM = ler(entrada, 'alturaM');
+  const tempo = campo(entrada, 'tempo', 0);
+  const faseEspacial = campo(entrada, 'faseEspacial', 0);
+  const shoreDistM = campo(entrada, 'shoreDistM', null);
+  const config = campo(entrada, 'config', CANDIDATE_CAUSTICS);
   if (!Number.isFinite(alturaM)) return 0;
   const topo = cfgNum(config, 'wetTopM');
   if (alturaM >= topo || alturaM <= -3) return 0;
@@ -245,10 +292,11 @@ export function fatorNormalCaustica(normalY, config = CANDIDATE_CAUSTICS) {
 // pino = deslocamento zero; sol baixo arrasta, com teto. Direção
 // inválida/abaixo do horizonte = [0,0] (padrão no lugar, sem NaN).
 export function deslocamentoSolCaustica(entrada) {
-  const {
-    profundidadeM, direcaoSol = null, config = CANDIDATE_CAUSTICS,
-  } = entrada ?? {};
-  const d = Array.isArray(direcaoSol) ? direcaoSol : null;
+  const profundidadeM = ler(entrada, 'profundidadeM');
+  const direcaoSol = campo(entrada, 'direcaoSol', null);
+  const config = campo(entrada, 'config', CANDIDATE_CAUSTICS);
+  const d = ehArray(direcaoSol)
+    ? [ler(direcaoSol, 0), ler(direcaoSol, 1), ler(direcaoSol, 2)] : null;
   if (!d || !Number.isFinite(profundidadeM) || profundidadeM <= 0
     || ![d[0], d[1], d[2]].every(Number.isFinite) || d[1] <= 0.05) return [0, 0];
   const teto = cfgNum(config, 'sunOffsetCapM');
@@ -276,12 +324,17 @@ export function deslocamentoSolCaustica(entrada) {
 // baixo/noite apaga; debaixo d'água (blend da câmera submersa) aparece
 // mais que visto de cima através da superfície.
 export function causticsIntensity(entrada) {
-  const {
-    depthM, shoreDistM = null, sunElevationDeg = 55, underwaterBlend = 0,
-    normalY = null, quality = 'medium', config = CANDIDATE_CAUSTICS,
-  } = entrada ?? {};
+  const depthM = ler(entrada, 'depthM');
+  const shoreDistM = campo(entrada, 'shoreDistM', null);
+  const sunElevationDeg = campo(entrada, 'sunElevationDeg', 55);
+  const underwaterBlend = campo(entrada, 'underwaterBlend', 0);
+  const normalY = campo(entrada, 'normalY', null);
+  const quality = campo(entrada, 'quality', 'medium');
+  // Fotografia única: o config validado é o config usado (getter
+  // mutante de maxDepthM/strength não troca o fato depois do gate).
+  const config = fotografarConfigCausticas(campo(entrada, 'config', CANDIDATE_CAUSTICS));
   const q = QUALITY_FACTOR[causticsQuality(quality)];
-  if (!q || !validateCaustics(config).ok || !Number.isFinite(depthM)
+  if (!q || !config || !validateCaustics(config).ok || !Number.isFinite(depthM)
     || depthM <= 0 || depthM > config.maxDepthM
     || !Number.isFinite(sunElevationDeg)) return 0;
   const shoreFade = smooth(depthM / 0.15); // não cola na linha d'água
@@ -299,21 +352,45 @@ export function causticsIntensity(entrada) {
 // Amostra completa p/ CPU (testes, partículas, HUD de debug): padrão ×
 // intensidade. O runtime visual usa o GLSL; isto é a referência do contrato.
 export function sampleCaustics(x, z, y, t, opcoes) {
-  const opts = opcoes ?? {};
-  const config = opts.config ?? CANDIDATE_CAUSTICS;
-  const waterLevel = opts.waterLevel ?? 0.35;
-  const depthM = waterLevel - y;
-  const intensity = causticsIntensity({ depthM, config, ...opts });
+  // Campos explícitos, lidos uma vez e protegidos: spread cru
+  // lançava até em chave que a amostra nem lê, e waterLevel/config
+  // mutantes eram relidos entre profundidade, intensidade e padrão.
+  const configBruta = ler(opcoes, 'config') ?? CANDIDATE_CAUSTICS;
+  const config = fotografarConfigCausticas(configBruta) ?? configBruta;
+  // Nível/eixos/tempo não-número (Symbol/BigInt/objeto hostil de
+  // save/config) lançavam na subtração/soma crua abaixo, contra o
+  // zero declarado dos núcleos irmãos: nível inválido vale o
+  // padrão 0,35 (régua da espuma), eixo quebrado vale profundidade/
+  // altura/fase inválidas — intensidade e molhado zeram sem
+  // coerção ('0.35'/'-1' não fingem medição).
+  const nivelBruto = ler(opcoes, 'waterLevel');
+  const waterLevel = Number.isFinite(nivelBruto) ? nivelBruto : 0.35;
+  const shoreDistM = ler(opcoes, 'shoreDistM') ?? null;
+  const depthM = Number.isFinite(y) ? waterLevel - y : NaN;
+  const intensity = causticsIntensity({
+    depthM, config, shoreDistM,
+    sunElevationDeg: campo(opcoes, 'sunElevationDeg', 55),
+    underwaterBlend: campo(opcoes, 'underwaterBlend', 0),
+    normalY: campo(opcoes, 'normalY', null),
+    quality: campo(opcoes, 'quality', 'medium'),
+  });
   // Banda molhada vale também acima da água (intensity=0 lá): quem
   // amostra p/ debug/HUD vê os dois sinais do mesmo material.
   const molhado = fatorMolhado({
-    alturaM: y - waterLevel, tempo: t, faseEspacial: (x + z) * 0.08,
-    shoreDistM: opts.shoreDistM ?? null, config,
+    alturaM: Number.isFinite(y) ? y - waterLevel : NaN, tempo: t,
+    faseEspacial: Number.isFinite(x) && Number.isFinite(z)
+      ? (x + z) * 0.08 : NaN,
+    shoreDistM, config,
   });
   if (!intensity) return { pattern: 0, intensity: 0, value: 0, molhado };
   const [dx, dz] = deslocamentoSolCaustica({
-    profundidadeM: depthM, direcaoSol: opts.direcaoSol ?? null, config,
+    profundidadeM: depthM, direcaoSol: ler(opcoes, 'direcaoSol') ?? null, config,
   });
-  const pattern = causticPattern(x + dx, z + dz, t * config.speed, config.scale);
+  // Deslocamento/tempo só somam em eixo/tempo finitos: o padrão
+  // recebe o quebrado como está e devolve o zero declarado dele.
+  const pattern = causticPattern(
+    Number.isFinite(x) ? x + dx : x,
+    Number.isFinite(z) ? z + dz : z,
+    Number.isFinite(t) ? t * config.speed : t, config.scale);
   return { pattern, intensity, value: pattern * intensity, molhado };
 }

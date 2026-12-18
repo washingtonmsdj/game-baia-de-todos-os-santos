@@ -19,17 +19,21 @@
 // 'retorno' curto migra para 'lacerda' (ainda nao desceu). A chave de
 // storage segue a v1 de proposito: e onde o save antigo mora.
 import { rumoValido } from './minimapaCorredor.js';
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
+import { gravarStorageConferido, apagarStorageConferido } from './dialogoFoco.js';
 export const SAVE_MISSAO_KEY = 'boas-missao-save-v1';
 export const SAVE_MISSAO_VERSAO = 2;
-export const ETAPAS_SAVE = ['olhar', 'juncao', 'sinal', 'lacerda', 'mercado', 'retorno'];
+// Congelados (mesma regua dos vocabularios clima/camera):
+// importador mutando etapa/rotulo quebrava migracao e cartao.
+export const ETAPAS_SAVE = Object.freeze(['olhar', 'juncao', 'sinal', 'lacerda', 'mercado', 'retorno']);
 export const ETAPA_EXTRA_SAVE = 'extra-palacio';
-export const ROTULO_ETAPA_SAVE = {
+export const ROTULO_ETAPA_SAVE = Object.freeze({
   olhar: 'Olhe ao redor', juncao: 'Caminhe até a Junção', sinal: 'Vá até o sinal',
   lacerda: 'Desça a pé até o Elevador Lacerda',
   mercado: 'Entregue o pacote no Mercado Modelo',
   retorno: 'Volte ao Início subindo a pé',
   'extra-palacio': 'Extra opcional: Palácio Rio Branco',
-};
+});
 // Leitura protegida campo a campo, uma unica vez (mesma regua de
 // objetivo/marcos/ajuda/pausa): getter hostil/mutante ou proxy
 // revogado no save direto (fake/lab) lancava em validar/migrar/
@@ -102,6 +106,22 @@ const inteiroNaoNegativo = (v, teto = 100000) =>
 export const TETO_DURACAO_SAVE_MS = 24 * 60 * 60 * 1000;
 export const TETO_DISTANCIA_SAVE_M = 200000;
 export const TETO_EVENTOS_SAVE = 1000;
+// Maximo de pontos que o recalculo produz NESTE progresso:
+// soma das etapas concluidas (penalidades so reduzem) e, so com
+// o retorno concluido (etapa extra pendente), bonus de conclusao
+// + variaveis no teto. O teto do modo inteiro anunciava 1035 pts
+// salvos na etapa Juncao (recalculo maximo: 10) e na extra
+// (maximo 935: o extra ainda nao concluiu) e 310 no retorno
+// curto (maximo 110: retorno/bonus ainda nao pagaram). Espelho
+// de PONTOS_ETAPA/BONUS_* de objetivoTutorial.js, nomeado aqui
+// porque o objetivo importa este modulo (ciclo se importasse de
+// volta); se a escala de pontos mudar la, este teto muda junto.
+const PONTOS_ETAPA_SAVE = Object.freeze({ olhar: 10, juncao: 50,
+  sinal: 50, lacerda: 100, mercado: 200, retorno: 150 });
+const BONUS_RETORNO_SAVE = 100 + 75 + 50 + 50 + 100;
+const tetoPontosProgressoSave = (concluidas) =>
+  concluidas.reduce((soma, id) => soma + (PONTOS_ETAPA_SAVE[id] ?? 0), 0)
+  + (concluidas.includes('retorno') ? BONUS_RETORNO_SAVE : 0);
 const duracaoValida = (v) => finito(v) && v >= 0 && v <= TETO_DURACAO_SAVE_MS;
 // Ja em [-pi, pi] volta exato (round-trip sem erro de float).
 // Rumo absurdo (teto SSOT do HUD) vira null: sin/cos de 1e308
@@ -287,10 +307,24 @@ export function validarSaveMissao(brutoOriginal) {
   if (concluiu('sinal') && sinal === null) return null;
   // Vermelho so acontece uma vez (na conclusao da etapa sinal) e
   // exige a avaliacao vermelha: verde+vermelho pagava bonus E
-  // penalidade. O inverso (vermelho sem evento) e o tutorial curto,
-  // onde nao ha penalidade — legitimo.
+  // penalidade. O inverso (vermelho sem evento) so e legitimo no
+  // tutorial curto, onde nao ha penalidade: ja na descida (etapa
+  // lacerda/mercado/extra ou etapa concluida alem do sinal) o
+  // produtor grava o evento no mesmo update da avaliacao, e sem
+  // ele o restore escapava da penalidade de -20. Idem eventos de
+  // batida/queda: so acumulam na missao completa, entao retorno
+  // sem mercado (curta definitiva) com evento penalizava no
+  // recalculo uma missao sem conflito. Etapa inicial ambigua
+  // (olhar/juncao/sinal) segue aceitando: pode ser a completa.
   if (eventos.vermelhos > 1) return null;
   if (eventos.vermelhos === 1 && sinal !== 'vermelho') return null;
+  const completaDefinitiva = ['lacerda', 'mercado', ETAPA_EXTRA_SAVE]
+    .includes(etapaId) || concluiu('lacerda') || concluiu('mercado');
+  if (completaDefinitiva && sinal === 'vermelho'
+    && eventos.vermelhos !== 1) return null;
+  if (etapaId === 'retorno' && !concluiu('mercado')
+    && (eventos.batidas > 0 || eventos.quedas > 0
+      || eventos.vermelhos > 0)) return null;
   const duracaoMs = duracaoValida(bruto.duracaoMs)
     ? Math.round(bruto.duracaoMs) : 0;
   const entregaAtivaMs = duracaoValida(bruto.entregaAtivaMs)
@@ -299,9 +333,14 @@ export function validarSaveMissao(brutoOriginal) {
     && (!concluiu('mercado') || entregaAtivaMs > duracaoMs)) return null;
   if (concluiu('mercado') && entregaAtivaMs === null) return null;
   // Waypoint so existe nas etapas com rota; nas outras o indice
-  // gravado nao corresponde a posicao nenhuma do guia.
+  // gravado nao corresponde a posicao nenhuma do guia. O retorno
+  // do tutorial curto (sem mercado) nao tem rota: waypoint > 0
+  // nele e save que o produtor nunca grava (waypoints vazios,
+  // indice sempre 0) — so o retorno da completa, apos a entrega,
+  // segue trecho de rota.
   if (waypointIndice > 0
-    && !['lacerda', 'mercado', 'retorno'].includes(etapaId)) return null;
+    && !(['lacerda', 'mercado'].includes(etapaId)
+      || (etapaId === 'retorno' && concluiu('mercado')))) return null;
   return {
     versao: SAVE_MISSAO_VERSAO, etapaId, concluidas: [...concluidas],
     posicao, headingRad: rumoNormalizado(bruto.headingRad),
@@ -370,7 +409,7 @@ export function lerSaveMissaoDetalhado(storage) {
   catch { return { save: null, descartado: false, motivo: null }; }
   if (bruto === null) return { save: null, descartado: false, motivo: null };
   let parsed;
-  try { parsed = JSON.parse(bruto); }
+  try { parsed = parseJsonEstrito(bruto); } // duplicada/overflow: descarte declarado, ultima nao vence
   catch { return { save: null, descartado: true, motivo: 'json-invalido' }; }
   const save = validarSaveMissao(parsed);
   return save
@@ -421,20 +460,16 @@ export function resolverPosicaoRestore(posicao, opcoesBrutas = {}) {
 export function gravarSaveMissao(storage, save) {
   const valido = validarSaveMissao(save);
   if (!valido) return false;
-  // So funcao de verdade grava/apaga, e o acesso tambem pode
-  // lancar (getter de setItem/removeItem): fora do try, a leitura
-  // da guarda derrubava o autosave/recomecar em vez do false
-  // declarado de somente-leitura/storage quebrado.
-  try {
-    if (typeof storage?.setItem !== 'function') return false;
-    storage.setItem(SAVE_MISSAO_KEY, JSON.stringify(valido)); return true;
-  } catch { return false; }
+  // Escrita conferida por releitura (SSOT dialogoFoco): so funcao
+  // de verdade grava, acesso que lanca vale false declarado e
+  // setItem que engole sem lancar nao declara autosave gravado
+  // com o save fora do disco.
+  return gravarStorageConferido(storage, SAVE_MISSAO_KEY, JSON.stringify(valido));
 }
 export function limparSaveMissao(storage) {
-  try {
-    if (typeof storage?.removeItem !== 'function') return false;
-    storage.removeItem(SAVE_MISSAO_KEY); return true;
-  } catch { return false; }
+  // Idem apagar: removeItem que engole nao declara Recomecar
+  // limpo com o save velho ainda no disco p/ o Continuar retomar.
+  return apagarStorageConferido(storage, SAVE_MISSAO_KEY);
 }
 // Pontos vem RECALCULADOS de quem conhece as etapas (objetivoTutorial);
 // sem recalculo (menu ainda carregando o mundo) o cartao mostra a etapa
@@ -486,13 +521,17 @@ export function resumoSaveMissao(saveOriginal, pontosRecalculados = null) {
   const total = totais.size === 1 ? [...totais][0] : null;
   const indice = Math.min(save.concluidas.length + 1, total ?? ETAPAS_SAVE.length);
   const rotulo = ROTULO_ETAPA_SAVE[save.etapaId];
-  // Mesmo teto de sanidade do recorde: pontos absurdos nao viram
-  // "1000000000000 pts salvos" no cartao do menu. Fracionario idem:
-  // o recalculo soma etapas/bonus/penalidades inteiros, entao 10.5
-  // nao e numero que ele produza — o menu ja rejeitava na fronteira
-  // dele, mas o resumo direto anunciava "10.5 pts salvos".
+  // Teto do progresso, nao do modo: pontos absurdos nao viram
+  // "1000000000000 pts salvos" no cartao do menu, e fracionario
+  // idem (o recalculo soma etapas/bonus/penalidades inteiros,
+  // entao 10.5 nao e numero que ele produza). So o maximo do modo
+  // (1035 completa/310 curta) anunciava 1035 pts na Juncao e na
+  // extra pendente e 310 no retorno curto — acima do que o
+  // recalculo deste save produz (tetoPontosProgressoSave).
+  const tetoPontos = tetoPontosProgressoSave(save.concluidas);
   const pontos = Number.isInteger(pontosRecalculados)
-    && pontosRecalculados >= 0 && pontosRecalculados <= 100000
+    && pontosRecalculados >= 0
+    && pontosRecalculados <= tetoPontos
     ? pontosRecalculados : null;
   const ptsTxt = pontos !== null ? ` · ${pontos} pts salvos neste navegador` : '';
   return { etapaId: save.etapaId, rotuloEtapa: rotulo, indice,

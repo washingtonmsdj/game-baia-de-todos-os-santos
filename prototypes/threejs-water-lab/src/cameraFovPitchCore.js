@@ -34,6 +34,24 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const suave = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt / tau));
+// Leitura/escrita protegidas campo a campo, uma única vez: getter
+// hostil em opções/parâmetros/alvo/estado derrubava o passo inteiro
+// (e estado nulo/congelado lançava na leitura/escrita), em vez de
+// valer o padrão/neutro declarado do campo — mesma régua do
+// chase/lean/bob, os irmãos que já tinham fechado esta fronteira.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Array.isArray cru lança em proxy revogado: alvo/ultimoAlvo
+// revogados derrubavam o passo, em vez de
+// valerem o inválido/neutro declarado — mesma régua protegida do
+// top-down/avatar/grounding.
+const ehArray = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+const escrever = (obj, campo, valor) => {
+  try { obj[campo] = valor; } catch { /* estado só-leitura: saída vale */ }
+};
 
 // Parâmetros inválidos (tau ≤ 0, rampa invertida, ganho absurdo)
 // divergiam o EMA — velocidade negativa correndo — ou punham o FOV
@@ -44,9 +62,9 @@ function parametrosValidos(parametros = {}) {
   const bruto = parametros ?? {};
   const contexto = (nome) => {
     const padrao = PARAMETROS_FOV_PITCH[nome];
-    const parcial = { ...padrao, ...(bruto[nome] ?? {}) };
+    const parcialBruto = ler(bruto, nome);
     const faixa = (chave, lo, hi) =>
-      clamp(finito(parcial[chave], padrao[chave]), lo, hi);
+      clamp(finito(ler(parcialBruto, chave), padrao[chave]), lo, hi);
     const C = {
       velInicio: faixa('velInicio', 0, 60), velCheia: faixa('velCheia', 0, 60),
       ganhoFov: faixa('ganhoFov', 0, 30),
@@ -61,7 +79,7 @@ function parametrosValidos(parametros = {}) {
     return C;
   };
   const faixa = (chave, lo, hi) => clamp(
-    finito(bruto[chave], PARAMETROS_FOV_PITCH[chave]), lo, hi);
+    finito(ler(bruto, chave), PARAMETROS_FOV_PITCH[chave]), lo, hi);
   return {
     pe: contexto('pe'), veiculo: contexto('veiculo'),
     tauVelocidade: faixa('tauVelocidade', 0.01, 10),
@@ -86,33 +104,49 @@ const NEUTRO = (estado) => ({ fovExtra: estado.fovExtra, pitchExtra: estado.pitc
 // graus e suprime o kick de corrida na mesma proporção — a mira entra
 // por aqui para este núcleo seguir o único escritor de camera.fov.
 export function passoFovPitch(estado, opcoes = {}) {
-  const { alvo, dt, contexto = 'pe', parametros = {},
-    fatorMira = 0, fovMiraDelta = -12 } = opcoes ?? {}; // null = padrão
+  // Cada campo lido uma única vez e protegido; ilegível vale o
+  // padrão declarado dele sem apagar os sãos ao lado.
+  const alvoBruto = ler(opcoes, 'alvo');
+  const dt = ler(opcoes, 'dt');
+  const contextoLido = ler(opcoes, 'contexto');
+  const contexto = contextoLido === undefined ? 'pe' : contextoLido;
+  const parametros = ler(opcoes, 'parametros') ?? {};
+  const fatorMira = ler(opcoes, 'fatorMira') ?? 0;
+  const fovMiraDelta = ler(opcoes, 'fovMiraDelta') ?? -12;
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
   // Estado envenenado se recupera p/ neutro; alvo inválido não
   // amostra nem grava ultimoAlvo (antes um único NaN matava o
-  // kick/pitch pelo resto da sessão, igual ao chase auto).
-  estado.velocidade = clamp(finito(estado.velocidade, 0), 0, 60);
-  estado.inclinacao = clamp(finito(estado.inclinacao, 0), -1, 1);
-  estado.fovExtra = clamp(finito(estado.fovExtra, 0), -20, 20);
-  estado.pitchExtra = clamp(finito(estado.pitchExtra, 0), -0.2, 0.2);
-  estado.dyJanela = clamp(finito(estado.dyJanela, 0), -100, 100);
-  estado.distJanela = clamp(finito(estado.distJanela, 0), 0, 1000);
-  estado.velVertical = clamp(finito(estado.velVertical, 0), 0, 60);
-  if (!Array.isArray(estado.ultimoAlvo)
-    || ![estado.ultimoAlvo[0], estado.ultimoAlvo[1], estado.ultimoAlvo[2]]
-      .every(Number.isFinite))
-    estado.ultimoAlvo = null;
-  const alvoOk = Array.isArray(alvo)
-    && [alvo[0], alvo[1], alvo[2]].every(Number.isFinite);
-  if (passo <= 0 || !alvoOk) return NEUTRO(estado);
+  // kick/pitch pelo resto da sessão, igual ao chase auto). O passo
+  // roda em locais e grava no fim: estado ausente/primitivo vale o
+  // neutro declarado e estado congelado devolve a saída sem lançar.
+  const ultimoBruto = ler(estado, 'ultimoAlvo');
+  const ultimoLido = ehArray(ultimoBruto)
+    ? [ler(ultimoBruto, 0), ler(ultimoBruto, 1), ler(ultimoBruto, 2)] : null;
+  const s = {
+    velocidade: clamp(finito(ler(estado, 'velocidade'), 0), 0, 60),
+    inclinacao: clamp(finito(ler(estado, 'inclinacao'), 0), -1, 1),
+    fovExtra: clamp(finito(ler(estado, 'fovExtra'), 0), -20, 20),
+    pitchExtra: clamp(finito(ler(estado, 'pitchExtra'), 0), -0.2, 0.2),
+    dyJanela: clamp(finito(ler(estado, 'dyJanela'), 0), -100, 100),
+    distJanela: clamp(finito(ler(estado, 'distJanela'), 0), 0, 1000),
+    velVertical: clamp(finito(ler(estado, 'velVertical'), 0), 0, 60),
+    ultimoAlvo: ultimoLido && ultimoLido.every(Number.isFinite) ? ultimoLido : null,
+  };
+  const gravar = () => {
+    for (const campo of Object.keys(s)) escrever(estado, campo, s[campo]);
+    return NEUTRO(s);
+  };
+  const alvo = ehArray(alvoBruto)
+    ? [ler(alvoBruto, 0), ler(alvoBruto, 1), ler(alvoBruto, 2)] : null;
+  const alvoOk = alvo !== null && alvo.every(Number.isFinite);
+  if (passo <= 0 || !alvoOk) return gravar();
   const P = parametrosValidos(parametros);
   const C = contexto === 'veiculo' ? P.veiculo : contexto === 'pe' ? P.pe : null;
 
-  if (estado.ultimoAlvo) {
-    const dx = alvo[0] - estado.ultimoAlvo[0];
-    const dy = alvo[1] - estado.ultimoAlvo[1];
-    const dz = alvo[2] - estado.ultimoAlvo[2];
+  if (s.ultimoAlvo) {
+    const dx = alvo[0] - s.ultimoAlvo[0];
+    const dy = alvo[1] - s.ultimoAlvo[1];
+    const dz = alvo[2] - s.ultimoAlvo[2];
     const distH = Math.hypot(dx, dz);
     const velInst = distH / passo;
     // Teleporte vertical (restore/checkpoint Cidade Alta↔Baixa, mesmo
@@ -122,62 +156,62 @@ export function passoFovPitch(estado, opcoes = {}) {
     // régua do bob/impacto: |dy|/dt > 40 é teleporte, queda real
     // (≤40 m/s) segue só suprimindo o pitch pelo velVerticalMax.
     if (velInst > 30 || Math.abs(dy) / passo > 40) { // teleporte/respawn: neutro imediato
-      estado.velocidade = 0; estado.inclinacao = 0;
-      estado.fovExtra = 0; estado.pitchExtra = 0;
-      estado.dyJanela = 0; estado.distJanela = 0; estado.velVertical = 0;
-      estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
-      return NEUTRO(estado);
+      s.velocidade = 0; s.inclinacao = 0;
+      s.fovExtra = 0; s.pitchExtra = 0;
+      s.dyJanela = 0; s.distJanela = 0; s.velVertical = 0;
+      s.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
+      return gravar();
     }
-    estado.velocidade = ema(estado.velocidade, velInst, passo, P.tauVelocidade);
+    s.velocidade = ema(s.velocidade, velInst, passo, P.tauVelocidade);
     // Janela acumulada: degrau de escada é spike de dy num quadro só;
     // somando dy e distância com decaimento, a razão é a inclinação
     // média do trecho. Velocidade vertical média da janela separa
     // escada/ladeira de pulo/queda.
     const decaimento = Math.exp(-passo / P.tauInclinacao);
-    estado.dyJanela = estado.dyJanela * decaimento + dy;
-    estado.distJanela = estado.distJanela * decaimento + distH;
-    const velVerticalMedia = Math.abs(estado.dyJanela) / P.tauInclinacao;
+    s.dyJanela = s.dyJanela * decaimento + dy;
+    s.distJanela = s.distJanela * decaimento + distH;
+    const velVerticalMedia = Math.abs(s.dyJanela) / P.tauInclinacao;
     // EMA curta da velocidade vertical: pulo/queda sustentados passam
     // do teto em ~0,2 s; spike de degrau (1 quadro) não passa.
-    estado.velVertical = ema(estado.velVertical, Math.abs(dy) / passo, passo, 0.15);
+    s.velVertical = ema(s.velVertical, Math.abs(dy) / passo, passo, 0.15);
     const velVerticalMax = C ? C.velVerticalMax : 3;
-    estado.inclinacao = estado.distJanela > 0.05 && velVerticalMedia <= velVerticalMax
-      && estado.velVertical <= velVerticalMax
-      ? clamp(estado.dyJanela / estado.distJanela, -P.inclinacaoMax, P.inclinacaoMax) : 0;
+    s.inclinacao = s.distJanela > 0.05 && velVerticalMedia <= velVerticalMax
+      && s.velVertical <= velVerticalMax
+      ? clamp(s.dyJanela / s.distJanela, -P.inclinacaoMax, P.inclinacaoMax) : 0;
   }
-  estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
+  s.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
 
   if (!C) { // neutro: fecha o kick e o pitch sem salto
-    estado.fovExtra = ema(estado.fovExtra, 0, passo, 0.5);
-    estado.pitchExtra = ema(estado.pitchExtra, 0, passo, P.tauPitch);
-    if (Math.abs(estado.fovExtra) < 0.01) estado.fovExtra = 0;
-    if (Math.abs(estado.pitchExtra) < 0.0005) estado.pitchExtra = 0;
-    return NEUTRO(estado);
+    s.fovExtra = ema(s.fovExtra, 0, passo, 0.5);
+    s.pitchExtra = ema(s.pitchExtra, 0, passo, P.tauPitch);
+    if (Math.abs(s.fovExtra) < 0.01) s.fovExtra = 0;
+    if (Math.abs(s.pitchExtra) < 0.0005) s.pitchExtra = 0;
+    return gravar();
   }
 
   const mira = clamp(Number.isFinite(fatorMira) ? fatorMira : 0, 0, 1);
-  const rampaFov = suave((estado.velocidade - C.velInicio) / (C.velCheia - C.velInicio));
+  const rampaFov = suave((s.velocidade - C.velInicio) / (C.velCheia - C.velInicio));
   // Delta da mira fora da faixa do cameraMiraCore (±30°) não pode
   // pôr o FOV extra em 1e308 num quadro só.
   const fovAlvo = C.ganhoFov * rampaFov * (1 - mira)
     + clamp(finito(fovMiraDelta, -12), -30, 30) * mira;
   // Mirando, o blend já suaviza o alvo: tau curto só acompanha, sem
   // somar o atraso do fecha-kick (1,1 s) por cima da entrada da mira.
-  estado.fovExtra = ema(estado.fovExtra, fovAlvo, passo,
-    mira > 0.01 ? 0.08 : fovAlvo > estado.fovExtra ? C.tauAbre : C.tauFecha);
+  s.fovExtra = ema(s.fovExtra, fovAlvo, passo,
+    mira > 0.01 ? 0.08 : fovAlvo > s.fovExtra ? C.tauAbre : C.tauFecha);
 
-  const inclinacao = Math.abs(estado.inclinacao) < P.inclinacaoMorta ? 0 : estado.inclinacao;
-  const pesoVel = suave((estado.velocidade - C.velPitchMin) / (C.velPitchCheia - C.velPitchMin));
+  const inclinacao = Math.abs(s.inclinacao) < P.inclinacaoMorta ? 0 : s.inclinacao;
+  const pesoVel = suave((s.velocidade - C.velPitchMin) / (C.velPitchCheia - C.velPitchMin));
   const pitchAlvo = clamp(Math.atan(inclinacao) * C.ganhoPitch, -C.pitchMax, C.pitchMax) * pesoVel;
-  estado.pitchExtra = ema(estado.pitchExtra, pitchAlvo, passo,
-    Math.abs(pitchAlvo) < Math.abs(estado.pitchExtra) ? P.tauPitch * 0.6 : P.tauPitch);
+  s.pitchExtra = ema(s.pitchExtra, pitchAlvo, passo,
+    Math.abs(pitchAlvo) < Math.abs(s.pitchExtra) ? P.tauPitch * 0.6 : P.tauPitch);
 
-  return NEUTRO(estado);
+  return gravar();
 }
 
 export function reiniciarFovPitch(estado) {
-  estado.ultimoAlvo = null; estado.velocidade = 0; estado.inclinacao = 0;
-  estado.fovExtra = 0; estado.pitchExtra = 0;
-  estado.dyJanela = 0; estado.distJanela = 0; estado.velVertical = 0;
+  if (!estado || typeof estado !== 'object') return criarEstadoFovPitch();
+  const neutro = criarEstadoFovPitch();
+  for (const campo of Object.keys(neutro)) escrever(estado, campo, neutro[campo]);
   return estado;
 }

@@ -16,6 +16,7 @@ import {validarGrafoNPC,GrafoNPC,grafoDoSliceUrbano,
   posicaoValida,CUSTO_ARESTA_MAX_M,LARGURA_MAX_M,
   ACCESS_ARESTA_NPC} from './npcGrafo.js';
 import {mensagemDeErro} from '../erroCore.mjs';
+import {parseJsonEstrito} from '../runtime/jsonEstrito.mjs';
 
 // Padrao declarado p/ dado antigo sem o campo; o gerador declara
 // espera_observacao_s=1 nas gap_acceptance (A/B 2026-12-15:
@@ -198,10 +199,23 @@ export function paresParadasCalcada(doc,quantidade=6){
   return {pares,grafo};
 }
 
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// demais preparadores): getter hostil nas opções derrubava a fonte
+// inteira com o erro cru, apagando o campo são ao lado — doc ilegível
+// não caía no fallback declarado e config ilegível derrubava até a
+// rede válida, que nem usa config. Campo ilegível vale o padrão
+// declarado dele (doc ausente, quantidade 6, config ausente).
+const campoCalcada=(opcoes,chave,padrao)=>{
+  try{const valor=opcoes?.[chave];return valor===undefined?padrao:valor;}
+  catch{return padrao;}
+};
+
 // Fonte opt-in (?npc=calcada): válida entra com pares parada->parada;
 // qualquer falha cai para o slice COM motivo declarado, igual ao real.
 export function prepararFonteCalcada(opcoes={}){
-  let {doc=null,config,quantidade=6}=opcoes??{};
+  const doc=campoCalcada(opcoes,'doc',null);
+  const config=campoCalcada(opcoes,'config',undefined);
+  let quantidade=campoCalcada(opcoes,'quantidade',6);
   const fallback=motivo=>{
     const grafo=grafoDoSliceUrbano(config);
     return {fonte:'slice-urbano',motivo,grafo,
@@ -243,7 +257,8 @@ export async function carregarRedeCalcada(fetchFn,url='/data/sidewalk-network.js
     // ok so vale booleano true: 'false'/1/[] (truthy) carregavam a
     // rede de uma resposta HTTP de erro com JSON valido.
     if(resp?.ok!==true)return {doc:null,resumo:{loaded:false,url,error:`HTTP ${resp?.status??'sem resposta'}`}};
-    const doc=await resp.json();
+    // Parser estrito SSOT: resp.json() cru lavava "approved" duplicado.
+    const doc=parseJsonEstrito(await resp.text());
     const v=validarRedeCalcada(doc);
     if(!v.ok)return {doc:null,resumo:{loaded:false,url,error:v.erros[0]}};
     return {doc,resumo:{loaded:true,url,nodes:v.nodes,edges:v.edges,

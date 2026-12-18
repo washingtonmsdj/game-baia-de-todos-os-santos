@@ -5,6 +5,8 @@ import { criarEstadoBob, passoBob, reiniciarBob } from './cameraBobCore.js';
 import { criarEstadoLean, passoLean, reiniciarLean } from './cameraLeanCore.js';
 import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from './cameraImpactoCore.js';
 import { MODOS, modoPorNome, deltaRodaPixels } from './cameraVocabulario.js';
+import { ligarOuvinte, desligarOuvinte, campoEvento, impedirEvento,
+  consultarElemento, documentoElemento } from './dialogoFoco.js';
 import { PARAMETROS_MIRA, criarEstadoOmbroMira, passoOmbroMira,
   trocarOmbro as trocarOmbroCore, setLadoOmbro as setLadoOmbroCore,
   pontoDeMira, snapshotOmbroMira, consultarRaycast } from './cameraMiraCore.js';
@@ -75,8 +77,15 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const faixa = (v, padrao, lo, hi) => clamp(Number.isFinite(v) ? v : padrao, lo, hi);
 const coordCamera = (v, teto = 50000) =>
   (Number.isFinite(v) && Math.abs(v) <= teto ? v : 0);
-const pontoCamera = (p) => [coordCamera(p?.[0]), coordCamera(p?.[1], 5000),
-  coordCamera(p?.[2])];
+// Leitura protegida da fronteira (mesma regua dos nucleos irmaos):
+// getter hostil em opcao/indice derrubava os resolvers com o erro
+// cru, apagando o campo sao ao lado; ilegivel vale ausente e cai no
+// padrao declarado do campo, mutante e lido uma unica vez.
+const lerCamera = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const pontoCamera = (p) => [coordCamera(lerCamera(p, 0)),
+  coordCamera(lerCamera(p, 1), 5000), coordCamera(lerCamera(p, 2))];
 const hitNoAlcance = (h, alcance) =>
   (Number.isFinite(h) && h >= 0 && h <= alcance ? h : null);
 
@@ -96,9 +105,11 @@ function parametrosValidosTP(parametros) {
   const bruto = parametros && typeof parametros === 'object'
     ? parametros : {};
   const numero = (chave, lo, hi) =>
-    faixa(bruto[chave], PARAMETROS_TP[chave], lo, hi);
-  const booleano = (chave) => (typeof bruto[chave] === 'boolean'
-    ? bruto[chave] : PARAMETROS_TP[chave]);
+    faixa(lerCamera(bruto, chave), PARAMETROS_TP[chave], lo, hi);
+  const booleano = (chave) => {
+    const valor = lerCamera(bruto, chave);
+    return typeof valor === 'boolean' ? valor : PARAMETROS_TP[chave];
+  };
   const P = {
     distancia: numero('distancia', 0, 100),
     distanciaMin: numero('distanciaMin', 0, 100),
@@ -121,7 +132,7 @@ function parametrosValidosTP(parametros) {
     taxaTrocaOmbro: numero('taxaTrocaOmbro', 0, 60),
     taxaMiraEntrada: numero('taxaMiraEntrada', 0, 60),
     taxaMiraSaida: numero('taxaMiraSaida', 0, 60),
-    ladoOmbro: bruto.ladoOmbro,
+    ladoOmbro: lerCamera(bruto, 'ladoOmbro'),
   };
   for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida',
     'dipPouso', 'leanStrafe', 'dipVeiculo', 'shakeColisao',
@@ -141,10 +152,20 @@ export function resolverTerceiraPessoa(opcoes = {}) {
   // Opções null (config/save) valem o padrão declarado que {} já
   // produzia, sem TypeError opaco na desestruturação — mesma régua
   // dos núcleos irmãos (chase/bob/lean/mira).
-  let { alvo, yaw, pitch, distancia, ombro = PARAMETROS_TP.ombro,
-    alturaPivo = PARAMETROS_TP.alturaPivo, margem = PARAMETROS_TP.margem,
-    distanciaMinColisao = PARAMETROS_TP.distanciaMinColisao,
-    raycast = null } = opcoes ?? {};
+  let alvo = lerCamera(opcoes, 'alvo');
+  let yaw = lerCamera(opcoes, 'yaw');
+  let pitch = lerCamera(opcoes, 'pitch');
+  let distancia = lerCamera(opcoes, 'distancia');
+  let ombro = lerCamera(opcoes, 'ombro');
+  if (ombro === undefined) ombro = PARAMETROS_TP.ombro;
+  let alturaPivo = lerCamera(opcoes, 'alturaPivo');
+  if (alturaPivo === undefined) alturaPivo = PARAMETROS_TP.alturaPivo;
+  let margem = lerCamera(opcoes, 'margem');
+  if (margem === undefined) margem = PARAMETROS_TP.margem;
+  let distanciaMinColisao = lerCamera(opcoes, 'distanciaMinColisao');
+  if (distanciaMinColisao === undefined)
+    distanciaMinColisao = PARAMETROS_TP.distanciaMinColisao;
+  const raycast = lerCamera(opcoes, 'raycast') ?? null;
   // Entrada não-finita/absurda (raycast/settings) cai no padrão/faixa,
   // nunca em NaN nem a 1e308 m: posição assim some com a câmera e não
   // se recupera sozinha. Faixas generosas sobre os valores vigentes
@@ -198,7 +219,8 @@ export function resolverTerceiraPessoa(opcoes = {}) {
 
 // Adaptador de raycast para o Rapier do jogo (physics.world). Ignora o corpo do
 // jogador. RAPIER é passado para o módulo não importar o vendor (testável).
-export function criarRaycastRapier(world, RAPIER, { ignorarCorpo = null } = {}) {
+export function criarRaycastRapier(world, RAPIER, opcoes) {
+  const ignorarCorpo = lerCamera(opcoes, 'ignorarCorpo') ?? null;
   return (origem, direcao, alcance) => {
     const ray = new RAPIER.Ray({ x: origem[0], y: origem[1], z: origem[2] }, { x: direcao[0], y: direcao[1], z: direcao[2] });
     const hit = world.castRay(ray, alcance, true, undefined, undefined, undefined, ignorarCorpo ?? undefined);
@@ -227,15 +249,23 @@ export const PARAMETROS_CHASE = Object.freeze({
 // subindo contínuo até elevacaoMax quando a distância bate no mínimo (beco/
 // ré contra fachada: sobe por cima do teto em vez de enfiar na carroceria).
 export function posicaoSegmentoChase(opcoes = {}) {
-  let { ancora, direcao, distancia, distanciaDesejada,
-    distanciaMinima = PARAMETROS_CHASE.distanciaMinima,
-    elevacaoMax = PARAMETROS_CHASE.elevacaoMax } = opcoes ?? {}; // null = padrão
+  let ancora = lerCamera(opcoes, 'ancora');
+  const direcaoBruta = lerCamera(opcoes, 'direcao');
+  let direcao = [lerCamera(direcaoBruta, 0), lerCamera(direcaoBruta, 1),
+    lerCamera(direcaoBruta, 2)];
+  let distancia = lerCamera(opcoes, 'distancia');
+  let distanciaDesejada = lerCamera(opcoes, 'distanciaDesejada');
+  let distanciaMinima = lerCamera(opcoes, 'distanciaMinima');
+  if (distanciaMinima === undefined)
+    distanciaMinima = PARAMETROS_CHASE.distanciaMinima;
+  let elevacaoMax = lerCamera(opcoes, 'elevacaoMax');
+  if (elevacaoMax === undefined) elevacaoMax = PARAMETROS_CHASE.elevacaoMax;
   // Parâmetro/direção inválidos não podem pôr NaN/Infinity na posição:
   // direção renormalizada escalando pelo maior componente (1e308
   // estourava o hypot), distâncias/elevacao nas faixas declaradas.
   ancora = pontoCamera(ancora);
-  const maior = Math.max(Math.abs(direcao?.[0]) || 0,
-    Math.abs(direcao?.[1]) || 0, Math.abs(direcao?.[2]) || 0);
+  const maior = Math.max(Math.abs(direcao[0]) || 0,
+    Math.abs(direcao[1]) || 0, Math.abs(direcao[2]) || 0);
   const bruto = maior > 0
     ? [direcao[0] / maior, direcao[1] / maior, direcao[2] / maior] : [0, 0, 0];
   const norma = Math.hypot(bruto[0], bruto[1], bruto[2]);
@@ -258,11 +288,16 @@ export function posicaoSegmentoChase(opcoes = {}) {
 // Sem raycast (null) devolve o destino intacto — fail-open declarado, igual
 // à câmera a pé; quem chama declara a ausência no snapshot.
 export function resolverSegmentoCamera(opcoes = {}) {
-  let { ancora, destino,
-    margem = PARAMETROS_CHASE.margem,
-    distanciaMinima = PARAMETROS_CHASE.distanciaMinima,
-    elevacaoMax = PARAMETROS_CHASE.elevacaoMax,
-    raycast = null } = opcoes ?? {}; // null = padrão
+  let ancora = lerCamera(opcoes, 'ancora');
+  let destino = lerCamera(opcoes, 'destino');
+  let margem = lerCamera(opcoes, 'margem');
+  if (margem === undefined) margem = PARAMETROS_CHASE.margem;
+  let distanciaMinima = lerCamera(opcoes, 'distanciaMinima');
+  if (distanciaMinima === undefined)
+    distanciaMinima = PARAMETROS_CHASE.distanciaMinima;
+  let elevacaoMax = lerCamera(opcoes, 'elevacaoMax');
+  if (elevacaoMax === undefined) elevacaoMax = PARAMETROS_CHASE.elevacaoMax;
+  const raycast = lerCamera(opcoes, 'raycast') ?? null;
   ancora = pontoCamera(ancora); destino = pontoCamera(destino);
   margem = faixa(margem, PARAMETROS_CHASE.margem, 0, 2);
   distanciaMinima = faixa(distanciaMinima,
@@ -304,19 +339,21 @@ export function passoDistanciaChase(estado, distanciaAlvo, dt, parametros = PARA
   // taxa NaN punha distancia NaN no estado p/ sempre.
   const alvo = faixa(distanciaAlvo, 0, 0, 1000);
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
-  if (!Number.isFinite(estado?.distancia)) return { distancia: alvo, espera: 0 };
-  const atual = clamp(estado.distancia, 0, 1000);
+  const distanciaEstado = lerCamera(estado, 'distancia');
+  if (!Number.isFinite(distanciaEstado)) return { distancia: alvo, espera: 0 };
+  const atual = clamp(distanciaEstado, 0, 1000);
   // alvo <= atual: aproxima já (ou mantém) e zera a espera — ela só conta
   // com o caminho livre, senão o tempo encostado na parede "pagaria" a
   // espera e o anti-pulso não fundiria passagens de tráfego
   if (alvo <= atual) return { distancia: alvo, espera: 0 };
-  const esperaAnterior = Number.isFinite(estado?.espera) && estado.espera > 0
-    ? Math.min(estado.espera, 60) : 0;
+  const esperaEstado = lerCamera(estado, 'espera');
+  const esperaAnterior = Number.isFinite(esperaEstado) && esperaEstado > 0
+    ? Math.min(esperaEstado, 60) : 0;
   const espera = esperaAnterior + passo;
-  const esperaRetornoS = faixa(parametros?.esperaRetornoS,
+  const esperaRetornoS = faixa(lerCamera(parametros, 'esperaRetornoS'),
     PARAMETROS_CHASE.esperaRetornoS, 0, 5);
   if (espera <= esperaRetornoS) return { distancia: atual, espera };
-  const taxaRetorno = faixa(parametros?.taxaRetorno,
+  const taxaRetorno = faixa(lerCamera(parametros, 'taxaRetorno'),
     PARAMETROS_CHASE.taxaRetorno, 0, 60);
   const distancia = Math.min(alvo,
     atual + (alvo - atual) * (1 - Math.exp(-passo * taxaRetorno)));
@@ -326,12 +363,16 @@ export function passoDistanciaChase(estado, distanciaAlvo, dt, parametros = PARA
 export function criarCameraModos(opcoes = {}) {
   // Opcoes/parametros null = padrao declarado, sem TypeError na
   // desestruturacao nem na leitura do ladoOmbro salvo.
-  const { camera, topDown, avatar = null, raycast = null,
-    domElement = null, parametros = {} } = opcoes ?? {};
+  const camera = lerCamera(opcoes, 'camera');
+  const topDown = lerCamera(opcoes, 'topDown');
+  const avatar = lerCamera(opcoes, 'avatar') ?? null;
+  const raycast = lerCamera(opcoes, 'raycast') ?? null;
+  const domElement = lerCamera(opcoes, 'domElement') ?? null;
+  const parametros = lerCamera(opcoes, 'parametros') ?? {};
   if (!camera || !topDown) throw new Error('criarCameraModos exige camera e topDown (cameraTopDown.js)');
   const P = parametrosValidosTP(parametros);
   const st = {
-    modo: topDown.active ? 'top-down' : 'primeira-pessoa', distancia: P.distancia, distSuave: P.distancia, alvoSuave: null,
+    modo: lerCamera(topDown, 'active') === true ? 'top-down' : 'primeira-pessoa', distancia: P.distancia, distSuave: P.distancia, alvoSuave: null,
     blend: null, yawAjustado: 0, colidiu: false, ultimoResolvido: null, trocas: 0, chaseAuto: criarEstadoChaseAuto(), chase: null,
     fovPitch: criarEstadoFovPitch(), fovSnap: null, fovBase: null, fovAplicado: null, pitchExtraAplicado: 0,
     bob: criarEstadoBob(), bobSnap: null,
@@ -361,12 +402,123 @@ export function criarCameraModos(opcoes = {}) {
   }
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
-  const toArr = (t) => (Array.isArray(t) ? t : [t.x, t.y, t.z]);
+  // Fotografia protegida do alvo/posAvatar: array cru era devolvido
+  // por referencia e relido rio abaixo (indice mutante validava um
+  // ponto e a camera ia p/ outro; indice/x hostil ou alvo null
+  // derrubava o update no loop). Cada coordenada lida 1x; ilegivel
+  // vale ausente e os nucleos/alvoSuavizado declaram o degradado.
+  const toArr = (t) => {
+    let ehArray = false;
+    try { ehArray = Array.isArray(t); } catch { ehArray = false; }
+    return ehArray
+      ? [lerCamera(t, 0), lerCamera(t, 1), lerCamera(t, 2)]
+      : [lerCamera(t, 'x'), lerCamera(t, 'y'), lerCamera(t, 'z')];
+  };
+  // Avatar quebrado nao mata o quadro da camera: metodo ilegivel/
+  // nao-funcao ou update que lanca vale sem atualizar o avatar
+  // neste quadro, com a camera ja posicionada pelo ramo.
+  const atualizarAvatar = (pos, visivel, dt, opcoes) => {
+    const fn = lerCamera(avatar, 'update');
+    if (typeof fn !== 'function') return;
+    try { fn.call(avatar, pos, visivel, dt, opcoes); } catch { /* declarado */ }
+  };
+  // Top-down injetado quebrado nao mata troca/quadro/snapshot:
+  // metodo ilegivel/nao-funcao ou que lanca vale sem delegar
+  // declarado (mesma regua do avatar acima), e o snapshot e
+  // fotografado so nos campos do contrato (cameraTopDown.js),
+  // campo a campo uma unica vez — yaw NaN/hostil envenenava a
+  // rotacao/posicao da camera ao sair do top-down, sem volta.
+  const chamarTopDown = (metodo, ...args) => {
+    const fn = lerCamera(topDown, metodo);
+    if (typeof fn !== 'function') return undefined;
+    try { return fn.apply(topDown, args); } catch { return undefined; }
+  };
+  const snapshotTopDown = () => {
+    const bruto = chamarTopDown('snapshot');
+    if (!bruto || typeof bruto !== 'object') return null;
+    const numero = (campo) => {
+      const valor = lerCamera(bruto, campo);
+      return Number.isFinite(valor) ? valor : null;
+    };
+    const vetor = (campo) => {
+      const valor = lerCamera(bruto, campo);
+      let ehArray = false;
+      try { ehArray = Array.isArray(valor); } catch { ehArray = false; }
+      return ehArray ? pontoCamera(valor) : null;
+    };
+    const modoBruto = lerCamera(bruto, 'mode');
+    const ativoBruto = lerCamera(bruto, 'active');
+    return { mode: typeof modoBruto === 'string' ? modoBruto : null,
+      active: typeof ativoBruto === 'boolean' ? ativoBruto : null,
+      height: numero('height'), heightEfetiva: numero('heightEfetiva'),
+      zoomAuto: numero('zoomAuto'),
+      yaw: faixa(lerCamera(bruto, 'yaw'), 0, -1e6, 1e6),
+      transition: numero('transition'), target: vetor('target'),
+      antecipacao: vetor('antecipacao'),
+      velocidadeAlvo: numero('velocidadeAlvo') };
+  };
+
+  // Camera injetada quebrada nao mata troca/quadro/snapshot:
+  // getter hostil em position/quaternion/rotation/fov ou escrita
+  // que lanca (congelado) derrubava ir/update/shake com o erro
+  // cru. Leitura e fotografia protegida campo a campo, uma vez
+  // (ilegivel vale o padrao declarado: origem/identidade/sem
+  // FOV provado); escrita e campo a campo protegida, e o que nao
+  // entrou nao e fingido — o quadro segue com o resto sao.
+  const escreverCamera = (obj, campo, valor) => {
+    try { obj[campo] = valor; return true; } catch { return false; }
+  };
+  const tentarCamera = (obj, metodo, ...args) => {
+    const fn = lerCamera(obj, metodo);
+    if (typeof fn !== 'function') return false;
+    try { fn.apply(obj, args); return true; } catch { return false; }
+  };
+  const posicaoFotoCamera = () => {
+    const p = lerCamera(camera, 'position');
+    return new THREE.Vector3(coordCamera(lerCamera(p, 'x')),
+      coordCamera(lerCamera(p, 'y'), 5000),
+      coordCamera(lerCamera(p, 'z')));
+  };
+  const quaternionFotoCamera = () => {
+    const q = lerCamera(camera, 'quaternion');
+    const componente = (campo, padrao) =>
+      faixa(lerCamera(q, campo), padrao, -1, 1);
+    const foto = new THREE.Quaternion(componente('x', 0),
+      componente('y', 0), componente('z', 0), componente('w', 1));
+    return foto.lengthSq() > 1e-12 ? foto.normalize()
+      : new THREE.Quaternion();
+  };
+  const escreverPosicaoCamera = (x, y, z) => {
+    const p = lerCamera(camera, 'position');
+    if (!p || typeof p !== 'object') return false;
+    return [escreverCamera(p, 'x', x), escreverCamera(p, 'y', y),
+      escreverCamera(p, 'z', z)].every(Boolean);
+  };
+  const escreverQuaternionCamera = (q) => {
+    const destino = lerCamera(camera, 'quaternion');
+    if (!destino || typeof destino !== 'object') return false;
+    // Atomico via copy: campo a campo, a sincronizacao
+    // rotation<->quaternion do THREE real desfaz a escrita
+    // parcial a cada campo e a orientacao volta a anterior.
+    if (tentarCamera(destino, 'copy', q)) return true;
+    return ['x', 'y', 'z', 'w']
+      .map((campo) => escreverCamera(destino, campo, q[campo]))
+      .every(Boolean);
+  };
+  const fovFotoCamera = () => {
+    const valor = lerCamera(camera, 'fov');
+    return Number.isFinite(valor) ? clamp(valor, 1, 179) : null;
+  };
 
   const ouvintes = [];
+  // Fronteira de entrada (SSOT dialogoFoco): domElement com
+  // addEventListener hostil/quebrado vale sem ouvinte declarado,
+  // nao derruba a criacao — mesma regua do top-down irmao. So
+  // ouvinte que ligou entra na lista do dispose.
   const ouvir = (alvo, tipo, fn, opcoes) => {
-    alvo?.addEventListener?.(tipo, fn, opcoes);
-    if (alvo?.addEventListener) ouvintes.push([alvo, tipo, fn, opcoes]);
+    if (!ligarOuvinte(alvo, tipo, fn, opcoes)) return false;
+    ouvintes.push([alvo, tipo, fn, opcoes]);
+    return true;
   };
   // UI modal aberta bloqueia a entrada da câmera. st.pausado sozinho
   // não basta: no loop real o animate retorna com pausa/ajuda/menu
@@ -376,26 +528,27 @@ export function criarCameraModos(opcoes = {}) {
   // overlay no documento (lab/teste) vale só o st.pausado declarado.
   const uiAberta = () => {
     if (st.pausado) return true;
-    const doc = domElement?.ownerDocument;
-    if (!doc?.querySelector) return false;
-    try {
-      return ['#pause-menu', '#help-screen', '#tela-inicio'].some((s) => {
-        const el = doc.querySelector(s);
-        return el != null && el.hidden !== true;
-      });
-    } catch { return false; }
+    const doc = documentoElemento(domElement);
+    if (!doc) return false;
+    return ['#pause-menu', '#help-screen', '#tela-inicio'].some((s) => {
+      const el = consultarElemento(doc, s);
+      return el != null && campoEvento(el, 'hidden') !== true;
+    });
   };
   // roda do mouse = zoom da 3ª pessoa (no top-down o cameraTopDown.js já trata);
   // pausado/menu/ajuda não zoomam atrás da UI
   // dispose terminal: handler ja enfileirado e update/set tardios nao
   // zoomam, trocam ombro/modo nem movem a camera pela instancia morta.
-  ouvir(domElement, 'wheel', (e) => {
+  const domOuve = ouvir(domElement, 'wheel', (e) => {
     // deltaMode normalizado (SSOT cameraVocabulario): Firefox manda
     // linhas, nao pixels — cru, o zoom morria fora do Chrome.
-    const delta = deltaRodaPixels(e.deltaY, e.deltaMode);
+    // Campo do evento ilegivel vale sem zoom declarado.
+    const delta = deltaRodaPixels(campoEvento(e, 'deltaY'),
+      campoEvento(e, 'deltaMode'));
     if (st.disposed || st.modo !== 'terceira-pessoa' || uiAberta()
       || delta == null) return;
-    e.preventDefault(); st.distancia = clamp(st.distancia * Math.exp(delta * 0.0011), P.distanciaMin, P.distanciaMax);
+    impedirEvento(e);
+    st.distancia = clamp(st.distancia * Math.exp(delta * 0.0011), P.distanciaMin, P.distanciaMax);
   }, { passive: false });
 
   // Entrada ombro/mira (19A): V troca o ombro, segurar o botão direito
@@ -403,26 +556,34 @@ export function criarCameraModos(opcoes = {}) {
   // cancela fail-closed sem pointer lock/pausa/água). Blur e soltar
   // fora da janela limpam o botão: mira nunca fica presa. O menu de
   // contexto só é suprimido na 3ª pessoa, onde o botão é da mira.
-  if (P.entradaOmbroMira && domElement?.addEventListener) {
+  if (P.entradaOmbroMira && domOuve) {
     ouvir(domElement, 'mousedown', (e) => {
-      if (!st.disposed && e.button === 2 && st.modo === 'terceira-pessoa' && !uiAberta()) st.miraPressionado = true;
+      if (!st.disposed && campoEvento(e, 'button') === 2
+        && st.modo === 'terceira-pessoa' && !uiAberta())
+        st.miraPressionado = true;
     });
     ouvir(domElement, 'contextmenu', (e) => {
-      if (!st.disposed && st.modo === 'terceira-pessoa' && !uiAberta()) e.preventDefault();
+      if (!st.disposed && st.modo === 'terceira-pessoa' && !uiAberta())
+        impedirEvento(e);
     });
     ouvir(globalThis, 'mouseup', (e) => {
-      if (e.button === 2) st.miraPressionado = false;
+      if (campoEvento(e, 'button') === 2) st.miraPressionado = false;
     });
     ouvir(globalThis, 'blur', () => { st.miraPressionado = false; });
     // Trocar de aba nao dispara blur e o mouseup de fora nunca chega:
     // sem limpar na visibilidade, voltar p/ a aba encontrava a mira
     // presa no botao ja solto (mesma regra do jogador/veiculo).
-    ouvir(domElement.ownerDocument ?? globalThis.document,
+    ouvir(documentoElemento(domElement) ?? lerCamera(globalThis, 'document'),
       'visibilitychange', () => { st.miraPressionado = false; });
     ouvir(globalThis, 'keydown', (e) => {
       // Pausado/menu/ajuda: V não troca às escondidas (a persistência
       // do main também está bloqueada aí — trocaria sem salvar).
-      if (st.disposed || e.code !== 'KeyV' || e.repeat || e.metaKey || e.ctrlKey || e.altKey
+      // Flag coagida ('false' truthy) nao engole o V.
+      if (st.disposed || campoEvento(e, 'code') !== 'KeyV'
+        || campoEvento(e, 'repeat') === true
+        || campoEvento(e, 'metaKey') === true
+        || campoEvento(e, 'ctrlKey') === true
+        || campoEvento(e, 'altKey') === true
         || uiAberta()) return;
       trocarOmbroCore(st.ombroMira,
         { modo: st.modo, veiculoOcupado: st.veiculoOcupado }, parametrosMira());
@@ -430,11 +591,29 @@ export function criarCameraModos(opcoes = {}) {
   }
   // Pointer lock real quando o chamador não declara: o elemento da
   // cena é o mesmo que o PointerLockControls trava no main.
-  const pointerLockReal = () =>
-    domElement?.ownerDocument?.pointerLockElement === domElement;
+  const pointerLockReal = () => domElement != null
+    && campoEvento(documentoElemento(domElement), 'pointerLockElement')
+      === domElement;
 
-  function orientacaoDaCamera() { euler.setFromQuaternion(camera.quaternion, 'YXZ'); return { yaw: euler.y, pitch: euler.x }; }
-  function aplicarOrientacao(yaw, pitch, roll = 0) { camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, roll); }
+  function orientacaoDaCamera() {
+    euler.setFromQuaternion(quaternionFotoCamera(), 'YXZ');
+    return { yaw: euler.y, pitch: euler.x };
+  }
+  function aplicarOrientacao(yaw, pitch, roll = 0) {
+    const rotation = lerCamera(camera, 'rotation');
+    if (rotation && typeof rotation === 'object') {
+      escreverCamera(rotation, 'order', 'YXZ');
+      if (tentarCamera(rotation, 'set', pitch, yaw, roll)) return;
+      const entrou = [escreverCamera(rotation, 'x', pitch),
+        escreverCamera(rotation, 'y', yaw),
+        escreverCamera(rotation, 'z', roll)].every(Boolean);
+      if (entrou) return;
+    }
+    // Sem rotation provavel, a orientacao entra pelo quaternion
+    // fotografado (o THREE real ressincroniza a rotation dele).
+    escreverQuaternionCamera(new THREE.Quaternion()
+      .setFromEuler(euler.set(pitch, yaw, roll, 'YXZ')));
+  }
 
   // Bob de corrida + landing dip (cameraBobCore), só em 1ª pessoa a pé:
   // roll/pitch aplicados aqui; o deslocamento de posição quem soma é o
@@ -518,15 +697,21 @@ export function criarCameraModos(opcoes = {}) {
     const fatorMira = contexto === 'pe' ? (st.ombroMiraSaida?.fatorMira ?? 0) : 0;
     const snap = passoFovPitch(st.fovPitch, { alvo, dt, contexto,
       fatorMira, fovMiraDelta: P.fovMiraDelta });
-    if (st.fovBase == null || Math.abs(camera.fov - st.fovAplicado) > 0.05) st.fovBase = camera.fov;
+    const fovAtual = fovFotoCamera();
+    if (st.fovBase == null
+      || (fovAtual != null && Math.abs(fovAtual - st.fovAplicado) > 0.05))
+      st.fovBase = fovAtual ?? st.fovBase ?? 68;
     const kick = P.fovKick ? Math.min(snap.fovExtra, Math.max(0, P.fovMaxTotal - st.fovBase)) : 0;
     // frear forte fecha o FOV sobre o kick (líquido), com piso base-4,5
     const freio = P.fovFreio && contexto === 'veiculo' ? (st.impactoSnap?.fovFreio ?? 0) : 0;
     // Piso do freio (−4,5) não pode cortar o delta da mira (−12×blend).
     const extraEfetivo = Math.max(-4.5 + P.fovMiraDelta * fatorMira, kick + freio);
     const fovAlvo = st.fovBase + extraEfetivo;
-    if (Math.abs(fovAlvo - camera.fov) > 0.01) { camera.fov = fovAlvo; camera.updateProjectionMatrix(); }
-    st.fovAplicado = camera.fov;
+    if (fovAtual == null || Math.abs(fovAlvo - fovAtual) > 0.01) {
+      if (escreverCamera(camera, 'fov', fovAlvo))
+        tentarCamera(camera, 'updateProjectionMatrix');
+    }
+    st.fovAplicado = fovFotoCamera() ?? fovAlvo;
     st.fovSnap = { ...snap, fovBase: st.fovBase, fovExtraEfetivo: extraEfetivo, fovFreio: freio };
     return st.fovSnap;
   }
@@ -537,11 +722,11 @@ export function criarCameraModos(opcoes = {}) {
     if (!novo || !MODOS.includes(novo)) throw new Error(`modo de câmera desconhecido: ${destino}`);
     if (novo === st.modo) return st.modo;
     const antes = st.modo;
-    const from = camera.position.clone(), fromQ = camera.quaternion.clone();
-    const yawTopDown = topDown.snapshot().yaw;
+    const from = posicaoFotoCamera(), fromQ = quaternionFotoCamera();
+    const yawTopDown = snapshotTopDown()?.yaw ?? 0;
     // fronteira do top-down: delega ao cameraTopDown.js (guarda/restaura a orientação)
-    if (antes === 'top-down') topDown.toggle(alvo);
-    if (novo === 'top-down') topDown.toggle(alvo);
+    if (antes === 'top-down') chamarTopDown('toggle', alvo);
+    if (novo === 'top-down') chamarTopDown('toggle', alvo);
     st.modo = novo; st.trocas++; reiniciarChaseAuto(st.chaseAuto); st.chase = null; st.pitchExtraAplicado = 0;
     reiniciarBob(st.bob); st.bobSnap = null;
     reiniciarLean(st.lean); st.leanSnap = null;
@@ -604,11 +789,31 @@ export function criarCameraModos(opcoes = {}) {
 
   // Retorna true se o módulo posicionou a câmera neste quadro (top-down ou 3ª
   // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
-  function update(dt, alvo, { veiculoOcupado = false, posAvatar = null,
-    batidaRecebida = null, batidaRecebidaPedestre = null,
-    modoAgua = null, miraPressionado = null, pointerLock = null,
-    pausado = false, avatarOpcoes = null } = {}) {
+  function update(dt, alvo, opcoes) {
     if (st.disposed) return false;
+    // Fronteira do quadro fotografada campo a campo: desestruturar
+    // cru derrubava o animate com opcoes null ou getter hostil em
+    // qualquer campo, apagando o sao ao lado. Ilegivel vale o
+    // padrao declarado do campo; mutante e lido 1x.
+    let veiculoOcupado = lerCamera(opcoes, 'veiculoOcupado');
+    const posAvatar = lerCamera(opcoes, 'posAvatar') ?? null;
+    const batidaRecebida = lerCamera(opcoes, 'batidaRecebida') ?? null;
+    const batidaRecebidaPedestre =
+      lerCamera(opcoes, 'batidaRecebidaPedestre') ?? null;
+    const modoAgua = lerCamera(opcoes, 'modoAgua') ?? null;
+    const miraPressionado = lerCamera(opcoes, 'miraPressionado') ?? null;
+    let pointerLock = lerCamera(opcoes, 'pointerLock') ?? null;
+    let pausado = lerCamera(opcoes, 'pausado');
+    // So as chaves que o avatar le (avatarJogador) sao copiadas,
+    // protegidas: spread cru invocava getter hostil de chave
+    // desconhecida e derrubava o quadro.
+    const avatarOpcoesBrutas = lerCamera(opcoes, 'avatarOpcoes');
+    const avatarOpcoes = {};
+    for (const chave of ['velocidade', 'grounded', 'velocityY',
+      'yawForcado']) {
+      const valor = lerCamera(avatarOpcoesBrutas, chave);
+      if (valor !== undefined) avatarOpcoes[chave] = valor;
+    }
     // dt quebrado não amostra: NaN envenenava alvoSuave/distSuave/
     // blend da 3ª pessoa p/ sempre (câmera no chão sem volta);
     // negativo rebobinava a transição. Mesma faixa dos núcleos
@@ -635,12 +840,12 @@ export function criarCameraModos(opcoes = {}) {
     if (st.modo === 'top-down') {
       atualizarImpacto(dt, a, 'neutro');
       atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro');
-      atualizarLean(dt, a, topDown.snapshot().yaw, 'neutro', veiculoOcupado);
+      atualizarLean(dt, a, snapshotTopDown()?.yaw ?? 0, 'neutro', veiculoOcupado);
       st.pitchExtraAplicado = 0;
       passoOmbroMiraFora(dt, modoAgua);
-      topDown.update(dt, a);
-      avatar?.update(pa, !veiculoOcupado, dt,
-        { ...(avatarOpcoes ?? {}), modoAgua, miraBlend: 0 });
+      chamarTopDown('update', dt, a);
+      atualizarAvatar(pa, !veiculoOcupado, dt,
+        { ...avatarOpcoes, modoAgua, miraBlend: 0 });
       return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
@@ -671,8 +876,8 @@ export function criarCameraModos(opcoes = {}) {
         st.pitchExtraAplicado = pitchEfetivo - pitchBase;
       }
       passoOmbroMiraFora(dt, modoAgua);
-      avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt,
-        { ...(avatarOpcoes ?? {}), modoAgua, miraBlend: 0 });
+      atualizarAvatar(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt,
+        { ...avatarOpcoes, modoAgua, miraBlend: 0 });
       if (st.blend && (st.modo === 'primeira-pessoa' || veiculoOcupado)) st.blend = null;
       return false;
     }
@@ -735,25 +940,28 @@ export function criarCameraModos(opcoes = {}) {
     if (st.blend) {
       st.blend.t += dt / P.transicaoS;
       const k = suave(st.blend.t);
-      camera.position.copy(st.blend.from).lerp(v3(final.pos), k);
-      camera.position.x += tranco3[0]; camera.position.z += tranco3[1];
-      camera.position.y += snapLean.dipVeiculo + (st.impactoSnap?.deslocY ?? 0);
+      const posBlend = st.blend.from.clone().lerp(v3(final.pos), k);
+      escreverPosicaoCamera(posBlend.x + tranco3[0],
+        posBlend.y + snapLean.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
+        posBlend.z + tranco3[1]);
       euler.set(st.blend.pitch, st.blend.yaw, 0, 'YXZ');
-      camera.quaternion.copy(st.blend.fromQ).slerp(new THREE.Quaternion().setFromEuler(euler), k);
+      escreverQuaternionCamera(st.blend.fromQ.clone()
+        .slerp(new THREE.Quaternion().setFromEuler(euler), k));
       if (shake3.pitch || shake3.roll) {
-        camera.rotateX(shake3.pitch); camera.rotateZ(shake3.roll);
+        tentarCamera(camera, 'rotateX', shake3.pitch);
+        tentarCamera(camera, 'rotateZ', shake3.roll);
       }
       if (st.blend.t >= 1) { st.blend = null; aplicarOrientacao(ori.yaw, pitch); st.pitchExtraAplicado = 0; }
     } else {
-      camera.position.set(final.pos[0] + tranco3[0],
+      escreverPosicaoCamera(final.pos[0] + tranco3[0],
         final.pos[1] + snapLean.dipVeiculo + (st.impactoSnap?.deslocY ?? 0),
         final.pos[2] + tranco3[1]);
       aplicarOrientacao(ori.yaw, pitchEfetivo + shake3.pitch,
         snapLean.roll + shake3.roll);
       st.pitchExtraAplicado = pitchEfetivo + shake3.pitch - pitch;
     }
-    avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt,
-      { ...(avatarOpcoes ?? {}), modoAgua,
+    atualizarAvatar(pa, final.ate_cabeca > P.distanciaAvatar, dt,
+      { ...avatarOpcoes, modoAgua,
         miraBlend: saidaMira.miraBlend, yawCamera: ori.yaw,
         avatarSegueCameraParado: P.avatarSegueCameraParado });
     return true;
@@ -764,7 +972,7 @@ export function criarCameraModos(opcoes = {}) {
     dispose() {
       if (st.disposed) return; st.disposed = true;
       for (const [alvo, tipo, fn, opcoes] of ouvintes) {
-        alvo.removeEventListener?.(tipo, fn, opcoes);
+        desligarOuvinte(alvo, tipo, fn, opcoes);
       }
       ouvintes.length = 0;
       st.miraPressionado = false;
@@ -813,8 +1021,8 @@ export function criarCameraModos(opcoes = {}) {
       const { yaw } = orientacaoDaCamera();
       const shake = decomposicaoShake(yaw);
       if (!shake.pitch && !shake.roll) return;
-      camera.rotateX(shake.pitch);
-      camera.rotateZ(shake.roll);
+      tentarCamera(camera, 'rotateX', shake.pitch);
+      tentarCamera(camera, 'rotateZ', shake.roll);
     },
     // Ombro/mira (19A): entrada V/botão direito é deste módulo
     // (entradaOmbroMira); o elemento do retículo tem dono único no
@@ -865,7 +1073,8 @@ export function criarCameraModos(opcoes = {}) {
       if (!st.disposed) for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida', 'dipPouso',
         'leanStrafe', 'dipVeiculo', 'shakeColisao', 'fovFreio',
         'miraAtiva', 'trocaOmbroAtiva', 'avatarSegueCameraParado']) {
-        if (typeof parcial?.[chave] === 'boolean') P[chave] = parcial[chave];
+        const valor = lerCamera(parcial, chave);
+        if (typeof valor === 'boolean') P[chave] = valor;
       }
       return { fovKick: P.fovKick, pitchLadeira: P.pitchLadeira,
         bobCorrida: P.bobCorrida, dipPouso: P.dipPouso,
@@ -889,7 +1098,8 @@ export function criarCameraModos(opcoes = {}) {
         yawRate: Math.round(st.chase.yawRate * 1000) / 1000 } : null,
       fov: st.fovSnap ? { base: Math.round(st.fovSnap.fovBase * 10) / 10,
         extra: Math.round(st.fovSnap.fovExtraEfetivo * 100) / 100,
-        atual: Math.round(camera.fov * 100) / 100,
+        atual: Math.round((fovFotoCamera() ?? st.fovAplicado
+          ?? st.fovBase ?? 68) * 100) / 100,
         pitchExtraGraus: Math.round(st.fovSnap.pitchExtra * 57.2958 * 100) / 100,
         inclinacao: Math.round(st.fovSnap.inclinacao * 1000) / 1000,
         velocidade: Math.round(st.fovSnap.velocidade * 100) / 100,
@@ -936,11 +1146,11 @@ export function criarCameraModos(opcoes = {}) {
           { dt: 0, distanciaBase: st.distancia, parametros: parametrosMira() });
         let ponto = null;
         if (saida.miraAtiva && st.ultimoResolvido) {
-          ponto = pontoDeMira(camera.position.toArray(),
+          ponto = pontoDeMira(posicaoFotoCamera().toArray(),
             st.ultimoResolvido.frente, raycast);
         }
         return snapshotOmbroMira(st.ombroMira, saida, ponto);
       })(),
-      topDown: topDown.snapshot() }),
+      topDown: snapshotTopDown() }),
   };
 }

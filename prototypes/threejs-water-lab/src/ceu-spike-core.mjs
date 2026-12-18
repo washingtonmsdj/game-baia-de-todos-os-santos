@@ -12,6 +12,8 @@
 // fail-closed: sem medição real devolve 'nao-promover' nomeando o
 // que falta, em vez de chutar veredito.
 
+import { campoOpcoesCeu } from './ceu-core.mjs';
+
 export const CEU_SPIKE_SCHEMA = 'boas/ceu-spike-v1';
 export const MODOS_CEU_SPIKE = Object.freeze(['csm2', 'atlas', 'hillaire']);
 
@@ -33,7 +35,12 @@ export function parseCeuSpike(entrada) {
     return { modo: null, recusado: null };
   }
   const modo = valor.toLowerCase();
-  if (!MODOS_CEU_SPIKE.includes(modo)) return { modo: null, recusado: valor };
+  // Recusado com o teto de 160 do snapshot saneado (mesma régua do
+  // pedido de clima/origem de áudio): ?ceuSpike=<megabytes> ecoava
+  // cru no snapshot do spike e inchava o diagnóstico serializado.
+  if (!MODOS_CEU_SPIKE.includes(modo)) {
+    return { modo: null, recusado: valor.slice(0, 160) };
+  }
   return { modo, recusado: null };
 }
 
@@ -79,20 +86,36 @@ export function splitsPraticos(perto, longe, cascatas = 2, lambda = 0.5) {
 // violaria a regra de medição do projeto.
 export function planoCsm2(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const [perto, longe] = faixaFrustumCsm(opcoes.perto, opcoes.longe, 10);
-  const mapaBruto = clamp(finito(opcoes.mapa, 1024), 256, 4096);
+  // Getter hostil nas opções derrubava o plano inteiro: régua
+  // única do núcleo, campo ilegível vale o padrão dele.
+  const campo = (chave, padrao) => campoOpcoesCeu(opcoes, chave, padrao);
+  const [perto, longe] = faixaFrustumCsm(campo('perto', null), campo('longe', null), 10);
+  const mapaBruto = clamp(finito(campo('mapa', 1024), 1024), 256, 4096);
   const mapa = 2 ** Math.round(Math.log2(mapaBruto));
-  const breaks = splitsPraticos(perto, longe, 2, opcoes.lambda);
+  const breaks = splitsPraticos(perto, longe, 2, campo('lambda', null));
   // Casters declarados só valem completos: exatamente 2 contagens
   // inteiras >= 0, uma por cascata. Lista curta/esparsa, Infinity,
   // fração ou terceira cascata truncada inventavam custo menor que
   // o real ([50] declarava 50 no total, [Infinity, 0] declarava 0)
   // — medição malformada é sem medição, drawCalls=null.
-  const castersBrutos = opcoes.castersPorCascata;
+  const castersBrutos = campo('castersPorCascata', null);
   const contagemCasters = (v) => Number.isInteger(v) && v >= 0;
-  const casters = Array.isArray(castersBrutos) && castersBrutos.length === 2
-    && contagemCasters(castersBrutos[0]) && contagemCasters(castersBrutos[1])
-    ? [castersBrutos[0], castersBrutos[1]]
+  // Fotografia única da lista: índice hostil/revogado derrubava o
+  // plano e mutante validava uma contagem e publicava outra
+  // (Infinity no custo). Ilegível vale sem medição declarada.
+  let castersFoto = null;
+  try {
+    if (Array.isArray(castersBrutos)
+      && campoOpcoesCeu(castersBrutos, 'length', null) === 2) {
+      castersFoto = [
+        campoOpcoesCeu(castersBrutos, 0, null),
+        campoOpcoesCeu(castersBrutos, 1, null),
+      ];
+    }
+  } catch { castersFoto = null; }
+  const casters = castersFoto
+    && contagemCasters(castersFoto[0]) && contagemCasters(castersFoto[1])
+    ? castersFoto
     : null;
   return Object.freeze({
     modo: 'csm2',
@@ -146,10 +169,10 @@ export function gerarAtlasNuvem(opcoes = {}) {
   // opaco na desestruturação; fora do contrato vale o padrão
   // inteiro declarado (mesma régua de planoCsm2/configSombra).
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const tamanhoBruto = clamp(finito(opcoes.tamanho, 256), 64, 1024);
+  const tamanhoBruto = clamp(finito(campoOpcoesCeu(opcoes, 'tamanho', 256), 256), 64, 1024);
   const tamanho = 2 ** Math.round(Math.log2(tamanhoBruto));
-  const semente = Math.round(finito(opcoes.semente, 7));
-  const coberturaAlvo = clamp(finito(opcoes.cobertura, 0.45), 0.05, 0.95);
+  const semente = Math.round(finito(campoOpcoesCeu(opcoes, 'semente', 7), 7));
+  const coberturaAlvo = clamp(finito(campoOpcoesCeu(opcoes, 'cobertura', 0.45), 0.45), 0.05, 0.95);
   const densidade = new Float32Array(tamanho * tamanho);
   let soma = 0;
   for (let y = 0; y < tamanho; y++) {
@@ -235,7 +258,8 @@ export function faseHenyeyGreenstein(cosTeta, g) {
 
 export function iluminacaoAtlas(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { espessura = 0, cosSol = 0 } = opcoes;
+  const espessura = campoOpcoesCeu(opcoes, 'espessura', 0);
+  const cosSol = campoOpcoesCeu(opcoes, 'cosSol', 0);
   const e = clamp(finito(espessura, 0), 0, 1);
   const beer = Math.exp(-ATLAS_LUZ.extincao * e);
   const powder = 1 - Math.exp(-ATLAS_LUZ.extincao * 2 * e);
@@ -259,8 +283,8 @@ export function iluminacaoAtlas(opcoes = {}) {
 // p/ a decisão ser tomada com número, não com entusiasmo.
 export function planoHillaire(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const largura = clamp(finito(opcoes.largura, 1920), 320, 7680);
-  const altura = clamp(finito(opcoes.altura, 1080), 240, 4320);
+  const largura = clamp(finito(campoOpcoesCeu(opcoes, 'largura', 1920), 1920), 320, 7680);
+  const altura = clamp(finito(campoOpcoesCeu(opcoes, 'altura', 1080), 1080), 240, 4320);
   const luts = [
     { nome: 'transmittance', largura: 256, altura: 64 },
     { nome: 'multi-scatter', largura: 32, altura: 32 },
@@ -320,19 +344,32 @@ export function custosDeclarados() {
 // que falta. Com medição, compara contra o teto declarado.
 export function avaliarSpike(modo, medicao) {
   if (!MODOS_CEU_SPIKE.includes(modo)) {
-    return { veredito: 'invalido', faltando: ['modo'], modo: modo ?? null };
+    // Só texto ecoa: modo BigInt/circular cru quebrava o JSON do
+    // veredito/snapshot inteiro (mesma régua dos demais snapshots).
+    return {
+      veredito: 'invalido', faltando: ['modo'],
+      modo: typeof modo === 'string' ? modo : null,
+    };
   }
+  // Medição fotografada campo a campo, uma vez: getter hostil
+  // derrubava o veredito e mutante validava um custo e comparava
+  // outro contra o teto. Ilegível vale ausente = nao-promover.
+  const campo = (chave) => campoOpcoesCeu(medicao ?? {}, chave, null);
+  const hardwareAlvo = campo('hardwareAlvo');
+  const janelaEmFoco = campo('janelaEmFoco');
+  const gpuMsExtra = campo('gpuMsExtra');
+  const drawCallsExtras = campo('drawCallsExtras');
   const faltando = [];
-  if (!medicao || medicao.hardwareAlvo !== true) faltando.push('medicao-hardware-alvo');
-  if (!medicao || medicao.janelaEmFoco !== true) faltando.push('janela-em-foco');
+  if (hardwareAlvo !== true) faltando.push('medicao-hardware-alvo');
+  if (janelaEmFoco !== true) faltando.push('janela-em-foco');
   // Negativo é medição impossível, não "abaixo do teto": sem isto
   // gpuMsExtra=-5 promovia o spike (fail-open no gate).
-  if (!Number.isFinite(medicao?.gpuMsExtra) || medicao.gpuMsExtra < 0) {
+  if (!Number.isFinite(gpuMsExtra) || gpuMsExtra < 0) {
     faltando.push('gpu-ms-extra');
   }
   // Draw call é contagem: fração (2,5) não é medição e promovia
   // dentro do teto como se fosse custo medido.
-  if (!Number.isInteger(medicao?.drawCallsExtras) || medicao.drawCallsExtras < 0) {
+  if (!Number.isInteger(drawCallsExtras) || drawCallsExtras < 0) {
     faltando.push('draw-calls-extras');
   }
   if (faltando.length > 0) return { veredito: 'nao-promover', faltando, modo };
@@ -342,8 +379,8 @@ export function avaliarSpike(modo, medicao) {
   }
   const teto = tetos[modo];
   const excedeu = [];
-  if (medicao.gpuMsExtra > teto.gpuMs) excedeu.push('gpu-ms');
-  if (medicao.drawCallsExtras > teto.drawCalls) excedeu.push('draw-calls');
+  if (gpuMsExtra > teto.gpuMs) excedeu.push('gpu-ms');
+  if (drawCallsExtras > teto.drawCalls) excedeu.push('draw-calls');
   return {
     veredito: excedeu.length === 0 ? 'promovivel' : 'acima-do-teto',
     faltando: [],

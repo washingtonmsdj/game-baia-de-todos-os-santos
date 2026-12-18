@@ -7,6 +7,7 @@
 // "X,Z,-Y"); heading = atan2(dx, dz), frente = (sin, cos) em XZ — mesma
 // convenção do veículo dirigível e do yaw do runtime.
 import { mensagemDeErro } from './erroCore.mjs';
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
 const distXZ = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const round = (n, casas = 3) => +n.toFixed(casas);
 // Tetos de sanidade do dado (real vigente: coordenada ≤139 m, aresta
@@ -319,24 +320,43 @@ export function montarDocumento(slice, opcoes = {}) {
 // veicular do dado. Falha de rede/arquivo é declarada no resumo (loaded:false
 // + erro), nunca escondida — quem chama decide o fallback.
 export function spawnVeiculoDoDado(doc) {
-  const v = doc?.spawns?.vehicle;
+  // Fotografia protegida, uma leitura por campo/índice: getter
+  // hostil em spawns/vehicle/position lançava o erro cru no boot do
+  // veículo e getter mutante validava uma posição e publicava
+  // outra. Campo ilegível vale ausente e reprova no null abaixo —
+  // quem chama cai no fallback declarado, nunca em posição inventada.
+  const ler = (obj, campo) => { try { return obj?.[campo]; } catch { return undefined; } };
+  const v = ler(ler(doc, 'spawns'), 'vehicle');
+  if (!v || typeof v !== 'object') return null;
+  const posCrua = ler(v, 'position');
+  let position = null;
+  try {
+    if (Array.isArray(posCrua) && ler(posCrua, 'length') === 3)
+      position = [ler(posCrua, 0), ler(posCrua, 1), ler(posCrua, 2)];
+  } catch { position = null; }
+  const heading = ler(v, 'heading');
+  const edgeId = ler(v, 'edge_id');
+  const laneId = ler(v, 'lane_id');
+  const distancia = ler(v, 'distance_from_player_spawn_m');
   // Finito nao basta: posicao 1e308 (ou 60 km) passava aqui com a rede
   // loaded e o criarVeiculo do veiculo dirigivel lancava no teto de
   // coordenada dele — boot do veiculo quebrava em vez de cair na
-  // projecao declarada da rota chile. Mesmo teto SSOT dos nos da rede.
-  // Heading nasce atan2 em spawnVeicular ([-pi,pi]): 1e308 virava
-  // direcao de ruido de sin/cos. Distancia negativa e id nao-string
-  // idem: snapshot mentindo sobre o spawn que o runtime usa.
+  // projecao declarada da rota chile. Mesmo teto SSOT dos nos da rede;
+  // o Y ainda respeita o teto de altura do criarVeiculo (5 km,
+  // VEICULO_LIMITES.alturaMaxM), senão spawn sem chão amostrado
+  // lançava do mesmo jeito. Heading nasce atan2 em spawnVeicular
+  // ([-pi,pi]): 1e308 virava direcao de ruido de sin/cos. Distancia
+  // negativa e id nao-string idem: snapshot mentindo sobre o spawn
+  // que o runtime usa.
   const idOk = (id) => id == null || (typeof id === 'string' && id.length > 0);
-  if (!v || !posicaoValida(v.position) ||
-      !Number.isFinite(v.heading) || Math.abs(v.heading) > Math.PI ||
-      !idOk(v.edge_id) || !idOk(v.lane_id) ||
-      (v.distance_from_player_spawn_m != null &&
-        !(Number.isFinite(v.distance_from_player_spawn_m) &&
-          v.distance_from_player_spawn_m >= 0))) return null;
-  return { position: [...v.position], heading: v.heading,
-    edge_id: v.edge_id ?? null, lane_id: v.lane_id ?? null,
-    distance_from_player_spawn_m: v.distance_from_player_spawn_m ?? null };
+  if (!posicaoValida(position) || Math.abs(position[1]) > 5000 ||
+      !Number.isFinite(heading) || Math.abs(heading) > Math.PI ||
+      !idOk(edgeId) || !idOk(laneId) ||
+      (distancia != null &&
+        !(Number.isFinite(distancia) && distancia >= 0))) return null;
+  return { position, heading,
+    edge_id: edgeId ?? null, lane_id: laneId ?? null,
+    distance_from_player_spawn_m: distancia ?? null };
 }
 
 export function resumirRedeRuntime(doc) {
@@ -364,7 +384,10 @@ export async function carregarRoadNetwork(fetchFn, url = '/data/road-network.jso
     // ok so vale booleano true: 'false'/1/[] (truthy) carregavam a
     // rede de uma resposta HTTP de erro com JSON valido.
     if (resposta?.ok !== true) throw new Error(`HTTP ${resposta?.status ?? 'sem resposta'} em ${url}`);
-    const doc = await resposta.json();
+    // Parser estrito SSOT: resposta.json() cru fazia a última chave
+    // vencer ("status":"terrain_review","status":"approved" lavava a
+    // candidata e a rede entrava loaded:true como aprovada).
+    const doc = parseJsonEstrito(await resposta.text());
     return { rede: doc, resumo: resumirRedeRuntime(doc) };
   } catch (erro) {
     return { rede: null, resumo: { loaded: false, erro: mensagemDeErro(erro) } };

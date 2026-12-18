@@ -226,10 +226,38 @@ export function travessiasDeCedencia(grafo){
   // TypeError e derrubava a viagem autoral inteira em vez de manter
   // as travessias validas. Malformada nao declara cedencia; valida
   // continua entrando, como em componentesPedonais.
-  const nodes=new Map((Array.isArray(grafo?.nodes)?grafo.nodes:[])
-    .filter(n=>n?.id!=null).map(n=>[n.id,n.position]));
+  // Identidade pela regua SSOT do validarGrafoNPC/componentes:
+  // id de no texto nao-vazio e unico. Numerico casava com from
+  // numerico e duplicado fazia a ultima copia vencer no Map —
+  // travessia declarada com endpoint da copia longe (sonda: 1000 m)
+  // e o carro nunca cedia na travessia real, com o resumo contando
+  // a cedencia. Duplicado e ambiguo: nenhuma copia declara.
+  const nodes=new Map(),nosDuplicados=new Set();
+  for(const n of Array.isArray(grafo?.nodes)?grafo.nodes:[]){
+    if(typeof n?.id!=='string'||!n.id||nosDuplicados.has(n.id))continue;
+    if(nodes.has(n.id)){nodes.delete(n.id);nosDuplicados.add(n.id);continue;}
+    nodes.set(n.id,n.position);
+  }
+  // Idem aresta homonima em lugares distintos: declarava duas
+  // cedencias com o mesmo edgeId e ocupante de uma ativava as
+  // duas (ocupantesCedencia casa por edgeId) — carro cedendo na
+  // travessia errada. Homonima no mesmo segmento segue declarando
+  // as duas, cada uma com o seu conflito (comportamento vigente
+  // da cedencia autoral); endpoints divergentes = edgeId nao
+  // identifica o lugar, nenhuma homonima declara e a valida ao
+  // lado segue.
+  const arestas=Array.isArray(grafo?.edges)?grafo.edges:[];
+  const segmentoPorAresta=new Map(),arestasDuplicadas=new Set();
+  for(const e of arestas){
+    if(typeof e?.id!=='string'||!e.id)continue;
+    const segmento=typeof e.from==='string'&&typeof e.to==='string'
+      ?[e.from,e.to].sort().join('>'):null;
+    if(segmentoPorAresta.has(e.id)){
+      if(segmentoPorAresta.get(e.id)!==segmento)arestasDuplicadas.add(e.id);
+    }else segmentoPorAresta.set(e.id,segmento);
+  }
   const out=[],ids=new Set();
-  for(const e of Array.isArray(grafo?.edges)?grafo.edges:[]){
+  for(const e of arestas){
     if(e?.kind!=='crossing'||e.control?.vehicle_rule!=='yield_to_pedestrian_in_crossing')continue;
     const regra=regraControleTravessia(e);
     if(!regra.valido||regra.rule!=='gap_acceptance')continue;
@@ -239,7 +267,7 @@ export function travessiasDeCedencia(grafo){
     // normalizacao — carro nunca cedia. crossing_id malformado ou
     // repetido entre arestas cai no id da aresta (unico aqui);
     // aresta sem id texto nao casa ocupante e nao declara.
-    if(typeof e.id!=='string'||!e.id)continue;
+    if(typeof e.id!=='string'||!e.id||arestasDuplicadas.has(e.id))continue;
     const from=nodes.get(e.from),to=nodes.get(e.to);
     // Endpoint finito absurdo (1e308) passava no finite3: a
     // travessia entrava no resumo como cedencia declarada, mas a
@@ -1025,6 +1053,17 @@ export class UrbanSimulation {
         this.esperaJunctionDesde.set(i.car.id,
           {junctionId:i.proximo.span.junctionId,desde:this.time});
     }
+    // Carimbo FIFO so vale enquanto o carro e candidato deste
+    // junction: nunca era limpo, entao quem ja passou (dentro/saiu/
+    // concluiu) e voltava ao mesmo junction numa viagem seguinte
+    // reentrava com o desde da passagem anterior e furava a fila de
+    // quem esperava de verdade. Fora da zona de registro, sem
+    // carimbo; reentrar registra a chegada nova.
+    const candidatosPorCarro=new Map(candidatos.map(i=>
+      [i.car.id,i.proximo.span.junctionId]));
+    for(const [carId,espera] of this.esperaJunctionDesde)
+      if(candidatosPorCarro.get(carId)!==espera.junctionId)
+        this.esperaJunctionDesde.delete(carId);
     candidatos.sort((a,b)=>
       (this.esperaJunctionDesde.get(a.car.id).desde-this.esperaJunctionDesde.get(b.car.id).desde)
       ||a.proximo.gap-b.proximo.gap||a.car.id-b.car.id);

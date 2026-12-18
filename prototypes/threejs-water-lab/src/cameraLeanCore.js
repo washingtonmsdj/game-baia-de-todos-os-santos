@@ -44,15 +44,32 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const suave = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt / tau));
+// Leitura/escrita protegidas campo a campo, uma única vez: getter
+// hostil em opções/parâmetros/alvo/estado derrubava o passo inteiro
+// (e estado congelado lançava na escrita), em vez de valer o padrão/
+// neutro declarado do campo — mesma régua do cameraChaseCore, o
+// irmão que já tinha fechado esta fronteira; o lean tinha ficado.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Array.isArray cru lança em proxy revogado: alvo/ultimoAlvo
+// revogados derrubavam o passo, em vez de
+// valerem o inválido/neutro declarado — mesma régua protegida do
+// top-down/avatar/grounding.
+const ehArray = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+const escrever = (obj, campo, valor) => {
+  try { obj[campo] = valor; } catch { /* estado só-leitura: saída vale */ }
+};
 
 // Parâmetros inválidos (tau ≤ 0, rampa invertida, mola negativa)
 // divergiam o EMA — strafe para a direita inclina para a esquerda —
 // ou faziam o dip crescer sem fim: faixa + padrão declarado, igual
 // ao cameraChaseCore/cameraMiraCore.
 function parametrosValidos(parametros = {}) {
-  const bruto = { ...PARAMETROS_LEAN, ...(parametros ?? {}) };
-  const faixa = (chave, lo, hi) =>
-    clamp(finito(bruto[chave], PARAMETROS_LEAN[chave]), lo, hi);
+  const faixa = (chave, lo, hi) => clamp(
+    finito(ler(parametros, chave), PARAMETROS_LEAN[chave]), lo, hi);
   const P = {
     velLateralInicio: faixa('velLateralInicio', 0, 30),
     velLateralCheia: faixa('velLateralCheia', 0, 30),
@@ -79,8 +96,14 @@ export function criarEstadoLean() {
 }
 
 export function reiniciarLean(estado) {
-  estado.ultimoAlvo = null; estado.velLateral = 0; estado.lean = 0;
-  estado.dip = 0; estado.dipVel = 0;
+  if (estado === null
+    || (typeof estado !== 'object' && typeof estado !== 'function'))
+    return criarEstadoLean();
+  escrever(estado, 'ultimoAlvo', null);
+  escrever(estado, 'velLateral', 0);
+  escrever(estado, 'lean', 0);
+  escrever(estado, 'dip', 0);
+  escrever(estado, 'dipVel', 0);
   // ocupadoAnterior NÃO zera: trocar de modo não é entrar/sair do
   // veículo e não pode disparar dip ao voltar.
   return estado;
@@ -106,94 +129,132 @@ const SAIDA = (estado, contexto, P = PARAMETROS_LEAN) => {
 // `veiculoOcupado` é observado em todos os contextos para a
 // transição ser detectada uma única vez, no quadro em que acontece.
 export function passoLean(estado, opcoes = {}) {
-  const { alvo, yaw = 0, dt, contexto = 'pe',
-    veiculoOcupado: veiculoOcupadoBruto = false,
-    leanAtivo: leanAtivoBruto = true, dipAtivo: dipAtivoBruto = true,
-    parametros = {} } = opcoes ?? {}; // null = padrão
-  let veiculoOcupado = veiculoOcupadoBruto;
-  let leanAtivo = leanAtivoBruto, dipAtivo = dipAtivoBruto;
+  // Campos lidos uma única vez e protegidos (null = padrão, igual
+  // à desestruturação de antes): getter hostil vale o padrão do
+  // campo, sem apagar os sãos ao lado.
+  const alvoBruto = ler(opcoes, 'alvo');
+  const yawBruto = ler(opcoes, 'yaw');
+  const yaw = yawBruto === undefined ? 0 : yawBruto;
+  const dt = ler(opcoes, 'dt');
+  const contextoBruto = ler(opcoes, 'contexto');
+  const contexto = contextoBruto === undefined ? 'pe' : contextoBruto;
+  const parametrosBruto = ler(opcoes, 'parametros');
+  const parametros = parametrosBruto === undefined ? {} : parametrosBruto;
   // Fronteira booleana estrita: 'false' (URL/save) e truthy — virava
   // transicao 'entrar' fantasma com dip e ligava lean/dip desligados.
-  veiculoOcupado = veiculoOcupado === true;
-  leanAtivo = leanAtivo === true;
-  dipAtivo = dipAtivo === true;
-  if (typeof estado.ocupadoAnterior !== 'boolean')
-    estado.ocupadoAnterior = null;
+  const veiculoOcupado = ler(opcoes, 'veiculoOcupado') === true;
+  const leanBruto = ler(opcoes, 'leanAtivo');
+  const leanAtivo = (leanBruto === undefined ? true : leanBruto) === true;
+  const dipBruto = ler(opcoes, 'dipAtivo');
+  const dipAtivo = (dipBruto === undefined ? true : dipBruto) === true;
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
   // Estado envenenado se recupera p/ neutro; alvo/yaw inválidos não
   // amostram nem gravam ultimoAlvo (antes um único NaN matava o
-  // lean pelo resto da sessão, igual ao chase auto).
-  estado.velLateral = clamp(finito(estado.velLateral, 0), -60, 60);
-  estado.lean = clamp(finito(estado.lean, 0), -1, 1);
-  estado.dip = clamp(finito(estado.dip, 0), -0.5, 0.5);
-  estado.dipVel = clamp(finito(estado.dipVel, 0), -5, 5);
-  if (!Array.isArray(estado.ultimoAlvo)
-    || ![estado.ultimoAlvo[0], estado.ultimoAlvo[1], estado.ultimoAlvo[2]]
-      .every(Number.isFinite))
-    estado.ultimoAlvo = null;
-  const alvoOk = Array.isArray(alvo)
-    && [alvo[0], alvo[1], alvo[2]].every(Number.isFinite)
+  // lean pelo resto da sessão, igual ao chase auto). Estado
+  // ausente/primitivo vale o neutro declarado, sem lançar, e o
+  // passo inteiro roda em locais: estado congelado devolve a
+  // saída sem lançar na escrita.
+  const estadoOk = estado !== null
+    && (typeof estado === 'object' || typeof estado === 'function');
+  const ocupadoBruto = ler(estado, 'ocupadoAnterior');
+  let ocupadoAnterior = typeof ocupadoBruto === 'boolean'
+    ? ocupadoBruto : null;
+  let velLateral = clamp(finito(ler(estado, 'velLateral'), 0), -60, 60);
+  let lean = clamp(finito(ler(estado, 'lean'), 0), -1, 1);
+  let dip = clamp(finito(ler(estado, 'dip'), 0), -0.5, 0.5);
+  let dipVel = clamp(finito(ler(estado, 'dipVel'), 0), -5, 5);
+  // Contador/evento envenenados vazavam no snapshot: 'x'++ virava
+  // NaN e ultimoEvento objeto ia cru p/ quem serializa.
+  const transicoesBruto = ler(estado, 'transicoes');
+  let transicoes = Number.isInteger(transicoesBruto)
+    && transicoesBruto >= 0
+    ? Math.min(transicoesBruto, 1e9) : 0;
+  const eventoBruto = ler(estado, 'ultimoEvento');
+  let ultimoEvento = eventoBruto === 'entrar' || eventoBruto === 'sair'
+    ? eventoBruto : null;
+  const ultimoBruto = ler(estado, 'ultimoAlvo');
+  const ultimo = ehArray(ultimoBruto)
+    ? [ler(ultimoBruto, 0), ler(ultimoBruto, 1), ler(ultimoBruto, 2)]
+    : null;
+  let ultimoAlvo = ultimo && ultimo.every(Number.isFinite) ? ultimo : null;
+  const alvo = ehArray(alvoBruto)
+    ? [ler(alvoBruto, 0), ler(alvoBruto, 1), ler(alvoBruto, 2)] : null;
+  const alvoOk = alvo !== null && alvo.every(Number.isFinite)
     && Number.isFinite(yaw);
   const P = parametrosValidos(parametros);
-  if (passo <= 0 || !alvoOk) return SAIDA(estado, contexto, P);
+  const gravar = () => {
+    if (!estadoOk) return;
+    escrever(estado, 'ultimoAlvo', ultimoAlvo);
+    escrever(estado, 'velLateral', velLateral);
+    escrever(estado, 'lean', lean);
+    escrever(estado, 'ocupadoAnterior', ocupadoAnterior);
+    escrever(estado, 'dip', dip);
+    escrever(estado, 'dipVel', dipVel);
+    escrever(estado, 'transicoes', transicoes);
+    escrever(estado, 'ultimoEvento', ultimoEvento);
+  };
+  const saida = () => SAIDA({ lean, velLateral, dip, transicoes,
+    ultimoEvento }, contexto, P);
+  if (passo <= 0 || !alvoOk) { gravar(); return saida(); }
 
   // Transição de ocupação: dispara o dip (sem empilhar) e pula a
   // amostragem de velocidade deste quadro (placePlayer teleporta).
   let transicao = false;
-  if (estado.ocupadoAnterior == null) {
-    estado.ocupadoAnterior = veiculoOcupado;
-  } else if (veiculoOcupado !== estado.ocupadoAnterior) {
-    estado.ocupadoAnterior = veiculoOcupado;
+  if (ocupadoAnterior == null) {
+    ocupadoAnterior = veiculoOcupado;
+  } else if (veiculoOcupado !== ocupadoAnterior) {
+    ocupadoAnterior = veiculoOcupado;
     transicao = true;
-    estado.transicoes++;
-    estado.ultimoEvento = veiculoOcupado ? 'entrar' : 'sair';
+    transicoes++;
+    ultimoEvento = veiculoOcupado ? 'entrar' : 'sair';
     // Já mergulhado (spam de E): não reaplica impulso, senão a
     // posição acumula mesmo sem empilhar velocidade.
-    if (dipAtivo && contexto !== 'neutro' && estado.dip > -0.025) {
+    if (dipAtivo && contexto !== 'neutro' && dip > -0.025) {
       const impulso = veiculoOcupado ? P.impulsoEntrar : P.impulsoSair;
-      estado.dipVel = Math.min(estado.dipVel, -impulso);
+      dipVel = Math.min(dipVel, -impulso);
     }
-    estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
+    ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
   }
 
   const leanLiga = leanAtivo && (contexto === 'pe' || contexto === 'terceira');
-  if (!transicao && estado.ultimoAlvo) {
-    const dx = alvo[0] - estado.ultimoAlvo[0];
-    const dz = alvo[2] - estado.ultimoAlvo[2];
+  if (!transicao && ultimoAlvo) {
+    const dx = alvo[0] - ultimoAlvo[0];
+    const dz = alvo[2] - ultimoAlvo[2];
     const distH = Math.hypot(dx, dz);
-    const dy = alvo[1] - estado.ultimoAlvo[1];
+    const dy = alvo[1] - ultimoAlvo[1];
     // Mesma régua do bob/FOV/impacto: |dy|/dt > 40 é teleporte
     // (restore Alta↔Baixa no mesmo XZ mantinha lean fantasma do
     // strafe); queda real (≤40 m/s) não zera.
     if (distH / passo > 30 || Math.abs(dy) / passo > 40) { // teleporte/respawn
-      estado.velLateral = 0; estado.lean = 0;
+      velLateral = 0; lean = 0;
     } else {
       const velLat = (dx / passo) * Math.cos(yaw) - (dz / passo) * Math.sin(yaw);
-      estado.velLateral = ema(estado.velLateral, velLat, passo, P.tauVelLateral);
+      velLateral = ema(velLateral, velLat, passo, P.tauVelLateral);
     }
   }
-  estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
+  ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
 
-  const sinal = Math.sign(estado.velLateral);
-  const magnitude = suave((Math.abs(estado.velLateral) - P.velLateralInicio)
+  const sinal = Math.sign(velLateral);
+  const magnitude = suave((Math.abs(velLateral) - P.velLateralInicio)
     / (P.velLateralCheia - P.velLateralInicio));
   const leanAlvo = leanLiga ? sinal * magnitude : 0;
-  estado.lean = ema(estado.lean, leanAlvo, passo, P.tauLean);
-  if (Math.abs(estado.lean) < 0.003 && leanAlvo === 0) estado.lean = 0;
+  lean = ema(lean, leanAlvo, passo, P.tauLean);
+  if (Math.abs(lean) < 0.003 && leanAlvo === 0) lean = 0;
 
   // Mola do dip em subpassos (estável mesmo com dt=0,25).
-  if (estado.dip !== 0 || estado.dipVel !== 0) {
+  if (dip !== 0 || dipVel !== 0) {
     const n = Math.max(1, Math.ceil(passo / (1 / 240)));
     const h = passo / n;
     for (let i = 0; i < n; i++) {
-      const acel = -P.rigidezDip * estado.dip - P.amortecimentoDip * estado.dipVel;
-      estado.dipVel += acel * h;
-      estado.dip += estado.dipVel * h;
+      const acel = -P.rigidezDip * dip - P.amortecimentoDip * dipVel;
+      dipVel += acel * h;
+      dip += dipVel * h;
     }
-    if (Math.abs(estado.dip) < 0.0005 && Math.abs(estado.dipVel) < 0.005) {
-      estado.dip = 0; estado.dipVel = 0;
+    if (Math.abs(dip) < 0.0005 && Math.abs(dipVel) < 0.005) {
+      dip = 0; dipVel = 0;
     }
   }
 
-  return SAIDA(estado, contexto, P);
+  gravar();
+  return saida();
 }

@@ -8,7 +8,10 @@
 // real. Estado deriva também de ctx.state: suspenso nunca é
 // 'tocando'; falha fecha o parcial e sucesso limpa o erro (#4).
 import { CLIMAS, climaValido, resolverClima } from './clima.js';
-import { createAudioBus, busAudioValido, campoOpcoesAudio } from './audioBus.js';
+import {
+  createAudioBus, busAudioValido, campoOpcoesAudio, protegerBusAudio,
+  estadoContextoAudio, paramDoNoAudio, aplicarParamAudio,
+} from './audioBus.js';
 import { mensagemDeErro } from './bootScreen.js';
 
 export const CLIMAS_AUDIO = CLIMAS; // reexport do SSOT (clima.js)
@@ -39,7 +42,10 @@ export function createClimaAudio(opcoes = {}) {
   // Bus injetado malformado vale bus ausente: próprio declarado, em
   // vez de snapshot() lançando TypeError (régua em audioBus.js).
   const busInjetado = busAudioValido(bus) ? bus : null;
-  const barramento = busInjetado ?? createAudioBus({ enabled, muted, createContext });
+  const busOriginal = busInjetado ?? createAudioBus({ enabled, muted, createContext });
+  // Uso interno protegido: método/getter do injetado que lança vira
+  // erro declarado, não exceção no gesto/frame (régua em audioBus.js).
+  const barramento = protegerBusAudio(busOriginal);
   const ctx = () => barramento.contexto;
 
   const ganhoAlvo = () =>
@@ -48,9 +54,9 @@ export function createClimaAudio(opcoes = {}) {
   function aplicarGanho() {
     const c = ctx();
     if (!c || !gain) return;
-    const alvo = ganhoAlvo();
-    if (gain.gain.setTargetAtTime) gain.gain.setTargetAtTime(alvo, c.currentTime ?? 0, 0.6);
-    else gain.gain.value = alvo;
+    // Parâmetro/contexto que só quebra depois do unlock não lança
+    // no setClima/setMuted/retomar: régua única do barramento.
+    aplicarParamAudio(paramDoNoAudio(gain, 'gain'), ganhoAlvo(), c, 0.6);
   }
 
   // Desmonta os nós da fonte (parcial de erro, dispose ou troca de
@@ -73,6 +79,7 @@ export function createClimaAudio(opcoes = {}) {
     if (gain && ctxFonte !== ctx()) desmontarFonte();
     if (gain) { aplicarGanho(); return snapshot(); }
     const c = ctx();
+    if (!c) return snapshot(); // garantir sem contexto: erro já declarado no bus
     try {
       // Ruído branco em loop -> passa-altas (tira o ronco) ->
       // passa-baixas (tira o chiado agudo) -> ganho -> master do bus.
@@ -107,7 +114,9 @@ export function createClimaAudio(opcoes = {}) {
 
   function snapshot() {
     const c = ctx();
-    const erro = erroFonte ?? barramento.snapshot().erro;
+    const estadoCtx = estadoContextoAudio(c);
+    const busSnap = barramento.snapshot(); // fotografia única
+    const erro = erroFonte ?? busSnap.erro;
     const estado = descartado ? 'descartado'
       : !enabled ? 'desligado-sem-audio-1'
       : erro && !gain ? 'erro'
@@ -116,23 +125,23 @@ export function createClimaAudio(opcoes = {}) {
           // nao e 'tocando': so 'running' toca. Fechado declara o
           // proprio estado (proximo gesto recria via bus); qualquer
           // outro nao-running (suspended/interrupted) e suspensao.
-          : c.state === 'closed' ? 'contexto-fechado'
-          : suspenso || c.state !== 'running' ? 'suspenso'
+          : estadoCtx === 'closed' ? 'contexto-fechado'
+          : suspenso || estadoCtx !== 'running' ? 'suspenso'
             : mudo ? 'silenciado'
               : climaAtual !== 'chuva' ? 'fora-da-chuva'
                 : 'tocando';
     return {
       enabled: Boolean(enabled), clima: climaAtual, climaFallback,
       muted: mudo, suspenso, estado, ganhoAlvo: ganhoAlvo(),
-      contexto: c ? (c.state ?? 'desconhecido') : null,
+      contexto: c ? (estadoCtx ?? 'desconhecido') : null,
       erro: gain ? null : erro,
-      bus: barramento.snapshot(),
+      bus: busSnap,
     };
   }
 
   return {
     unlock,
-    bus: barramento,
+    bus: busOriginal,
     // Pausa/menu/aba oculta (main sincroniza): intenção local +
     // barramento inteiro suspende junto (água idem, idempotente).
     suspender() {
@@ -154,7 +163,9 @@ export function createClimaAudio(opcoes = {}) {
     setClima(novo) {
       if (descartado) return snapshot();
       if (climaValido(novo)) { climaAtual = novo; climaFallback = null; }
-      else climaFallback = novo ?? null;
+      // Pedido pela régua SSOT: cru (BigInt/circular) quebrava a
+      // serialização do snapshot; não-texto vira marcador declarado.
+      else climaFallback = resolverClima(novo, climaAtual).pedido;
       aplicarGanho();
       return snapshot();
     },

@@ -11,9 +11,14 @@
 // inventa valor fora da faixa nem aprova terrain_review.
 
 export const SETTINGS_KEY = 'boas-settings-v1';
-export const QUALIDADES = ['automatica', 'baixa', 'media', 'alta'];
+// Vocabulario congelado (mesma regua de CLIMAS/MODOS): importador
+// mutando a lista fazia a normalizacao aceitar qualidade/FPS
+// inventados fora do schema declarado.
+export const QUALIDADES = Object.freeze(['automatica', 'baixa', 'media', 'alta']);
 import { CLIMAS, ROTULOS_CLIMA, climaValido, climaDaUrl } from './clima.js';
-import { abrirDialogoFoco, fecharDialogoFoco, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset } from './dialogoFoco.js';
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
+import { escaparHtml as escapar } from './erroCore.mjs';
+import { abrirDialogoFoco, fecharDialogoFoco, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, escreverCampo, consultarElemento, elementoAtivo, focarElemento, gravarStorageConferido } from './dialogoFoco.js';
 
 // pt-BR: decimal com virgula no rotulo (1,0x), nao o ponto do toFixed.
 // Mesma regua numeroValido das settings: Number(null/' '/false/[])
@@ -45,22 +50,10 @@ export function travaClimaVidaDaUrl(search) {
   const params = paramsDaBuscaUrl(search);
   return { climaTravado: climaDaUrl(params), vidaLigada: params.get('vida') !== '0' };
 }
-export const LIMITES_FPS = [30, 60, 0]; // 0 = sem limite
+export const LIMITES_FPS = Object.freeze([30, 60, 0]); // 0 = sem limite
 
-// Fronteira de opcoes da pausa (padroes/HTML/criacao): objeto plano
-// ou vazio, e cada campo lido uma vez so e protegido — getter que
-// lanca derrubava defaultSettings/htmlPausa/createPauseMenu na
-// desestruturacao em vez de valer o padrao declarado do campo, sem
-// apagar os demais (mesma regra das settings/modos da ajuda).
-const objetoOpcoes = (valor) => valor && typeof valor === 'object'
-  && !Array.isArray(valor) ? valor : {};
-const campoOpcoes = (opcoes, chave, padrao) => {
-  try {
-    const valor = opcoes[chave];
-    return valor === undefined ? padrao : valor;
-  } catch { return padrao; }
-};
-
+// Fronteira de opcoes da pausa (padroes/HTML/criacao): regua
+// unica objetoOpcoes/campoOpcoes do dialogoFoco.js (SSOT telas).
 export function defaultSettings(opcoesBrutas = {}) {
   const maxFps = campoOpcoes(objetoOpcoes(opcoesBrutas), 'maxFps', 30);
   return {
@@ -101,7 +94,9 @@ const clamp = (valor, min, max, padrao) => {
 // Normaliza qualquer entrada (localStorage velho/adulterado, parcial)
 // para um objeto completo dentro das faixas declaradas.
 function normalizarComBase(raw, base) {
-  const entrada = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  // objetoOpcoes (SSOT telas): proxy revogado lancava no
+  // Array.isArray cru em vez de valer a base declarada.
+  const entrada = objetoOpcoes(raw);
   // Cada campo e lido uma vez so: qualidade/clima/maxFps eram lidos
   // na validacao E no retorno, e um getter mutante (valido na
   // primeira leitura, inventado na segunda) vazava qualidade/clima
@@ -146,7 +141,7 @@ export function normalizeSettings(raw, defaults = defaultSettings()) {
 export function loadSettings(storage, defaults = defaultSettings()) {
   try {
     const texto = storage?.getItem?.(SETTINGS_KEY);
-    return normalizeSettings(texto ? JSON.parse(texto) : null, defaults);
+    return normalizeSettings(texto ? parseJsonEstrito(texto) : null, defaults);
   } catch {
     return normalizeSettings(null, defaults);
   }
@@ -168,14 +163,12 @@ export const storagePodeGravar = (storage) => {
 
 export function saveSettings(storage, settings) {
   if (!storagePodeGravar(storage)) return false; // somente-leitura (autostart) ou sem storage
-  try {
-    // Persiste so a forma normalizada: quem grava nao cria estado
-    // fora do schema que a leitura depois teria de perdoar.
-    storage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
-    return true;
-  } catch {
-    return false; // sem storage (privado/cheio): sessão segue, declarado no snapshot
-  }
+  // Persiste so a forma normalizada: quem grava nao cria estado
+  // fora do schema que a leitura depois teria de perdoar. Escrita
+  // conferida por releitura (SSOT dialogoFoco): setItem que
+  // engole sem lancar nao declara salvo o que nao esta no disco.
+  return gravarStorageConferido(storage, SETTINGS_KEY,
+    JSON.stringify(normalizeSettings(settings)));
 }
 
 // Settings -> parâmetros do cameraModos (lane 1). Agrupamentos
@@ -193,12 +186,17 @@ export function parametrosCameraDeSettings(settings) {
   };
 }
 
-const escapar = (valor) => String(valor ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+// Comparacao da opcao selecionada sem String() cru: valor/atual
+// ilegivel (Object.create(null), toString que lanca) lancava no
+// render da pausa; so primitivo ecoavel compara, resto nao casa.
+const opcaoSelecionada = (valor, atual) => {
+  const ecoavel = (v) => typeof v === 'string' || typeof v === 'number'
+    || typeof v === 'boolean' || typeof v === 'bigint';
+  return ecoavel(valor) && ecoavel(atual) && String(valor) === String(atual);
+};
 
 const opcao = (valor, atual, rotulo) =>
-  `<option value="${escapar(valor)}"${String(valor) === String(atual) ? ' selected' : ''}>${escapar(rotulo)}</option>`;
+  `<option value="${escapar(valor)}"${opcaoSelecionada(valor, atual) ? ' selected' : ''}>${escapar(rotulo)}</option>`;
 
 // Rodape honesto sobre persistencia (mesma regua da nota do menu
 // inicial): somente-leitura (autostart) ou storage quebrado nao
@@ -250,9 +248,9 @@ export function htmlPausa(settings, opcoesBrutas = {}) {
         ${opcao(30, s.maxFps, '30')}${opcao(60, s.maxFps, '60')}${opcao(0, s.maxFps, 'Sem limite')}
       </select></label>
     <label class="pause-linha"><span>Campo de visão (FOV) <output data-setting-output="fov">${s.fov}°</output></span>
-      <input type="range" min="60" max="90" step="1" value="${s.fov}" data-setting="fov" aria-label="Campo de visão"></label>
+      <input type="range" min="60" max="90" step="1" value="${s.fov}" data-setting="fov" aria-label="Campo de visão" aria-valuetext="${s.fov} graus"></label>
     <label class="pause-linha"><span>Sensibilidade do mouse <output data-setting-output="sensibilidade">${formatarSensibilidade(s.sensibilidade)}</output></span>
-      <input type="range" min="0.3" max="2" step="0.1" value="${s.sensibilidade}" data-setting="sensibilidade" aria-label="Sensibilidade do mouse"></label>
+      <input type="range" min="0.3" max="2" step="0.1" value="${s.sensibilidade}" data-setting="sensibilidade" aria-label="Sensibilidade do mouse" aria-valuetext="${formatarSensibilidade(s.sensibilidade)}"></label>
     <label class="pause-linha"><span>Som ambiente da água</span>
       <span><input type="checkbox" data-setting="mudo"${s.mudo ? ' checked' : ''} aria-label="Silenciar som ambiente"> Silenciar${audioLigado ? '' : ' <em>(áudio desligado nesta sessão — ?audio=1)</em>'}</span></label>
     <label class="pause-linha"><span>HUD de estado do runtime</span>
@@ -327,35 +325,100 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   let focoAnterior = null;
   let persisted = storagePodeGravar(storage);
   let disposed = false;
+  // Campo ausente no disco e default de quem le (manifesto/menu),
+  // nao preferencia: gravar o schema inteiro a cada applySettings
+  // congelava os defaults vigentes (maxFps do manifesto,
+  // sensibilidade, mudo...) ja no aviso imediato do ligarOpcoes do
+  // menu inicial, sem o jogador mexer em nada — manifesto novo
+  // depois era ignorado p/ sempre. Persiste so campo alterado +
+  // campo que ja estava salvo; aviso sem mudanca nao escreve.
+  // Reset explicito segue gravando os padroes inteiros.
+  let chavesPersistidas = (() => {
+    try {
+      const bruto = parseJsonEstrito(storage?.getItem?.(SETTINGS_KEY) ?? 'null');
+      if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return new Set();
+      return new Set(Object.keys(settings).filter((chave) => Object.hasOwn(bruto, chave)));
+    } catch { return new Set(); }
+  })();
+  function persistirSettings(alteradas, tudo = false) {
+    if (!tudo && !alteradas.length) return persisted;
+    const conjunto = tudo ? new Set(Object.keys(settings))
+      : new Set([...chavesPersistidas, ...alteradas]);
+    const chaves = Object.keys(settings).filter((chave) => conjunto.has(chave));
+    chavesPersistidas = new Set(chaves);
+    if (!storagePodeGravar(storage)) return false;
+    // Ja salvo nao reescreve (mesma regua do menu inicial/camera):
+    // voltar ao valor que ja esta no disco apos uma escrita que
+    // falhou por quota reescrevia o identico, falhava de novo e o
+    // rodape declarava nao salvo com o valor no disco. Leitura
+    // ilegivel nao prova nada: segue p/ a tentativa de escrita.
+    try {
+      const bruto = parseJsonEstrito(storage.getItem?.(SETTINGS_KEY) ?? 'null');
+      if (bruto && typeof bruto === 'object' && !Array.isArray(bruto)
+        && chaves.every((chave) => Object.hasOwn(bruto, chave)
+          && Object.is(bruto[chave], settings[chave]))) return true;
+    } catch { /* sem prova de ja salvo: tenta gravar */ }
+    return gravarStorageConferido(storage, SETTINGS_KEY, JSON.stringify(
+      Object.fromEntries(chaves.map((chave) => [chave, settings[chave]]))));
+  }
 
   function render() {
     // Reescrever o innerHTML a cada mudanca destruia o controle
     // focado (teclado voltava p/ o body apos mexer num checkbox/
     // select). Captura o foco dentro do menu e devolve ao controle
     // equivalente depois do render.
-    const ativo = el.ownerDocument?.activeElement ?? null;
-    const dentro = ativo && (typeof el.contains !== 'function' || el.contains(ativo));
+    const ativo = elementoAtivo(el);
+    // contains ilegivel/que lanca vale fora declarado, sem
+    // derrubar o render; ausente segue a regra anterior.
+    const contem = campoEvento(el, 'contains');
+    let dentro = false;
+    if (ativo && typeof contem !== 'function') dentro = true;
+    else if (ativo) { try { dentro = Boolean(contem.call(el, ativo)); } catch { dentro = false; } }
     const settingAtivo = dentro ? lerDataset(ativo, 'setting') : null;
     const focoSetting = /^[a-zA-Z]+$/.test(settingAtivo ?? '')
       ? settingAtivo : null;
     const actionAtivo = dentro ? lerDataset(ativo, 'pauseAction') : null;
     const focoAction = /^[a-z]+$/.test(actionAtivo ?? '')
       ? actionAtivo : null;
-    el.innerHTML = htmlPausa(settings, { audioLigado, climaTravado, vidaLigada, persistidas: persisted });
-    el.hidden = !open;
+    escreverCampo(el, 'innerHTML', htmlPausa(settings, { audioLigado, climaTravado, vidaLigada, persistidas: persisted }));
+    escreverCampo(el, 'hidden', !open);
     marcarDataset(el, 'open', open ? 'true' : 'false');
     definirAtributo(button, 'aria-expanded', open ? 'true' : 'false');
     if (open && (focoSetting || focoAction)) {
-      const alvo = el.querySelector?.(focoSetting
+      const alvo = consultarElemento(el, focoSetting
         ? `[data-setting="${focoSetting}"]` : `[data-pause-action="${focoAction}"]`);
       // Sem preventScroll: o render recria o cartao rolavel
       // (.pause-card overflow:auto, scrollTop volta a 0) e devolver
       // o foco a um controle do fim (ex.: FOV dinamico) sem rolar
       // deixava o foco fora da vista — mesma regra do dialogoFoco.js.
-      try { alvo?.focus?.(); } catch { /* controle sumiu no render */ }
+      focarElemento(alvo);
     }
   }
-  function applySettings(next, { restaurarPadroes = false } = {}) {
+  // Fronteira de entrada da pausa (setSettings/handlers): o spread
+  // cru {...settings, ...next} lia cada campo sem protecao — getter
+  // hostil numa chave derrubava a mudanca inteira e apagava o campo
+  // sao ao lado, e getter mutante era relido na normalizacao. So as
+  // chaves do schema entram, cada uma lida uma vez e protegida;
+  // ilegivel vale o vigente, explicito (null/undefined) segue p/ a
+  // normalizacao reprovar p/ o padrao, como antes. Nao-objeto vale
+  // sem mudanca, como o spread de primitivo ja valia.
+  function mesclarSettings(next) {
+    const mesclado = { ...settings };
+    const presentes = [];
+    // Nao-objeto plano (array/primitivo/proxy revogado) vale sem
+    // mudanca: o Array.isArray cru lancava no revogado.
+    const entrada = objetoOpcoes(next);
+    if (entrada !== next) return { mesclado, presentes };
+    for (const chave of Object.keys(settings)) {
+      let presente;
+      try { presente = chave in entrada; } catch { continue; }
+      if (!presente) continue;
+      try { mesclado[chave] = entrada[chave]; presentes.push(chave); }
+      catch { /* ilegivel: vigente */ }
+    }
+    return { mesclado, presentes };
+  }
+  function applySettings(next, { restaurarPadroes = false, presentes = null } = {}) {
     if (disposed) return { ...settings };
     // Clima travado pela URL não é preferência: tentar trocar (mesmo
     // via setSettings programático) não salva valor divergente (#5).
@@ -368,8 +431,12 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
     if (climaTravado && !restaurarPadroes && next && 'clima' in next) {
       next = { ...next, clima: settings.clima };
     }
+    const anterior = settings;
     settings = normalizeSettings(next, padroes);
-    persisted = saveSettings(storage, settings);
+    const alteradas = restaurarPadroes ? []
+      : (presentes ?? Object.keys(settings))
+        .filter((chave) => settings[chave] !== anterior[chave]);
+    persisted = persistirSettings(alteradas, restaurarPadroes);
     // Render antes de avisar: onSettings que lanca (subsistema do
     // main ainda nao pronto) deixava o DOM com o valor velho e o
     // snapshot/persistido com o novo — menu mentindo o vigente.
@@ -397,7 +464,10 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
     toggle: () => setOpen(!open),
     isOpen: () => open,
     settings: () => ({ ...settings }),
-    setSettings: (next) => applySettings({ ...settings, ...next }),
+    setSettings: (next) => {
+      const { mesclado, presentes } = mesclarSettings(next);
+      return applySettings(mesclado, { presentes });
+    },
     resetSettings: () => applySettings({ ...padroes }, { restaurarPadroes: true }),
     snapshot: () => ({ open, settings: { ...settings }, persisted, climaTravado, vidaLigada, disposed }),
     // HMR/recriacao: sem dispose, o keydown global da instancia velha
@@ -425,10 +495,23 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   // Dispose terminal tambem p/ handler ja enfileirado/capturado:
   // removeEventListener nao cancela evento em voo, e reiniciar/ajuda
   // chamavam o main (e o input salvava settings) apos o descarte.
+  // Alvo/campo do evento fotografado uma vez e protegido (mesma
+  // fronteira do setSettings): getter hostil em target/type/value/
+  // checked derrubava o handler em vez de valer sem acao/mudanca, e
+  // checked coagido ('false' truthy) ligava o mudo sem marcar.
+  // Regua unica campoEvento/CAMPO_ILEGIVEL do dialogoFoco.js
+  // (SSOT pausa/ajuda/menu inicial), sem copia local.
+  const alvoEvento = (event) => {
+    const alvo = campoEvento(event, 'target');
+    return alvo === CAMPO_ILEGIVEL ? null : alvo ?? null;
+  };
+  const campoAlvo = campoEvento;
+  const ILEGIVEL = CAMPO_ILEGIVEL;
   const aoClicar = (event) => {
     if (disposed) return;
-    if (event?.target === el) { api.close(); return; }
-    const action = lerDataset(event?.target, 'pauseAction');
+    const alvo = alvoEvento(event);
+    if (alvo === el) { api.close(); return; }
+    const action = lerDataset(alvo, 'pauseAction');
     if (action === 'continuar') api.close();
     else if (action === 'reiniciar') { api.close(); if (onRestart) onRestart(); }
     else if (action === 'ajuda') { api.close(); if (onHelp) onHelp(); }
@@ -437,28 +520,42 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   ligarOuvinte(el, 'click', aoClicar);
   const aoMudar = (event) => {
     if (disposed) return;
-    const chave = lerDataset(event?.target, 'setting');
+    const alvo = alvoEvento(event);
+    const chave = lerDataset(alvo, 'setting');
     if (!chave) return;
-    const valor = event.target.type === 'checkbox' ? Boolean(event.target.checked) : event.target.value;
-    api.setSettings({ [chave]: valor });
+    const tipo = campoAlvo(alvo, 'type');
+    if (tipo === ILEGIVEL) return; // ilegivel: sem mudanca declarada
+    const bruto = tipo === 'checkbox'
+      ? campoAlvo(alvo, 'checked') : campoAlvo(alvo, 'value');
+    if (bruto === ILEGIVEL) return;
+    api.setSettings({ [chave]: tipo === 'checkbox' ? bruto === true : bruto });
   };
   ligarOuvinte(el, 'change', aoMudar);
   // Range responde arrastando (input), sem esperar soltar (change).
   const aoInput = (event) => {
     if (disposed) return;
-    const chave = lerDataset(event?.target, 'setting');
+    const alvo = alvoEvento(event);
+    const chave = lerDataset(alvo, 'setting');
     if (chave !== 'fov' && chave !== 'sensibilidade') return;
-    settings = normalizeSettings({ ...settings, [chave]: event.target.value }, padroes);
-    persisted = saveSettings(storage, settings);
+    const valor = campoAlvo(alvo, 'value');
+    if (valor === ILEGIVEL) return;
+    const anterior = settings[chave];
+    settings = normalizeSettings({ ...settings, [chave]: valor }, padroes);
+    persisted = persistirSettings(settings[chave] !== anterior ? [chave] : []);
     // Idem applySettings: rotulo vigente antes do aviso que pode lancar.
-    const output = el.querySelector?.(`[data-setting-output="${chave}"]`);
-    if (output) output.textContent = chave === 'fov' ? `${settings.fov}°` : formatarSensibilidade(settings.sensibilidade);
+    const output = consultarElemento(el, `[data-setting-output="${chave}"]`);
+    const textoValor = chave === 'fov' ? `${settings.fov}°` : formatarSensibilidade(settings.sensibilidade);
+    escreverCampo(output, 'textContent', textoValor);
+    // Leitor de tela anuncia o value cru do range (0.3 com ponto,
+    // 68 sem unidade); aria-valuetext segue o rotulo visivel pt-BR.
+    definirAtributo(alvo, 'aria-valuetext',
+      chave === 'fov' ? `${settings.fov} graus` : textoValor);
     // Sem re-render no arrastar, o rodape acompanha a persistencia
     // real do save que acabou de tentar (storage cheio/privado
     // vira "nao ficam salvas" ja no primeiro input, nao no proximo
     // render).
-    const rodape = el.querySelector?.('[data-pause-rodape]');
-    if (rodape) rodape.textContent = textoRodapePausa(persisted);
+    const rodape = consultarElemento(el, '[data-pause-rodape]');
+    escreverCampo(rodape, 'textContent', textoRodapePausa(persisted));
     if (onSettings) onSettings({ ...settings });
   };
   ligarOuvinte(el, 'input', aoInput);
@@ -467,19 +564,26 @@ export function createPauseMenu(el, opcoesBrutas = {}) {
   let aoTecla = null;
   if (typeof addEventListener === 'function') {
     aoTecla = (event) => {
-      if (disposed || event?.repeat || event?.ctrlKey || event?.metaKey || event?.altKey) return;
+      if (disposed) return;
+      // Campos do evento fotografados uma vez e protegidos, flag so
+      // booleana de verdade: getter hostil em repeat/code/target
+      // derrubava o handler global, e repeat/modificador coagido
+      // ('false' truthy) engolia o Esc que fecha a pausa.
+      if (campoAlvo(event, 'repeat') === true || campoAlvo(event, 'ctrlKey') === true
+        || campoAlvo(event, 'metaKey') === true || campoAlvo(event, 'altKey') === true) return;
+      const codigo = campoAlvo(event, 'code');
       // P digitado num controle do menu e do controle, nao alterna a
       // pausa (Esc segue fechando: e o contrato declarado do menu).
-      const alvo = event?.target;
-      if (event?.code === 'KeyP' && (alvo?.isContentEditable
-        || ['INPUT', 'SELECT', 'TEXTAREA'].includes(alvo?.tagName))) return;
+      const alvo = alvoEvento(event);
+      if (codigo === 'KeyP' && (campoAlvo(alvo, 'isContentEditable') === true
+        || ['INPUT', 'SELECT', 'TEXTAREA'].includes(campoAlvo(alvo, 'tagName')))) return;
       // Com a ajuda aberta por cima (H com a pausa aberta empilha os
       // dois modais), quem prende o Tab e fecha no Esc e a ajuda: a
       // pausa embaixo nao pode roubar o foco p/ os controles dela
       // atras do overlay nem alternar no mesmo toque.
       if (isBlocked?.()) return;
       if (open && prenderTabDialogo(el, event)) return;
-      if (event?.code === 'Escape' || event?.code === 'KeyP') api.toggle();
+      if (codigo === 'Escape' || codigo === 'KeyP') api.toggle();
     };
     addEventListener('keydown', aoTecla);
   }

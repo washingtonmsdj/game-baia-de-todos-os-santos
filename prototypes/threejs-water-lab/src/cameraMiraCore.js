@@ -42,12 +42,27 @@ export const PARAMETROS_MIRA = Object.freeze({
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const lerp = (a, b, t) => a + (b - a) * t;
+// Leitura/escrita protegidas campo a campo, uma única vez por campo
+// — mesma régua dos núcleos irmãos (chase/lean/bob/FOV/impacto):
+// getter hostil em opções/parâmetros/contexto/estado derrubava o
+// passo inteiro, estado null/primitivo lançava na leitura e estado
+// congelado na escrita. Campo ilegível vale o padrão/neutro dele.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const escrever = (obj, campo, valor) => {
+  try { obj[campo] = valor; } catch { /* estado só-leitura: saída vale */ }
+};
 
 // Parâmetros vêm de opções/settings: valor inválido (NaN, taxa
 // negativa) não pode divergir o blend nem inverter a sensibilidade.
 // Fora da faixa cai no clamp; não-finito cai no padrão declarado.
 function parametrosValidos(parametros = {}) {
-  const bruto = { ...PARAMETROS_MIRA, ...parametros };
+  const bruto = {};
+  for (const chave of Object.keys(PARAMETROS_MIRA)) {
+    const valor = ler(parametros, chave);
+    bruto[chave] = valor === undefined ? PARAMETROS_MIRA[chave] : valor;
+  }
   const faixa = (chave, lo, hi) =>
     clamp(finito(bruto[chave], PARAMETROS_MIRA[chave]), lo, hi);
   return {
@@ -78,9 +93,8 @@ export function normalizarLadoOmbro(valor) {
 }
 
 export function criarEstadoOmbroMira(opcoes = {}) {
-  const { ladoOmbro = 1, parametros = {} } = opcoes ?? {}; // null = padrão
-  const P = parametrosValidos(parametros);
-  const lado = normalizarLadoOmbro(ladoOmbro);
+  const P = parametrosValidos(ler(opcoes, 'parametros') ?? {});
+  const lado = normalizarLadoOmbro(ler(opcoes, 'ladoOmbro') ?? 1);
   return {
     ladoOmbro: lado,
     ombroSuave: lado * P.ombro,
@@ -96,88 +110,106 @@ export function criarEstadoOmbroMira(opcoes = {}) {
 // NaN com dt=0 devolvia a saída inteira NaN e ladoOmbro=0 travava
 // a troca em -0 para sempre.
 function sanearEstado(estado, P) {
-  estado.ladoOmbro = normalizarLadoOmbro(estado.ladoOmbro);
-  estado.miraBlend = clamp(finito(estado.miraBlend, 0), 0, 1);
-  const alvo = estado.ladoOmbro * lerp(P.ombro, P.ombroMira, estado.miraBlend);
-  estado.ombroSuave = clamp(finito(estado.ombroSuave, alvo), -2, 2);
-  estado.trocas = Number.isSafeInteger(estado.trocas) && estado.trocas >= 0
-    ? estado.trocas : 0;
+  const ladoOmbro = normalizarLadoOmbro(ler(estado, 'ladoOmbro'));
+  const miraBlend = clamp(finito(ler(estado, 'miraBlend'), 0), 0, 1);
+  const alvo = ladoOmbro * lerp(P.ombro, P.ombroMira, miraBlend);
+  const trocas = ler(estado, 'trocas');
+  return {
+    ladoOmbro,
+    miraBlend,
+    ombroSuave: clamp(finito(ler(estado, 'ombroSuave'), alvo), -2, 2),
+    pressionado: ler(estado, 'pressionado') === true,
+    trocas: Number.isSafeInteger(trocas) && trocas >= 0 ? trocas : 0,
+  };
+}
+
+function gravarEstado(estado, local) {
+  for (const campo of ['ladoOmbro', 'ombroSuave', 'miraBlend',
+    'pressionado', 'trocas']) escrever(estado, campo, local[campo]);
 }
 
 // Só atua em terceira pessoa a pé; fora disso a tecla é ignorada
 // (não enfileira troca para depois). Devolve o lado resultante.
 export function trocarOmbro(estado, contexto = {}, parametros = {}) {
   const P = parametrosValidos(parametros);
-  sanearEstado(estado, P);
-  if (!P.trocaOmbroAtiva || !contextoValidoOmbro(contexto)) return estado.ladoOmbro;
-  estado.ladoOmbro = -estado.ladoOmbro;
-  estado.trocas++;
-  return estado.ladoOmbro;
+  const local = sanearEstado(estado, P);
+  if (P.trocaOmbroAtiva && contextoValidoOmbro(contexto)) {
+    local.ladoOmbro = -local.ladoOmbro;
+    local.trocas++;
+  }
+  gravarEstado(estado, local);
+  return local.ladoOmbro;
 }
 
 // Para persistência/teste: define o lado sem animar a partir do zero
 // (ombroSuave parte do lado novo — abrir o jogo já no ombro salvo).
 export function setLadoOmbro(estado, lado, parametros = {}) {
   const P = parametrosValidos(parametros);
-  sanearEstado(estado, P);
-  estado.ladoOmbro = normalizarLadoOmbro(lado);
-  const alvo = estado.ladoOmbro * lerp(P.ombro, P.ombroMira, estado.miraBlend);
-  estado.ombroSuave = alvo;
-  return estado.ladoOmbro;
+  const local = sanearEstado(estado, P);
+  local.ladoOmbro = normalizarLadoOmbro(lado);
+  local.ombroSuave = local.ladoOmbro
+    * lerp(P.ombro, P.ombroMira, local.miraBlend);
+  gravarEstado(estado, local);
+  return local.ladoOmbro;
 }
 
 function contextoValidoOmbro(contexto) {
-  return contexto?.modo === 'terceira-pessoa'
-    && contexto.veiculoOcupado !== true;
+  return ler(contexto, 'modo') === 'terceira-pessoa'
+    && ler(contexto, 'veiculoOcupado') !== true;
 }
 
 // Mira só com: terceira pessoa, a pé (água null/'A PÉ'), sem veículo,
 // sem pausa/menu e com pointer lock. Qualquer desvio cancela.
 export function contextoValidoMira(contexto) {
-  return contexto?.modo === 'terceira-pessoa'
-    && contexto.veiculoOcupado !== true
-    && (contexto.modoAgua == null || contexto.modoAgua === 'A PÉ')
-    && contexto.pausado !== true
-    && contexto.pointerLock === true;
+  const modoAgua = ler(contexto, 'modoAgua');
+  return ler(contexto, 'modo') === 'terceira-pessoa'
+    && ler(contexto, 'veiculoOcupado') !== true
+    && (modoAgua == null || modoAgua === 'A PÉ')
+    && ler(contexto, 'pausado') !== true
+    && ler(contexto, 'pointerLock') === true;
 }
 
 // Um passo. `distanciaBase` é a distância manual/zoom atual do
 // jogador (preservada fora da mira); `extras` são chase.ombroExtra +
 // lean.ombroExtra já somados pelo integrador (espelham com o lado).
 export function passoOmbroMira(estado, opcoes = {}) {
-  const { dt, pressionado = false, contexto = {},
-    distanciaBase = 3.4, extras = 0, parametros = {} } = opcoes ?? {}; // null = padrão
-  const P = parametrosValidos(parametros);
-  sanearEstado(estado, P);
+  const dt = ler(opcoes, 'dt');
+  const pressionado = ler(opcoes, 'pressionado') ?? false;
+  const contexto = ler(opcoes, 'contexto') ?? {};
+  const distanciaBase = ler(opcoes, 'distanciaBase') ?? 3.4;
+  const extras = ler(opcoes, 'extras') ?? 0;
+  const P = parametrosValidos(ler(opcoes, 'parametros') ?? {});
+  const local = sanearEstado(estado, P);
   const passo = clamp(finito(dt, 0), 0, 0.25);
 
   // 'false' truthy mirava sozinho: botao so vale booleano de verdade.
   const querMirar = pressionado === true && P.miraAtiva && contextoValidoMira(contexto);
-  estado.pressionado = querMirar;
+  local.pressionado = querMirar;
   if (passo > 0) {
     const taxa = querMirar ? P.taxaMiraEntrada : P.taxaMiraSaida;
     const alvoBlend = querMirar ? 1 : 0;
-    estado.miraBlend += (alvoBlend - estado.miraBlend) * (1 - Math.exp(-passo * taxa));
-    if (Math.abs(estado.miraBlend - alvoBlend) < 0.001) estado.miraBlend = alvoBlend;
+    local.miraBlend += (alvoBlend - local.miraBlend) * (1 - Math.exp(-passo * taxa));
+    if (Math.abs(local.miraBlend - alvoBlend) < 0.001) local.miraBlend = alvoBlend;
 
-    const ombroAlvo = estado.ladoOmbro * lerp(P.ombro, P.ombroMira, estado.miraBlend);
-    estado.ombroSuave += (ombroAlvo - estado.ombroSuave)
+    const ombroAlvo = local.ladoOmbro * lerp(P.ombro, P.ombroMira, local.miraBlend);
+    local.ombroSuave += (ombroAlvo - local.ombroSuave)
       * (1 - Math.exp(-passo * P.taxaTrocaOmbro));
-    if (Math.abs(estado.ombroSuave - ombroAlvo) < 0.0005) estado.ombroSuave = ombroAlvo;
-    estado.miraBlend = clamp(finito(estado.miraBlend, 0), 0, 1);
-    estado.ombroSuave = finito(estado.ombroSuave, ombroAlvo);
+    if (Math.abs(local.ombroSuave - ombroAlvo) < 0.0005) local.ombroSuave = ombroAlvo;
+    local.miraBlend = clamp(finito(local.miraBlend, 0), 0, 1);
+    local.ombroSuave = finito(local.ombroSuave, ombroAlvo);
   }
 
-  const blend = estado.miraBlend;
+  gravarEstado(estado, local);
+  const blend = local.miraBlend;
   return {
-    ladoOmbro: estado.ladoOmbro,
-    ombroSuave: estado.ombroSuave,
+    ladoOmbro: local.ladoOmbro,
+    ombroSuave: local.ombroSuave,
     // Composição para o resolver: extras espelham com o lado ativo.
     // Extras legítimos somam ≤2,45 m (chase 0,45 + lean ≤2) e a
     // distância manual vive em 0..100 no resolver: finito absurdo
     // (1e308) ia cru para ombro/distância da câmera.
-    ombroEfetivo: estado.ombroSuave
-      + clamp(finito(extras, 0), -5, 5) * estado.ladoOmbro,
+    ombroEfetivo: local.ombroSuave
+      + clamp(finito(extras, 0), -5, 5) * local.ladoOmbro,
     miraBlend: blend,
     miraAtiva: blend > 0.5,
     reticuloVisivel: blend > 0.5,
@@ -223,10 +255,10 @@ export function pontoDeMira(origem, frente, raycast, alcance = 100) {
   // hypot para Infinity, colapsando a direção. Teto de coordenada
   // SSOT (50 km) na origem/alcance e normalização escalada pelo
   // maior componente, como nos núcleos irmãos.
-  const o = [origem?.[0], origem?.[1], origem?.[2]];
+  const o = [ler(origem, 0), ler(origem, 1), ler(origem, 2)];
   if (!o.every((v) => Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M))
     return { ponto: [0, 0, 0], distancia: 0, acertou: false };
-  const comp = [frente?.[0], frente?.[1], frente?.[2]];
+  const comp = [ler(frente, 0), ler(frente, 1), ler(frente, 2)];
   if (!comp.every(Number.isFinite))
     return { ponto: o, distancia: 0, acertou: false };
   const maior = Math.max(Math.abs(comp[0]), Math.abs(comp[1]), Math.abs(comp[2]));
@@ -248,13 +280,28 @@ export function pontoDeMira(origem, frente, raycast, alcance = 100) {
 }
 
 export function snapshotOmbroMira(estado, saida, ponto = null) {
+  const miraAtiva = ler(saida, 'miraAtiva') === true;
+  // Ponto saneado e copiado, nunca o objeto cru do chamador:
+  // coordenada absurda/distância coagida/acertou 'false' vazavam
+  // para o snapshot e mutar o ponto depois reescrevia o já emitido.
+  let pontoSnap = null;
+  if (miraAtiva && ponto != null) {
+    const coordsBrutas = ler(ponto, 'ponto');
+    const coords = [ler(coordsBrutas, 0), ler(coordsBrutas, 1), ler(coordsBrutas, 2)];
+    const distancia = ler(ponto, 'distancia');
+    const valido = coords.every((v) => Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M)
+      && Number.isFinite(distancia) && distancia >= 0 && distancia <= COORD_MAX_M;
+    pontoSnap = valido
+      ? { ponto: coords, distancia, acertou: ler(ponto, 'acertou') === true }
+      : { ponto: [0, 0, 0], distancia: 0, acertou: false };
+  }
   return {
-    ladoOmbro: estado.ladoOmbro,
-    ombroEfetivo: Math.round(saida.ombroEfetivo * 1000) / 1000,
+    ladoOmbro: normalizarLadoOmbro(ler(estado, 'ladoOmbro')),
+    ombroEfetivo: Math.round(finito(ler(saida, 'ombroEfetivo'), 0) * 1000) / 1000,
     mira: {
-      blend: Math.round(saida.miraBlend * 1000) / 1000,
-      ativa: saida.miraAtiva,
-      ponto: saida.miraAtiva ? ponto : null,
+      blend: Math.round(clamp(finito(ler(saida, 'miraBlend'), 0), 0, 1) * 1000) / 1000,
+      ativa: miraAtiva,
+      ponto: pontoSnap,
     },
   };
 }

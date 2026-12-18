@@ -11,11 +11,18 @@
 // entrega, penalidades por batida/queda/vermelho com teto e bonus
 // variaveis itemizados no resumo. Nucleo puro + painel DOM, sem Three.
 import {extrairCorredor,COORD_MAX_M,pontoValido,rumoValido,bboxMarcoValida,
-  ruaAtualValida,datasetDoPainel,elementoDoPainel} from './minimapaCorredor.js';
+  ruaAtualValida,elementoDoPainel,subelementoDoPainel,
+  definirAtributoPainel,escreverCampoPainel,escreverDatasetPainel,
+  estiloDoPainel,linhaRuaDoPainel,campoOpcoesPainel,
+  campoDadoPainel,itensDadoPainel,listaDoPainel,marcoDoCorredor,
+  posicaoXzPainel,alturaYPainel,textoPainel}
+  from './minimapaCorredor.js';
 import {normalizarAngulo,rumoGraus,direcaoRelativa} from './bussolaMarcos.js';
 import {posicaoValidaSave,TETO_DURACAO_SAVE_MS,TETO_DISTANCIA_SAVE_M,
   TETO_EVENTOS_SAVE} from './saveMissao.js';
 import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
+import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
+import {gravarStorageConferido} from './dialogoFoco.js';
 
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
 // Identidade de marco so vale texto nao-vazio aparado (mesma regua
@@ -23,12 +30,15 @@ const finito=v=>typeof v==='number'&&Number.isFinite(v);
 // spawn/juncao/sinal/palacio (missao vazia com marcos no dado) e
 // furava a exclusao da Praca Cairu na proxima missao; id objeto
 // virava marco 'missao-[object Object]'.
-const textoMarco=v=>typeof v==='string'&&v.trim()?v.trim():null;
+const textoMarco=textoPainel;
 // Jogador com o mesmo teto SSOT do minimapa/bussola (pontoValido):
 // coordenada finita absurda (1e308) concluia 'olhar' por giro,
 // anunciava distancia 1e+308 e gravava checkpoint que o save
 // rejeita inteiro; envenenava inicioPos p/ o update seguinte.
-const xz=p=>Array.isArray(p)&&pontoValido(p[0],p[2])?[p[0],p[2]]:null;
+// Fotografia protegida por indice na regua unica do minimapa:
+// copia local lia p[0]/p[2] crus (hostil derrubava, mutante
+// validava um ponto e avancava com outro).
+const xz=posicaoXzPainel;
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 export const RAIO_CHEGADA_PADRAO_M=4;
 // C5: chegada exige nivel compativel alem do XZ (escarpa de ~60 m:
@@ -55,19 +65,32 @@ export const GIRO_TUTORIAL_RAD=0.5;
 export const ANDAR_TUTORIAL_M=3;
 // retorno longo (missao completa) paga 150; o retorno curto do
 // tutorial mantem 100 via etapa.pontos (total curto segue 310).
-export const PONTOS_ETAPA={olhar:10,juncao:50,sinal:50,lacerda:100,
-  mercado:200,retorno:150,'extra-palacio':100};
+// Constantes da economia congeladas (fundo nas penalidades): sem
+// freeze, importador mutando mercado/prazoCheio/teto da batida
+// mudava pagamento, teto do recorde e penalidade de toda missao
+// em silencio — recorde de 99999 passava a gravar e ler valido.
+export const PONTOS_ETAPA=Object.freeze({olhar:10,juncao:50,sinal:50,
+  lacerda:100,mercado:200,retorno:150,'extra-palacio':100});
+const PONTOS_RETORNO_CURTO=100;
 export const BONUS_CONCLUSAO=100;
-export const BONUS_VARIAVEIS={semBatida:75,semQueda:50,sinalVerde:50,
-  prazoCheio:100,prazoParcial:50};
-export const PENALIDADES={batida:{porEvento:25,teto:150},
-  queda:{porEvento:15,teto:90},vermelho:{porEvento:20,teto:20}};
+export const BONUS_VARIAVEIS=Object.freeze({semBatida:75,semQueda:50,
+  sinalVerde:50,prazoCheio:100,prazoParcial:50});
+export const PENALIDADES=Object.freeze({
+  batida:Object.freeze({porEvento:25,teto:150}),
+  queda:Object.freeze({porEvento:15,teto:90}),
+  vermelho:Object.freeze({porEvento:20,teto:20})});
 // Escala de pontos mudou (310 -> 660 base + variaveis): recorde v2 em
 // chave nova; o v1 fica intocado no localStorage.
 export const RECORDE_KEY='boas-missao-corredor-recorde-v2';
 export const RESUMO_KEY='boas-missao-ultimo-resumo-v2';
 export const ROTA_MISSAO_URL='/data/missao-corredor-rota.json';
 export const ROTA_MISSAO_SCHEMA='boas/missao-rota-v1';
+// Teto de waypoints por trecho (rota real: max. 37): sem teto,
+// lista/proxy com length de dezenas de milhoes e ponto valido
+// por indice travava validarRotaMissao no boot (sonda: >5 s sem
+// retornar), em vez de reprovar o trecho nomeado. Folga de sobra
+// p/ rota futura mais densa, sem laco sem fim.
+export const WAYPOINTS_MAX_POR_TRECHO=4096;
 
 // Prazo suave calibrado pela rota gerada (prep §9.4): tutorial 2,5 min
 // + ida a 3,5 m/s com folga de 40%, arredondado ao minuto. Com a rota
@@ -122,10 +145,16 @@ export function validarRotaMissao(doc){
     // lancava TypeError no salto. Laco por indice le buraco como
     // undefined, invalido.
     const wps=[];
-    let wpsValidos=Array.isArray(wpsBrutos)&&wpsBrutos.length>=2;
-    if(wpsValidos)for(let i=0;i<wpsBrutos.length;i++){
+    // Lista/ponto revogados e length hostil/mutante: a checagem
+    // crua e o .length lancavam (listaDoPainel e a regua SSOT do
+    // minimapa) em vez de reprovar o trecho nomeado; o tamanho
+    // fotografado uma vez e o percorrido.
+    const totalWps=listaDoPainel(wpsBrutos)?ler(wpsBrutos,'length'):null;
+    let wpsValidos=Number.isInteger(totalWps)&&totalWps>=2
+      &&totalWps<=WAYPOINTS_MAX_POR_TRECHO;
+    if(wpsValidos)for(let i=0;i<totalWps;i++){
       const p=ler(wpsBrutos,i);
-      const ponto=Array.isArray(p)&&ler(p,'length')===3
+      const ponto=listaDoPainel(p)&&ler(p,'length')===3
         ?[ler(p,0),ler(p,1),ler(p,2)]:null;
       if(!ponto||!ponto.every(finito)){wpsValidos=false;break;}
       wps.push(ponto);
@@ -213,7 +242,10 @@ export async function carregarRotaMissao(fetchFn,url=ROTA_MISSAO_URL){
     // montava a missao completa sobre dado nao carregado.
     if(resp?.ok!==true)return {loaded:false,trechos:null,url:urlTexto,
       motivo:`HTTP ${resp?.status==null?'sem resposta':rotuloValorSeguro(resp.status)} em ${urlTexto}`};
-    return {...validarRotaMissao(await resp.json()),url:urlTexto};
+    // Parser estrito SSOT (mesma regua dos marcos): chave
+    // duplicada de approved/status lavava a rota candidata.
+    return {...validarRotaMissao(parseJsonEstrito(await resp.text())),
+      url:urlTexto};
   }catch(e){
     // Valor lancado ilegivel (Object.create(null), getter de message
     // que lanca) fazia o template lancar dentro do catch: o loader
@@ -229,12 +261,26 @@ export function proximaMissaoDe(corredor){
   // producao). Exclui marcos ja usados como etapa e a Praca Cairu
   // (passagem visual, nao destino ate validacao no terreno).
   const excluidos=new Set(['elevador-lacerda','mercado-modelo','praca-cairu']);
-  const extras=(Array.isArray(corredor?.marcosDistantes)
-    ?corredor.marcosDistantes:[])
-    .map(m=>({id:textoMarco(m?.id),label:textoMarco(m?.label),
-      x:m?.x,z:m?.z}))
+  // Distante que colide com marco do circuito nao e marco distante
+  // em painel nenhum (extrairCorredor/marcosDistantesValidos do
+  // minimapa e o dedupe da bussola excluem; so circuito com
+  // coordenada valida ocupa o id). Corredor montado fora da
+  // extracao prometia 'missao-spawn'/'missao-juncao' como proxima
+  // missao — marco ja usado como etapa, invisivel no minimapa/
+  // bussola sobre o mesmo dado. Duplicado idem: primeiro valido
+  // vence, como nos paineis.
+  const idsCircuito=new Set();
+  for(const bruto of itensDadoPainel(campoDadoPainel(corredor,'marcos'))){
+    const m=marcoDoCorredor(bruto),id=textoMarco(m.id);
+    if(id&&pontoValido(m.x,m.z))idsCircuito.add(id);
+  }
+  const vistos=new Set();
+  const extras=itensDadoPainel(campoDadoPainel(corredor,'marcosDistantes'))
+    .map(bruto=>{const m=marcoDoCorredor(bruto);
+      return {id:textoMarco(m.id),label:textoMarco(m.label),x:m.x,z:m.z};})
     .filter(m=>pontoValido(m.x,m.z)&&m.id&&!excluidos.has(m.id)
-      &&m.label);
+      &&!idsCircuito.has(m.id)&&m.label
+      &&!vistos.has(m.id)&&vistos.add(m.id));
   if(!extras.length)return null;
   const m=extras.find(m=>m.id==='palacio-rio-branco')??extras[0];
   return {id:m.id==='palacio-rio-branco'?'extra-palacio':`missao-${m.id}`,
@@ -250,19 +296,35 @@ export const RECORDE_CURTA_KEY='boas-missao-corredor-recorde-curta-v2';
 // Tetos de sanidade iguais aos do cartao do menu (telaInicio): sem
 // eles, recorde corrompido (pontos 1e12/duracao negativa) era aceito
 // aqui e nenhum recorde real jamais o batia — novoRecorde morto.
+// O teto generico de 100000 nao bastava: pontos do produtor sao
+// inteiros e tem maximo por modo (completa: etapas + conclusao +
+// variaveis = 1035; curta: 310), entao 935.5/1036 na completa e
+// 310.5/311 na curta tambem bloqueavam o novoRecorde p/ sempre —
+// o menu ja rejeitava o fracionario, aqui passava. Teto derivado
+// das constantes da missao, nao numero solto.
 // Modo so vale booleano de verdade: completa:'false' (string truthy
 // da familia URL/save) gravava o recorde curto POR CIMA do completo
 // e lerRecorde(storage,'false') lia a chave completa. Ausente e o
 // formato antigo, que so existia na completa.
+export const tetoPontosRecorde=completaEsperada=>completaEsperada
+  ?Object.values(PONTOS_ETAPA).reduce((s,v)=>s+v,0)+BONUS_CONCLUSAO
+    +BONUS_VARIAVEIS.semBatida+BONUS_VARIAVEIS.semQueda
+    +BONUS_VARIAVEIS.sinalVerde+BONUS_VARIAVEIS.prazoCheio
+  :PONTOS_ETAPA.olhar+PONTOS_ETAPA.juncao+PONTOS_ETAPA.sinal
+    +PONTOS_RETORNO_CURTO+BONUS_CONCLUSAO;
 const recordeValido=(r,completaEsperada=true)=>r&&typeof r==='object'
-  &&!Array.isArray(r)
-  &&finito(r.pontos)&&r.pontos>0&&r.pontos<=100000
+  &&!listaDoPainel(r)
+  &&Number.isInteger(r.pontos)&&r.pontos>0
+  &&r.pontos<=tetoPontosRecorde(completaEsperada)
   &&finito(r.duracaoMs)&&r.duracaoMs>=0&&r.duracaoMs<=24*60*60*1000
   &&(r.completa===completaEsperada
     ||(r.completa===undefined&&completaEsperada===true));
 export function lerRecorde(storage,completa=true){
   if(completa!==true&&completa!==false)return null;
-  try{const r=JSON.parse(storage?.getItem?.(
+  // Parser estrito SSOT (mesma regua do save/menu/pausa): chave
+  // duplicada fazia a ultima vencer — "pontos":10,"pontos":9999
+  // fabricava recorde que nenhum recorde real batia.
+  try{const r=parseJsonEstrito(storage?.getItem?.(
     completa?RECORDE_KEY:RECORDE_CURTA_KEY)??'null');
     return recordeValido(r,completa)?r:null;}catch{return null;}
 }
@@ -276,51 +338,196 @@ export function gravarRecorde(storage,recorde){
   // conclusao da missao derrubava o update do objetivo em vez do
   // false declarado — mesma regua de lerRecorde/saveMissao e da
   // escrita do resumo logo abaixo em avaliarRecorde.
-  try{
-    if(typeof storage?.setItem!=='function'
-      ||(recorde?.completa!==undefined&&typeof recorde.completa!=='boolean')
-      ||!recordeValido(recorde,recorde?.completa===false?false:true))
-      return false;
-    storage.setItem(recorde?.completa===false
-      ?RECORDE_CURTA_KEY:RECORDE_KEY,JSON.stringify(recorde));return true;
-  }catch{return false;}
+  // Recorde fotografado campo a campo, uma unica vez, so nos
+  // campos do contrato: a leitura crua relia pontos/duracao/
+  // completa na validacao e de novo no JSON.stringify — getter
+  // mutante validava 935 e gravava 999999 por cima do recorde
+  // bom (ilegivel na leitura seguinte), e campo desconhecido
+  // hostil/circular derrubava a gravacao inteira. Ilegivel vale
+  // ausente; distancia/extra fora da regua nao viajam.
+  const completa=campoOpcoesPainel(recorde,'completa',undefined);
+  const foto={pontos:campoDadoPainel(recorde,'pontos'),
+    duracaoMs:campoDadoPainel(recorde,'duracaoMs')};
+  const distancia=campoDadoPainel(recorde,'distanciaPercorridaM');
+  if(finito(distancia)&&distancia>=0&&distancia<=TETO_DISTANCIA_SAVE_M)
+    foto.distanciaPercorridaM=distancia;
+  if(completa!==undefined)foto.completa=completa;
+  const extra=campoDadoPainel(recorde,'extraConcluida');
+  if(typeof extra==='boolean')foto.extraConcluida=extra;
+  // Escrita conferida por releitura (SSOT dialogoFoco, mesma
+  // regua do save): setItem que engole sem lancar (ou grava
+  // outra coisa) declarava recorde gravado com o velho ainda
+  // no disco — o proximo boot lia o antigo e o "novo recorde"
+  // sumia sem declaracao. So vale gravado o que a releitura
+  // prova exato; sem getItem nao ha prova, vale false.
+  if((completa!==undefined&&typeof completa!=='boolean')
+    ||!recordeValido(foto,completa===false?false:true))
+    return false;
+  return gravarStorageConferido(storage,completa===false
+    ?RECORDE_CURTA_KEY:RECORDE_KEY,JSON.stringify(foto));
 }
 export function lerResumoMissao(storage){
-  try{const r=JSON.parse(storage?.getItem?.(RESUMO_KEY)??'null');
+  // Parser estrito SSOT idem: "pontos":1,"pontos":310 lavava o
+  // resumo e a soma coerente anunciava resultado fabricado.
+  try{const r=parseJsonEstrito(storage?.getItem?.(RESUMO_KEY)??'null');
     // Shape E coerencia do resumo (montarResumo e a unica fonte):
     // componente absurdo/inconsistente do disco anunciava
     // "etapas 1000000000 · variaveis +500 (prazo 0, sem batida
     // 1000000000)" como resultado real. Tetos saem das constantes
     // da missao e a soma tem que fechar com os pontos.
     const inteiro=(v,teto)=>Number.isInteger(v)&&v>=0&&v<=teto;
-    const tetoEtapas=Object.values(PONTOS_ETAPA).reduce((s,v)=>s+v,0);
+    // pontosEtapas so vale soma que extrairEtapas realmente monta
+    // (mesmas sequencias do save): completa exige sinal e a Juncao
+    // e o extra sao opcionais (510/560/610/660); curta e olhar +
+    // retorno curto + Juncao e/ou Sinal (160/210). So o teto da
+    // soma de todas as etapas deixava completa so com 'olhar'
+    // (10 + bonus + variaveis) e curta com as etapas da completa
+    // mais o extra (660) anunciarem resultado que montarResumo
+    // nunca produz, com a soma fechando.
+    const baseCompleta=PONTOS_ETAPA.olhar+PONTOS_ETAPA.sinal
+      +PONTOS_ETAPA.lacerda+PONTOS_ETAPA.mercado+PONTOS_ETAPA.retorno;
+    const pontosEtapasCurtaComSinal=PONTOS_ETAPA.olhar
+      +PONTOS_RETORNO_CURTO+PONTOS_ETAPA.juncao+PONTOS_ETAPA.sinal;
+    const pontosEtapasPossiveis=r?.completa===true
+      ?[baseCompleta,baseCompleta+PONTOS_ETAPA.juncao,
+        baseCompleta+PONTOS_ETAPA['extra-palacio'],
+        baseCompleta+PONTOS_ETAPA.juncao+PONTOS_ETAPA['extra-palacio']]
+      :r?.completa===false
+        ?[PONTOS_ETAPA.olhar+PONTOS_RETORNO_CURTO+PONTOS_ETAPA.juncao,
+          pontosEtapasCurtaComSinal]
+        :[];
     const tetoPenalidades=Object.values(PENALIDADES)
       .reduce((s,p)=>s+p.teto,0);
     const pen=r?.penalidades;
-    const penOk=pen&&typeof pen==='object'&&!Array.isArray(pen)
-      &&inteiro(pen.batida,PENALIDADES.batida.teto)
-      &&inteiro(pen.queda,PENALIDADES.queda.teto)
-      &&inteiro(pen.vermelho,PENALIDADES.vermelho.teto)
+    // Penalidade so vale valor que aplicarPenalidade produz:
+    // multiplo do porEvento ate o teto (batida 1/queda 7/vermelho
+    // 1 nao sao penalidade de evento nenhum). Curta nao tem
+    // conflito: montarResumo dela sempre grava penalidade zero.
+    const penPossivel=(v,regra)=>inteiro(v,regra.teto)
+      &&v%regra.porEvento===0;
+    const penOk=pen&&typeof pen==='object'&&!listaDoPainel(pen)
+      &&penPossivel(pen.batida,PENALIDADES.batida)
+      &&penPossivel(pen.queda,PENALIDADES.queda)
+      &&penPossivel(pen.vermelho,PENALIDADES.vermelho)
       &&pen.total===pen.batida+pen.queda+pen.vermelho
-      &&pen.total<=tetoPenalidades;
+      &&pen.total<=tetoPenalidades
+      &&(r?.completa!==false||pen.total===0);
     const bv=r?.bonusVariaveis;
+    // Bonus variavel e penalidade da mesma causa se excluem
+    // (bonusVariaveisDe): semBatida/semQueda so pagam com a
+    // penalidade zerada — e com ela zerada pagam sempre — e
+    // sinalVerde nunca convive com a penalidade do vermelho
+    // (o inverso vale: sinal nao-avaliado nao paga nem penaliza).
+    // So o teto/soma deixava "sem batida +75" anunciar junto da
+    // penalidade de batida, resultado que montarResumo nao produz.
     const bvOk=r?.completa===true
-      ?bv&&typeof bv==='object'&&!Array.isArray(bv)
+      ?bv&&typeof bv==='object'&&!listaDoPainel(bv)
         &&[0,BONUS_VARIAVEIS.prazoParcial,BONUS_VARIAVEIS.prazoCheio]
           .includes(bv.prazo)
         &&[0,BONUS_VARIAVEIS.semBatida].includes(bv.semBatida)
         &&[0,BONUS_VARIAVEIS.semQueda].includes(bv.semQueda)
         &&[0,BONUS_VARIAVEIS.sinalVerde].includes(bv.sinalVerde)
+        &&(bv.semBatida>0)===(pen?.batida===0)
+        &&(bv.semQueda>0)===(pen?.queda===0)
+        &&(bv.sinalVerde===0||pen?.vermelho===0)
         &&bv.total===bv.prazo+bv.semBatida+bv.semQueda+bv.sinalVerde
       :r?.completa===false&&(bv===null||bv===undefined);
+    // Campos que montarResumo grava junto (sinal/entrega/extra)
+    // tem que concordar com bonus/penalidade/etapas quando
+    // presentes: sinal nao-avaliado com bonus de verde, vermelho
+    // sem a penalidade, extra anunciada sem os pontos dela (ou
+    // pontos dela sem a extra) e entrega atrasada com prazo
+    // cheio anunciavam resultado que o produtor nunca produz,
+    // com a soma fechando. Ausente segue aceito (resumo antigo
+    // sem o campo nao promete nada dele); presente incoerente
+    // rejeita. Na curta, entrega/prazo/extra nao existem: so
+    // null/ausente. Avaliacao null e a curta sem etapa de sinal;
+    // com Juncao+Sinal nos pontos (210) concluir o sinal grava
+    // verde/vermelho/nao-avaliado no mesmo update, entao null
+    // presente anunciava resultado que montarResumo nao produz.
+    // A soma de uma intermediaria so (160) segue ambigua entre
+    // Juncao e Sinal e aceita null/enum, como o produtor monta.
+    const extraNosPontos=[baseCompleta+PONTOS_ETAPA['extra-palacio'],
+      baseCompleta+PONTOS_ETAPA.juncao+PONTOS_ETAPA['extra-palacio']]
+      .includes(r?.pontosEtapas);
+    const sinalOk=r?.sinalAvaliacao===undefined
+      ||(r?.completa===true
+        ?(r.sinalAvaliacao==='verde'
+            ?bv?.sinalVerde===BONUS_VARIAVEIS.sinalVerde
+              &&pen?.vermelho===0
+          :r.sinalAvaliacao==='vermelho'
+            ?bv?.sinalVerde===0
+              &&pen?.vermelho===PENALIDADES.vermelho.teto
+          :r.sinalAvaliacao==='nao-avaliado'
+            &&bv?.sinalVerde===0&&pen?.vermelho===0)
+        :r?.completa===false
+          &&(['verde','vermelho','nao-avaliado']
+              .includes(r.sinalAvaliacao)
+            ||(r.sinalAvaliacao===null
+              &&r.pontosEtapas!==pontosEtapasCurtaComSinal)));
+    const entregaOk=r?.completa===true
+      ?(r.entregaAtivaMs===undefined
+          ||(finito(r.entregaAtivaMs)&&r.entregaAtivaMs>=0
+            &&r.entregaAtivaMs<=r.duracaoMs))
+        &&(r.prazoEntregaMs===undefined
+          ||(Number.isInteger(r.prazoEntregaMs)
+            &&r.prazoEntregaMs%60000===0
+            &&r.prazoEntregaMs>=180000
+            &&r.prazoEntregaMs<=24*60*60000))
+        &&(r.entregaAtivaMs===undefined
+          ||r.prazoEntregaMs===undefined
+          ||bonusPrazoDe(r.entregaAtivaMs,r.prazoEntregaMs).bonus
+            ===bv?.prazo)
+        &&(bv?.atrasada===undefined
+          ||bv.atrasada===(bv.prazo!==BONUS_VARIAVEIS.prazoCheio))
+        &&(r.entregaAtrasada===undefined
+          ||r.entregaAtrasada
+            ===(bv?.prazo!==BONUS_VARIAVEIS.prazoCheio))
+      :r?.completa===false
+        &&[r.entregaAtivaMs,r.prazoEntregaMs,r.entregaAtrasada]
+          .every(v=>v===undefined||v===null);
+    const extraOk=r?.extraConcluida===undefined
+      ||(r?.completa===true
+        ?typeof r.extraConcluida==='boolean'
+          &&r.extraConcluida===extraNosPontos
+        :r?.completa===false&&r.extraConcluida===false);
+    // Restante do shape de montarResumo/avaliarRecorde na mesma
+    // regua: eventos presentes tem que produzir as penalidades
+    // gravadas (min(teto, n x porEvento); vermelho so 0/1) — sem
+    // isso, "sem batida +75" convivia com 999 batidas e a
+    // penalidade de batida sem evento nenhum, e a curta (sem
+    // conflito) aceitava eventos que ela nunca acumula.
+    // distanciaPercorridaM e o inteiro arredondado dentro do
+    // teto do save e novoRecorde e booleano de verdade ('false'
+    // truthy anunciava recorde no cartao do menu). Ausente segue
+    // aceito (resumo antigo nao promete o campo).
+    const ev=r?.eventos;
+    const eventosOk=ev===undefined
+      ||(ev&&typeof ev==='object'&&!listaDoPainel(ev)
+        &&inteiro(ev.batidas,TETO_EVENTOS_SAVE)
+        &&inteiro(ev.quedas,TETO_EVENTOS_SAVE)
+        &&inteiro(ev.vermelhos,1)
+        &&pen?.batida===Math.min(PENALIDADES.batida.teto,
+          ev.batidas*PENALIDADES.batida.porEvento)
+        &&pen?.queda===Math.min(PENALIDADES.queda.teto,
+          ev.quedas*PENALIDADES.queda.porEvento)
+        &&pen?.vermelho===ev.vermelhos*PENALIDADES.vermelho.porEvento
+        &&(r?.completa!==false
+          ||(ev.batidas===0&&ev.quedas===0&&ev.vermelhos===0)));
+    const distanciaOk=r?.distanciaPercorridaM===undefined
+      ||inteiro(r.distanciaPercorridaM,TETO_DISTANCIA_SAVE_M);
+    const novoRecordeOk=r?.novoRecorde===undefined
+      ||typeof r.novoRecorde==='boolean';
     // Modo do resumo manda na regua do recorde: montarResumo grava
     // a curta (completa:false, bonusVariaveis:null) na mesma chave,
     // mas recordeValido(r) sem modo esperava completa e rejeitava o
     // resumo curto legitimo — o ramo bvOk da curta era codigo morto.
     // completa nao-booleano segue rejeitado por bvOk/recordeValido.
     const somaFecha=recordeValido(r,r?.completa===false?false:true)
-      &&inteiro(r.pontosEtapas,tetoEtapas)
+      &&pontosEtapasPossiveis.includes(r.pontosEtapas)
       &&r.bonusConclusao===BONUS_CONCLUSAO&&penOk&&bvOk
+      &&sinalOk&&entregaOk&&extraOk&&eventosOk&&distanciaOk
+      &&novoRecordeOk
       &&r.pontos===r.pontosEtapas+r.bonusConclusao
         +(r.completa?bv.total:0)-pen.total;
     return somaFecha?r:null;}catch{return null;}
@@ -328,9 +535,21 @@ export function lerResumoMissao(storage){
 
 // Bbox da chegada: gate unico do HUD (bboxMarcoValida) — caixa
 // gigante ou longe do centro fabricava a entrega em qualquer lugar.
+// Ponto/caixa fotografados indice a indice, uma leitura protegida
+// por indice (campoDadoPainel): getter hostil derrubava a chegada
+// e o update, mutante validava uma caixa e media outra, e caixa
+// invertida/absurda media distancia inventada. Fora da regua
+// (pontoValido nos dois cantos, min<=max) vale Infinity declarado:
+// nunca conclui a chegada nem finge distancia finita.
 export function distanciaBboxM(p,bbox){
-  const dx=Math.max(bbox[0]-p[0],0,p[0]-bbox[1]);
-  const dz=Math.max(bbox[2]-p[1],0,p[1]-bbox[3]);
+  if(!listaDoPainel(p)||!listaDoPainel(bbox))return Infinity;
+  const x=campoDadoPainel(p,0),z=campoDadoPainel(p,1);
+  const caixa=[0,1,2,3].map(i=>campoDadoPainel(bbox,i));
+  if(!pontoValido(x,z)||!pontoValido(caixa[0],caixa[2])
+    ||!pontoValido(caixa[1],caixa[3])
+    ||caixa[0]>caixa[1]||caixa[2]>caixa[3])return Infinity;
+  const dx=Math.max(caixa[0]-x,0,x-caixa[1]);
+  const dz=Math.max(caixa[2]-z,0,z-caixa[3]);
   return Math.hypot(dx,dz);
 }
 
@@ -338,15 +557,16 @@ export function extrairEtapas(corredor,rota=null){
   // Lista malformada degrada p/ sem marcos (motivo declarado), nao
   // derruba a criacao do objetivo; id duplicado: primeiro vence,
   // como no minimapa/bussola.
-  const lista=v=>Array.isArray(v)?v:[];
+  // Marco fotografado campo a campo (marcoDoCorredor): getter
+  // hostil no dado/spread derrubava a criacao do objetivo.
   const porId=itens=>{const mapa=new Map();
-    for(const m of itens){const id=textoMarco(m?.id);
-      if(id&&!mapa.has(id))mapa.set(id,{...m,id});}
+    for(const bruto of itens){const m=marcoDoCorredor(bruto);
+      const id=textoMarco(m.id);
+      if(id&&pontoValido(m.x,m.z)&&!mapa.has(id))mapa.set(id,{...m,id});}
     return mapa;};
-  const marcos=porId(lista(corredor?.marcos)
-    .filter(m=>pontoValido(m?.x,m?.z)));
-  const distantes=porId(lista(corredor?.marcosDistantes)
-    .filter(m=>pontoValido(m?.x,m?.z)));
+  const marcos=porId(itensDadoPainel(campoDadoPainel(corredor,'marcos')));
+  const distantes=porId(itensDadoPainel(
+    campoDadoPainel(corredor,'marcosDistantes')));
   const inicio=marcos.get('spawn')??null;
   const juncao=marcos.get('juncao')??null;
   const sinais=[...marcos.values()].filter(m=>String(m.id).startsWith('sinal-'));
@@ -454,7 +674,7 @@ export function extrairEtapas(corredor,rota=null){
   }else{
     etapas.push(alvo('retorno','Volte ao Início',inicio,RAIO_CHEGADA_PADRAO_M,
       'Feche a ida e volta seguindo a bússola (B) e o minimapa (M). R volta ao início se travar.',
-      {pontos:100,rotuloFallback:'Início'}));
+      {pontos:PONTOS_RETORNO_CURTO,rotuloFallback:'Início'}));
   }
   return {etapas,omitidas,omitidasMotivos,completa,rota:rotaResumo,motivo:null};
 }
@@ -523,10 +743,24 @@ const contagem=v=>finito(v)&&v>0?Math.floor(v):0;
 export function pontosRestauradosDe(entrada){
   // Entrada nula/etapas nao-lista degradam p/ recalculo sem etapas
   // (PONTOS_ETAPA canonico), nao lancam no cartao do menu.
-  const {concluidas,eventos,sinal,entregaAtivaMs,completa,
-    prazoEntregaMs:prazoMs}=entrada??{};
-  const etapas=Array.isArray(entrada?.etapas)?entrada.etapas:[];
-  const unicas=[...new Set(Array.isArray(concluidas)?concluidas:[])];
+  // Entrada/listas revogadas e getter hostil em campo/evento/
+  // etapa derrubavam o recalculo (checagem/.length/find crus)
+  // em vez de degradar p/ sem etapas: fotografia campo a campo
+  // na regua SSOT do painel, ilegivel vale ausente e a etapa
+  // sa ao lado segue pagando.
+  const concluidas=campoDadoPainel(entrada,'concluidas');
+  const eventosBrutos=campoDadoPainel(entrada,'eventos');
+  const eventos={batidas:campoDadoPainel(eventosBrutos,'batidas'),
+    quedas:campoDadoPainel(eventosBrutos,'quedas'),
+    vermelhos:campoDadoPainel(eventosBrutos,'vermelhos')};
+  const sinal=campoDadoPainel(entrada,'sinal');
+  const entregaAtivaMs=campoDadoPainel(entrada,'entregaAtivaMs');
+  const completa=campoDadoPainel(entrada,'completa');
+  const prazoMs=campoDadoPainel(entrada,'prazoEntregaMs');
+  const etapas=itensDadoPainel(campoDadoPainel(entrada,'etapas'))
+    .map(e=>({id:campoDadoPainel(e,'id'),
+      pontos:campoDadoPainel(e,'pontos')}));
+  const unicas=[...new Set(itensDadoPainel(concluidas))];
   // Etapa desconhecida nao paga: o ??25 fabricava pontos de id
   // inventado no recalculo (prefixo do restore ja barra, a funcao
   // exportada nao pode depender disso).
@@ -543,11 +777,18 @@ export function pontosRestauradosDe(entrada){
     // Id herdado do prototipo ('constructor'/'__proto__') nao e
     // etapa: PONTOS_ETAPA[id] devolvia funcao/objeto herdado e o
     // recalculo virava NaN; pontos de etapa absurdos idem.
+    // Pontos da etapa montada fora de extrairEtapas so valem o
+    // valor que o produtor monta (canonico da etapa, ou o retorno
+    // curto de 100): teto generico de 100000 deixava 'olhar' pagar
+    // 999 e 'retorno' 100000 no cartao/restore, pontos que etapa
+    // nenhuma paga. Fora disso cai no canonico, como fracionario.
     const canonico=Object.hasOwn(PONTOS_ETAPA,id)?PONTOS_ETAPA[id]:0;
-    return soma+(Number.isInteger(p)&&p>=0&&p<=100000?p:canonico);},0);
-  const penalidades=Math.min(PENALIDADES.batida.teto,contagem(eventos?.batidas)*PENALIDADES.batida.porEvento)
-    +Math.min(PENALIDADES.queda.teto,contagem(eventos?.quedas)*PENALIDADES.queda.porEvento)
-    +Math.min(PENALIDADES.vermelho.teto,contagem(eventos?.vermelhos)*PENALIDADES.vermelho.porEvento);
+    const pValido=p===canonico
+      ||(id==='retorno'&&p===PONTOS_RETORNO_CURTO);
+    return soma+(pValido?p:canonico);},0);
+  const penalidades=Math.min(PENALIDADES.batida.teto,contagem(eventos.batidas)*PENALIDADES.batida.porEvento)
+    +Math.min(PENALIDADES.queda.teto,contagem(eventos.quedas)*PENALIDADES.queda.porEvento)
+    +Math.min(PENALIDADES.vermelho.teto,contagem(eventos.vermelhos)*PENALIDADES.vermelho.porEvento);
   let pontos=somaEtapas-penalidades;
   if(unicas.includes('retorno')){
     pontos+=BONUS_CONCLUSAO;
@@ -555,8 +796,8 @@ export function pontosRestauradosDe(entrada){
     // truthy e pagava o bonus variavel da missao completa no
     // recalculo de uma curta (mesma regua dos gates do HUD).
     if(completa===true)pontos+=bonusVariaveisDe({eventos:{
-        batidas:contagem(eventos?.batidas),quedas:contagem(eventos?.quedas),
-        vermelhos:contagem(eventos?.vermelhos)},
+        batidas:contagem(eventos.batidas),quedas:contagem(eventos.quedas),
+        vermelhos:contagem(eventos.vermelhos)},
       sinalAvaliacao:sinal??null,entregaAtivaMs:entregaAtivaMs??null,
       prazoEntregaMs:prazoMs}).total;
   }
@@ -597,8 +838,13 @@ const chegouFimRota=(etapa,p)=>{const fim=fimRotaValido(etapa);
 export function avancarObjetivo(estado,entrada){
   // Entrada nula degrada p/ update sem jogador (enabled=false,
   // motivo declarado), como o update(null) dos paineis irmaos.
-  const {jogador=null,headingRad=null,visivel=true,trafego:trafegoBruto=false,
-    sinalPedestre:sinalBruto=null,agoraMs=null,eventos=null}=entrada??{};
+  const jogador=campoOpcoesPainel(entrada,'jogador');
+  const headingRad=campoOpcoesPainel(entrada,'headingRad');
+  const visivel=campoOpcoesPainel(entrada,'visivel',true);
+  const trafegoBruto=campoOpcoesPainel(entrada,'trafego',false);
+  const sinalBruto=campoOpcoesPainel(entrada,'sinalPedestre');
+  const agoraMs=campoOpcoesPainel(entrada,'agoraMs');
+  const eventos=campoOpcoesPainel(entrada,'eventos');
   // Trafego/sinal so valem booleanos de verdade: 'false' em string
   // e truthy e avaliava o sinal com trafego declarado desligado
   // (vermelho fantasma) ou declarava verde com sinal desligado
@@ -611,8 +857,10 @@ export function avancarObjetivo(estado,entrada){
   // (nivelOk false p/ sempre), enquanto sem y/NaN chega por XZ.
   // Mesmo teto SSOT do XZ e do y do marco (COORD_MAX_M); fora
   // dele vale sem y declarado, checkpoint cai no y da etapa.
-  const pY=Array.isArray(jogador)&&finito(jogador[1])
-    &&Math.abs(jogador[1])<=COORD_MAX_M?jogador[1]:null;
+  // Altura na mesma fotografia protegida (alturaYPainel):
+  // jogador[1] cru era lido 3x — hostil derrubava o update e
+  // mutante validava um nivel e conferia chegada com outro.
+  const pY=alturaYPainel(jogador);
   // Nivel compativel (C5): sem y do jogador ou sem tolerancia da
   // etapa, nao inventa bloqueio; com os dois, |dy| tem que caber.
   const nivelOk=(y,tolerancia=TOLERANCIA_Y_CHEGADA_M)=>
@@ -647,8 +895,11 @@ export function avancarObjetivo(estado,entrada){
     for(const [chave,tipo] of [['batidas','batida'],['quedas','queda']]){
       // Contador negativo/fracionario e dado quebrado: baseline
       // negativa faria o contador real seguinte virar penalidade
-      // fantasma. Ignora ate vir contagem valida.
-      const bruto=eventos[chave];
+      // fantasma. Ignora ate vir contagem valida. Leitura
+      // protegida (campoDadoPainel): getter hostil no contador
+      // derrubava o update inteiro em vez de valer sem contagem,
+      // com o contador sao ao lado seguindo valendo.
+      const bruto=campoDadoPainel(eventos,chave);
       if(!finito(bruto)||bruto<0)continue;
       const valor=Math.floor(bruto);
       if(estado.eventosVistos[chave]===null){estado.eventosVistos[chave]=valor;continue;}
@@ -675,7 +926,23 @@ export function avancarObjetivo(estado,entrada){
       if(atualWp&&dist(p,[atualWp[0],atualWp[2]])>120){
         for(let i=estado.waypointIndice+1;i<etapa.waypoints.length;i++){
           const w=etapa.waypoints[i];
-          if(dist(p,[w[0],w[2]])<60&&nivelOk(w[1])){estado.waypointIndice=i;break;}
+          if(dist(p,[w[0],w[2]])<60&&nivelOk(w[1])){
+            estado.waypointIndice=i;
+            // Checkpoint acompanha o salto (posicao do jogador no
+            // atalho, mesma regua do checkpoint de conclusao): sem
+            // isso ele ficava no waypoint antigo e o R/reset
+            // teleportava p/ la com o indice ja saltado — a guia
+            // apontava o waypoint posterior em linha reta, pulando
+            // o trecho inteiro da rota. Fora da regua do save,
+            // mantem o checkpoint anterior, como no waypoint
+            // alcancado fora da regua.
+            const yCheckpoint=[pY,finito(w[1])?w[1]:null]
+              .find(y=>y!==null&&posicaoValidaSave([p[0],y,p[1]]))??null;
+            if(yCheckpoint!==null)
+              estado.checkpoint={etapaId:etapa.id,
+                posicao:[p[0],yCheckpoint,p[1]],waypointIndice:i};
+            break;
+          }
         }
       }
       while(estado.waypointIndice<etapa.waypoints.length){
@@ -903,33 +1170,53 @@ export function textoResumoMissao(resumo){
   // extraConcluida 'false' (truthy) anunciavam entrega atrasada e
   // extra concluida de uma missao curta. Componente fora do teto
   // das constantes da missao cai p/ 0, como o negativo ja caia.
-  if(!resumo||typeof resumo!=='object'
-    ||!Number.isInteger(resumo.pontos)
-    ||resumo.pontos<0||resumo.pontos>100000)return null;
+  // Resumo fotografado campo a campo, uma leitura protegida por
+  // campo (campoDadoPainel, mesma regua do save): getter hostil
+  // em pontos/bonus/penalidades/duracao derrubava o texto do
+  // painel e do cartao, e mutante validava um total e anunciava
+  // outro. Ilegivel vale ausente; o sao ao lado segue anunciado.
+  if(!resumo||typeof resumo!=='object')return null;
+  const completa=campoDadoPainel(resumo,'completa');
+  const pontos=campoDadoPainel(resumo,'pontos');
+  // Teto por modo da mesma regua do recorde (tetoPontosRecorde):
+  // o generico de 100000 anunciava curta de 99999 pts e completa
+  // de 1036, resultado que montarResumo nunca produz (maximos
+  // 310/1035) — era o elo restante apos o teto do recorde.
+  // Completa ausente/ilegivel (resumo parcial) vale o maximo da
+  // completa; so o false de verdade promete o teto da curta.
+  if(!Number.isInteger(pontos)||pontos<0
+    ||pontos>tetoPontosRecorde(completa!==false))return null;
   const num=(v,teto)=>Number.isInteger(v)&&v>0&&v<=teto?v:0;
   const tetoEtapas=Object.values(PONTOS_ETAPA).reduce((s,v)=>s+v,0);
   const tetoPenalidades=Object.values(PENALIDADES)
     .reduce((s,p)=>s+p.teto,0);
-  const partes=[`+${resumo.pontos} pontos`,
-    `etapas ${num(resumo.pontosEtapas,tetoEtapas)}`,
-    `bônus ${num(resumo.bonusConclusao,BONUS_CONCLUSAO)}`];
-  const bv=resumo.completa===true
-    &&resumo.bonusVariaveis&&typeof resumo.bonusVariaveis==='object'
-    ?resumo.bonusVariaveis:null;
+  const partes=[`+${pontos} pontos`,
+    `etapas ${num(campoDadoPainel(resumo,'pontosEtapas'),tetoEtapas)}`,
+    `bônus ${num(campoDadoPainel(resumo,'bonusConclusao'),BONUS_CONCLUSAO)}`];
+  const bvBruto=campoDadoPainel(resumo,'bonusVariaveis');
+  const bv=completa===true&&bvBruto&&typeof bvBruto==='object'
+    ?{total:campoDadoPainel(bvBruto,'total'),
+      prazo:campoDadoPainel(bvBruto,'prazo'),
+      semBatida:campoDadoPainel(bvBruto,'semBatida'),
+      semQueda:campoDadoPainel(bvBruto,'semQueda'),
+      sinalVerde:campoDadoPainel(bvBruto,'sinalVerde')}:null;
   if(bv)partes.push(
     `variáveis +${num(bv.total,BONUS_VARIAVEIS.prazoCheio
       +BONUS_VARIAVEIS.semBatida+BONUS_VARIAVEIS.semQueda
       +BONUS_VARIAVEIS.sinalVerde)} `
     +`(prazo ${num(bv.prazo,BONUS_VARIAVEIS.prazoCheio)}, sem batida ${num(bv.semBatida,BONUS_VARIAVEIS.semBatida)}, `
     +`sem queda ${num(bv.semQueda,BONUS_VARIAVEIS.semQueda)}, sinal ${num(bv.sinalVerde,BONUS_VARIAVEIS.sinalVerde)})`);
-  const pen=num(resumo.penalidades?.total,tetoPenalidades);
+  const pen=num(campoDadoPainel(
+    campoDadoPainel(resumo,'penalidades'),'total'),tetoPenalidades);
   if(pen>0)partes.push(`penalidades −${pen}`);
-  const tempo=formatarMinutos(resumo.duracaoMs);
+  const tempo=formatarMinutos(campoDadoPainel(resumo,'duracaoMs'));
   if(tempo!==null)partes.push(`tempo ativo ${tempo}`);
-  if(resumo.completa===true&&typeof resumo.entregaAtrasada==='boolean')
-    partes.push(resumo.entregaAtrasada
+  const entregaAtrasada=campoDadoPainel(resumo,'entregaAtrasada');
+  if(completa===true&&typeof entregaAtrasada==='boolean')
+    partes.push(entregaAtrasada
       ?'entrega atrasada':'entrega no prazo');
-  if(resumo.extraConcluida===true)partes.push('extra Palácio concluída');
+  if(campoDadoPainel(resumo,'extraConcluida')===true)
+    partes.push('extra Palácio concluída');
   return partes.join(' · ');
 }
 
@@ -938,9 +1225,110 @@ export function textoResumoMissao(resumo){
 // direto (saveMissao ja barra no save; aqui e a mesma regua p/
 // pontosDoSave/restaurar, sem depender do chamador ter validado).
 function prefixoConcluidasValido(concluidas,ids){
-  if(!Array.isArray(concluidas)||concluidas.length>=ids.length)return false;
-  for(let i=0;i<concluidas.length;i++)if(concluidas[i]!==ids[i])return false;
+  // Lista revogada/length hostil idem: prefixo ilegivel vale
+  // incompativel declarado (null no cartao/restaurar), sem lancar.
+  const total=listaDoPainel(concluidas)
+    ?campoDadoPainel(concluidas,'length'):null;
+  if(!Number.isInteger(total)||total<0||total>=ids.length)return false;
+  for(let i=0;i<total;i++)
+    if(campoDadoPainel(concluidas,i)!==ids[i])return false;
   return true;
+}
+// Save fotografado campo a campo, uma unica vez, na fronteira do
+// painel (pontosDoSave/restaurar): getter hostil em concluidas/
+// eventos/checkpoint/duracao derrubava o Continuar e o cartao do
+// menu, e checkpoint.posicao mutante validava [0,0,0] na regua do
+// save e restaurava [9999,0,0] no spread — fora da regua, o
+// proximo autosave voltava null inteiro. Ilegivel vale ausente;
+// concluidas so copia dentro do prefixo possivel deste dado.
+function fotografarSaveObjetivo(save,totalEtapas){
+  const lista=(v,teto)=>{
+    if(!listaDoPainel(v))return null;
+    const tamanho=campoDadoPainel(v,'length');
+    if(!Number.isInteger(tamanho)||tamanho<0||tamanho>teto)return null;
+    const copia=[];
+    for(let i=0;i<tamanho;i++)copia.push(campoDadoPainel(v,i));
+    return copia;};
+  const objeto=(v,campos)=>{
+    if(!v||typeof v!=='object'||listaDoPainel(v))return null;
+    const copia={};
+    for(const campo of campos)copia[campo]=campoDadoPainel(v,campo);
+    return copia;};
+  const checkpoint=objeto(campoDadoPainel(save,'checkpoint'),
+    ['etapaId','posicao']);
+  if(checkpoint)checkpoint.posicao=lista(checkpoint.posicao,3);
+  return {concluidas:lista(campoDadoPainel(save,'concluidas'),
+      totalEtapas-1),
+    eventos:objeto(campoDadoPainel(save,'eventos'),
+      ['batidas','quedas','vermelhos']),
+    sinal:campoDadoPainel(save,'sinal'),
+    entregaAtivaMs:campoDadoPainel(save,'entregaAtivaMs'),
+    duracaoMs:campoDadoPainel(save,'duracaoMs'),
+    distanciaPercorridaM:campoDadoPainel(save,'distanciaPercorridaM'),
+    waypointIndice:campoDadoPainel(save,'waypointIndice'),
+    checkpoint};
+}
+
+// Coerencia sinal/eventos do save direto, mesma regua semantica
+// de validarSaveMissao (saveMissao.js): vermelho so acontece uma
+// vez e exige avaliacao vermelha; ja na descida (completa
+// definitiva) vermelho sem o evento escapava da penalidade de
+// -20 no restore/pontosDoSave diretos, sem passar pela validacao
+// do save; e retorno sem mercado (tutorial curto) com evento
+// penalizava uma missao sem conflito. Incoerente vale
+// incompativel declarado (null), como prefixo que nao casa —
+// nunca pontos fabricados nem penalidade fantasma.
+function saveCoerenteSinalEventos(foto,concluidas,etapaAtualId){
+  const eventos={batidas:contagem(foto.eventos?.batidas),
+    quedas:contagem(foto.eventos?.quedas),
+    vermelhos:contagem(foto.eventos?.vermelhos)};
+  if(eventos.vermelhos>1)return false;
+  if(eventos.vermelhos===1&&foto.sinal!=='vermelho')return false;
+  const completaDefinitiva=['lacerda','mercado','extra-palacio']
+    .includes(etapaAtualId)||concluidas.includes('lacerda')
+    ||concluidas.includes('mercado');
+  if(completaDefinitiva&&foto.sinal==='vermelho'
+    &&eventos.vermelhos!==1)return false;
+  if(etapaAtualId==='retorno'&&!concluidas.includes('mercado')
+    &&(eventos.batidas>0||eventos.quedas>0||eventos.vermelhos>0))
+    return false;
+  // Mercado concluido sem instante de entrega valido (ausente,
+  // fora da regua ou depois da duracao) e a mesma incoerencia que
+  // validarSaveMissao rejeita: nao ha degradacao segura (entrega
+  // inventada fabricaria bonus de prazo), vale incompativel.
+  if(concluidas.includes('mercado')){
+    const duracao=finito(foto.duracaoMs)&&foto.duracaoMs>0
+      &&foto.duracaoMs<=TETO_DURACAO_SAVE_MS?foto.duracaoMs:0;
+    if(!finito(foto.entregaAtivaMs)||foto.entregaAtivaMs<0
+      ||foto.entregaAtivaMs>duracao)return false;
+  }
+  return true;
+}
+
+// Sinal/entrega/eventos fora da etapa/modo que o produtor grava
+// envenenavam o autosave seguinte (montarSaveMissao voltava null
+// inteiro): avaliacao valida antes de concluir o sinal, entrega
+// antes do mercado, evento na curta (sem conflito) ou vermelho
+// antes do sinal entravam crus no restore direto. Degrada p/ o
+// ausente declarado, como checkpoint/duracao fora da regua — a
+// avaliacao/entrega real nasce na conclusao da etapa. Sinal ja
+// concluido sem avaliacao valida vira nao-avaliado (mesma regua
+// da migracao v1: sem bonus nem penalidade fabricados), nao o
+// null que o save rejeita p/ sempre nesta sessao.
+function normalizarSaveObjetivo(foto,concluidas,completa){
+  const concluiuSinal=concluidas.includes('sinal');
+  const sinalValido=['verde','vermelho','nao-avaliado']
+    .includes(foto.sinal)?foto.sinal:null;
+  const eventos=completa
+    ?{batidas:contagem(foto.eventos?.batidas),
+      quedas:contagem(foto.eventos?.quedas),
+      vermelhos:concluiuSinal&&sinalValido==='vermelho'
+        ?contagem(foto.eventos?.vermelhos):0}
+    :{batidas:0,quedas:0,vermelhos:0};
+  return {eventos,
+    sinal:concluiuSinal?(sinalValido??'nao-avaliado'):null,
+    entregaAtivaMs:concluidas.includes('mercado')
+      ?foto.entregaAtivaMs:null};
 }
 
 export function criarObjetivoTutorial(el,opcoes={}){
@@ -948,91 +1336,59 @@ export function criarObjetivoTutorial(el,opcoes={}){
   // objetivo desabilitado), nao derrubam a criacao na
   // desestruturacao — mesma regra do avancarObjetivo/update(null).
   el=elementoDoPainel(el);
-  const {config=null,rede=null,corredor=null,
-    storage=null,rota=null}=opcoes??{};
+  const config=campoOpcoesPainel(opcoes,'config');
+  const rede=campoOpcoesPainel(opcoes,'rede');
+  const corredor=campoOpcoesPainel(opcoes,'corredor');
+  const storage=campoOpcoesPainel(opcoes,'storage');
+  const rota=campoOpcoesPainel(opcoes,'rota');
   const dados=corredor??extrairCorredor(config,rede);
   let estado=criarEstadoObjetivo(dados,rota),visivel=true,ultimaEntrada={};
+  let ultimoAgoraPainel=null;
   const cofre=storage??(typeof localStorage!=='undefined'?localStorage:null);
   let recorde=lerRecorde(cofre,estado.completa),novoRecorde=false;
   let recordePrincipalGravado=false,recordeExtraGravado=false;
   let ultimo=avancarObjetivo(estado,{visivel});
-  const titulo=elementoDoPainel(el?.querySelector?.('[data-objetivo-titulo]'));
-  const texto=elementoDoPainel(el?.querySelector?.('[data-objetivo-texto]'));
-  const dica=elementoDoPainel(el?.querySelector?.('[data-objetivo-dica]'));
-  const barra=elementoDoPainel(el?.querySelector?.('[data-objetivo-barra]'));
-  const trilho=elementoDoPainel(el?.querySelector?.('[data-objetivo-trilho]'))
-    ??elementoDoPainel(barra?.parentElement);
+  const titulo=subelementoDoPainel(el,'[data-objetivo-titulo]');
+  const texto=subelementoDoPainel(el,'[data-objetivo-texto]');
+  const dica=subelementoDoPainel(el,'[data-objetivo-dica]');
+  const barra=subelementoDoPainel(el,'[data-objetivo-barra]');
+  const paiBarra=(()=>{try{return elementoDoPainel(barra?.parentElement);}
+    catch{return null;}})();
+  const trilho=subelementoDoPainel(el,'[data-objetivo-trilho]')??paiBarra;
   let ultimoProgressoAria=null;
-  let linhaRua=elementoDoPainel(el?.querySelector?.('[data-objetivo-rua]'));
-  if(linhaRua&&!('style' in linhaRua))linhaRua=null;
-  if(!linhaRua&&el?.appendChild&&typeof document!=='undefined'&&document.createElement){
-    linhaRua=document.createElement('div');
-    linhaRua.setAttribute('data-objetivo-rua','');
-    if(el.insertBefore&&dica)el.insertBefore(linhaRua,dica);
-    else el.appendChild(linhaRua);
-  }
-  // Classe unica .hud-rua-atual (styles.css), mesma da bussola.
-  if(linhaRua)linhaRua.className='hud-rua-atual';
-  function avaliarRecorde(){
-    if(ultimo.duracaoMs===null)return;
-    novoRecorde=!recorde||ultimo.missao.pontos>recorde.pontos
-      ||(ultimo.missao.pontos===recorde.pontos
-        &&ultimo.duracaoMs<recorde.duracaoMs);
-    if(novoRecorde){
-      recorde={pontos:ultimo.missao.pontos,duracaoMs:ultimo.duracaoMs,
-        distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM),
-        completa:ultimo.completa,extraConcluida:ultimo.extraConcluida};
-      gravarRecorde(cofre,recorde);
-    }
-    if(ultimo.missao.resumo){
-      try{cofre?.setItem?.(RESUMO_KEY,JSON.stringify({
-        ...ultimo.missao.resumo,novoRecorde}));}catch{/* sem storage */}
-    }
-  }
-  function update(entrada={}){
-    entrada=entrada??{};
-    ultimaEntrada=entrada;
-    // Relogio do painel so vale finito: agoraMs NaN/texto passava
-    // pelo ?? (so null/undefined caem no padrao), a missao concluia
-    // com duracaoMs null e avaliarRecorde queimava a flag sem
-    // gravar recorde/resumo — nem um relogio valido depois gravava.
-    // Invalido vale ausente: o relogio real do painel, como omitido.
-    const agoraMs=finito(entrada.agoraMs)?entrada.agoraMs:Date.now();
-    ultimo=avancarObjetivo(estado,{...entrada,visivel,agoraMs});
-    if(ultimo.concluido&&!recordePrincipalGravado){
-      recordePrincipalGravado=true;avaliarRecorde();
-    }
-    if(ultimo.extraConcluida&&!recordeExtraGravado){
-      recordeExtraGravado=true;avaliarRecorde();
-    }
-    ultimo={...ultimo,ruaAtual:ruaAtualValida(dados?.ruaAtual),
-      missao:{...ultimo.missao,recorde,novoRecorde,
-        resumo:ultimo.missao.resumo
-          ?{...ultimo.missao.resumo,novoRecorde}:null}};
+  // Linha da rua na regua unica (linhaRuaDoPainel), mesma da bussola.
+  const linhaRua=linhaRuaDoPainel(el,'data-objetivo-rua',dica);
+  // Re-render do ultimo snapshot, sem avancar a missao: alternar
+  // a visibilidade reaplicava a ultima entrada no avancarObjetivo
+  // e concluia a etapa seguinte sem update real — jogador e a
+  // referencia viva player.feet do main, entao o toggle lia a
+  // posicao nova e ate avaliava o sinal fora do frame da missao.
+  function renderizar(){
     if(el){
-      el.hidden=!visivel||!ultimo.enabled;
+      escreverCampoPainel(el,'hidden',!visivel||!ultimo.enabled);
       // Elemento sem dataset (fake/lab) nao derruba o update,
       // mesma regra do minimapa/bussola/HUD runtime.
-      const ds=datasetDoPainel(el);
-      if(ds){
-        ds.etapa=ultimo.extraPendente?'extra-palacio'
-          :ultimo.concluido?'concluido':(ultimo.etapa?.id??'sem-objetivo');
-        ds.indice=String(ultimo.indice);
-        ds.total=String(ultimo.total);
-        ds.concluido=String(ultimo.concluido);
-        ds.completa=String(ultimo.completa);
-        ds.pontos=String(ultimo.missao.pontos);
-        ds.distancia=ultimo.distanciaM===null?'sem-alvo'
-          :String(Math.round(ultimo.distanciaM));
-        ds.ruaAtual=ultimo.ruaAtual?.nome??'sem-nome';
-        ds.ruaMotivo=ultimo.ruaAtual?.motivo??'nomeada';
-      }
+      escreverDatasetPainel(el,{
+        etapa:ultimo.extraPendente?'extra-palacio'
+          :ultimo.concluido?'concluido':(ultimo.etapa?.id??'sem-objetivo'),
+        indice:String(ultimo.indice),
+        total:String(ultimo.total),
+        concluido:String(ultimo.concluido),
+        completa:String(ultimo.completa),
+        pontos:String(ultimo.missao.pontos),
+        distancia:ultimo.distanciaM===null?'sem-alvo'
+          :String(Math.round(ultimo.distanciaM)),
+        ruaAtual:ultimo.ruaAtual?.nome??'sem-nome',
+        ruaMotivo:ultimo.ruaAtual?.motivo??'nomeada'});
       if(linhaRua){
+        const estiloLinha=estiloDoPainel(linhaRua);
         if(ultimo.ruaAtual?.nome){
-          linhaRua.textContent=`Rua atual: ${ultimo.ruaAtual.nome}`;
-          linhaRua.style.display='';
-          linhaRua.setAttribute?.('title','Rua atual (nome candidato do dado)');
-        }else{linhaRua.textContent='';linhaRua.style.display='none';}
+          escreverCampoPainel(linhaRua,'textContent',`Rua atual: ${ultimo.ruaAtual.nome}`);
+          escreverCampoPainel(estiloLinha,'display','');
+          definirAtributoPainel(linhaRua,'title',
+            'Rua atual (nome candidato do dado)');
+        }else{escreverCampoPainel(linhaRua,'textContent','');
+          escreverCampoPainel(estiloLinha,'display','none');}
       }
       // Sem etapas no dado (sem Início/Junção/Sinal) o estado ja
       // declara enabled:false + motivo, mas o painel lia
@@ -1056,8 +1412,8 @@ export function criarObjetivoTutorial(el,opcoes={}){
             +(ultimo.distanciaM!==null
               ?` — ${Math.round(ultimo.distanciaM)} m${ultimo.distanciaTipo==='rota'?' de rota':ultimo.distanciaTipo==='linha-reta'?' em linha reta':''}${ultimo.direcao?` ${ultimo.direcao}`:''}`:'')
             +` · ${ultimo.missao.pontos} pts`;
-      if(titulo)titulo.textContent=`${cabeca} · O liga/desliga`;
-      if(texto)texto.textContent=corpo;
+      escreverCampoPainel(titulo,'textContent',`${cabeca} · O liga/desliga`);
+      escreverCampoPainel(texto,'textContent',corpo);
       let dicaTxt=ultimo.dica??'';
       const prazo=ultimo.missao.prazo;
       if(prazo&&!ultimo.concluido&&['lacerda','mercado'].includes(ultimo.etapa?.id)){
@@ -1066,32 +1422,106 @@ export function criarObjetivoTutorial(el,opcoes={}){
           :` Prazo suave da entrega: faltam ${formatarMinutos(prazo.restanteMs)} de tempo ativo.`;
       }
       const rec=ultimo.missao.ultimaRecompensa;
-      const agoraPainel=agoraMs;
+      const agoraPainel=ultimoAgoraPainel??Date.now();
       if(rec&&rec.emMs!==null&&agoraPainel-rec.emMs<4000)
         dicaTxt+=` +${rec.pontos} pts pela etapa concluída.`;
       if(ultimo.missao.penalidades.total>0&&!ultimo.concluido)
         dicaTxt+=` Penalidades até aqui: −${ultimo.missao.penalidades.total} `
           +`(batidas ${ultimo.missao.eventos.batidas}, quedas ${ultimo.missao.eventos.quedas}, `
           +`vermelhos ${ultimo.missao.eventos.vermelhos}).`;
-      if(dica)dica.textContent=dicaTxt;
+      escreverCampoPainel(dica,'textContent',dicaTxt);
       const progressoPct=Math.round(ultimo.progresso*100);
-      if(barra)barra.style.width=`${progressoPct}%`;
+      const estiloBarra=estiloDoPainel(barra);
+      escreverCampoPainel(estiloBarra,'width',`${progressoPct}%`);
       // progressbar (index.html): valor so quando muda (update e 10x/s)
       if(trilho&&ultimoProgressoAria!==progressoPct){
         ultimoProgressoAria=progressoPct;
-        trilho.setAttribute?.('aria-valuenow',String(progressoPct));
+        definirAtributoPainel(trilho,'aria-valuenow',
+          String(progressoPct));
       }
       const ruaTxt=ultimo.ruaAtual?.nome
         ?` Rua atual ${ultimo.ruaAtual.nome} (nome candidato do dado).`
         :(ultimo.ruaAtual?` Sem nome de rua (${ultimo.ruaAtual.motivo}).`:'');
-      el.setAttribute?.('aria-label',`${cabeca}: ${corpo}. ${dicaTxt}${ruaTxt}`);
+      definirAtributoPainel(el,'aria-label',
+        `${cabeca}: ${corpo}. ${dicaTxt}${ruaTxt}`);
     }
+  }
+  function avaliarRecorde(){
+    if(ultimo.duracaoMs===null)return;
+    novoRecorde=!recorde||ultimo.missao.pontos>recorde.pontos
+      ||(ultimo.missao.pontos===recorde.pontos
+        &&ultimo.duracaoMs<recorde.duracaoMs);
+    if(novoRecorde){
+      const candidato={pontos:ultimo.missao.pontos,
+        duracaoMs:ultimo.duracaoMs,
+        distanciaPercorridaM:Math.round(ultimo.distanciaPercorridaM),
+        completa:ultimo.completa,extraConcluida:ultimo.extraConcluida};
+      // So anuncia/atualiza o recorde que a escrita conferida
+      // prova no disco (mesma regua de gravarRecorde): setItem
+      // que engole sem lancar anunciava "novo recorde!" no
+      // painel e no resumo do menu com o recorde velho (ou
+      // nenhum) ainda no disco — e o recorde fantasma em
+      // memoria bloqueava o proximo da sessao apos o reset.
+      if(gravarRecorde(cofre,candidato))recorde=candidato;
+      else novoRecorde=false;
+    }
+    if(ultimo.missao.resumo){
+      // Idem recorde/save: escrita conferida por releitura, sem
+      // declarar resumo novo com o velho ainda no disco.
+      gravarStorageConferido(cofre,RESUMO_KEY,JSON.stringify({
+        ...ultimo.missao.resumo,novoRecorde}));
+    }
+  }
+  function update(entrada={}){
+    entrada=entrada??{};
+    // Entrada fotografada campo a campo, uma unica vez: jogador e
+    // a referencia viva player.feet do main (muta no lugar a cada
+    // frame) e eventos idem — guardar a referencia crua fazia o
+    // reset reaplicar posicao/contadores de outro instante, e
+    // getter mutante validava um valor e avancava com outro.
+    const jogadorBruto=campoOpcoesPainel(entrada,'jogador');
+    const eventosBrutos=campoOpcoesPainel(entrada,'eventos');
+    const foto={jogador:listaDoPainel(jogadorBruto)
+        ?[0,1,2].map(i=>campoDadoPainel(jogadorBruto,i)):jogadorBruto,
+      headingRad:campoOpcoesPainel(entrada,'headingRad'),
+      trafego:campoOpcoesPainel(entrada,'trafego',false),
+      sinalPedestre:campoOpcoesPainel(entrada,'sinalPedestre'),
+      eventos:eventosBrutos&&typeof eventosBrutos==='object'
+        ?{batidas:campoDadoPainel(eventosBrutos,'batidas'),
+          quedas:campoDadoPainel(eventosBrutos,'quedas')}
+        :eventosBrutos,
+      agoraMs:campoOpcoesPainel(entrada,'agoraMs')};
+    ultimaEntrada=foto;
+    // Relogio do painel so vale finito: agoraMs NaN/texto passava
+    // pelo ?? (so null/undefined caem no padrao), a missao concluia
+    // com duracaoMs null e avaliarRecorde queimava a flag sem
+    // gravar recorde/resumo — nem um relogio valido depois gravava.
+    // Invalido vale ausente: o relogio real do painel, como omitido.
+    const agoraMs=finito(foto.agoraMs)?foto.agoraMs:Date.now();
+    ultimo=avancarObjetivo(estado,{...foto,visivel,agoraMs});
+    if(ultimo.concluido&&!recordePrincipalGravado){
+      recordePrincipalGravado=true;avaliarRecorde();
+    }
+    if(ultimo.extraConcluida&&!recordeExtraGravado){
+      recordeExtraGravado=true;avaliarRecorde();
+    }
+    ultimo={...ultimo,ruaAtual:ruaAtualValida(campoDadoPainel(dados,'ruaAtual')),
+      missao:{...ultimo.missao,recorde,novoRecorde,
+        resumo:ultimo.missao.resumo
+          ?{...ultimo.missao.resumo,novoRecorde}:null}};
+    ultimoAgoraPainel=agoraMs;
+    renderizar();
     return ultimo;
   }
+  // Alternar visibilidade so re-renderiza o ultimo snapshot:
+  // nao avanca etapa, relogio, distancia nem eventos — isso e
+  // do update real do frame da missao.
+  const alternarVisibilidade=v=>{visivel=v===true;
+    ultimo={...ultimo,visible:visivel};renderizar();return ultimo;};
   return {corredor:dados,update,
-    setVisible(v){visivel=v===true;return update(ultimaEntrada);},
+    setVisible:alternarVisibilidade,
     // Sem depender de `this`: toggle desestruturado tambem funciona.
-    toggle(){visivel=!visivel;return update(ultimaEntrada);},
+    toggle(){return alternarVisibilidade(!visivel);},
     reset(){estado=criarEstadoObjetivo(dados,rota);novoRecorde=false;
       recordePrincipalGravado=false;recordeExtraGravado=false;
       return update(ultimaEntrada);},
@@ -1100,10 +1530,15 @@ export function criarObjetivoTutorial(el,opcoes={}){
     // (cartao nao promete numero). Unico dono do recalculo (C5).
     pontosDoSave(save){
       const ids=estado.etapas.map(e=>e.id);
-      const concluidas=Array.isArray(save?.concluidas)?save.concluidas:null;
+      const foto=fotografarSaveObjetivo(save,ids.length);
+      const concluidas=foto.concluidas;
       if(!prefixoConcluidasValido(concluidas,ids))return null;
-      return pontosRestauradosDe({concluidas,eventos:save.eventos,
-        sinal:save.sinal??null,entregaAtivaMs:save.entregaAtivaMs??null,
+      if(!saveCoerenteSinalEventos(foto,concluidas,
+        ids[concluidas.length]))return null;
+      const norm=normalizarSaveObjetivo(foto,concluidas,
+        estado.completa);
+      return pontosRestauradosDe({concluidas,eventos:norm.eventos,
+        sinal:norm.sinal,entregaAtivaMs:norm.entregaAtivaMs,
         etapas:estado.etapas,completa:estado.completa,
         prazoEntregaMs:estado.prazoEntregaMs});
     },
@@ -1111,15 +1546,21 @@ export function criarObjetivoTutorial(el,opcoes={}){
     // ser prefixo das etapas DESTE dado; pontos recalculados das
     // etapas + penalidades dos eventos + bonus (se principal feita),
     // nunca confiados do disco. Sem jogador no update de restore.
-    restaurar(save,agoraMs=Date.now()){
+    restaurar(save,agoraBruto=Date.now()){
+      // Relogio invalido vale o real do painel, como no update:
+      // Symbol lancava e NaN envenenava comecouEm/ultimoAgoraMs.
+      const agoraMs=finito(agoraBruto)?agoraBruto:Date.now();
       const ids=estado.etapas.map(e=>e.id);
-      const concluidas=Array.isArray(save?.concluidas)?save.concluidas:null;
+      const foto=fotografarSaveObjetivo(save,ids.length);
+      const concluidas=foto.concluidas;
       if(!prefixoConcluidasValido(concluidas,ids))return null;
+      if(!saveCoerenteSinalEventos(foto,concluidas,
+        ids[concluidas.length]))return null;
       // A entrada anterior e da sessao pre-restore (posicao/agora/
       // eventos de onde o jogador estava antes do teleporte do
-      // Continuar): setVisible/toggle reaplicam ultimaEntrada e
-      // concluiam a etapa restaurada sem o jogador estar nela.
-      // Sem entrada ate o proximo update real, como no restaurar.
+      // Continuar): o reset a reaplica e concluiria a etapa
+      // restaurada sem o jogador estar nela. Sem entrada ate o
+      // proximo update real, como no restaurar.
       ultimaEntrada={};
       estado=criarEstadoObjetivo(dados,rota);
       estado.indice=concluidas.length;
@@ -1134,10 +1575,12 @@ export function criarObjetivoTutorial(el,opcoes={}){
       // fora da regua. Fora do teto degrada p/ o padrao, sem clamp
       // que fabricaria recorde/bonus; evento satura no teto (a
       // penalidade ja saturava).
+      const norm=normalizarSaveObjetivo(foto,concluidas,
+        estado.completa);
       estado.eventos={
-        batidas:Math.min(TETO_EVENTOS_SAVE,contagem(save.eventos?.batidas)),
-        quedas:Math.min(TETO_EVENTOS_SAVE,contagem(save.eventos?.quedas)),
-        vermelhos:Math.min(TETO_EVENTOS_SAVE,contagem(save.eventos?.vermelhos))};
+        batidas:Math.min(TETO_EVENTOS_SAVE,norm.eventos.batidas),
+        quedas:Math.min(TETO_EVENTOS_SAVE,norm.eventos.quedas),
+        vermelhos:Math.min(TETO_EVENTOS_SAVE,norm.eventos.vermelhos)};
       estado.penalidades={
         batida:Math.min(PENALIDADES.batida.teto,
           estado.eventos.batidas*PENALIDADES.batida.porEvento),
@@ -1146,24 +1589,23 @@ export function criarObjetivoTutorial(el,opcoes={}){
         vermelho:Math.min(PENALIDADES.vermelho.teto,
           estado.eventos.vermelhos*PENALIDADES.vermelho.porEvento)};
       // Save validado ja garante; restore direto nao aceita avaliacao
-      // inventada nem entrega depois do fim da sessao (bonus fabrica).
-      estado.sinalAvaliacao=['verde','vermelho','nao-avaliado']
-        .includes(save.sinal)?save.sinal:null;
-      estado.duracaoAtivaMs=finito(save.duracaoMs)&&save.duracaoMs>0
-        &&save.duracaoMs<=TETO_DURACAO_SAVE_MS?save.duracaoMs:0;
-      estado.entregaAtivaMs=finito(save.entregaAtivaMs)
-        &&save.entregaAtivaMs>=0
-        &&save.entregaAtivaMs<=estado.duracaoAtivaMs
-        ?save.entregaAtivaMs:null;
-      estado.distanciaPercorridaM=finito(save.distanciaPercorridaM)
-        &&save.distanciaPercorridaM>0
-        &&save.distanciaPercorridaM<=TETO_DISTANCIA_SAVE_M
-        ?save.distanciaPercorridaM:0;
+      // inventada nem entrega depois do fim da sessao (bonus fabrica)
+      // — normalizarSaveObjetivo degrada o antecipado/fora do modo
+      // e saveCoerenteSinalEventos ja rejeitou mercado sem entrega
+      // valida, entao o que chega aqui e o que o autosave aceita.
+      estado.sinalAvaliacao=norm.sinal;
+      estado.duracaoAtivaMs=finito(foto.duracaoMs)&&foto.duracaoMs>0
+        &&foto.duracaoMs<=TETO_DURACAO_SAVE_MS?foto.duracaoMs:0;
+      estado.entregaAtivaMs=norm.entregaAtivaMs;
+      estado.distanciaPercorridaM=finito(foto.distanciaPercorridaM)
+        &&foto.distanciaPercorridaM>0
+        &&foto.distanciaPercorridaM<=TETO_DISTANCIA_SAVE_M
+        ?foto.distanciaPercorridaM:0;
       const atual=estado.etapas[estado.indice]??null;
       // Negativo fatiava waypoints do fim (slice(-1)) e o alvo
       // publico virava o ultimo waypoint com indice -1.
       estado.waypointIndice=Math.max(0,Math.min(
-        Number.isInteger(save.waypointIndice)?save.waypointIndice:0,
+        Number.isInteger(foto.waypointIndice)?foto.waypointIndice:0,
         atual?.waypoints?.length??0));
       estado.pontos=pontosRestauradosDe({concluidas,eventos:estado.eventos,
         sinal:estado.sinalAvaliacao,entregaAtivaMs:estado.entregaAtivaMs,
@@ -1172,17 +1614,17 @@ export function criarObjetivoTutorial(el,opcoes={}){
       // Mesma regua do save: checkpoint finito fora dela (restore
       // direto, sem passar pelo validarSaveMissao) envenenava o
       // proximo autosave, que voltava null inteiro.
-      estado.checkpoint=posicaoValidaSave(save.checkpoint?.posicao)
+      estado.checkpoint=posicaoValidaSave(foto.checkpoint?.posicao)
         // etapaId do checkpoint e o dele (validado no save), nao o
         // da etapa atual: rotular errado quebrava o destino do R.
         // Mas so vale na regua do save (etapa atual ou ja concluida):
         // restore direto com etapaId 'lixo'/''/' juncao '/futura
         // entrava cru e o proximo autosave voltava null inteiro,
         // como a posicao fora da regua acima. Invalido cai na atual.
-        ?{etapaId:save.checkpoint.etapaId===atual?.id
-            ||concluidas.includes(save.checkpoint.etapaId)
-            ?save.checkpoint.etapaId:(atual?.id??null),
-          posicao:[...save.checkpoint.posicao],
+        ?{etapaId:foto.checkpoint.etapaId===atual?.id
+            ||concluidas.includes(foto.checkpoint.etapaId)
+            ?foto.checkpoint.etapaId:(atual?.id??null),
+          posicao:[...foto.checkpoint.posicao],
           waypointIndice:estado.waypointIndice}:null;
       estado.principalConcluido=concluidas.includes('retorno');
       if(estado.principalConcluido){
@@ -1197,7 +1639,8 @@ export function criarObjetivoTutorial(el,opcoes={}){
       estado.comecouEm=agoraMs-estado.duracaoAtivaMs;
       estado.ultimoAgoraMs=agoraMs;
       ultimo=avancarObjetivo(estado,{visivel,agoraMs});
-      ultimo={...ultimo,ruaAtual:ruaAtualValida(dados?.ruaAtual),
+      ultimoAgoraPainel=agoraMs;
+      ultimo={...ultimo,ruaAtual:ruaAtualValida(campoDadoPainel(dados,'ruaAtual')),
         missao:{...ultimo.missao,recorde,novoRecorde}};
       return ultimo;
     },

@@ -30,7 +30,25 @@
 // Controladores sem dispensavelEm (ruas/costa) continuam exigidos.
 // Dispensa aplicada sai em optOutsCondicionais, nunca silenciosa.
 import { timeoutValido } from './runtime/sectorStreamingCore.mjs';
+import { normalizePositionXZ } from './runtime/streamingGate.mjs';
 import { mensagemDeErro } from './erroCore.mjs';
+import { lerCampo, ehLista, itensLista, CAMPO_ILEGIVEL }
+  from './geometriaQuadCore.mjs';
+
+// Fronteira fotografada campo a campo, uma única vez (régua SSOT de
+// geometriaQuadCore): getter hostil em opções/controlador/opts/prova
+// e lista revogada lançavam o erro cru em vez do fail-closed
+// nomeado, nome Symbol entrava em prontos/ausentes e
+// prepararComFallback devolvia a posição crua — mutante provava
+// x=10 no preparo e o chamador relia outro ponto p/ teleportar.
+// Ilegível vale ausente e reprova nomeado; o conferido é o usado.
+const nomeValido = (v) => typeof v === 'string' && v.length > 0;
+const fotoPosicao = (pos) => {
+  if (ehLista(pos)) return [lerCampo(pos, 0), lerCampo(pos, 1), lerCampo(pos, 2)];
+  if (pos && typeof pos === 'object')
+    return { x: lerCampo(pos, 'x'), y: lerCampo(pos, 'y'), z: lerCampo(pos, 'z') };
+  return pos ?? null;
+};
 
 export const CONTEXTOS_RESTORE = Object.freeze(['terra', 'agua', 'barco']);
 
@@ -49,14 +67,21 @@ function comTimeout(promessa, ms, nome) {
 export function criarContratoRestore(controladores = [], opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object')
     throw new Error('restore: opções inválidas');
-  if (opcoes.esperados !== undefined && !Array.isArray(opcoes.esperados))
+  const esperadosBrutos = lerCampo(opcoes, 'esperados');
+  if (esperadosBrutos !== undefined && !ehLista(esperadosBrutos))
     throw new Error('restore: esperados deve ser array de nomes');
-  const {
-    esperados = [],
-    permitirSemControladores: permitirSemControladoresCru = false,
-    timeoutMs: timeoutPadraoMs = RESTORE_TIMEOUT_PADRAO_MS,
-    classificarDestino: classificarPadrao = null,
-  } = opcoes ?? {};
+  const esperados = esperadosBrutos === undefined
+    ? [] : itensLista(esperadosBrutos);
+  if (!ehLista(esperados))
+    throw new Error('restore: esperados deve ser array de nomes');
+  const permitirSemControladoresCru =
+    lerCampo(opcoes, 'permitirSemControladores');
+  const timeoutBruto = lerCampo(opcoes, 'timeoutMs');
+  const timeoutPadraoMs = timeoutBruto === undefined
+    ? RESTORE_TIMEOUT_PADRAO_MS : timeoutBruto;
+  const classificarBruto = lerCampo(opcoes, 'classificarDestino');
+  const classificarPadrao = classificarBruto === undefined
+    ? null : classificarBruto;
   // Opt-out total só com booleano de verdade: 'false' (string de
   // URL/save) é truthy e liberava restore sem controlador nenhum.
   const permitirSemControladores = permitirSemControladoresCru === true;
@@ -67,19 +92,35 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
   // Laço por índice: forEach pula buraco esparso e o controlador
   // faltante sumia da lista — restore aprovava sem esperar o sistema
   // que devia estar naquela posição. Buraco = ausente nomeado.
-  const entradas = Array.isArray(controladores) ? controladores : [];
+  const entradasBrutas = ehLista(controladores)
+    ? itensLista(controladores) : [];
+  // length ilegível: controlador faltante nomeado, nunca lista vazia
+  // aprovando pelo opt-out de outro sistema.
+  const entradas = ehLista(entradasBrutas) ? entradasBrutas : [null];
   for (let i = 0; i < entradas.length; i++) {
     const c = entradas[i];
-    const nome = c?.nome ?? `controlador-${i}`;
+    const nomeBruto = lerCampo(c, 'nome');
+    // Nome presente mas ilegível/não-texto (Symbol/objeto) não
+    // registra sob nome sintético: ausente nomeado, fail-closed.
+    // Sem nome (undefined) segue o sintético declarado de antes.
+    if (nomeBruto !== undefined && !nomeValido(nomeBruto)) {
+      ausentes.push(`controlador-${i}`); continue;
+    }
+    const nome = nomeBruto ?? `controlador-${i}`;
     // Nome duplicado: dois controladores respondendo pelo mesmo sistema
     // escondiam qual falhou e duplicavam prontos — fail-closed.
     if (lista.some((x) => x.nome === nome) || ausentes.includes(nome) ||
         optOuts.includes(nome)) { ausentes.push(nome + ' (duplicado)'); continue; }
-    if (c && typeof c.ensureReadyAt === 'function') {
-      const dispensavelEm = (Array.isArray(c.dispensavelEm) ? c.dispensavelEm : [])
+    const ensureReadyAt = lerCampo(c, 'ensureReadyAt');
+    if (typeof ensureReadyAt === 'function') {
+      const dispensavelBruto = lerCampo(c, 'dispensavelEm');
+      const dispensavelItens = ehLista(dispensavelBruto)
+        ? itensLista(dispensavelBruto) : [];
+      const dispensavelEm = (ehLista(dispensavelItens)
+        ? dispensavelItens : [])
         .filter((t) => t === 'agua' || t === 'barco');
-      lista.push({ nome, ensureReadyAt: c.ensureReadyAt, dispensavelEm });
-    } else if (c?.esperado === false) {
+      lista.push({ nome, ensureReadyAt, dispensavelEm });
+    } else if (lerCampo(c, 'esperado') === false) {
       optOuts.push(nome); // sistema desligado, declarado — não é falha
     } else {
       ausentes.push(nome); // esperado mas sem método: fail-closed
@@ -87,16 +128,22 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
   }
   // Idem esperados: buraco esparso virava ausente `undefined` sem nome.
   for (let i = 0; i < esperados.length; i++) {
-    const nome = esperados[i] ?? `esperado-${i}`;
+    const nomeBruto = esperados[i];
+    const nome = nomeValido(nomeBruto) ? nomeBruto : `esperado-${i}`;
     if (!lista.some((c) => c.nome === nome) && !ausentes.includes(nome)
         && !optOuts.includes(nome)) ausentes.push(nome);
   }
 
   async function preparar(posicao, opts = {}) {
-    const {
-      incluirRaioCarga: incluirRaioCargaCru = false, timeoutMs = timeoutPadraoMs,
-      contexto = 'terra', classificarDestino = classificarPadrao,
-    } = opts ?? {};
+    const incluirRaioCargaCru = lerCampo(opts, 'incluirRaioCarga');
+    const timeoutBruto = lerCampo(opts, 'timeoutMs');
+    const timeoutMs = timeoutBruto === undefined
+      ? timeoutPadraoMs : timeoutBruto;
+    const contextoBruto = lerCampo(opts, 'contexto');
+    const contexto = contextoBruto === undefined ? 'terra' : contextoBruto;
+    const classificarBruto = lerCampo(opts, 'classificarDestino');
+    const classificarDestino = classificarBruto === undefined
+      ? classificarPadrao : classificarBruto;
     const incluirRaioCarga = incluirRaioCargaCru === true;
     // Cópias: mutar o resultado não pode corromper o contrato.
     const base = { contexto, ausentes: [...ausentes], optOuts: [...optOuts],
@@ -108,7 +155,14 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
       return { ok: false, motivo: 'timeout-invalido', prontos: [], ...base,
         falhas: [{ nome: 'timeout', erro: String(timeoutMs) }] };
     }
-    if (!posicao || ![posicao.x ?? posicao[0], posicao.z ?? posicao[2]].every(Number.isFinite)) {
+    // Régua única de posição do streaming (teto de sanidade de 50 km
+    // incluso): a conferência finita duplicada aqui aceitava
+    // x=1e308 e declarava restore pronto chamando os controladores
+    // num ponto que gate/cidade/setores reprovam como inválido.
+    // A fotografia normalizada é o que classificador/controladores
+    // recebem — getter mutante não prova um ponto e prepara outro.
+    const pos = normalizePositionXZ(posicao);
+    if (!pos) {
       return { ok: false, motivo: 'posicao-invalida', falhas: [], prontos: [], ...base };
     }
     if (!CONTEXTOS_RESTORE.includes(contexto)) {
@@ -120,20 +174,32 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
       let prova = null;
       try {
         prova = typeof classificarDestino === 'function'
-          ? await comTimeout(Promise.resolve().then(() => classificarDestino(posicao, contexto)), timeoutMs, 'destino')
+          ? await comTimeout(Promise.resolve().then(() => classificarDestino(pos, contexto)), timeoutMs, 'destino')
           : null;
       } catch (e) {
         prova = { ok: false, motivo: mensagemDeErro(e).slice(0, 200) };
       }
       // Prova só com ok booleano: ok:'false' dispensava a cidade
-      // sobre a baía sem prova nenhuma de água/barco.
-      if (prova?.ok !== true || prova.tipo !== contexto || typeof prova.motivo !== 'string' || !prova.motivo) {
+      // sobre a baía sem prova nenhuma de água/barco. Fotografia
+      // campo a campo: getter hostil/mutante na prova lançava cru
+      // ou provava um tipo/motivo e publicava outro.
+      const provaFoto = {
+        ok: lerCampo(prova, 'ok'), tipo: lerCampo(prova, 'tipo'),
+        motivo: lerCampo(prova, 'motivo'),
+        evidencias: lerCampo(prova, 'evidencias'),
+      };
+      if (provaFoto.ok !== true || provaFoto.tipo !== contexto ||
+          !nomeValido(provaFoto.motivo)) {
         return {
           ok: false, motivo: `destino-${contexto}-nao-provado`, prontos: [], ...base,
-          falhas: [{ nome: 'destino', erro: prova?.motivo ?? 'sem-classificador' }],
+          falhas: [{ nome: 'destino',
+            erro: nomeValido(provaFoto.motivo)
+              ? provaFoto.motivo : 'sem-classificador' }],
         };
       }
-      destinoProvado = { tipo: prova.tipo, motivo: prova.motivo, evidencias: prova.evidencias ?? null };
+      destinoProvado = { tipo: provaFoto.tipo, motivo: provaFoto.motivo,
+        evidencias: provaFoto.evidencias === CAMPO_ILEGIVEL
+          ? null : provaFoto.evidencias ?? null };
     }
     const dispensados = contexto === 'terra' ? []
       : lista.filter((c) => c.dispensavelEm.includes(contexto));
@@ -156,7 +222,7 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
     }
     const resultados = await Promise.allSettled(
       exigidos.map((c) => comTimeout(
-        Promise.resolve().then(() => c.ensureReadyAt(posicao, { incluirRaioCarga, timeoutMs })),
+        Promise.resolve().then(() => c.ensureReadyAt(pos, { incluirRaioCarga, timeoutMs })),
         timeoutMs, c.nome)));
     const falhas = [];
     const prontos = [];
@@ -172,15 +238,28 @@ export function criarContratoRestore(controladores = [], opcoes = {}) {
   // Prepara o destino; se falhar, prepara o fallback (spawn) e declara
   // qual vale. Nunca devolve destino não preparado como se estivesse.
   async function prepararComFallback(posicao, fallback, opts = {}) {
-    opts = opts ?? {};
-    const destino = await preparar(posicao, opts);
-    if (destino.ok) return { ...destino, posicao, usouFallback: false };
+    // Opts e posições fotografados uma única vez: spread cru lançava
+    // em getter hostil (chave desconhecida inclusive) e a posição
+    // devolvida era a crua — o preparo provava um ponto e o
+    // chamador teleportava p/ outro na releitura mutante.
+    const optsFoto = {
+      incluirRaioCarga: lerCampo(opts, 'incluirRaioCarga'),
+      timeoutMs: lerCampo(opts, 'timeoutMs'),
+      contexto: lerCampo(opts, 'contexto'),
+      classificarDestino: lerCampo(opts, 'classificarDestino'),
+    };
+    const contextoFallback = lerCampo(opts, 'contextoFallback');
+    const posicaoFoto = fotoPosicao(posicao);
+    const destino = await preparar(posicaoFoto, optsFoto);
+    if (destino.ok) return { ...destino, posicao: posicaoFoto, usouFallback: false };
     if (!fallback) return { ...destino, posicao: null, usouFallback: false };
     // Fallback (spawn) é terra salvo declaração explícita: contexto
     // água/barco do destino nunca dispensa controlador no spawn.
-    const reserva = await preparar(fallback, { ...opts, contexto: opts.contextoFallback ?? 'terra' });
+    const fallbackFoto = fotoPosicao(fallback);
+    const reserva = await preparar(fallbackFoto,
+      { ...optsFoto, contexto: contextoFallback ?? 'terra' });
     return reserva.ok
-      ? { ...reserva, posicao: fallback, usouFallback: true, destinoFalhou: destino }
+      ? { ...reserva, posicao: fallbackFoto, usouFallback: true, destinoFalhou: destino }
       : { ok: false, motivo: 'destino-e-fallback-nao-prontos', posicao: null,
           usouFallback: false, destinoFalhou: destino, fallbackFalhou: reserva };
   }

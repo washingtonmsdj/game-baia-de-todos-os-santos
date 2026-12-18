@@ -2,7 +2,7 @@
 // Nucleo puro (snapshot -> linhas) para testar sem navegador; o DOM so
 // recebe texto. Nada aqui aprova terreno/asset: terrain_review, fallback
 // do carro e asset omitido aparecem declarados, nunca como "ok" silencioso.
-import {ruaAtualValida,datasetDoPainel,elementoDoPainel} from './minimapaCorredor.js';
+import {ruaAtualValida,datasetDoPainel,elementoDoPainel,listaDoPainel,fotografarListaPainel} from './minimapaCorredor.js';
 
 const simNao = (v) => (v === true ? 'sim' : v === false ? 'não' : '—');
 // Booleano do snapshot so vale como booleano (mesma regua do
@@ -47,11 +47,17 @@ export function formatarHudRuntime(snapshot = {}) {
   const render = ler(s, 'render') ?? {};
   const omitidosBrutos = ler(s, 'omittedAssets');
   const omitidos = [];
-  if (Array.isArray(omitidosBrutos))
-    for (let i = 0; i < omitidosBrutos.length; i++) {
-      const a = ler(omitidosBrutos, i);
-      if (typeof a === 'string' && a.trim()) omitidos.push(a);
-    }
+  // Listas do snapshot fotografadas na regua unica dos paineis:
+  // length hostil/proxy revogado lancava e derrubava o painel
+  // 1x/s, apagando as linhas sas ao lado. Lista acima do teto de
+  // sanidade volta vazia sem travar, mas nao vira "ok" silencioso:
+  // snapshot quebrado declarado (listasAbsurdas), sem esconder
+  // erro/omitido atras do teto.
+  let listasAbsurdas = 0;
+  const fotoOmitidos = fotografarListaPainel(omitidosBrutos);
+  if (fotoOmitidos.absurda) listasAbsurdas++;
+  for (const a of fotoOmitidos.itens)
+    if (typeof a === 'string' && a.trim()) omitidos.push(a);
   // Erro de setor so conta no formato que getStats publica
   // ([id, mensagem] de Map.entries): length cru contava buraco de
   // array esparso/null como erro e punha o painel em 'erro' sem
@@ -60,25 +66,23 @@ export function formatarHudRuntime(snapshot = {}) {
   // sumia e o painel dizia 'ok' com a degradacao declarada no
   // snapshot. Hook nao derruba carga/prontidao, entao e atencao.
   let erros = 0;
-  const listaErros = ler(streaming, 'errors');
-  if (Array.isArray(listaErros))
-    for (let i = 0; i < listaErros.length; i++) {
-      const e = ler(listaErros, i);
-      if (!Array.isArray(e)) continue;
-      const mensagem = ler(e, 1);
-      if (ler(e, 0) != null && typeof mensagem === 'string' && mensagem.trim())
-        erros++;
-    }
+  const fotoErros = fotografarListaPainel(ler(streaming, 'errors'));
+  if (fotoErros.absurda) listasAbsurdas++;
+  for (const e of fotoErros.itens) {
+    if (!listaDoPainel(e)) continue;
+    const mensagem = ler(e, 1);
+    if (ler(e, 0) != null && typeof mensagem === 'string' && mensagem.trim())
+      erros++;
+  }
   let errosHook = 0;
-  const listaHook = ler(streaming, 'hookErrors');
-  if (Array.isArray(listaHook))
-    for (let i = 0; i < listaHook.length; i++) {
-      const e = ler(listaHook, i);
-      if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
-      const fase = ler(e, 'fase'), erro = ler(e, 'erro');
-      if (typeof fase === 'string' && fase.trim()
-        && typeof erro === 'string' && erro.trim()) errosHook++;
-    }
+  const fotoHook = fotografarListaPainel(ler(streaming, 'hookErrors'));
+  if (fotoHook.absurda) listasAbsurdas++;
+  for (const e of fotoHook.itens) {
+    if (!e || typeof e !== 'object' || listaDoPainel(e)) continue;
+    const fase = ler(e, 'fase'), erro = ler(e, 'erro');
+    if (typeof fase === 'string' && fase.trim()
+      && typeof erro === 'string' && erro.trim()) errosHook++;
+  }
   const loaded = ler(streaming, 'loaded'), total = ler(streaming, 'total');
   const pending = ler(streaming, 'pending');
   const groundReady = ler(streaming, 'groundReady'), ready = ler(streaming, 'ready');
@@ -89,10 +93,15 @@ export function formatarHudRuntime(snapshot = {}) {
 
   // loaded e subconjunto dos setores do manifesto (getStats):
   // loaded > total e snapshot contraditorio, nao "60/50 pronto".
+  // Pending idem: e subconjunto dos nao-carregados (mapas
+  // disjuntos no produtor), entao loaded + pending > total
+  // anunciava "carregando 999" em 11/50 com nivel ok.
   const setoresInconsistentes =
     Number.isFinite(loaded) && Number.isFinite(total)
     && loaded >= 0 && total >= 0
-    && loaded > total;
+    && (loaded > total
+      || (Number.isFinite(pending) && pending >= 0
+        && loaded + pending > total));
   const linhas = [];
   linhas.push(
     `release ${rotulo(ler(s, 'release'), '—', 24)} · setores ${numero(loaded)}/${numero(total)}${setoresInconsistentes ? ' (inconsistente)' : ''}` +
@@ -157,19 +166,29 @@ export function formatarHudRuntime(snapshot = {}) {
   const nomeRua = ruaAtual?.nome ? curto(ruaAtual.nome, 32) : null;
   if (nomeRua) extras.push(`rua ${nomeRua} (nome candidato)`);
   if (extras.length) linhas.push(extras.join(' · '));
+  if (listasAbsurdas > 0)
+    linhas.push(`ERRO: lista do snapshot com tamanho absurdo: ${listasAbsurdas}`);
   if (erros > 0) linhas.push(`ERROS de setor: ${erros}`);
   if (errosHook > 0) linhas.push(`ERROS de hook de setor: ${errosHook}`);
   if (ligado(contextLost)) linhas.push('ERRO: contexto WebGL perdido');
 
+  // ready do produtor (readinessAt) e chao + residente + visual:
+  // chao pronto com setor visual/residente faltando declara
+  // "pronto nao" na linha, mas so groundReady===false rebaixava o
+  // nivel — a borda verde dizia ok com o streaming nao pronto.
+  // ready===false (booleano de verdade, mesma regua do simNao)
+  // tambem e atencao; groundReady segue por si p/ snapshot
+  // montado fora do produtor (ready true + chao nao pronto).
   const nivel =
-    erros > 0 || ligado(contextLost)
+    erros > 0 || listasAbsurdas > 0 || ligado(contextLost)
       ? 'erro'
       : ligado(terrainReview) ||
           ligado(carroFallback) ||
           omitidos.length > 0 ||
           setoresInconsistentes ||
           errosHook > 0 ||
-          groundReady === false
+          groundReady === false ||
+          ready === false
         ? 'atencao'
         : 'ok';
   return { nivel, titulo: 'Estado do runtime', linhas };
@@ -180,9 +199,16 @@ export function aplicarHudRuntime(elemento, snapshot) {
   if (!elemento) return null;
   const hud = formatarHudRuntime(snapshot);
   const texto = [hud.titulo, ...hud.linhas].join('\n');
+  // Elemento objeto com textContent/dataset hostil (getter/setter
+  // que lanca, congelado) derrubava o aplicar 1x/s no loop —
+  // mesmo elo ja fechado p/ elemento/dataset primitivo, um nivel
+  // abaixo. Escrita que lanca vale sem DOM: o HUD calculado
+  // volta igual, snapshot nao muda.
   // Sem reescrever DOM identico 1x/s (layout/leitor de tela a toa).
-  if (elemento.textContent !== texto) elemento.textContent = texto;
+  try {
+    if (elemento.textContent !== texto) elemento.textContent = texto;
+  } catch { /* sem texto no DOM */ }
   const ds = datasetDoPainel(elemento);
-  if (ds) ds.nivel = hud.nivel;
+  try { if (ds) ds.nivel = hud.nivel; } catch { /* sem nivel */ }
   return hud;
 }

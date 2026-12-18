@@ -6,7 +6,8 @@
 // Fallback declarado: manifesto/asset ausente, sha/bytes divergentes ou
 // JSON invalido caem para /data/urban_slice.json com motivo no resumo —
 // nunca aprova status (terrain_review segue como esta no dado).
-import {validarEntradaAsset} from './runtime/assetsCore.mjs';
+import {fotografarEntradaAsset} from './runtime/assetsCore.mjs';
+import {lerCampo,CAMPO_ILEGIVEL} from './geometriaQuadCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 import {mensagemDeErro} from './erroCore.mjs';
 export async function sha256Hex(texto){
@@ -19,15 +20,16 @@ async function fetchTexto(fetchFn,url){
   return resposta.text();
 }
 export function validarAssetUrbanSlice(manifest){
-  const asset=manifest?.assets?.urban_slice;
-  if(!asset)throw new Error('runtime.json sem assets.urban_slice');
+  const asset=lerCampo(lerCampo(manifest,'assets'),'urban_slice');
+  if(!asset||asset===CAMPO_ILEGIVEL)throw new Error('runtime.json sem assets.urban_slice');
   // Mesma régua dos demais assets da release (assetsCore, SSOT): o
   // prefixo textual sozinho aceitava traversal literal/codificado
   // (/world/releases/../data/..., %2e%2e) — o fetch normaliza e o
   // slice vinha de fora da release empacotada, contra o contrato
-  // acima — e bytes absurdos sem teto. A url devolvida é o pathname
-  // normalizado que o validador aprovou, como em loadAssetBytes.
-  return {...asset,url:validarEntradaAsset(asset)};
+  // acima — e bytes absurdos sem teto. Devolve a fotografia única
+  // (spread cru lançava em getter hostil, inclusive chave
+  // desconhecida, e bytes/sha256 eram relidos na conferência).
+  return fotografarEntradaAsset(asset);
 }
 export async function carregarUrbanSliceRelease(fetchFn,{manifest=null,manifestUrl='/world/runtime.json',fallbackUrl='/data/urban_slice.json',sha256Fn=sha256Hex}={}){
   try{

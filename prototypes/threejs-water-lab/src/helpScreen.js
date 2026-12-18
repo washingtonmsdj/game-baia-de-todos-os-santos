@@ -6,7 +6,8 @@
 // tecla mudar lá, mudar aqui e no teste junto.
 import { textoObjetivoMissao } from './objetivoTutorial.js';
 import { creditosHtml } from './creditosCore.mjs';
-import { abrirDialogoFoco, fecharDialogoFoco, focaveisDialogo, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset } from './dialogoFoco.js';
+import { escaparHtml as escapar } from './erroCore.mjs';
+import { abrirDialogoFoco, fecharDialogoFoco, focaveisDialogo, prenderTabDialogo, elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, marcarDataset, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, escreverCampo, elementoAtivo, focarElemento } from './dialogoFoco.js';
 
 export const SECOES_AJUDA = [
   {
@@ -33,7 +34,7 @@ export const SECOES_AJUDA = [
       ['W A S D', 'mover'],
       ['Mouse', 'olhar (capturado ao sair do top-down com C, ao sair do carro e ao clicar em Jogar/na cena; se soltar, clique na cena; Esc solta)'],
       ['Setas', 'olhar sem mouse'],
-      ['Shift esquerdo', 'correr'],
+      ['Shift (esquerdo ou direito)', 'correr'],
       ['Espaço', 'pular'],
       ['R', 'voltar ao início'],
       ['H', 'abrir/fechar esta ajuda (o jogo pausa com ela aberta)'],
@@ -97,10 +98,17 @@ export const MODOS_AJUDA = [
   ['npcCalcada', '?npc=calcada', 'NPCs na rede de calçada com paradas ligadas'],
   ['viagem', '?viagem=1', 'carros da IA em viagens origem→destino pelo grafo viário'],
 ];
-
-const escapar = (valor) => String(valor ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+// Congelado fundo (mesma regua dos vocabularios clima/camera):
+// importador mutando secao/linha/modo reescrevia a ajuda e as
+// chaves de modo derivadas abaixo em silencio.
+for (const secao of SECOES_AJUDA) {
+  for (const linha of secao.linhas) Object.freeze(linha);
+  Object.freeze(secao.linhas);
+  Object.freeze(secao);
+}
+Object.freeze(SECOES_AJUDA);
+for (const modo of MODOS_AJUDA) Object.freeze(modo);
+Object.freeze(MODOS_AJUDA);
 
 // Modos da sessao sao booleanos de verdade: truthy coagido
 // ('false', 1, objeto) declarava modo ligado que nao esta, e
@@ -114,8 +122,10 @@ const CHAVES_MODO_AJUDA = [...new Set([
   ...MODOS_AJUDA.map(([chave]) => chave),
   'terrainReview',
 ])];
-function normalizarModesAjuda(modes) {
-  if (!modes || typeof modes !== 'object' || Array.isArray(modes)) return {};
+function normalizarModesAjuda(modesBrutos) {
+  // objetoOpcoes (SSOT telas): proxy revogado lancava no
+  // Array.isArray cru em vez de valer modos desligados/neutros.
+  const modes = objetoOpcoes(modesBrutos);
   const normalizados = {};
   // Cada campo e lido uma vez so, protegido: getter que lanca (ou
   // Proxy cujo `in` lanca) derrubava htmlAjuda/setModes em vez de
@@ -178,16 +188,19 @@ export function htmlAjuda(modesBrutos = {}) {
 export function createHelpScreen(el, opcoesBrutas = {}) {
   el = elementoUtilizavel(el);
   if (!el) throw new Error('createHelpScreen: elemento #help-screen ausente');
-  // Fronteira de opcoes (mesma regua do boot/menu inicial/pausa):
-  // null/primitivo nao derruba a criacao, e callback so vale funcao
-  // de verdade — isBlocked/onToggle 'false' (truthy) lancavam
+  // Fronteira de opcoes (regua unica objetoOpcoes/campoOpcoes do
+  // dialogoFoco.js, SSOT telas): null/primitivo nao derruba a
+  // criacao, getter que lanca num campo vale o padrao declarado
+  // dele sem apagar os demais, e callback so vale funcao de
+  // verdade — isBlocked/onToggle 'false' (truthy) lancavam
   // TypeError ao abrir, com o estado ja mudado.
-  const opcoes = opcoesBrutas && typeof opcoesBrutas === 'object'
-    && !Array.isArray(opcoesBrutas) ? opcoesBrutas : {};
-  const { modes = {} } = opcoes;
-  const button = elementoUtilizavel(opcoes.button ?? null);
-  const onToggle = typeof opcoes.onToggle === 'function' ? opcoes.onToggle : null;
-  const isBlocked = typeof opcoes.isBlocked === 'function' ? opcoes.isBlocked : null;
+  const opcoes = objetoOpcoes(opcoesBrutas);
+  const modes = campoOpcoes(opcoes, 'modes', {});
+  const button = elementoUtilizavel(campoOpcoes(opcoes, 'button', null));
+  const onToggleBruto = campoOpcoes(opcoes, 'onToggle', null);
+  const onToggle = typeof onToggleBruto === 'function' ? onToggleBruto : null;
+  const isBlockedBruto = campoOpcoes(opcoes, 'isBlocked', null);
+  const isBlocked = typeof isBlockedBruto === 'function' ? isBlockedBruto : null;
   let open = false;
   let disposed = false;
   let focoAnterior = null;
@@ -200,10 +213,10 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
     // trap saber de onde partir. Captura a posicao entre os
     // focaveis (dialogoFoco.js, regra unica) e devolve ao
     // equivalente depois do render, como a pausa ja faz.
-    const ativo = el.ownerDocument?.activeElement ?? null;
+    const ativo = elementoAtivo(el);
     const indiceFoco = open ? focaveisDialogo(el).indexOf(ativo) : -1;
-    el.innerHTML = htmlAjuda(currentModes);
-    el.hidden = !open;
+    escreverCampo(el, 'innerHTML', htmlAjuda(currentModes));
+    escreverCampo(el, 'hidden', !open);
     marcarDataset(el, 'open', open ? 'true' : 'false');
     definirAtributo(button, 'aria-expanded', open ? 'true' : 'false');
     if (open && indiceFoco >= 0) {
@@ -213,7 +226,7 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
       // (.help-card overflow:auto, scrollTop volta a 0) e devolver
       // o foco a um link de creditos do fim sem rolar deixava o
       // foco fora da vista — mesma regra do dialogoFoco.js.
-      try { alvo?.focus?.(); } catch { /* controle sumiu no render */ }
+      focarElemento(alvo);
     }
   }
   function setOpen(next) {
@@ -259,7 +272,11 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
   // seguia preso no trap dela, com o foco atras do modal novo.
   const aoClicar = (event) => {
     if (disposed) return;
-    if (event?.target === el || lerDataset(event?.target, 'helpClose') !== undefined) api.close();
+    // Alvo fotografado uma vez e protegido (regua campoEvento,
+    // SSOT das telas): getter hostil em target derrubava o clique
+    // em vez de valer sem acao, como ja valia na pausa.
+    const alvo = campoEvento(event, 'target');
+    if (alvo === el || lerDataset(alvo, 'helpClose') !== undefined) api.close();
   };
   ligarOuvinte(el, 'click', aoClicar);
   const aoBotao = () => { if (!disposed) api.toggle(); };
@@ -267,14 +284,24 @@ export function createHelpScreen(el, opcoesBrutas = {}) {
   let aoTecla = null;
   if (typeof addEventListener === 'function') {
     aoTecla = (event) => {
-      if (disposed || event?.repeat || event?.ctrlKey || event?.metaKey || event?.altKey) return;
+      if (disposed) return;
+      // Campos fotografados uma vez e protegidos, flag so booleana
+      // de verdade (regua campoEvento, SSOT das telas): getter
+      // hostil em repeat/modificador/target/tagName derrubava o
+      // handler global, e repeat:'false' (truthy) engolia o H/Esc
+      // que alterna/fecha a ajuda — mesma fronteira da pausa.
+      if (campoEvento(event, 'repeat') === true
+        || campoEvento(event, 'ctrlKey') === true
+        || campoEvento(event, 'metaKey') === true
+        || campoEvento(event, 'altKey') === true) return;
       if (open && prenderTabDialogo(el, event)) return;
       // H digitado num controle (ex.: select da pausa) e do controle.
-      const alvo = event?.target;
-      const emCampo = alvo?.isContentEditable
-        || ['INPUT', 'SELECT', 'TEXTAREA'].includes(alvo?.tagName);
-      if (event?.code === 'KeyH' && !emCampo) api.toggle();
-      else if (event?.code === 'Escape' && open && !emCampo) api.close();
+      const alvo = campoEvento(event, 'target');
+      const emCampo = campoEvento(alvo, 'isContentEditable') === true
+        || ['INPUT', 'SELECT', 'TEXTAREA'].includes(campoEvento(alvo, 'tagName'));
+      const codigo = campoEvento(event, 'code');
+      if (codigo === 'KeyH' && !emCampo) api.toggle();
+      else if (codigo === 'Escape' && open && !emCampo) api.close();
     };
     addEventListener('keydown', aoTecla);
   }

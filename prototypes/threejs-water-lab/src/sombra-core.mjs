@@ -19,6 +19,8 @@
 // lá é shadow node, mas caixa/snap/orçamento atravessam iguais).
 // Direção do sol vem do SSOT ceu-core.mjs (estado.direcaoSol).
 
+import { campoOpcoesCeu } from './ceu-core.mjs';
+
 export const SOMBRA_SCHEMA = 'boas/sombra-v1';
 
 // Padrões do piso (GTX 750): caixa 140 m / mapa 1024 => texel
@@ -51,12 +53,16 @@ export function configSombra(opcoes = {}) {
   // Config não-objeto (null de save/URL) lançava TypeError opaco no
   // construtor do adaptador; fora do contrato vale o padrão inteiro.
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const tamanhoCaixa = clamp(finito(opcoes.tamanhoCaixa, CONFIG_SOMBRA_PADRAO.tamanhoCaixa), 40, 400);
-  const mapaBruto = clamp(finito(opcoes.mapa, CONFIG_SOMBRA_PADRAO.mapa), 256, 4096);
+  // Getter hostil em qualquer campo derrubava a config inteira,
+  // apagando os campos sãos ao lado: régua única do núcleo do céu,
+  // campo ilegível vale o padrão declarado dele.
+  const campo = (chave) => campoOpcoesCeu(opcoes, chave, CONFIG_SOMBRA_PADRAO[chave]);
+  const tamanhoCaixa = clamp(finito(campo('tamanhoCaixa'), CONFIG_SOMBRA_PADRAO.tamanhoCaixa), 40, 400);
+  const mapaBruto = clamp(finito(campo('mapa'), CONFIG_SOMBRA_PADRAO.mapa), 256, 4096);
   const mapa = 2 ** Math.round(Math.log2(mapaBruto)); // potência de 2
-  const distanciaLuz = clamp(finito(opcoes.distanciaLuz, CONFIG_SOMBRA_PADRAO.distanciaLuz), 50, 600);
-  const perto = clamp(finito(opcoes.perto, CONFIG_SOMBRA_PADRAO.perto), 0.1, distanciaLuz - 1);
-  const longe = clamp(finito(opcoes.longe, CONFIG_SOMBRA_PADRAO.longe), distanciaLuz + tamanhoCaixa, 1500);
+  const distanciaLuz = clamp(finito(campo('distanciaLuz'), CONFIG_SOMBRA_PADRAO.distanciaLuz), 50, 600);
+  const perto = clamp(finito(campo('perto'), CONFIG_SOMBRA_PADRAO.perto), 0.1, distanciaLuz - 1);
+  const longe = clamp(finito(campo('longe'), CONFIG_SOMBRA_PADRAO.longe), distanciaLuz + tamanhoCaixa, 1500);
   return Object.freeze({
     tamanhoCaixa,
     mapa,
@@ -64,8 +70,8 @@ export function configSombra(opcoes = {}) {
     perto,
     longe,
     // Bias fora de ±0,01 é acne ou peter-panning garantido, não ajuste.
-    bias: clamp(finito(opcoes.bias, CONFIG_SOMBRA_PADRAO.bias), -0.01, 0.01),
-    normalBias: clamp(finito(opcoes.normalBias, CONFIG_SOMBRA_PADRAO.normalBias), 0, 1),
+    bias: clamp(finito(campo('bias'), CONFIG_SOMBRA_PADRAO.bias), -0.01, 0.01),
+    normalBias: clamp(finito(campo('normalBias'), CONFIG_SOMBRA_PADRAO.normalBias), 0, 1),
     meiaCaixa: tamanhoCaixa / 2,
     texel: tamanhoCaixa / mapa, // metros por texel no chão
   });
@@ -76,26 +82,38 @@ export function configSombra(opcoes = {}) {
 // centro da caixa nascia Infinity/NaN, envenenando luz/target.
 const COORD_MAX_M = 50000;
 const coordenadaValida = (v) => Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M;
-// Acesso por índice, não every(): every pula buraco de array esparso
-// e [0,,1] passava como vetor válido — base da luz NaN e decisão de
-// redesenho falsa p/ sempre (mapa velho reaproveitado).
-const vetor3Valido = (v, predicado) => Array.isArray(v) && v.length === 3
-  && predicado(v[0]) && predicado(v[1]) && predicado(v[2]);
+// Fotografia única e protegida do vetor: índice hostil derrubava
+// base/âncora/medição/decisão inteiras com o erro cru, proxy
+// revogado lançava até no Array.isArray e getter mutante validava
+// um vetor e usava outro (sol trocado, âncora além do teto de
+// coordenada). Acesso por índice, não every(): every pula buraco
+// de array esparso e [0,,1] passava como vetor válido — base da
+// luz NaN e decisão de redesenho falsa p/ sempre (mapa velho
+// reaproveitado). Ilegível vale null; quem chama degrada declarado.
+const fotoVetor3 = (v) => {
+  try {
+    if (!Array.isArray(v) || v.length !== 3) return null;
+    return [v[0], v[1], v[2]];
+  } catch { return null; }
+};
+const vetor3Valido = (foto, predicado) => foto !== null
+  && predicado(foto[0]) && predicado(foto[1]) && predicado(foto[2]);
 
 function normalizar(v, padrao = [0, 1, 0]) {
   // Componente ausente/não-numérico/não-finito invalida o vetor
   // inteiro: [1,0] passava no hypot (?? 0) e devolvia z=NaN na
   // divisão, base da luz NaN e decisão de redesenho sempre falsa
   // (mapa de sombra velho reaproveitado p/ sempre).
-  if (!vetor3Valido(v, Number.isFinite)) {
+  const foto = fotoVetor3(v);
+  if (!vetor3Valido(foto, Number.isFinite)) {
     return [...padrao];
   }
   // Escala pelo maior componente antes do hypot: [1e308,1e308,0]
   // transbordava a magnitude p/ Infinity e caía no padrão vertical,
   // trocando a direção do sol em vez de normalizá-la.
-  const maior = Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
+  const maior = Math.max(Math.abs(foto[0]), Math.abs(foto[1]), Math.abs(foto[2]));
   if (maior < 1e-9) return [...padrao];
-  const escalado = v.map((componente) => componente / maior);
+  const escalado = foto.map((componente) => componente / maior);
   const m = Math.hypot(escalado[0], escalado[1], escalado[2]);
   return escalado.map((componente) => componente / m);
 }
@@ -133,8 +151,15 @@ export function ancorarCaixa(posicao, direcaoSol, config = configSombra()) {
   // parcial/null em vez de texel undefined => centro NaN.
   config = configSombra(config);
   const { direita, cima, frente } = baseLuz(direcaoSol);
-  const p = [0, 1, 2].map((i) =>
-    (coordenadaValida(posicao?.[i]) ? posicao[i] : 0));
+  // Coordenada fotografada uma vez e protegida: ilegível vale 0
+  // declarado sem apagar as sãs ao lado; mutante não ancora além
+  // do teto que a leitura conferida respeitava.
+  const p = [0, 1, 2].map((i) => {
+    try {
+      const v = posicao?.[i];
+      return coordenadaValida(v) ? v : 0;
+    } catch { return 0; }
+  });
   const u = ponto(p, direita);
   const v = ponto(p, cima);
   const w = ponto(p, frente);
@@ -165,8 +190,16 @@ export function esferaNaCaixaSombra(centroEsfera, raio, centroCaixa, direcaoSol,
   // inflando o gate "medir antes de ligar" — reprova, não normaliza
   // calado. Campo de entrada absurdo segue o clamp de configSombra.
   const normalizada = configSombra(config);
-  if (config && typeof config === 'object' && 'meiaCaixa' in config
-    && config.meiaCaixa !== normalizada.meiaCaixa) return false;
+  // Derivado ilegível (getter hostil) vale incoerente: reprova como
+  // o forjado, sem lançar p/ a medição.
+  const ILEGIVEL = Symbol('meiaCaixa-ilegivel');
+  let temMeia = false;
+  try { temMeia = Boolean(config) && typeof config === 'object' && 'meiaCaixa' in config; }
+  catch { temMeia = true; }
+  const meiaDeclarada = temMeia
+    ? campoOpcoesCeu(config, 'meiaCaixa', ILEGIVEL) : undefined;
+  if (meiaDeclarada !== undefined
+    && meiaDeclarada !== normalizada.meiaCaixa) return false;
   config = normalizada;
   // Esfera quebrada não entra na medição: centro NaN (vértice NaN na
   // geometria => boundingSphere NaN) virava 0 e o mesh a quilômetros
@@ -174,11 +207,13 @@ export function esferaNaCaixaSombra(centroEsfera, raio, centroCaixa, direcaoSol,
   // sempre. O renderer também não desenha esfera NaN (frustum
   // reprova), então excluir é o custo real — fail-closed, como o
   // teto de coordenada do ancorarCaixa.
-  const pontoValido = (p) => vetor3Valido(p, coordenadaValida);
-  if (!pontoValido(centroEsfera) || !pontoValido(centroCaixa)) return false;
+  const fotoEsfera = fotoVetor3(centroEsfera);
+  const fotoCaixa = fotoVetor3(centroCaixa);
+  if (!vetor3Valido(fotoEsfera, coordenadaValida)
+    || !vetor3Valido(fotoCaixa, coordenadaValida)) return false;
   if (!Number.isFinite(raio) || raio < 0 || raio > COORD_MAX_M) return false;
   const { direita, cima, frente } = baseLuz(direcaoSol);
-  const d = [0, 1, 2].map((i) => centroEsfera[i] - centroCaixa[i]);
+  const d = [0, 1, 2].map((i) => fotoEsfera[i] - fotoCaixa[i]);
   const r = raio;
   if (Math.abs(ponto(d, direita)) > config.meiaCaixa + r) return false;
   if (Math.abs(ponto(d, cima)) > config.meiaCaixa + r) return false;
@@ -195,6 +230,18 @@ export function esferaNaCaixaSombra(centroEsfera, raio, centroCaixa, direcaoSol,
 // declara; sem declaração, assume estático e diz isso no motivo.
 export function decidirAtualizacaoSombra(anterior, atual) {
   if (!anterior) return { redesenhar: true, motivos: ['primeira'] };
+  // Estado fotografado campo a campo, uma vez: getter hostil em
+  // centro/direcaoSol derrubava a decisão do frame e mutante
+  // validava um centro e comparava outro. Ilegível = dados-invalidos.
+  const foto = (e) => (e && typeof e === 'object' ? {
+    centro: fotoVetor3(campoOpcoesCeu(e, 'centro', null)),
+    direcaoSol: fotoVetor3(campoOpcoesCeu(e, 'direcaoSol', null)),
+    castersMoveis: campoOpcoesCeu(e, 'castersMoveis', null),
+    castersSujos: campoOpcoesCeu(e, 'castersSujos', null),
+    chaveConfig: campoOpcoesCeu(e, 'chaveConfig', null),
+  } : null);
+  anterior = foto(anterior);
+  atual = foto(atual);
   const valido = (e) => vetor3Valido(e?.centro, coordenadaValida)
     && vetor3Valido(e?.direcaoSol, Number.isFinite);
   if (!valido(anterior) || !valido(atual)) {
@@ -231,11 +278,16 @@ export function chaveConfigSombra(config) {
 export function avaliarOrcamentoSombra(medicao, tetoBruto = TETO_SOMBRA_PADRAO) {
   // Teto inválido/não-positivo volta ao padrão declarado: teto 0 ou
   // negativo reprovava tudo com fração Infinity, sem dizer o porquê.
+  // Teto/medição fotografados uma vez: getter hostil derrubava o
+  // gate e mutante validava uma contagem e comparava outra.
+  const campoTeto = (chave) => campoOpcoesCeu(tetoBruto ?? {}, chave, null);
+  const tetoDraw = campoTeto('drawCalls');
+  const tetoTri = campoTeto('triangulos');
   const teto = {
-    drawCalls: Number.isFinite(tetoBruto?.drawCalls) && tetoBruto.drawCalls > 0
-      ? tetoBruto.drawCalls : TETO_SOMBRA_PADRAO.drawCalls,
-    triangulos: Number.isFinite(tetoBruto?.triangulos) && tetoBruto.triangulos > 0
-      ? tetoBruto.triangulos : TETO_SOMBRA_PADRAO.triangulos,
+    drawCalls: Number.isFinite(tetoDraw) && tetoDraw > 0
+      ? tetoDraw : TETO_SOMBRA_PADRAO.drawCalls,
+    triangulos: Number.isFinite(tetoTri) && tetoTri > 0
+      ? tetoTri : TETO_SOMBRA_PADRAO.triangulos,
   };
   // Medição ausente/malformada NÃO é medição zero: finito(...,0)
   // fazia null/NaN/Infinity/negativo/fração/coagido recomendar
@@ -244,10 +296,10 @@ export function avaliarOrcamentoSombra(medicao, tetoBruto = TETO_SOMBRA_PADRAO) 
   // estiver malformado). Contagem válida = inteiro >= 0 nos dois
   // campos; sem isso o veredito é medir, nunca ligar.
   const contagemValida = (v) => Number.isInteger(v) && v >= 0;
-  const drawCalls = contagemValida(medicao?.drawCallsEstimadas)
-    ? medicao.drawCallsEstimadas : null;
-  const triangulos = contagemValida(medicao?.triangulosEstimados)
-    ? medicao.triangulosEstimados : null;
+  const drawBruto = campoOpcoesCeu(medicao ?? {}, 'drawCallsEstimadas', null);
+  const triBruto = campoOpcoesCeu(medicao ?? {}, 'triangulosEstimados', null);
+  const drawCalls = contagemValida(drawBruto) ? drawBruto : null;
+  const triangulos = contagemValida(triBruto) ? triBruto : null;
   if (drawCalls === null || triangulos === null) {
     return {
       dentroDoTeto: false,
@@ -289,7 +341,8 @@ export function avaliarOrcamentoSombra(medicao, tetoBruto = TETO_SOMBRA_PADRAO) 
 // — por isso o fator é função da cobertura, não troca seca.
 export function opacidadeSombraFalsa(opacidadeBase, opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
-  const { sombraRealAtiva = false, cobertura = 1 } = opcoes;
+  const sombraRealAtiva = campoOpcoesCeu(opcoes, 'sombraRealAtiva', false);
+  const cobertura = campoOpcoesCeu(opcoes, 'cobertura', 1);
   const base = clamp(finito(opacidadeBase, 0), 0, 1);
   if (sombraRealAtiva !== true) return base; // 'false' não apaga a falsa
   const c = clamp(finito(cobertura, 1), 0, 1);

@@ -7,8 +7,10 @@
 // (loaded:false + motivo) e minimapa/bussola seguem so com os
 // marcos do circuito. Nada e aprovado por inercia: approved/status
 // do documento sao repassados como estao.
-import {pontoValido,bboxMarcoValida,COORD_MAX_M} from './minimapaCorredor.js';
+import {pontoValido,bboxMarcoValida,COORD_MAX_M,listaDoPainel,
+  itensDadoPainel} from './minimapaCorredor.js';
 import {mensagemDeErro,rotuloValorSeguro} from './erroCore.mjs';
+import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 const finito=v=>typeof v==='number'&&Number.isFinite(v);
 export const MARCOS_SCHEMA='boas/marcos-v1';
 export const MARCOS_URL='/data/marcos.json';
@@ -30,19 +32,19 @@ export function validarMarcos(doc){
   const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
   const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
   const listaMarcos=ler(doc,'marcos');
-  if(!Array.isArray(listaMarcos))
+  if(!listaDoPainel(listaMarcos))
     return {loaded:false,marcos:[],motivo:'marcos nao e lista'};
   const vistos=new Set(),marcos=[],rejeitados=[];
-  for(let i=0;i<listaMarcos.length;i++){
-    const m=ler(listaMarcos,i);
+  // Lista fotografada na regua unica dos paineis: length hostil
+  // ou proxy revogado lancava e derrubava o validador inteiro,
+  // apagando o marco sao ao lado.
+  for(const m of itensDadoPainel(listaMarcos)){
     const id=texto(ler(m,'id'));
     const label=texto(ler(m,'label'));
     // Coordenada finita absurda (1e308) passava: marco impossivel
     // no HUD/missao. Mesmo teto SSOT do minimapa, nos tres eixos.
-    const pos=ler(m,'position');
-    const px=Array.isArray(pos)?ler(pos,0):null;
-    const py=Array.isArray(pos)?ler(pos,1):null;
-    const pz=Array.isArray(pos)?ler(pos,2):null;
+    const pos=itensDadoPainel(ler(m,'position'));
+    const px=pos[0]??null,py=pos[1]??null,pz=pos[2]??null;
     const p=pontoValido(px,pz)&&finito(py)&&Math.abs(py)<=COORD_MAX_M
       ?[px,py,pz]:null;
     const fonte=texto(ler(m,'source'));
@@ -80,7 +82,10 @@ export async function carregarMarcos(fetchFn,url=MARCOS_URL){
     // truthy carregava marcos de uma resposta HTTP de erro (404).
     if(resp?.ok!==true)
       return {loaded:false,marcos:[],url:urlTexto,motivo:`HTTP ${resp?.status==null?'sem resposta':rotuloValorSeguro(resp.status)} em ${urlTexto}`};
-    const doc=await resp.json();
+    // Parser estrito SSOT: resp.json() cru fazia a ultima chave
+    // duplicada vencer — "approved":false,"approved":true
+    // promovia a candidata no snapshot sem gate nenhum.
+    const doc=parseJsonEstrito(await resp.text());
     return {...validarMarcos(doc),url:urlTexto};
   }catch(e){
     // Valor lancado ilegivel (Object.create(null), getter de message
@@ -103,11 +108,13 @@ export function resumoMarcos(resultado){
   const ler=campo=>{try{return resultado?.[campo];}catch{return undefined;}};
   const texto=v=>typeof v==='string'&&v.trim()?v.trim():null;
   const listaMarcos=ler('marcos'),listaRejeitados=ler('rejeitados');
-  const ids=Array.isArray(listaMarcos)
-    ?listaMarcos.map(m=>{try{return texto(m?.id);}catch{return null;}})
-      .filter(Boolean):[];
-  const rejeitados=Array.isArray(listaRejeitados)
-    ?listaRejeitados.map(texto).filter(Boolean):[];
+  // Id duplicado nao conta duas vezes (validarMarcos rejeita
+  // duplicado; resumo montado fora nao infla a lista).
+  const ids=[...new Set(itensDadoPainel(listaMarcos)
+    .map(m=>{try{return texto(m?.id);}catch{return null;}})
+    .filter(Boolean))];
+  const rejeitados=itensDadoPainel(listaRejeitados)
+    .map(texto).filter(Boolean);
   const loaded=ler('loaded')===true;
   return {loaded,url:texto(ler('url'))??MARCOS_URL,
     status:texto(ler('status')),approved:loaded&&ler('approved')===true,

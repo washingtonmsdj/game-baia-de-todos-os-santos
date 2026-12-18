@@ -32,8 +32,8 @@
 // transbordava p/ ~1 ms e o boot morria com timeout mentiroso.
 
 import { TIMEOUT_MAX_MS, timeoutValido } from './runtime/sectorStreamingCore.mjs';
-import { mensagemDeErro } from './erroCore.mjs';
-import { elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, removerAtributo, mexerClasse, lerDataset } from './dialogoFoco.js';
+import { mensagemDeErro, escaparHtml } from './erroCore.mjs';
+import { elementoUtilizavel, ligarOuvinte, desligarOuvinte, definirAtributo, removerAtributo, mexerClasse, lerDataset, objetoOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, escreverCampo } from './dialogoFoco.js';
 
 // Re-export: a régua mora no núcleo puro (erroCore) p/ streaming/
 // restore/loaders reusarem sem ciclo com o boot; quem já importava
@@ -58,23 +58,38 @@ export const ETAPAS_BOOT = [
   { id: 'agua', rotulo: 'Água experimental', peso: 1, timeoutMs: 60000 },
   { id: 'pronto', rotulo: 'Pronto', peso: 0.5, timeoutMs: null },
 ];
+// Congelado fundo (mesma regua dos vocabularios clima/camera):
+// importador mutando etapa apagava o prazo sem progresso dela
+// (timeoutMs null) ou o peso, e o boot voltava a pendurar mudo.
+for (const etapa of ETAPAS_BOOT) Object.freeze(etapa);
+Object.freeze(ETAPAS_BOOT);
 
 const PESO_TOTAL = ETAPAS_BOOT.reduce((soma, etapa) => soma + etapa.peso, 0);
 
+// Re-export: o escape mora no nucleo puro (erroCore); quem ja
+// importava daqui segue importando daqui.
+export { escaparHtml };
+
 export class BootTimeoutError extends Error {
   constructor(etapaId, rotulo, timeoutMs) {
-    super(`Tempo esgotado na etapa "${rotulo}" (${etapaId}): sem progresso por ${Math.round(timeoutMs / 1000)}s; fetch abortado.`);
+    // Fronteira do construtor: rotulo/etapa Symbol ou objeto e
+    // timeoutMs Symbol/string/NaN/absurdo lancavam na interpolacao
+    // ou publicavam prazo mentiroso ('NaNs', string no snapshot)
+    // em vez do erro nomeado. So texto nao-vazio e prazo da regua
+    // timeoutValido valem; o resto cai no declarado (etapa
+    // 'desconhecida', rotulo da etapa, timeoutMs null) — o
+    // classificarErroBoot ja omitia etapa/prazo fora do contrato.
+    const etapa = typeof etapaId === 'string' && etapaId.trim()
+      ? etapaId : 'desconhecida';
+    const rotuloValido = typeof rotulo === 'string' && rotulo.trim()
+      ? rotulo : etapa;
+    const prazo = timeoutValido(timeoutMs) ? timeoutMs : null;
+    super(`Tempo esgotado na etapa "${rotuloValido}" (${etapa}): sem progresso ${prazo === null ? '(prazo inválido)' : `por ${Math.round(prazo / 1000)}s`}; fetch abortado.`);
     this.name = 'BootTimeoutError';
     this.tipo = 'tempo-esgotado';
-    this.etapa = etapaId;
-    this.timeoutMs = timeoutMs;
+    this.etapa = etapa;
+    this.timeoutMs = prazo;
   }
-}
-
-export function escaparHtml(texto) {
-  return String(texto ?? '')
-    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 // Relogio injetado so vale numero finito de verdade (regua unica
@@ -84,19 +99,48 @@ export function escaparHtml(texto) {
 // Quebrou depois de valer, congela no ultimo instante valido em
 // vez de saltar p/ o relogio real no meio da sessao; sem nenhum
 // valido, vale o fallback (Date.now/performance.now) ou null.
+// O congelamento so vale p/ o relogio injetado que ja valeu: sem
+// injecao (o caminho real do main), o fallback e o relogio vivo e
+// precisa avancar a cada leitura — cachear o primeiro fallback
+// congelava boot/menu no instante da criacao (atraso nunca
+// declarava, ETA/dica/segundos parados, duracao 0 p/ sempre).
+// Monotonico: o fallback real e Date.now(), que volta com ajuste
+// de relogio/NTP — salto p/ tras zerava o decorrido, suprimia o
+// aviso de atraso e fazia o restante do prazo passar do proprio
+// timeoutMs (90 s restantes num prazo de 30 s). Leitura menor que
+// a ultima vale a ultima, ate o relogio alcancar; avanco segue
+// vivo. Injetado que so vale depois do fallback ancora no ultimo
+// instante ja publicado (epocas podem diferir, ex.:
+// performance.now x Date.now) e avanca a partir dele, sem salto.
 export function criarRelogioSeguro(fn, fallback) {
   let ultimo = null;
+  let ultimoInjetado = null;
+  let deslocamentoInjetado = 0;
+  let injetadoJaValeu = false;
   return () => {
     try {
       const valor = fn?.();
-      if (Number.isFinite(valor)) { ultimo = valor; return valor; }
+      if (Number.isFinite(valor)) {
+        if (!injetadoJaValeu) {
+          injetadoJaValeu = true;
+          deslocamentoInjetado = ultimo === null ? 0 : ultimo - valor;
+        }
+        const candidato = valor + deslocamentoInjetado;
+        ultimoInjetado = ultimoInjetado === null
+          ? candidato : Math.max(ultimoInjetado, candidato);
+        ultimo = ultimoInjetado;
+        return ultimo;
+      }
     } catch { /* relogio quebrado: congela/fallback abaixo */ }
-    if (ultimo !== null) return ultimo;
+    if (injetadoJaValeu && ultimoInjetado !== null) return ultimoInjetado;
     try {
       const valor = fallback?.();
-      if (Number.isFinite(valor)) { ultimo = valor; return valor; }
+      if (Number.isFinite(valor)) {
+        ultimo = ultimo === null ? valor : Math.max(ultimo, valor);
+        return ultimo;
+      }
     } catch { /* sem relogio utilizavel */ }
-    return null;
+    return ultimo;
   };
 }
 
@@ -193,17 +237,19 @@ export function classificarErroBoot(error) {
   };
 }
 
+// Fracao so numero finito de verdade: Number(true)=1 e
+// Number('0.5'/[0.5])=0.5 coagiam flag/string/array em avanco da
+// etapa pesada (cidade "pronta" sem setor nenhum), e Infinity
+// idem pelo clamp. Fora da regua vale o inicio da etapa, como
+// omitido; finito fora de [0,1] segue clampado.
+const fracaoEtapaValida = (fracaoEtapa) => (Number.isFinite(fracaoEtapa)
+  ? Math.min(1, Math.max(0, fracaoEtapa)) : 0);
+
 function progressoPonderado(etapaId, fracaoEtapa) {
   const indice = ETAPAS_BOOT.findIndex((etapa) => etapa.id === etapaId);
   if (indice < 0) return null;
   const antes = ETAPAS_BOOT.slice(0, indice).reduce((soma, etapa) => soma + etapa.peso, 0);
-  // Fracao so numero finito de verdade: Number(true)=1 e
-  // Number('0.5'/[0.5])=0.5 coagiam flag/string/array em avanco da
-  // etapa pesada (cidade "pronta" sem setor nenhum), e Infinity
-  // idem pelo clamp. Fora da regua vale o inicio da etapa, como
-  // omitido; finito fora de [0,1] segue clampado.
-  const fracao = Number.isFinite(fracaoEtapa)
-    ? Math.min(1, Math.max(0, fracaoEtapa)) : 0;
+  const fracao = fracaoEtapaValida(fracaoEtapa);
   return Math.min(1, (antes + ETAPAS_BOOT[indice].peso * fracao) / PESO_TOTAL);
 }
 
@@ -226,6 +272,61 @@ function resolverTimeoutOverride(valor, origem) {
   return valor > 0 ? valor : null;
 }
 
+// Rotulo de id p/ mensagem de erro sem invocar conversao do
+// chamador: id Symbol/objeto sem prototipo/toString hostil lancava
+// TypeError/boom cru na interpolacao de executar/prefetch (inclusive
+// no terminal, antes da validacao do id do prefetch), trocando o
+// erro nomeado. So texto e primitivo ecoavel valem; o resto vale
+// 'ilegivel' declarado, sem toString alheio.
+const rotuloIdBoot = (id) => {
+  try {
+    if (typeof id === 'string') return id;
+    if (id === null || id === undefined || typeof id === 'number'
+      || typeof id === 'boolean' || typeof id === 'bigint') return String(id);
+  } catch { /* proxy revogado: ilegivel abaixo */ }
+  return 'ilegivel';
+};
+
+// Signal do fetch (SSOT wrapper da etapa/prefetch): so AbortSignal
+// de verdade entra na combinacao — objeto falso com
+// aborted/addEventListener (fake/lab) fazia o AbortSignal.any
+// lancar TypeError sincrono e derrubava a etapa, e getter hostil
+// em init.signal/entrada.signal (ou spread do init com getter
+// hostil em outra chave) lancava o erro cru antes de o fetch
+// existir, em vez de o prazo da etapa/prefetch governar a carga.
+// Signal ilegivel/falso vale sem dono declarado: vale o signal
+// da etapa/prefetch. A copia do init nao invoca getter do
+// chamador (descritores quando o spread lanca): quem le o resto
+// do init e o fetch original, com o erro dele se houver.
+const sinalRealFetch = (valor) => {
+  try {
+    return typeof AbortSignal !== 'undefined' && valor instanceof AbortSignal;
+  } catch { return false; }
+};
+const lerSignalFetch = (obj) => {
+  try { return obj?.signal; } catch { return undefined; }
+};
+function combinarSinaisFetch(sinais) {
+  const reais = [...new Set(sinais.filter(sinalRealFetch))];
+  return reais.length > 1 && AbortSignal.any
+    ? AbortSignal.any(reais) : reais[0];
+}
+function copiarInitFetch(init, sinal) {
+  let copia;
+  try { copia = { ...init }; } catch {
+    copia = {};
+    try {
+      for (const [chave, descritor]
+        of Object.entries(Object.getOwnPropertyDescriptors(init))) {
+        if (chave === 'signal' || !descritor.enumerable) continue;
+        try { Object.defineProperty(copia, chave, descritor); } catch { /* chave ilegivel vale ausente */ }
+      }
+    } catch { /* init ilegivel vale {} + signal da etapa/prefetch */ }
+  }
+  copia.signal = sinal;
+  return copia;
+}
+
 export function createBootScreen(elemento, opcoesBrutas = {}) {
   elemento = elementoUtilizavel(elemento);
   // Fronteira de opcoes: null/primitivo nao derruba a criacao, e
@@ -235,21 +336,31 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
   // (mesma regua das flags de audio/ceu/ajuda). Periodo/aviso fora
   // da regua (NaN/<=0/acima do teto do setTimeout) cai no padrao:
   // aviso NaN nunca declarava atraso e negativo declarava na hora.
-  const opcoes = opcoesBrutas && typeof opcoesBrutas === 'object'
-    && !Array.isArray(opcoesBrutas) ? opcoesBrutas : {};
+  // Cada campo lido uma vez e protegido (regua objetoOpcoes/
+  // campoOpcoes do dialogoFoco, SSOT das telas): getter hostil nas
+  // opcoes derrubava a criacao do boot na leitura crua, e campo
+  // mutante (avisoAposMs lido 4x) validava um valor e usava outro.
+  // Ilegivel vale o padrao declarado do campo, sem apagar os sãos.
+  const opcoes = objetoOpcoes(opcoesBrutas);
+  const campo = (chave, padrao) => campoOpcoes(opcoes, chave, padrao);
   const ligadoPorPadrao = (valor) => valor === undefined || valor === true;
-  const relogio = criarRelogioSeguro(opcoes.agora, () => Date.now());
+  const relogio = criarRelogioSeguro(campo('agora', null), () => Date.now());
   const agora = () => relogio() ?? 0;
   // Retry so vale funcao de verdade: onRetry 'false'/1 (truthy) era
   // chamado cru no clique e lancava TypeError, matando justamente
   // o "Tentar de novo" da tela de erro. Malformado cai no reload
   // padrao, como omitido (mesma regua dos callbacks da pausa/ajuda).
-  const aoRetry = typeof opcoes.onRetry === 'function'
-    ? opcoes.onRetry : () => globalThis.location?.reload?.();
-  const avisoAposMs = typeof opcoes.avisoAposMs === 'number'
-    && Number.isFinite(opcoes.avisoAposMs) && opcoes.avisoAposMs > 0
-    && opcoes.avisoAposMs <= TIMEOUT_MAX_MS ? opcoes.avisoAposMs : 20000;
-  const timeoutOverrideMs = resolverTimeoutOverride(opcoes.timeoutMs, 'timeoutMs (override ?bootTimeoutMs=)');
+  const onRetryBruto = campo('onRetry', null);
+  const aoRetry = typeof onRetryBruto === 'function'
+    ? onRetryBruto : () => globalThis.location?.reload?.();
+  const avisoBruto = campo('avisoAposMs', null);
+  const avisoAposMs = typeof avisoBruto === 'number'
+    && Number.isFinite(avisoBruto) && avisoBruto > 0
+    && avisoBruto <= TIMEOUT_MAX_MS ? avisoBruto : 20000;
+  const timeoutOverrideMs = resolverTimeoutOverride(campo('timeoutMs', null), 'timeoutMs (override ?bootTimeoutMs=)');
+  const onChangeBruto = campo('onChange', null);
+  const timerBruto = campo('timer', undefined);
+  const capturarErrosBruto = campo('capturarErrosGlobais', undefined);
   const estado = {
     status: 'carregando',
     etapa: null,
@@ -279,9 +390,9 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
   // continua valendo (compatibilidade), mas nao e mais necessario.
   const assinantes = new Set();
   function notificar() {
-    if (!assinantes.size && typeof opcoes.onChange !== 'function') return;
+    if (!assinantes.size && typeof onChangeBruto !== 'function') return;
     const snap = api.snapshot();
-    try { opcoes.onChange?.(snap); } catch { /* assinante nao derruba o boot */ }
+    try { onChangeBruto?.(snap); } catch { /* assinante nao derruba o boot */ }
     for (const fn of [...assinantes]) { try { fn(snap); } catch { /* idem */ } }
   }
   // Execucoes podem se sobrepor (etapas em paralelo): conjunto, nao
@@ -307,18 +418,31 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
     } : null;
   }
   let ultimoProgressoCidade = -1;
+  // Ultima declaracao de etapa (id+detalhe), declaracoes ja vistas
+  // e maior fracao ja vista por etapa: repetir declaracao sem
+  // fracao maior nao e progresso (ver etapa()). O conjunto tem teto
+  // como o historico: detalhe unico em loop nao infla a memoria do
+  // boot, e o ciclo curto (alternar A/B) segue dentro dele.
+  let ultimaDeclaracaoEtapa = null;
+  const declaracoesEtapaVistas = new Set();
+  const maiorFracaoPorEtapa = new Map();
   let fetchOriginalGlobal = null;
   let fetchWrapperGlobal = null;
   function instalarWrapperFetch() {
     if (fetchWrapperGlobal || typeof globalThis.fetch !== 'function') return;
     fetchOriginalGlobal = globalThis.fetch;
     fetchWrapperGlobal = (entrada, init = {}) => {
-      // Fetch com signal no init ja tem dono/prazo (prefetch de outra
-      // etapa via fetchComSinal): somar o signal da etapa em voo
-      // fazia o timeout dela abortar download alheio — timeout de
-      // npc derrubava o prefetch de curbs/crossings, que degradava
-      // nomeado sem o prazo dele estourar.
-      if (init?.signal) return fetchOriginalGlobal(entrada, init);
+      // Fetch com signal DE VERDADE no init ja tem dono/prazo
+      // (prefetch de outra etapa via fetchComSinal): somar o signal
+      // da etapa em voo fazia o timeout dela abortar download
+      // alheio — timeout de npc derrubava o prefetch de
+      // curbs/crossings, que degradava nomeado sem o prazo dele
+      // estourar. Signal falso/ilegivel no init nao e dono (regua
+      // acima): desviar por qualquer truthy deixava esse fetch
+      // fora do abort do prazo, ao contrario do fetchComSinal.
+      if (sinalRealFetch(lerSignalFetch(init))) {
+        return fetchOriginalGlobal(entrada, init);
+      }
       const sinais = [...execucoesAtivas]
         .map((e) => e.controller?.signal).filter(Boolean);
       // Request sempre traz signal (padrao ou do loader, ex.:
@@ -329,14 +453,13 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       // apos o erro. Combina o signal do Request com o da etapa:
       // aborta quem disparar primeiro, sem perder o do loader.
       // Request ja abortado nao ressuscita com o signal da etapa.
-      const sinalEntrada = entrada?.signal;
-      if (sinalEntrada?.aborted) return fetchOriginalGlobal(entrada, init);
-      if (sinalEntrada && typeof sinalEntrada.addEventListener === 'function') {
+      const sinalEntrada = lerSignalFetch(entrada);
+      if (sinalRealFetch(sinalEntrada)) {
+        if (sinalEntrada.aborted) return fetchOriginalGlobal(entrada, init);
         sinais.push(sinalEntrada);
       }
-      const sinal = sinais.length > 1 && typeof AbortSignal !== 'undefined' && AbortSignal.any
-        ? AbortSignal.any(sinais) : sinais[0];
-      return fetchOriginalGlobal(entrada, { ...init, signal: sinal });
+      return fetchOriginalGlobal(entrada,
+        copiarInitFetch(init, combinarSinaisFetch(sinais)));
     };
     globalThis.fetch = fetchWrapperGlobal;
   }
@@ -397,12 +520,12 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
     const segundos = Math.max(0, Math.round((agora() - estado.iniciadoEm) / 1000));
     mexerClasse(elemento, 'toggle', 'boot-erro', estado.status === 'erro');
     if (estado.status === 'erro' && estado.erro) {
-      elemento.innerHTML =
+      escreverCampo(elemento, 'innerHTML',
         `<div class="boot-titulo" data-testid="boot-erro-titulo">${escaparHtml(estado.erro.titulo)}</div>` +
         `<div class="boot-etapa">Parou em: ${escaparHtml(estado.rotulo)}${estado.detalhe ? ` · ${escaparHtml(estado.detalhe)}` : ''} · ${segundos}s</div>` +
         `<div class="boot-dica">${escaparHtml(estado.erro.dica)}</div>` +
         `<pre class="boot-mensagem">${escaparHtml(estado.erro.mensagem)}</pre>` +
-        `<button type="button" class="boot-retry" data-boot-retry="1">Tentar de novo</button>`;
+        `<button type="button" class="boot-retry" data-boot-retry="1">Tentar de novo</button>`);
       definirAtributo(elemento, 'role', 'alert');
       return;
     }
@@ -413,11 +536,11 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
     // (telaInicio.js, fonte unica dos anuncios). So o erro e alert.
     removerAtributo(elemento, 'role');
     removerAtributo(elemento, 'aria-live');
-    elemento.innerHTML =
+    escreverCampo(elemento, 'innerHTML',
       `<div class="boot-titulo">Carregando Bay of All Saints…</div>` +
       `<div class="boot-etapa" data-testid="boot-etapa">${escaparHtml(estado.rotulo)}${estado.detalhe ? ` · ${escaparHtml(estado.detalhe)}` : ''}</div>` +
       `<div class="boot-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct ?? 0}"><span style="width:${pct ?? 0}%"></span></div>` +
-      `<div class="boot-meta">${pct == null ? '' : `${pct}% · `}${segundos}s${estado.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ''}</div>`;
+      `<div class="boot-meta">${pct == null ? '' : `${pct}% · `}${segundos}s${estado.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ''}</div>`);
   }
 
   function pararTimer() {
@@ -442,15 +565,57 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       // de contexto WebGL saem do erro; pronto() nao apaga falhar.
       if (estado.status === 'erro') return api.snapshot();
       const conhecida = ETAPAS_BOOT.find((etapa) => etapa.id === id);
-      estado.status = 'carregando';
-      estado.etapa = id;
-      estado.rotulo = conhecida?.rotulo ?? String(id);
       // Detalhe so texto: objeto cru imprimia "[object Object]" no
       // loading e no menu que espelha o snapshot, e detalhe circular
       // quebrava o JSON do snapshot de diagnostico. Nao-texto vale
       // sem detalhe declarado, como omitido (cobre o detalhe que
       // executar() repassa das opcoes da etapa).
-      estado.detalhe = typeof detalhe === 'string' ? detalhe : null;
+      const detalheNorm = typeof detalhe === 'string' ? detalhe : null;
+      const fracao = fracaoEtapaValida(fracaoEtapa);
+      // Repetir declaracao ja vista (mesma etapa+detalhe, fracao sem
+      // avancar alem da maior ja vista) nao e progresso: renovava o
+      // prazo sem progresso da execucao e resetava o atraso a cada
+      // chamada — loader travado repetindo a etapa em loop mantinha
+      // o boot pendurado p/ sempre, sem timeout nomeado nem aviso
+      // de demora (mesma regra do progressoCidade repetido, que ja
+      // nao renova). Alternar entre duas declaracoes ja vistas
+      // (detalhe A/B ou etapa cidade/costa) furava a regra olhando
+      // so a ultima: nenhuma das duas e nova, entao o conjunto de
+      // vistas decide, nao a ultima. Declaracao nova (detalhe
+      // inedito ou fracao maior) segue valendo exata; a repetida so
+      // atualiza o rotulo vigente, sem renovar prazo/atraso nem
+      // entrar no historico de novo.
+      const chaveDeclaracao = JSON.stringify([id, detalheNorm]);
+      const repetidaSemAvanco = declaracoesEtapaVistas.has(chaveDeclaracao)
+        && fracao <= (maiorFracaoPorEtapa.get(id) ?? 0);
+      if (repetidaSemAvanco
+        && ultimaDeclaracaoEtapa?.id === id
+        && ultimaDeclaracaoEtapa.detalhe === detalheNorm) {
+        return api.snapshot();
+      }
+      if (!declaracoesEtapaVistas.has(chaveDeclaracao)) {
+        if (declaracoesEtapaVistas.size >= 1000) {
+          declaracoesEtapaVistas.delete(
+            declaracoesEtapaVistas.values().next().value);
+        }
+        declaracoesEtapaVistas.add(chaveDeclaracao);
+      }
+      ultimaDeclaracaoEtapa = { id, detalhe: detalheNorm };
+      if (repetidaSemAvanco) {
+        estado.etapa = id;
+        estado.rotulo = conhecida?.rotulo ?? String(id);
+        estado.detalhe = detalheNorm;
+        mexerClasse(elemento, 'remove', 'hidden');
+        render();
+        notificar();
+        return api.snapshot();
+      }
+      maiorFracaoPorEtapa.set(id,
+        Math.max(maiorFracaoPorEtapa.get(id) ?? 0, fracao));
+      estado.status = 'carregando';
+      estado.etapa = id;
+      estado.rotulo = conhecida?.rotulo ?? String(id);
+      estado.detalhe = detalheNorm;
       const progresso = progressoPonderado(id, fracaoEtapa);
       // Progresso nunca anda para trás dentro do mesmo boot.
       if (progresso != null) estado.progresso = Math.max(estado.progresso ?? 0, progresso);
@@ -490,7 +655,7 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       if (disposed || estado.status !== 'carregando') {
         const rejeitada = Promise.reject(new Error(disposed
           ? 'bootScreen descartado (dispose): prefetch nao iniciado'
-          : `bootScreen: prefetch "${id}" nao iniciado: boot ja ${estado.status}`));
+          : `bootScreen: prefetch "${rotuloIdBoot(id)}" nao iniciado: boot ja ${estado.status}`));
         rejeitada.catch(() => {});
         return rejeitada;
       }
@@ -514,15 +679,10 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
         // e ressuscitava Request ja abortado pelo loader, alem de o
         // abort do manager nao derrubar o download do prefetch —
         // mesma regra do wrapper de fetch da etapa acima.
-        const sinais = [controller?.signal, init?.signal].filter(Boolean);
-        const sinalEntrada = entrada?.signal;
-        if (sinalEntrada && typeof sinalEntrada.addEventListener === 'function'
-          && !sinais.includes(sinalEntrada)) {
-          sinais.push(sinalEntrada);
-        }
-        const sinal = sinais.length > 1 && typeof AbortSignal !== 'undefined' && AbortSignal.any
-          ? AbortSignal.any(sinais) : sinais[0];
-        return globalThis.fetch(entrada, { ...init, signal: sinal });
+        const sinais = [controller?.signal, lerSignalFetch(init),
+          lerSignalFetch(entrada)];
+        return globalThis.fetch(entrada,
+          copiarInitFetch(init, combinarSinaisFetch(sinais)));
       };
       // iniciar so roda no microtask: falhar/pronto/dispose sincrono
       // logo apos o prefetch (antes do microtask) abortava o signal,
@@ -534,7 +694,7 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
         if (disposed || estado.status !== 'carregando') {
           throw new Error(disposed
             ? 'bootScreen descartado (dispose): prefetch nao iniciado'
-            : `bootScreen: prefetch "${id}" nao iniciado: boot ja ${estado.status}`);
+            : `bootScreen: prefetch "${rotuloIdBoot(id)}" nao iniciado: boot ja ${estado.status}`);
         }
         return iniciar(fetchComSinal, controller?.signal ?? null);
       });
@@ -559,26 +719,32 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
     async executar(id, tarefa, opcoesEtapa = {}) {
       if (disposed) throw new Error('bootScreen descartado (dispose): etapa nao executada');
       if (estado.status !== 'carregando') {
-        throw new Error(`bootScreen: etapa "${id}" nao executada: boot ja ${estado.status}`);
+        throw new Error(`bootScreen: etapa "${rotuloIdBoot(id)}" nao executada: boot ja ${estado.status}`);
       }
       const conhecida = ETAPAS_BOOT.find((etapa) => etapa.id === id);
-      if (!conhecida) throw new Error(`bootScreen: etapa desconhecida "${id}" (fora de ETAPAS_BOOT)`);
+      if (!conhecida) throw new Error(`bootScreen: etapa desconhecida "${rotuloIdBoot(id)}" (fora de ETAPAS_BOOT)`);
       // Opcoes da etapa malformadas (null/array/primitivo) sao {}
       // como na fronteira de criacao: null lancava TypeError cru
       // lendo timeoutMs, sem rodar a tarefa nem marcar a etapa.
-      const opcoes = opcoesEtapa && typeof opcoesEtapa === 'object' && !Array.isArray(opcoesEtapa)
-        ? opcoesEtapa : {};
-      const timeoutMs = resolverTimeoutOverride(opcoes.timeoutMs, `timeoutMs da etapa "${id}"`)
+      const opcoes = objetoOpcoes(opcoesEtapa);
+      const timeoutMs = resolverTimeoutOverride(campoOpcoes(opcoes, 'timeoutMs', null), `timeoutMs da etapa "${id}"`)
         ?? timeoutOverrideMs ?? conhecida?.timeoutMs ?? null;
-      api.etapa(id, opcoes.detalhe ?? null);
+      api.etapa(id, campoOpcoes(opcoes, 'detalhe', null) ?? null);
       // etapa() notifica assinantes (menu/smoke): quem fecha o boot
       // nessa notificacao (falhar/pronto/dispose) nao pode ver a
       // tarefa nascer depois do terminal — a admissao do inicio do
       // executar ja tinha passado. Mesma regra do prefetch acima.
       if (disposed) throw new Error('bootScreen descartado (dispose): etapa nao executada');
       if (estado.status !== 'carregando') {
-        throw new Error(`bootScreen: etapa "${id}" nao executada: boot ja ${estado.status}`);
+        throw new Error(`bootScreen: etapa "${rotuloIdBoot(id)}" nao executada: boot ja ${estado.status}`);
       }
+      // Admissao de execucao nova e atividade do boot mesmo quando a
+      // declaracao da etapa ja foi vista (reexecutar a mesma etapa):
+      // sem ancorar aqui, o atraso contava da declaracao antiga e o
+      // aviso nascia aceso numa execucao que acabou de comecar. O
+      // prazo sem progresso da execucao segue o dela, abaixo.
+      estado.atualizadoEm = agora();
+      estado.atrasado = false;
       if (!timeoutMs) return typeof tarefa === 'function' ? tarefa(null) : tarefa;
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const erroTimeout = new BootTimeoutError(id, conhecida?.rotulo ?? String(id), timeoutMs);
@@ -780,17 +946,22 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
 
   const aoClicarRetry = (evento) => {
     // Handler enfileirado apos o dispose nao recarrega a pagina.
-    if (!disposed && lerDataset(evento?.target, 'bootRetry')) aoRetry();
+    // Alvo fotografado protegido (campoEvento, SSOT das telas):
+    // getter hostil em target lancava no handler em vez de valer
+    // clique sem retry declarado, como nos handlers da pausa/ajuda.
+    const alvo = campoEvento(evento, 'target');
+    if (!disposed && alvo !== CAMPO_ILEGIVEL
+      && lerDataset(alvo, 'bootRetry')) aoRetry();
   };
   ligarOuvinte(elemento, 'click', aoClicarRetry);
-  if (ligadoPorPadrao(opcoes.timer) && typeof setInterval === 'function') {
+  if (ligadoPorPadrao(timerBruto) && typeof setInterval === 'function') {
     timer = setInterval(() => api.verificarAtraso(), 1000);
     timer?.unref?.();
   }
   // Rede de seguranca: erro fora do try do boot (animate, tecla, promise
   // solta) nao pode morrer so no console. Carregando -> tela de erro;
   // ja pronto -> registra no snapshot sem derrubar o jogo.
-  if (ligadoPorPadrao(opcoes.capturarErrosGlobais) && typeof globalThis.addEventListener === 'function') {
+  if (ligadoPorPadrao(capturarErrosBruto) && typeof globalThis.addEventListener === 'function') {
     const registrar = (erro) => {
       if (disposed) return;
       let e;
@@ -799,8 +970,22 @@ export function createBootScreen(elemento, opcoesBrutas = {}) {
       if (estado.status === 'carregando') api.falhar(e);
       else if (!estado.erroRuntime) registrarErroRuntime(e);
     };
-    aoErroGlobal = (evento) => registrar(evento?.error ?? evento?.message);
-    aoRejeicaoGlobal = (evento) => registrar(evento?.reason);
+    // Campos do evento fotografados protegidos (campoEvento):
+    // getter hostil em error/message/reason lancava DENTRO do
+    // handler global e o erro original se perdia sem registro —
+    // justamente a rede de seguranca. Ilegivel vale ausente: erro
+    // ilegivel cai p/ a message sa ao lado, e sem nenhum dos dois
+    // registra o generico declarado em vez de sumir.
+    aoErroGlobal = (evento) => {
+      const erro = campoEvento(evento, 'error');
+      if (erro !== CAMPO_ILEGIVEL && erro != null) { registrar(erro); return; }
+      const mensagem = campoEvento(evento, 'message');
+      registrar(mensagem === CAMPO_ILEGIVEL ? undefined : mensagem);
+    };
+    aoRejeicaoGlobal = (evento) => {
+      const motivo = campoEvento(evento, 'reason');
+      registrar(motivo === CAMPO_ILEGIVEL ? undefined : motivo);
+    };
     globalThis.addEventListener('error', aoErroGlobal);
     globalThis.addEventListener('unhandledrejection', aoRejeicaoGlobal);
   }

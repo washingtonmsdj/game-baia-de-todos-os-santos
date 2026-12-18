@@ -19,13 +19,96 @@ export const COORD_MAX_M = 50000;
 // então [0, , 0] passava como ponto válido e quad/grade com vértice
 // faltando lançava TypeError no cálculo de área em vez de reprovar
 // nomeado nos validadores de travessia/meio-fio.
-export const pontoValido3 = (p) => Array.isArray(p) && p.length === 3 &&
-  [0, 1, 2].every((i) => Number.isFinite(p[i]) && Math.abs(p[i]) <= COORD_MAX_M);
+// Leitura protegida de dado externo (doc de meio-fio/travessia):
+// getter hostil/mutante ou proxy revogado lançava o erro cru nos
+// validadores e o quad mutante validava um Y e entregava outro ao
+// colisor/visual. Campo ilegível vale a sentinela (reprova nomeado
+// rio abaixo); a fotografia é lida uma única vez, campo a campo.
+export const CAMPO_ILEGIVEL = Symbol('campo-ilegivel');
+export function lerCampo(obj, chave) {
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function'))
+    return undefined;
+  try { return obj[chave]; } catch { return CAMPO_ILEGIVEL; }
+}
+export function ehLista(v) {
+  try { return Array.isArray(v); } catch { return false; }
+}
+// Teto de contagem da fotografia (mesma régua das listas irmãs de
+// janelas/colisão/coastline): lista esparsa/proxy com length de
+// dezenas de milhões travava o boot fotografando buraco a buraco
+// (~18 s p/ 50 milhões) em vez de reprovar nomeado. É teto de
+// sanidade do dado, não de qualidade: a maior lista real do tema
+// tem ~30 mil itens (indices das ruas) e cidade maior escala por
+// mais setores no streaming, em qualquer tier — GTX 750 é piso,
+// não teto. Acima do teto vale sentinela, nunca truncar em
+// silêncio (aprovaria geometria pela metade).
+export const LISTA_GEOMETRIA_MAX = 1_000_000;
+// Cópia por índice (buraco/hostil vale sentinela); não-lista volta
+// como veio p/ o validador reprovar nomeado pelo tipo.
+export function itensLista(lista) {
+  if (!ehLista(lista)) return lista;
+  const n = lerCampo(lista, 'length');
+  if (!Number.isInteger(n) || n < 0 || n > LISTA_GEOMETRIA_MAX)
+    return CAMPO_ILEGIVEL;
+  const copia = new Array(n);
+  for (let i = 0; i < n; i++) copia[i] = lerCampo(lista, i);
+  return copia;
+}
+// Pontos [[x,y,z],...] fotografados: null/undefined preservados
+// (cadeia ?? dos consumidores), não-lista presente vale sentinela
+// (não cai no fallback), ponto fora de 3/coordenada ilegível idem.
+export function fotografarPontos3(lista) {
+  if (lista == null) return lista;
+  if (!ehLista(lista)) return CAMPO_ILEGIVEL;
+  const itens = itensLista(lista);
+  if (!ehLista(itens)) return itens;
+  return itens.map((p) => {
+    if (!ehLista(p) || lerCampo(p, 'length') !== 3) return CAMPO_ILEGIVEL;
+    return [lerCampo(p, 0), lerCampo(p, 1), lerCampo(p, 2)];
+  });
+}
+// Fotografia do config de colisão (ruas/costa): spread cru
+// lançava em getter hostil — inclusive chave desconhecida —, lista
+// string iterava caractere a caractere inventando superfícies e
+// elemento null derrubava o aplicar inteiro. Campo ilegível vale
+// ausente, lista só vale array (elemento não-objeto/hostil sai) e a
+// lista sai da fotografia, sem reler o config mutante.
+export function fotografarConfigColisao(config) {
+  const foto = {};
+  if (config && typeof config === 'object' && !ehLista(config)) {
+    let chaves = [];
+    try { chaves = Object.keys(config); } catch { chaves = []; }
+    for (const k of chaves) {
+      const valor = lerCampo(config, k);
+      if (valor !== CAMPO_ILEGIVEL) foto[k] = valor;
+    }
+  }
+  const lista = (k) => {
+    const itens = ehLista(foto[k]) ? itensLista(foto[k]) : [];
+    return ehLista(itens)
+      ? itens.filter((e) => e && typeof e === 'object') : [];
+  };
+  return {foto, lista};
+}
+export function fotografarIndices(indices) {
+  if (indices == null) return indices;
+  if (!ehLista(indices)) return CAMPO_ILEGIVEL;
+  return itensLista(indices);
+}
+
+export const pontoValido3 = (p) => ehLista(p) && lerCampo(p, 'length') === 3 &&
+  [0, 1, 2].every((i) => {
+    const v = lerCampo(p, i);
+    return Number.isFinite(v) && Math.abs(v) <= COORD_MAX_M;
+  });
 
 export function pontosValidos3(lista) {
-  if (!Array.isArray(lista)) return false;
-  for (let i = 0; i < lista.length; i++)
-    if (!pontoValido3(lista[i])) return false;
+  if (!ehLista(lista)) return false;
+  const n = lerCampo(lista, 'length');
+  if (!Number.isInteger(n) || n < 0 || n > LISTA_GEOMETRIA_MAX)
+    return false;
+  for (let i = 0; i < n; i++)
+    if (!pontoValido3(lerCampo(lista, i))) return false;
   return true;
 }
 

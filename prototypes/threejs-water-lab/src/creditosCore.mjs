@@ -4,6 +4,11 @@
 // duplicado em superfície de UI. `fonteId` casa com
 // docs/references/SOURCE_REGISTRY.json — o teste test-creditos.mjs falha
 // se fonte de produção com attribution_required ficar sem linha aqui.
+import { escaparHtml } from './erroCore.mjs';
+
+// Re-export: o escape mora no nucleo puro (erroCore, SSOT das
+// telas); quem ja importava daqui segue importando daqui.
+export { escaparHtml };
 
 export const CREDITOS = [
   {
@@ -55,6 +60,12 @@ export const CREDITOS = [
         url: 'https://threejs.org',
       },
       {
+        fonteId: 'aleph-tool',
+        nome: 'Aleph (Belluxx/Aleph)',
+        texto: 'Ferramenta de aquisição de referência geográfica e proveniência, sob licença MIT; a licença cobre o software, não os dados obtidos de serviços externos.',
+        url: 'https://github.com/Belluxx/Aleph',
+      },
+      {
         fonteId: 'rapier3d-compat',
         nome: 'Rapier (@dimforge/rapier3d-compat 0.17.3)',
         texto: 'Física, sob Apache License 2.0 (Apache-2.0; vendor/rapier3d-compat/LICENSE e NOTICE), com patch local documentado em vendor/rapier3d-compat/PATCH-LOCAL.md.',
@@ -98,6 +109,18 @@ export const CREDITOS = [
   },
 ];
 
+// Congelado fundo (mesma régua dos vocabulários ajuda/boot/menu):
+// importador mutando seção/linha reescrevia atribuição e licença
+// no menu, na ajuda e no CREDITS.txt gerado — inclusive trocando
+// a URL de crédito por esquema clicável fora do declarado
+// (javascript:) ou duplicando fonteId p/ o gate de licenças.
+for (const secao of CREDITOS) {
+  for (const linha of secao.linhas) Object.freeze(linha);
+  Object.freeze(secao.linhas);
+  Object.freeze(secao);
+}
+Object.freeze(CREDITOS);
+
 export function creditosFonteIds() {
   return CREDITOS.flatMap((s) => s.linhas.map((l) => l.fonteId).filter(Boolean));
 }
@@ -115,28 +138,27 @@ export function creditosTextoPlano() {
   return partes.join('\n') + '\n';
 }
 
-export function escaparHtml(valor) {
-  return String(valor)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 // HTML escapado por construção: nenhum campo entra cru. `escapar` é
 // injetável para reaproveitar o escape da superfície que renderiza.
 // Link externo abre em nova aba: créditos moram em modal do menu/
 // ajuda e navegar na mesma aba descartava a sessão do jogo (boot,
-// posição e estado em memória) por um clique de consulta.
+// posição e estado em memória) por um clique de consulta. O texto
+// visível segue a URL (atribuição transparente), mas o nome
+// acessível diz de quem é o site e avisa a nova aba — sem isso o
+// leitor de tela anunciava a URL crua e a troca de aba era surpresa.
 export function creditosHtml(escapar = escaparHtml) {
+  // Escape injetado só vale função de verdade: null/'false'/1
+  // (truthy ou não) lançava TypeError no render dos créditos do
+  // menu/ajuda em vez de cair no escape padrão declarado — mesma
+  // régua dos callbacks das telas. Função real segue valendo exata.
+  const escaparSeguro = typeof escapar === 'function' ? escapar : escaparHtml;
   return CREDITOS.map((secao) => {
     const itens = secao.linhas.map((linha) => {
       const link = linha.url
-        ? ` <a href="${escapar(linha.url)}" target="_blank" rel="noopener noreferrer">${escapar(linha.url)}</a>`
+        ? ` <a href="${escaparSeguro(linha.url)}" target="_blank" rel="noopener noreferrer" aria-label="Site de ${escaparSeguro(linha.nome)} (abre em nova aba)">${escaparSeguro(linha.url)}</a>`
         : '';
-      return `<li><strong>${escapar(linha.nome)}:</strong> ${escapar(linha.texto)}${link}</li>`;
+      return `<li><strong>${escaparSeguro(linha.nome)}:</strong> ${escaparSeguro(linha.texto)}${link}</li>`;
     }).join('');
-    return `<section><h3>${escapar(secao.titulo)}</h3><ul>${itens}</ul></section>`;
+    return `<section><h3>${escaparSeguro(secao.titulo)}</h3><ul>${itens}</ul></section>`;
   }).join('');
 }

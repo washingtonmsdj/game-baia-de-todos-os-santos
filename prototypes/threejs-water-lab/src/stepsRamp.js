@@ -13,8 +13,55 @@
 // switchback ou rampa de verdade), nunca snap fictício.
 import { COORD_MAX_M } from './geometriaQuadCore.mjs';
 
-export const STEPS_ROLES = new Set(['steps', 'escada', 'stairs']);
+// Vocabulário público congelado + Set privado decidindo (mesma régua
+// de lateralCollision/streamingGate): Set exportado mutável deixava
+// importador apagar 'steps' e somar 'terrain' — escada passava crua
+// degrau a degrau e terreno virava rampa, em silêncio, p/ todo mundo.
+export const STEPS_ROLES = Object.freeze(['steps', 'escada', 'stairs']);
+const ROLES_ESCADA = new Set(STEPS_ROLES);
 export const MAX_SLOPE_DEG = 45; // = maxSlopeClimb do controlador Rapier
+
+// Fotografia protegida da fronteira, campo a campo e uma única vez
+// (mesma régua dos núcleos irmãos de suporte/lateral): opções
+// null/hostis lançavam na desestruturação, getter hostil em
+// role/positions derrubava a conversão inteira (inclusive a mesh sã
+// ao lado), getter mutante validava um dado e a rampa usava outro, e
+// surfaces string iterava caractere a caractere inventando
+// superfícies. Campo ilegível vale ausente/padrão declarado dele;
+// são ao lado segue valendo; o fotografado é o usado.
+const ILEGIVEL = Symbol('campo-ilegivel');
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL; }
+};
+const texto = (v) => (typeof v === 'string' && v.length ? v : null);
+const identidade = (v) => texto(v) ?? (Number.isFinite(v) ? v : null);
+function fotografarArray(v, aceitaView = true) {
+  let ehLista = false;
+  try {
+    ehLista = Array.isArray(v) || (aceitaView &&
+      ArrayBuffer.isView(v) && !(v instanceof DataView));
+  } catch { ehLista = false; }
+  if (!ehLista) return null;
+  const n = ler(v, 'length');
+  if (!Number.isInteger(n) || n < 0) return null;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const item = ler(v, i);
+    out[i] = item === ILEGIVEL ? undefined : item;
+  }
+  return out;
+}
+function fotografarMesh(mesh) {
+  if (!mesh || (typeof mesh !== 'object' && typeof mesh !== 'function'))
+    return { id: null, role: null, positions: [], indices: [] };
+  return {
+    id: identidade(ler(mesh, 'id')) ??
+      identidade(ler(mesh, 'sourceObject')),
+    role: texto(ler(mesh, 'role')),
+    positions: fotografarArray(ler(mesh, 'positions')) ?? [],
+    indices: fotografarArray(ler(mesh, 'indices')) ?? [],
+  };
+}
 
 // Plano da rampa: direção principal XZ dos centroides por nível de piso +
 // regressão y ao longo dessa direção. Centroides por nível (não vértices)
@@ -61,8 +108,12 @@ function fitRampPlane(treadVertices) {
   return { a, b, c };
 }
 
-export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
-  const p = mesh?.positions || [], idx = mesh?.indices || [];
+export function stepsToRamp(mesh, opcoes) {
+  const foto = fotografarMesh(mesh);
+  const p = foto.positions, idx = foto.indices;
+  const maxSlopeLido = ler(opcoes, 'maxSlopeDeg');
+  const maxSlopeDeg = maxSlopeLido === ILEGIVEL || maxSlopeLido === undefined
+    ? MAX_SLOPE_DEG : maxSlopeLido;
   // Limite de subida fora do domínio (Infinity/NaN/negativo) não
   // autoriza escada íngreme: nunca subível, rampa ainda colide.
   const limiteSubidaDeg = Number.isFinite(maxSlopeDeg) &&
@@ -93,8 +144,8 @@ export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
     // id da mesh no report: sem ele o snapshot/smoke nao nomeia a escada
     // nao-subivel (C7) e reports do mesmo setor se sobrescreviam por
     // posicao no mapa do urbanWorld.
-    id: mesh?.id ?? mesh?.sourceObject ?? null,
-    role: mesh?.role || 'steps', inputTriangles: Math.floor(idx.length / 3),
+    id: foto.id,
+    role: foto.role || 'steps', inputTriangles: Math.floor(idx.length / 3),
     riserTrianglesRemoved: 0, invalidTrianglesRemoved,
     rampTriangles: 0, slopeDeg: null,
     climbable: false, maxDeviation: null, heightRange: null,
@@ -130,7 +181,7 @@ export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
   });
   return {
     mesh: report.rampTriangles
-      ? { role: 'steps-ramp', sourceRole: mesh.role, positions, indices }
+      ? { role: 'steps-ramp', sourceRole: foto.role, positions, indices }
       : null,
     report,
   };
@@ -140,8 +191,30 @@ export function stepsToRamp(mesh, { maxSlopeDeg = MAX_SLOPE_DEG } = {}) {
 // Mesh steps degenerada é descartada com relatório (nunca collider quebrado).
 export function collisionSurfaces(surfaces, options) {
   const out = [], reports = [];
-  for (const mesh of surfaces || []) {
-    if (!STEPS_ROLES.has(mesh?.role)) { out.push(mesh); continue; }
+  // Só array é lista de superfícies: string iterava caractere a
+  // caractere e cada letra virava "superfície" intacta rumo ao
+  // Rapier. Elemento ilegível vale ausente; role ilegível não prova
+  // nem escada nem chão são — a mesh sai com relatório nomeado em
+  // vez de viajar crua e derrubar serialização/Rapier rio abaixo,
+  // sem derrubar a mesh sã ao lado.
+  const lista = fotografarArray(surfaces, false) ?? [];
+  for (const mesh of lista) {
+    if (mesh === undefined) continue;
+    const roleLido = (mesh && (typeof mesh === 'object' ||
+      typeof mesh === 'function')) ? ler(mesh, 'role') : null;
+    if (roleLido === ILEGIVEL) {
+      reports.push({
+        id: identidade(ler(mesh, 'id')) ??
+          identidade(ler(mesh, 'sourceObject')),
+        role: null, inputTriangles: 0, riserTrianglesRemoved: 0,
+        invalidTrianglesRemoved: 0, rampTriangles: 0, slopeDeg: null,
+        climbable: false, deviationOk: false, maxDeviation: null,
+        heightRange: null, error: 'role-ilegivel',
+      });
+      continue;
+    }
+    const role = texto(roleLido);
+    if (!ROLES_ESCADA.has(role)) { out.push(mesh); continue; }
     const { mesh: ramp, report } = stepsToRamp(mesh, options);
     reports.push(report);
     if (ramp) out.push(ramp);

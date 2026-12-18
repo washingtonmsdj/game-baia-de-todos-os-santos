@@ -18,10 +18,14 @@ import { loadSettings, normalizeSettings, numeroValido, paramsDaBuscaUrl, QUALID
 import { climaValido } from './clima.js';
 import { CAMERA_KEY, MODOS, ROTULOS_MODO_CAMERA, modoPorNome } from './cameraVocabulario.js';
 import { creditosHtml } from './creditosCore.mjs';
-import { prenderTabDialogo, ligarOuvinte, desligarOuvinte, definirAtributo, mexerClasse } from './dialogoFoco.js';
+import { prenderTabDialogo, ligarOuvinte, desligarOuvinte, definirAtributo, mexerClasse, objetoOpcoes, listaOpcoes, campoOpcoes, campoEvento, CAMPO_ILEGIVEL, impedirEvento, consultarElemento, escreverCampo, documentoElemento, elementoAtivo, focarElemento, gravarStorageConferido } from './dialogoFoco.js';
 import { criarRelogioSeguro, mensagemDeErro } from './bootScreen.js';
+import { parseJsonEstrito } from './runtime/jsonEstrito.mjs';
+import { lerResumoMissao, RESUMO_KEY, tetoPontosRecorde } from './objetivoTutorial.js';
 
-export const DICAS_MENU = [
+// Congeladas (mesma regua dos vocabularios clima/camera):
+// importador mutando dica/marco/opcao mudava o menu em silencio.
+export const DICAS_MENU = Object.freeze([
   'A camera comeca de cima (top-down): a roda do mouse da zoom e a tecla C alterna para terceira e primeira pessoa.',
   'Pegue o pacote, desca a pe ate o Elevador Lacerda, entregue no Mercado Modelo e volte ao Inicio — o relogio conta.',
   'Atravesse na faixa e espere o sinal de pedestres; os carros cedem a quem ja esta atravessando.',
@@ -29,12 +33,14 @@ export const DICAS_MENU = [
   'M abre o minimapa da rede inteira, B a bussola de marcos e O o objetivo.',
   'H mostra todos os controles; Esc abre a pausa com qualidade, FOV e sensibilidade.',
   'A rede de ruas segue o tracado real da area do jogo (candidata, em prova) — chao sem queda e o gate.',
-];
+]);
 
 export function decidirAutostart(entradaBruta = {}) {
-  const { search = '', webdriver = false } =
-    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
-      ? entradaBruta : {};
+  // Getter hostil na entrada nao derruba a decisao (chamada no boot
+  // do main): campo ilegivel vale o padrao dele, o sao ao lado vale.
+  const entrada = objetoOpcoes(entradaBruta);
+  const search = campoOpcoes(entrada, 'search', '');
+  const webdriver = campoOpcoes(entrada, 'webdriver', false);
   const params = paramsDaBuscaUrl(search);
   if (params.get('menu') === '1') return { autostart: false, motivo: 'menu-forcado' };
   if (params.get('autostart') === '1' || params.get('menu') === '0') {
@@ -85,7 +91,10 @@ export function estadoMenu(bootStatus, clicouJogar, autostart) {
 // ausente e o render cai nos fallbacks declarados. Getter que lanca
 // num campo nao apaga os demais.
 function normalizarBootSnap(bruto) {
-  if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return null;
+  // objetoOpcoes (SSOT telas) com identidade: array/primitivo/
+  // proxy revogado nao e snapshot — o Array.isArray cru lancava
+  // no revogado e derrubava a tela de recuperacao.
+  if (objetoOpcoes(bruto) !== bruto) return null;
   const campo = (objeto, chave) => {
     try { return objeto[chave]; } catch { return undefined; }
   };
@@ -93,7 +102,7 @@ function normalizarBootSnap(bruto) {
   const status = campo(bruto, 'status');
   const progresso = campo(bruto, 'progresso');
   const erroBruto = campo(bruto, 'erro');
-  const erro = erroBruto && typeof erroBruto === 'object' && !Array.isArray(erroBruto)
+  const erro = objetoOpcoes(erroBruto) === erroBruto
     ? {
       titulo: texto(campo(erroBruto, 'titulo')),
       dica: texto(campo(erroBruto, 'dica')),
@@ -118,9 +127,11 @@ function normalizarBootSnap(bruto) {
 // para (>10 s sem progresso) — ai o menu declara a parada em vez
 // de chutar numero.
 export function estimarRestanteBoot(entradaBruta = {}) {
-  const { progresso = 0, decorridoMs = 0, semAvancoMs = 0, atrasado = false } =
-    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
-      ? entradaBruta : {};
+  const entrada = objetoOpcoes(entradaBruta);
+  const progresso = campoOpcoes(entrada, 'progresso', 0);
+  const decorridoMs = campoOpcoes(entrada, 'decorridoMs', 0);
+  const semAvancoMs = campoOpcoes(entrada, 'semAvancoMs', 0);
+  const atrasado = campoOpcoes(entrada, 'atrasado', false);
   // NaN nao e progresso: sem guarda virava "faltam ~NaN-NaNs" no menu.
   if (!Number.isFinite(progresso) || !Number.isFinite(decorridoMs)
     || !Number.isFinite(semAvancoMs)) {
@@ -158,8 +169,12 @@ export function estimarRestanteBoot(entradaBruta = {}) {
   };
 }
 
-export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
-  if (!Array.isArray(dicas) || !dicas.length) return '';
+export function dicaPara(segundosDecorridos, dicasBrutas = DICAS_MENU) {
+  // listaOpcoes (SSOT telas): proxy revogado/getter de indice
+  // lancava no Array.isArray/leitura crua; item nao-texto
+  // imprimia "[object Object]" na dica. Ilegivel vale sem dica.
+  const dicas = listaOpcoes(dicasBrutas).filter((dica) => typeof dica === 'string' && dica);
+  if (!dicas.length) return '';
   const segundos = Number.isFinite(segundosDecorridos) ? Math.max(0, segundosDecorridos) : 0;
   const indice = Math.floor(segundos / 7) % dicas.length;
   return dicas[indice];
@@ -174,20 +189,25 @@ export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
 // 25/50/75%, demorando (1x), pronto e erro. Salto de progresso
 // anuncia so o marco mais alto cruzado, nunca os tres de uma vez.
 // Funcao pura: recebe o que ja foi anunciado e devolve o que falar.
-export const MARCOS_ANUNCIO_BOOT = [0.25, 0.5, 0.75];
+export const MARCOS_ANUNCIO_BOOT = Object.freeze([0.25, 0.5, 0.75]);
 export function decidirAnunciosBoot(entradaBruta = {}) {
-  const { estado = '', progresso: progressoBruto = 0, atrasado = false,
-    semAvancoMs = 0, verbo: verboBruto = 'Jogar', jaAnunciados = [] } =
-    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
-      ? entradaBruta : {};
+  const entrada = objetoOpcoes(entradaBruta);
+  const estado = campoOpcoes(entrada, 'estado', '');
+  const progressoBruto = campoOpcoes(entrada, 'progresso', 0);
+  const atrasado = campoOpcoes(entrada, 'atrasado', false);
+  const semAvancoMs = campoOpcoes(entrada, 'semAvancoMs', 0);
+  const verboBruto = campoOpcoes(entrada, 'verbo', 'Jogar');
+  const jaAnunciados = campoOpcoes(entrada, 'jaAnunciados', []);
   // Fronteira do anunciador (chamado a cada render do menu):
   // jaAnunciados nao-lista lancava no Set (numero) ou iterava os
   // caracteres da string ('erro' nao dedupava e o erro repetia a
   // cada render p/ o leitor de tela); atrasado/progresso coagidos
   // ('false'/'0.8') anunciavam demorando/marco sem o boot declarar;
   // verbo fora do vocabulario imprimia "[object Object]" no anuncio.
-  const ja = new Set(Array.isArray(jaAnunciados)
-    ? jaAnunciados.filter((id) => typeof id === 'string') : []);
+  // listaOpcoes: proxy revogado/getter de indice em jaAnunciados
+  // lancava no Array.isArray/filter cru a cada render do menu.
+  const ja = new Set(listaOpcoes(jaAnunciados)
+    .filter((id) => typeof id === 'string'));
   const progresso = Number.isFinite(progressoBruto) ? progressoBruto : 0;
   const verbo = verboBruto === 'Continuar' ? 'Continuar' : 'Jogar';
   const falar = [];
@@ -231,11 +251,14 @@ export function decidirAnunciosBoot(entradaBruta = {}) {
 // Recorde v2 da missao completa (escala de pontos nova); o recorde v1
 // do tutorial curto fica intocado no storage, sem conversao fingida.
 export const RECORDE_KEY_MENU = 'boas-missao-corredor-recorde-v2';
-export const RESUMO_KEY_MENU = 'boas-missao-ultimo-resumo-v2';
+export const RESUMO_KEY_MENU = RESUMO_KEY; // SSOT objetivoTutorial.js
 // Tetos de sanidade do cartao (mesma regra do save, C5): recorde/
 // resumo absurdos sao corrupcao, nao progresso — o menu nao exibe
-// numero impossivel nem promete Continuar a partir dele.
-const TETO_PONTOS_MENU = 100000;
+// numero impossivel nem promete Continuar a partir dele. O teto
+// generico de 100000 nao bastava: recorde completo de 99999 e
+// resumo curto de 935 anunciavam resultado que o produtor nunca
+// produz (maximos 1035/310) — teto por modo da SSOT do objetivo
+// (tetoPontosRecorde), mesma regua de lerRecorde/textoResumoMissao.
 const TETO_DURACAO_MENU_MS = 24 * 60 * 60 * 1000;
 // Pontos sao inteiros por construcao (etapas/bonus/penalidades
 // inteiros em objetivoTutorial.js): fracionario nao arredonda —
@@ -243,7 +266,8 @@ const TETO_DURACAO_MENU_MS = 24 * 60 * 60 * 1000;
 // 936, numero que o escritor nunca gravou (mesma regua do
 // resumoSaveMissao/pontosSave). Duracao segue arredondando: o tempo
 // ativo acumula float de verdade.
-const pontosValidosMenu = (v) => Number.isInteger(v) && v > 0 && v <= TETO_PONTOS_MENU;
+const pontosValidosMenu = (v, completa) => Number.isInteger(v) && v > 0
+  && v <= tetoPontosRecorde(completa !== false);
 const duracaoValidaMenu = (v) => Number.isFinite(v) && v > 0 && v <= TETO_DURACAO_MENU_MS;
 // Normalizadores unicos do cartao: leitor de storage E
 // resumoMissaoMenu direto passam pela mesma regua (recorde/resumo
@@ -256,20 +280,42 @@ const duracaoValidaMenu = (v) => Number.isFinite(v) && v > 0 && v <= TETO_DURACA
 // aceito, anunciava "Recorde da missão completa" e ligava o
 // Continuar a partir da missao que nem entregou. Ausente segue o
 // formato antigo, que so existia na completa.
-function normalizarRecordeMenu(r) {
-  if (!r || typeof r !== 'object' || Array.isArray(r) || !pontosValidosMenu(r.pontos)
-    || (r.completa !== undefined && r.completa !== true)) return null;
-  const pontos = Math.round(r.pontos);
+function normalizarRecordeMenu(rBruto) {
+  // Fotografia protegida campo a campo, uma vez: getter hostil/
+  // mutante no recorde direto nao derruba o cartao nem valida um
+  // valor e publica outro.
+  const r = objetoOpcoes(rBruto);
+  const pontosBrutos = campoOpcoes(r, 'pontos', null);
+  const completa = campoOpcoes(r, 'completa', undefined);
+  const duracaoMs = campoOpcoes(r, 'duracaoMs', null);
+  if (!pontosValidosMenu(pontosBrutos, true)
+    || (completa !== undefined && completa !== true)) return null;
+  const pontos = Math.round(pontosBrutos);
   if (pontos < 1) return null;
   return {
     pontos,
-    duracaoMs: duracaoValidaMenu(r.duracaoMs) ? Math.round(r.duracaoMs) : null,
+    duracaoMs: duracaoValidaMenu(duracaoMs) ? Math.round(duracaoMs) : null,
   };
 }
-function normalizarResumoMenu(r) {
-  if (!r || typeof r !== 'object' || Array.isArray(r)
-    || !pontosValidosMenu(r.pontos) || !duracaoValidaMenu(r.duracaoMs)) return null;
-  const pontos = Math.round(r.pontos);
+function normalizarResumoMenu(rBruto) {
+  const r = objetoOpcoes(rBruto);
+  const pontosBrutos = campoOpcoes(r, 'pontos', null);
+  const duracaoMsBruta = campoOpcoes(r, 'duracaoMs', null);
+  // Ausente e o parcial declarado (teto da completa, teste abaixo);
+  // presente malformado nao e parcial: 'sim'/null/1 caia no teto da
+  // completa e saia completa=false, anunciando curta de 935 pts que
+  // o produtor nunca produz — a entrada direta furava a regua que o
+  // leitor de disco (lerResumoMissao) ja aplica. Ilegivel idem: nao
+  // prova ausencia. Lido uma vez, presenca e valor na mesma foto.
+  let completaBruta;
+  try { completaBruta = 'completa' in r ? r.completa : undefined; }
+  catch { return null; }
+  if (completaBruta !== undefined && typeof completaBruta !== 'boolean') return null;
+  const entregaAtrasadaBruta = campoOpcoes(r, 'entregaAtrasada', null);
+  const novoRecordeBruto = campoOpcoes(r, 'novoRecorde', null);
+  if (!pontosValidosMenu(pontosBrutos, completaBruta)
+    || !duracaoValidaMenu(duracaoMsBruta)) return null;
+  const pontos = Math.round(pontosBrutos);
   if (pontos < 1) return null;
   // Flags so booleanas de verdade, sem campo extra vazando p/ o cartao.
   // entregaAtrasada segue a forma do escritor (montarResumo em
@@ -278,30 +324,37 @@ function normalizarResumoMenu(r) {
   // cartao anunciar "entrega no prazo" de resumo completo sem
   // avaliacao nenhuma, e true na curta anunciava entrega atrasada
   // de missao que nem entregou (mesma regua de textoResumoMissao).
-  const completa = r.completa === true;
+  const completa = completaBruta === true;
   return {
     pontos,
-    duracaoMs: Math.round(r.duracaoMs),
+    duracaoMs: Math.round(duracaoMsBruta),
     completa,
-    entregaAtrasada: completa && typeof r.entregaAtrasada === 'boolean'
-      ? r.entregaAtrasada : null,
-    novoRecorde: r.novoRecorde === true,
+    entregaAtrasada: completa && typeof entregaAtrasadaBruta === 'boolean'
+      ? entregaAtrasadaBruta : null,
+    novoRecorde: novoRecordeBruto === true,
   };
 }
 export function lerRecordeMenu(storage) {
   try {
-    return normalizarRecordeMenu(JSON.parse(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null'));
+    return normalizarRecordeMenu(parseJsonEstrito(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null'));
   } catch { return null; }
 }
 
+// Altura salva so vale na faixa que o produtor grava: o clamp do
+// top-down (cameraTopDown.js) prende a altura manual em 24..150 m,
+// entao 1 m ou 500 m no disco e corrupcao — o cartao anunciava
+// "camera salva a 500 m" e o restore entrava clampado em 150, e
+// 0,4 m arredondava p/ altura 0 publicada. Regua unica leitor/
+// cartao direto; fora da faixa vale sem altura declarada, o modo
+// salvo segue valendo.
+const alturaTopDownValidaMenu = (v) => (Number.isFinite(v)
+  && v >= 24 && v <= 150 ? Math.round(v) : null);
+
 export function lerCameraSalvaMenu(storage) {
   try {
-    const c = JSON.parse(storage?.getItem?.(CAMERA_KEY) ?? 'null');
+    const c = parseJsonEstrito(storage?.getItem?.(CAMERA_KEY) ?? 'null');
     if (!c || typeof c !== 'object' || Array.isArray(c) || !MODOS.includes(c.modo)) return null;
-    const altura = Number.isFinite(c.alturaTopDown)
-      && c.alturaTopDown > 0 && c.alturaTopDown <= 500
-      ? Math.round(c.alturaTopDown) : null;
-    return { modo: c.modo, alturaTopDown: altura };
+    return { modo: c.modo, alturaTopDown: alturaTopDownValidaMenu(c.alturaTopDown) };
   } catch { return null; }
 }
 
@@ -310,8 +363,8 @@ export function lerCameraSalvaMenu(storage) {
 // pausa (boas-settings-v1, pauseMenu.js) — uma fonte só, sem divergir
 // entre menu inicial e Esc. O modo de câmera vive em bay-camera-v1
 // (lane 1), preservando altura/distância salvas ao trocar o modo.
-export const OPCOES_CAMERA_MENU = ['bobCorrida', 'leanStrafe', 'shakeColisao', 'fovDinamico',
-  'mira', 'trocaOmbro', 'avatarSegueCameraParado'];
+export const OPCOES_CAMERA_MENU = Object.freeze(['bobCorrida', 'leanStrafe', 'shakeColisao', 'fovDinamico',
+  'mira', 'trocaOmbro', 'avatarSegueCameraParado']);
 
 // O menu so e dono destes campos do schema da pausa. Gravar/avisar o
 // schema inteiro congelava os defaults DELE nos campos que so a
@@ -320,27 +373,40 @@ export const OPCOES_CAMERA_MENU = ['bobCorrida', 'leanStrafe', 'shakeColisao', '
 // manifesto, passava a ler 30 como preferencia salva — e o aviso ao
 // ligar sobrescrevia o maxFps do manifesto via setSettings. Campo
 // fora do menu so entra no disco se ja estava salvo (preservado);
-// ausente continua ausente p/ o default de quem le valer.
+// ausente continua ausente p/ o default de quem le valer. A mesma
+// regua vale DENTRO do menu (como na pausa): mexer so na qualidade
+// gravava clima/fov/bob/... nos defaults vigentes, e default futuro
+// era ignorado p/ sempre sem o jogador ter mexido neles. So campo
+// alterado (incl. alterado cuja escrita anterior falhou) + campo ja
+// salvo entra no disco.
 const CAMPOS_OPCOES_MENU = ['qualidade', 'clima', 'fov', ...OPCOES_CAMERA_MENU];
 const camposOpcoesMenu = (settings) => Object.fromEntries(
   CAMPOS_OPCOES_MENU.map((chave) => [chave, settings[chave]]));
-function salvarOpcoesMenu(storage, settings) {
+function salvarOpcoesMenu(storage, settings, chavesAlteradas) {
   if (!storagePodeGravar(storage)) return false;
   let texto;
   try { texto = storage.getItem?.(SETTINGS_KEY) ?? 'null'; }
   catch { return false; } // ilegivel: nao sobrescreve o que nao leu
   let bruto = null;
-  try { bruto = JSON.parse(texto); } catch { bruto = null; }
+  try { bruto = parseJsonEstrito(texto); } catch { bruto = null; }
   const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
-  const preservados = {};
+  const gravadas = {};
   for (const chave of ['maxFps', 'sensibilidade', 'mudo', 'mostrarHud']) {
-    if (Object.hasOwn(atual, chave)) preservados[chave] = atual[chave];
+    if (Object.hasOwn(atual, chave)) gravadas[chave] = atual[chave];
   }
-  try {
-    storage.setItem(SETTINGS_KEY,
-      JSON.stringify({ ...preservados, ...camposOpcoesMenu(settings) }));
-    return true;
-  } catch { return false; }
+  const alteradas = new Set(chavesAlteradas);
+  for (const chave of CAMPOS_OPCOES_MENU) {
+    if (alteradas.has(chave) || Object.hasOwn(atual, chave)) {
+      gravadas[chave] = settings[chave];
+    }
+  }
+  // Ja salvo nao reescreve (mesma regua da camera abaixo): voltar
+  // ao valor que ja esta no disco apos uma escrita que falhou por
+  // quota reescrevia o identico, falhava de novo e a nota declarava
+  // a opcao nao salva com ela no disco.
+  if (Object.keys(gravadas).every((chave) => Object.hasOwn(atual, chave)
+    && Object.is(atual[chave], gravadas[chave]))) return true;
+  return gravarStorageConferido(storage, SETTINGS_KEY, JSON.stringify(gravadas));
 }
 
 export function salvarCameraModoMenu(storage, modo) {
@@ -352,14 +418,17 @@ export function salvarCameraModoMenu(storage, modo) {
   // JSON corrompido na chave nao pode travar o salvar p/ sempre: o
   // leitor ja o trata como ausente, entao a base e vazia e o modo
   // novo sobrescreve a corrupcao (como array/primitivo abaixo).
-  try { bruto = JSON.parse(texto); } catch { bruto = null; }
+  try { bruto = parseJsonEstrito(texto); } catch { bruto = null; }
   // So objeto plano preserva altura/distancia/lado; primitivo ou
   // array corrompido nao vira spread de indices na chave nova.
   const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
-  try {
-    storage.setItem(CAMERA_KEY, JSON.stringify({ ...atual, modo }));
-    return true;
-  } catch { return false; }
+  // Modo ja salvo nao reescreve (mesma regua sem-mudanca das
+  // settings): reescrever o mesmo valor com o storage cheio
+  // devolvia false e a nota declarava a camera nao salva com ela
+  // ja no disco (ex.: adocao da fila pre-menu com o modo vigente).
+  if (atual.modo === modo) return true;
+  return gravarStorageConferido(storage, CAMERA_KEY,
+    JSON.stringify({ ...atual, modo }));
 }
 
 export function formatarTempoMs(ms) {
@@ -369,9 +438,15 @@ export function formatarTempoMs(ms) {
 }
 
 export function lerResumoMenu(storage) {
-  try {
-    return normalizarResumoMenu(JSON.parse(storage?.getItem?.(RESUMO_KEY_MENU) ?? 'null'));
-  } catch { return null; }
+  // O disco passa pela regua unica do escritor (lerResumoMissao,
+  // objetivoTutorial.js): shape E coerencia dos componentes. So o
+  // teto generico do cartao aceitava resumo fabricado que o
+  // objetivo rejeita — 99999 pts com novoRecorde, ou 935 pts com
+  // completa malformada virando curta impossivel — e o menu
+  // anunciava "Ultima missao" que montarResumo nunca produz.
+  // normalizarResumoMenu segue projetando o cartao (e valendo p/
+  // a entrada direta ja normalizada de resumoMissaoMenu).
+  return normalizarResumoMenu(lerResumoMissao(storage));
 }
 
 // Contrato menu<->missao: o texto do objetivo vem do estado REAL da
@@ -391,11 +466,20 @@ export function resumoMissaoMenu(entradaBruta = {}) {
   // Entrada null lancava TypeError na desestruturacao em vez do
   // cartao sem recorde de entrada vazia (mesma regua das demais
   // entradas puras do menu).
-  const { recorde: recordeBruto = null, camera = null, save = null,
-    missaoCompleta = null, resumo: resumoBruto = null, pontosSave = null,
-    saveDescartado = null, cameraTravada = null } =
-    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
-      ? entradaBruta : {};
+  const entrada = objetoOpcoes(entradaBruta);
+  const recordeBruto = campoOpcoes(entrada, 'recorde', null);
+  const camera = campoOpcoes(entrada, 'camera', null);
+  const save = campoOpcoes(entrada, 'save', null);
+  const missaoCompleta = campoOpcoes(entrada, 'missaoCompleta', null);
+  const resumoBruto = campoOpcoes(entrada, 'resumo', null);
+  const pontosSave = campoOpcoes(entrada, 'pontosSave', null);
+  const saveDescartado = campoOpcoes(entrada, 'saveDescartado', null);
+  const cameraTravada = campoOpcoes(entrada, 'cameraTravada', null);
+  // Camera direta fotografada uma vez e protegida: getter hostil em
+  // modo/altura vale sem camera salva, sem derrubar o cartao.
+  const cameraObj = objetoOpcoes(camera);
+  const cameraModo = campoOpcoes(cameraObj, 'modo', null);
+  const cameraAltura = campoOpcoes(cameraObj, 'alturaTopDown', null);
   // Entrada direta malformada (sem passar pelos leitores) nao vira
   // cartao: mesma regua de tetos dos leitores, sem NaN/absurdo.
   const recorde = normalizarRecordeMenu(recordeBruto);
@@ -415,8 +499,9 @@ export function resumoMissaoMenu(entradaBruta = {}) {
   // de lerSaveMissaoDetalhado vale — motivo do vocabulario dele e
   // chaveLimpa booleano — lida uma vez e sem getter derrubar o cartao.
   const descarte = (() => {
-    if (!saveDescartado || typeof saveDescartado !== 'object'
-      || Array.isArray(saveDescartado)) return null;
+    // Identidade via objetoOpcoes: proxy revogado lancava no
+    // Array.isArray cru em vez de valer sem descarte declarado.
+    if (objetoOpcoes(saveDescartado) !== saveDescartado) return null;
     let motivo; let chaveLimpa;
     try {
       motivo = saveDescartado.motivo;
@@ -426,7 +511,8 @@ export function resumoMissaoMenu(entradaBruta = {}) {
       ? { motivo, chaveLimpa: chaveLimpa === true } : null;
   })();
   const pontosSaveNorm = Number.isInteger(pontosSave)
-    && pontosSave >= 0 && pontosSave <= TETO_PONTOS_MENU ? pontosSave : null;
+    && pontosSave >= 0 && pontosSave <= tetoPontosRecorde(true)
+    ? pontosSave : null;
   // Pontos do cartao so recalculados (main liga via ligarMissao apos
   // conhecer as etapas); antes disso, etapa sem numero prometido (C5).
   const saveResumo = resumoSaveMissao(save, pontosSaveNorm);
@@ -459,13 +545,14 @@ export function resumoMissaoMenu(entradaBruta = {}) {
     // Modo so do vocabulario (MODOS, mesma regua do leitor): string
     // fora dele ('lixo', 'constructor') nao e camera salva e o
     // cartao prometia um modo que nao existe; altura segue a regua
-    // do leitor (finita, 0-500 m), sem Infinity/negativo no cartao.
+    // do leitor (faixa do produtor, 24-150 m), sem Infinity/
+    // negativo nem altura impossivel no cartao.
     // Camera travada pela URL e o modo de entrada desta sessao, nao
     // o salvo: o cartao declara a trava em vez de prometer o salvo.
     cameraTexto: MODOS.includes(cameraTravada)
       ? `Câmera fixada pela URL nesta sessão: ${ROTULOS_MODO_CAMERA[cameraTravada]} (tecla C alterna ao jogar).`
-      : MODOS.includes(camera?.modo)
-        ? `Câmera salva: ${ROTULOS_MODO_CAMERA[camera.modo]}${camera.modo === 'top-down' && Number.isFinite(camera.alturaTopDown) && camera.alturaTopDown > 0 && camera.alturaTopDown <= 500 && Math.round(camera.alturaTopDown) >= 1 ? ` a ${Math.round(camera.alturaTopDown)} m` : ''} (tecla C alterna).`
+      : MODOS.includes(cameraModo)
+        ? `Câmera salva: ${ROTULOS_MODO_CAMERA[cameraModo]}${cameraModo === 'top-down' && alturaTopDownValidaMenu(cameraAltura) !== null ? ` a ${alturaTopDownValidaMenu(cameraAltura)} m` : ''} (tecla C alterna).`
         : null,
   };
 }
@@ -478,18 +565,28 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // teto do setTimeout, que transborda p/ ~1 ms) cai no padrao —
   // relogioMs NaN/0 ia cru ao setInterval e virava loop ocupado de
   // render no menu, saturando justamente o PC fraco do boot.
-  const opcoes = opcoesBrutas && typeof opcoesBrutas === 'object'
-    && !Array.isArray(opcoesBrutas) ? opcoesBrutas : {};
-  const timerLigado = opcoes.timer === undefined || opcoes.timer === true;
+  // Cada campo lido uma vez e protegido (regua objetoOpcoes/
+  // campoOpcoes do dialogoFoco, SSOT das telas): getter hostil nas
+  // opcoes derrubava a criacao do menu na leitura crua, e campo
+  // mutante (climaTravado/cameraTravada lidos 3x) validava um valor
+  // e usava outro. Ilegivel vale o padrao declarado do campo (aqui
+  // undefined, p/ as travas derivarem da URL como omitidas).
+  const opcoes = objetoOpcoes(opcoesBrutas);
+  const campo = (chave) => campoOpcoes(opcoes, chave, undefined);
+  const timerBruto = campo('timer');
+  const relogioMsBruto = campo('relogioMs');
+  const timerMsBruto = campo('timerMs');
+  const agoraPerfBruto = campo('agoraPerf');
+  const timerLigado = timerBruto === undefined || timerBruto === true;
   const periodoValido = (valor, padrao) => (typeof valor === 'number'
     && Number.isFinite(valor) && valor > 0 && valor <= 2 ** 31 - 1 ? valor : padrao);
-  const relogio = criarRelogioSeguro(opcoes.agora, () => Date.now());
+  const relogio = criarRelogioSeguro(campo('agora'), () => Date.now());
   const agora = () => relogio() ?? 0;
-  const boot = opcoes.boot ?? null;
-  const searchSessao = opcoes.search ?? globalThis.location?.search ?? '';
+  const boot = campo('boot') ?? null;
+  const searchSessao = campo('search') ?? globalThis.location?.search ?? '';
   const decisao = decidirAutostart({
     search: searchSessao,
-    webdriver: opcoes.webdriver ?? Boolean(globalThis.navigator?.webdriver),
+    webdriver: campo('webdriver') ?? Boolean(globalThis.navigator?.webdriver),
   });
   const estado = {
     estado: decisao.autostart ? 'jogando' : 'menu-carregando',
@@ -527,7 +624,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     anuncios: { ids: [], ultimo: null, total: 0 },
   };
   const storage = storageDaSessao(
-    opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
+    campo('storage') ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
     decisao.autostart);
   const leituraSave = lerSaveMissaoDetalhado(storage);
   let saveMissao = leituraSave.save;
@@ -549,17 +646,20 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // cria sem passar nada (main) nao reabre o seletor numa sessao
   // ?clima=/?vida=0/?camera=/?topdown=0.
   const travaUrl = travaClimaVidaDaUrl(searchSessao);
-  const climaTravado = opcoes.climaTravado === undefined
+  const climaTravadoBruto = campo('climaTravado');
+  const climaTravado = climaTravadoBruto === undefined
     ? travaUrl.climaTravado
-    : (climaValido(opcoes.climaTravado) ? opcoes.climaTravado : null);
+    : (climaValido(climaTravadoBruto) ? climaTravadoBruto : null);
   // Explicita so liga se for true de verdade (mesma regua da pausa):
   // 'false'/0/null coagidos ligavam a vida no snapshot e sumiam com
   // o aviso "sem vida visual" da nota, divergindo do Esc.
-  const vidaLigada = opcoes.vidaLigada === undefined
-    ? travaUrl.vidaLigada : opcoes.vidaLigada === true;
-  const cameraTravada = opcoes.cameraTravada === undefined
+  const vidaLigadaBruta = campo('vidaLigada');
+  const vidaLigada = vidaLigadaBruta === undefined
+    ? travaUrl.vidaLigada : vidaLigadaBruta === true;
+  const cameraTravadaBruta = campo('cameraTravada');
+  const cameraTravada = cameraTravadaBruta === undefined
     ? travaCameraDaUrl(searchSessao, cameraModoMenu)
-    : (MODOS.includes(opcoes.cameraTravada) ? opcoes.cameraTravada : null);
+    : (MODOS.includes(cameraTravadaBruta) ? cameraTravadaBruta : null);
   const montarResumoMenu = () => resumoMissaoMenu({
     recorde: lerRecordeMenu(storage),
     camera: lerCameraSalvaMenu(storage),
@@ -575,7 +675,19 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   let opcoesAbertas = false;
   let controlesAbertos = false;
   let creditosAbertos = false;
-  let opcoesPersistidas = storagePodeGravar(storage);
+  // Persistencia e por chave: settings (boas-settings-v1) e camera
+  // (bay-camera-v1) gravam separado e uma pode falhar sem a outra
+  // (quota/leitura quebrada numa so). Flag unica sobrescrita a cada
+  // mudanca escondia a falha: camera nao gravada + qualidade
+  // gravada voltava a prometer "fica salvo" com a camera so na
+  // sessao (e o inverso idem). So as duas de pe prometem salvo.
+  let settingsPersistidas = storagePodeGravar(storage);
+  let cameraPersistida = storagePodeGravar(storage);
+  // Campo alterado cuja escrita falhou (quota) continua pendente:
+  // a proxima escrita que der certo grava ele junto, senao a flag
+  // voltava a prometer "fica salvo" com o campo so na sessao.
+  const chavesOpcoesNaoSalvas = new Set();
+  const opcoesPersistidas = () => settingsPersistidas && cameraPersistida;
   let timer = null;
   let disposed = false;
   const ouvintes = [];
@@ -592,16 +704,23 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   let focouJogar = false;
   let focouRetryErro = false;
   let ultimoPctBarra = null;
-  let aoEntrar = typeof opcoes.onJogar === 'function' ? opcoes.onJogar : null;
-  let aplicarOpcoes = typeof opcoes.onOpcoes === 'function' ? opcoes.onOpcoes : null;
+  const onJogarBruto = campo('onJogar');
+  let aoEntrar = typeof onJogarBruto === 'function' ? onJogarBruto : null;
+  const onOpcoesBruto = campo('onOpcoes');
+  let aplicarOpcoes = typeof onOpcoesBruto === 'function' ? onOpcoesBruto : null;
   // Retry so vale funcao de verdade: onRetry 'false'/1 (truthy) era
   // chamado cru no clique e lancava TypeError, matando o "Tentar
   // de novo" do painel de erro. Malformado cai no reload padrao,
   // como omitido (mesma regua do bootScreen).
-  const aoRetry = typeof opcoes.onRetry === 'function'
-    ? opcoes.onRetry : () => globalThis.location?.reload?.();
+  const onRetryBruto = campo('onRetry');
+  const aoRetry = typeof onRetryBruto === 'function'
+    ? onRetryBruto : () => globalThis.location?.reload?.();
 
-  const q = (sel) => elemento?.querySelector?.(sel) ?? null;
+  // Consulta protegida (SSOT dialogoFoco): querySelector nao-funcao/
+  // hostil/que lanca e filho primitivo valem ausente — Jogar assim
+  // cai no erro declarado de markup abaixo, filho opcional assim
+  // nao derruba o render na escrita de hidden/value/textContent.
+  const q = (sel) => consultarElemento(elemento, sel);
   // Markup do menu mora so no index.html (pinta antes dos modulos);
   // sem ele nao ha menu para adotar — falhar alto em vez de fingir.
   if (elemento && !q('[data-menu-jogar]')) {
@@ -643,25 +762,25 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     opcaoChecks: Object.fromEntries(OPCOES_CAMERA_MENU.map((chave) => [chave, q(`[data-menu-opcao-${chave}]`)])),
   };
   function renderCartaoMissao() {
-    if (el.missaoObjetivo) el.missaoObjetivo.textContent = missao.objetivo;
-    if (el.missaoRecorde) el.missaoRecorde.textContent = missao.recordeTexto;
+    escreverCampo(el.missaoObjetivo, 'textContent', missao.objetivo);
+    escreverCampo(el.missaoRecorde, 'textContent', missao.recordeTexto);
     if (el.missaoNota) {
-      el.missaoNota.textContent = [
+      escreverCampo(el.missaoNota, 'textContent', [
         estado.erroEntrada
           ? `Não foi possível entrar: ${estado.erroEntrada} Tente de novo.`
           : null,
         recomecarFalhou
           ? 'Não foi possível apagar o save neste navegador — Continuar ainda retoma a missão salva.'
           : null,
-        missao.nota, missao.cameraTexto].filter(Boolean).join(' ');
+        missao.nota, missao.cameraTexto].filter(Boolean).join(' '));
     }
-    if (el.recomecar) el.recomecar.hidden = !saveMissao;
+    escreverCampo(el.recomecar, 'hidden', !saveMissao);
   }
   renderCartaoMissao();
   // Créditos: conteúdo vem da fonte única (creditosCore.mjs, a mesma
   // da ajuda e do CREDITS.txt) — nenhum texto duplicado no markup;
   // o index só traz o esqueleto do painel p/ pintar cedo.
-  if (el.creditosConteudo) el.creditosConteudo.innerHTML = creditosHtml();
+  escreverCampo(el.creditosConteudo, 'innerHTML', creditosHtml());
 
   // Rodada 7: adota o estado do shim pre-interativo (se houve). Painel
   // que o jogador abriu antes do modulo continua aberto (renderOpcoes
@@ -670,9 +789,27 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // O global do shim e entrada nao confiavel p/ a adocao: primitivo/
   // array nao e o registro do pre-interativo e nao pode derrubar a
   // criacao do menu (fila/opcoes malformadas sao tratadas abaixo).
-  const preMenuBruto = opcoes.preMenu ?? globalThis.__ALL_SAINTS_MENU_PRE__ ?? null;
-  const preMenu = preMenuBruto && typeof preMenuBruto === 'object'
-    && !Array.isArray(preMenuBruto) ? preMenuBruto : null;
+  // Cada campo do registro e fotografado uma vez e protegido (regua
+  // campoOpcoes, SSOT das telas): getter hostil em watchdog/emMs/
+  // painel/fila derrubava a criacao na leitura crua, e painelAberto
+  // mutante era lido 5x — validava um painel, abria outro e o
+  // snapshot declarava um terceiro. Ilegivel vale ausente, sem
+  // apagar os campos sãos ao lado.
+  const preMenuBruto = campo('preMenu') ?? globalThis.__ALL_SAINTS_MENU_PRE__ ?? null;
+  let preMenuObj = null;
+  try {
+    preMenuObj = preMenuBruto && typeof preMenuBruto === 'object'
+      && !Array.isArray(preMenuBruto) ? preMenuBruto : null;
+  } catch { preMenuObj = null; } // proxy revogado: sem registro adotavel
+  const preMenu = preMenuObj ? {
+    watchdogPrazoMs: campoOpcoes(preMenuObj, 'watchdogPrazoMs', null),
+    watchdogDisparouEmMs: campoOpcoes(preMenuObj, 'watchdogDisparouEmMs', null),
+    emMs: campoOpcoes(preMenuObj, 'emMs', null),
+    painelAberto: campoOpcoes(preMenuObj, 'painelAberto', null),
+    opcoes: campoOpcoes(preMenuObj, 'opcoes', null),
+    fila: campoOpcoes(preMenuObj, 'fila', null),
+    watchdogTimer: campoOpcoes(preMenuObj, 'watchdogTimer', null),
+  } : null;
   if (preMenu) {
     estado.watchdogMenu = {
       prazoMs: Number.isFinite(preMenu.watchdogPrazoMs) ? preMenu.watchdogPrazoMs : null,
@@ -686,9 +823,9 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       controlesAbertos = preMenu.painelAberto === 'controles';
       creditosAbertos = preMenu.painelAberto === 'creditos';
       estado.painelAberto = preMenu.painelAberto;
-      if (el.controlesPainel) el.controlesPainel.hidden = !controlesAbertos;
+      escreverCampo(el.controlesPainel, 'hidden', !controlesAbertos);
       definirAtributo(el.controles, 'aria-expanded', String(controlesAbertos));
-      if (el.creditosPainel) el.creditosPainel.hidden = !creditosAbertos;
+      escreverCampo(el.creditosPainel, 'hidden', !creditosAbertos);
       definirAtributo(el.creditos, 'aria-expanded', String(creditosAbertos));
     }
   }
@@ -699,28 +836,31 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // painelAberto=null — snapshot mentindo, dois paineis abertos e
   // Esc sem fechar o velho. Sincroniza com o estado adotado (o de
   // opcoes ja sincroniza no renderOpcoes abaixo).
-  if (el.controlesPainel) el.controlesPainel.hidden = !controlesAbertos;
+  escreverCampo(el.controlesPainel, 'hidden', !controlesAbertos);
   definirAtributo(el.controles, 'aria-expanded', String(controlesAbertos));
-  if (el.creditosPainel) el.creditosPainel.hidden = !creditosAbertos;
+  escreverCampo(el.creditosPainel, 'hidden', !creditosAbertos);
   definirAtributo(el.creditos, 'aria-expanded', String(creditosAbertos));
 
   function renderOpcoes() {
-    if (el.opcoesPainel) el.opcoesPainel.hidden = !opcoesAbertas;
+    escreverCampo(el.opcoesPainel, 'hidden', !opcoesAbertas);
     definirAtributo(el.opcoes, 'aria-expanded', String(opcoesAbertas));
-    if (el.opcaoQualidade) el.opcaoQualidade.value = opcoesMenu.qualidade;
+    escreverCampo(el.opcaoQualidade, 'value', opcoesMenu.qualidade);
     if (el.opcaoCamera) {
-      el.opcaoCamera.value = cameraTravada ?? cameraModoMenu;
-      el.opcaoCamera.disabled = Boolean(cameraTravada);
+      escreverCampo(el.opcaoCamera, 'value', cameraTravada ?? cameraModoMenu);
+      escreverCampo(el.opcaoCamera, 'disabled', Boolean(cameraTravada));
     }
     if (el.opcaoClima) {
-      el.opcaoClima.value = climaTravado ?? opcoesMenu.clima;
-      el.opcaoClima.disabled = Boolean(climaTravado);
+      escreverCampo(el.opcaoClima, 'value', climaTravado ?? opcoesMenu.clima);
+      escreverCampo(el.opcaoClima, 'disabled', Boolean(climaTravado));
     }
-    if (el.opcaoFov) el.opcaoFov.value = String(opcoesMenu.fov);
-    if (el.opcaoFovSaida) el.opcaoFovSaida.textContent = `${opcoesMenu.fov}°`;
+    escreverCampo(el.opcaoFov, 'value', String(opcoesMenu.fov));
+    escreverCampo(el.opcaoFovSaida, 'textContent', `${opcoesMenu.fov}°`);
+    // Idem pausa: sem aria-valuetext o leitor anuncia o value cru
+    // (68, sem unidade) em vez do rotulo visivel.
+    definirAtributo(el.opcaoFov, 'aria-valuetext', `${opcoesMenu.fov} graus`);
     for (const chave of OPCOES_CAMERA_MENU) {
       const caixa = el.opcaoChecks?.[chave];
-      if (caixa) caixa.checked = Boolean(opcoesMenu[chave]);
+      escreverCampo(caixa, 'checked', Boolean(opcoesMenu[chave]));
     }
     if (el.opcoesNota) {
       // A nota e aria-live: montar o texto inteiro e so escrever
@@ -730,8 +870,10 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       // tela — mesma regra do setTexto do render principal.
       let nota = estado.autostart
         ? 'Automação (autostart): vale nesta sessão, nada é salvo.'
-        : !opcoesPersistidas
+        : !settingsPersistidas && !cameraPersistida
         ? 'Sem storage neste navegador: vale nesta sessão, não fica salvo.'
+        : !opcoesPersistidas()
+        ? 'Parte das opções não ficou salva neste navegador: vale nesta sessão.'
         : aplicarOpcoes
           ? 'Vale na hora e fica salvo neste navegador (mesmas opções do Esc).'
           : 'Salvo neste navegador; aplica quando o mundo terminar de carregar.';
@@ -741,7 +883,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
         ' Câmera fixada pela URL nesta sessão (?camera=/?topdown=0).';
       if (!vidaLigada) nota +=
         ' Sem vida visual nesta sessão (?vida=0): clima só afeta o áudio.';
-      if (el.opcoesNota.textContent !== nota) el.opcoesNota.textContent = nota;
+      if (campoEvento(el.opcoesNota, 'textContent') !== nota) escreverCampo(el.opcoesNota, 'textContent', nota);
     }
   }
   function avisarOpcoes() {
@@ -753,12 +895,21 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     if (chave === 'cameraModo') {
       if (!MODOS.includes(valor)) return false;
       cameraModoMenu = valor;
-      opcoesPersistidas = salvarCameraModoMenu(storage, valor);
+      cameraPersistida = salvarCameraModoMenu(storage, valor);
       missao = montarResumoMenu();
       renderCartaoMissao();
     } else {
+      const anterior = opcoesMenu[chave];
       opcoesMenu = normalizeSettings({ ...opcoesMenu, [chave]: valor });
-      opcoesPersistidas = salvarOpcoesMenu(storage, opcoesMenu);
+      // Sem mudanca de verdade nao escreve (mesma regua da pausa):
+      // change repetido/valor invalido que cai no vigente nao
+      // congela default nenhum no disco.
+      if (opcoesMenu[chave] !== anterior) {
+        chavesOpcoesNaoSalvas.add(chave);
+        settingsPersistidas = salvarOpcoesMenu(
+          storage, opcoesMenu, chavesOpcoesNaoSalvas);
+        if (settingsPersistidas) chavesOpcoesNaoSalvas.clear();
+      }
     }
     renderOpcoes();
     avisarOpcoes();
@@ -773,8 +924,9 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     // com chaves conhecidas (string virava opcao:0/1/2 persistida) e
     // fila array (objeto lancava TypeError e matava o menu; string
     // 'jogar' casava no includes e entrava sem clique).
-    const opcoesPre = preMenu.opcoes && typeof preMenu.opcoes === 'object'
-      && !Array.isArray(preMenu.opcoes) ? preMenu.opcoes : {};
+    // objetoOpcoes: opcoes revogado lancava no Array.isArray cru
+    // e derrubava a criacao; ilegivel vale sem opcao adotavel.
+    const opcoesPre = objetoOpcoes(preMenu.opcoes);
     const chavesPre = ['qualidade', 'cameraModo', 'clima', 'fov', ...OPCOES_CAMERA_MENU];
     // Valor fora do vocabulario que o shim grava nao e acao do
     // jogador: adotado, caia no padrao do schema e resetava a
@@ -792,13 +944,24 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       : chave === 'fov' ? Number.isInteger(numeroValido(valor))
         && numeroValido(valor) >= 60 && numeroValido(valor) <= 90
       : typeof valor === 'boolean';
-    for (const [chave, valor] of Object.entries(opcoesPre)) {
-      if (!chavesPre.includes(chave) || !valorPreValido(chave, valor)) continue;
+    // Chaves na ordem em que o jogador mexeu, valor lido uma vez e
+    // protegido: getter hostil numa opcao (Object.entries lia cru)
+    // derrubava a criacao e apagava as opcoes sãs ao lado; ilegivel
+    // vale ausente e nao reseta a preferencia salva.
+    let chavesOpcoesPre = [];
+    try { chavesOpcoesPre = Object.keys(opcoesPre); } catch { chavesOpcoesPre = []; }
+    for (const chave of chavesOpcoesPre) {
+      if (!chavesPre.includes(chave)) continue;
+      const valor = campoOpcoes(opcoesPre, chave, undefined);
+      if (!valorPreValido(chave, valor)) continue;
       // So declara aplicada a opcao que entrou de verdade: opcao
       // travada pela URL era ignorada mas constava como aplicada.
       if (mudarOpcao(chave, valor)) estado.filaPreMenuAplicada.push(`opcao:${chave}`);
     }
-    if (Array.isArray(preMenu.fila) && preMenu.fila.includes('jogar')) {
+    // Fila ilegivel (getter de indice/proxy) vale sem clique, nao
+    // derruba a adocao das opcoes ja aplicadas acima.
+    const clicouPre = listaOpcoes(preMenu.fila).includes('jogar');
+    if (clicouPre) {
       estado.clicouJogar = true;
       estado.filaPreMenuAplicada.push('jogar');
       // Rodada 8: o shim ja anunciou o pedido; nao repetir ao adotar.
@@ -838,7 +1001,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       opcoes: {
         painelAberto: opcoesAbertas,
         aplicadas: Boolean(aplicarOpcoes),
-        persistidas: opcoesPersistidas,
+        persistidas: opcoesPersistidas(),
         cameraModo: cameraTravada ?? cameraModoMenu, cameraTravada, climaTravado, vidaLigada,
         settings: camposOpcoesMenu(opcoesMenu),
       },
@@ -870,9 +1033,14 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   function ligarProgresso() {
     if (disposed || estado.autostart || estado.estado === 'jogando') return;
     if (cancelarAssinatura || timer != null) return;
-    if (typeof boot?.assinar === 'function') {
+    // assinar lido uma vez e protegido: getter hostil no boot
+    // lancava no typeof fora do try e derrubava a criacao do menu,
+    // furando o fallback polling que assinar-que-lanca ja tinha.
+    let assinarBoot = null;
+    try { assinarBoot = boot?.assinar; } catch { assinarBoot = null; }
+    if (typeof assinarBoot === 'function') {
       try {
-        const cancelar = boot.assinar((snap) => atualizar(snap ?? undefined));
+        const cancelar = assinarBoot.call(boot, (snap) => atualizar(snap ?? undefined));
         if (typeof cancelar === 'function') {
           cancelarAssinatura = cancelar;
           estado.fonteProgresso = 'assinar';
@@ -882,8 +1050,8 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     if (estado.estado !== 'jogando'
       && timerLigado && typeof setInterval === 'function') {
       timer = estado.fonteProgresso === 'assinar'
-        ? setInterval(() => { if (estado.estado !== 'jogando') render(ultimoBootSnap); }, periodoValido(opcoes.relogioMs, 1000))
-        : setInterval(() => atualizar(), periodoValido(opcoes.timerMs, 200));
+        ? setInterval(() => { if (estado.estado !== 'jogando') render(ultimoBootSnap); }, periodoValido(relogioMsBruto, 1000))
+        : setInterval(() => atualizar(), periodoValido(timerMsBruto, 200));
       timer?.unref?.();
     }
   }
@@ -905,7 +1073,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     // sem roubar de quem esta num painel/HUD (regra do render).
     focouJogar = false;
     mexerClasse(elemento, 'remove', 'menu-oculto');
-    if (elemento) elemento.hidden = false;
+    escreverCampo(elemento, 'hidden', false);
     renderCartaoMissao();
     ligarProgresso();
     // O boot pode ter mudado DURANTE a entrada async (ex.: contexto
@@ -923,7 +1091,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       const texto = `Não foi possível entrar: ${estado.erroEntrada} Tente de novo.`;
       estado.anuncios.ultimo = texto;
       estado.anuncios.total++;
-      if (el.anuncio) { el.anuncio.textContent = ''; el.anuncio.textContent = texto; }
+      escreverCampo(el.anuncio, 'textContent', ''); escreverCampo(el.anuncio, 'textContent', texto);
     }
   }
 
@@ -934,7 +1102,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     estado.erroEntrada = null;
     pararTimer();
     mexerClasse(elemento, 'add', 'menu-oculto');
-    if (elemento) elemento.hidden = true;
+    escreverCampo(elemento, 'hidden', true);
     try {
       const resultado = aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null, opcoes: { settings: camposOpcoesMenu(opcoesMenu), cameraModo: cameraTravada ?? cameraModoMenu } });
       // onJogar do main e async (preparo de streaming/restore): a
@@ -961,7 +1129,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // cada 1 s + evento do boot; reescrever igual gera churn e, em
   // regiao live, anuncio repetido).
   function setTexto(elm, texto) {
-    if (elm && elm.textContent !== texto) elm.textContent = texto;
+    if (elm && campoEvento(elm, 'textContent') !== texto) escreverCampo(elm, 'textContent', texto);
   }
   function anunciarMarcos(bootSnap) {
     if (estado.autostart) return;
@@ -986,7 +1154,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       estado.anuncios.ultimo = texto;
       estado.anuncios.total++;
       // limpa antes p/ o leitor perceber a troca mesmo com texto igual
-      if (el.anuncio) { el.anuncio.textContent = ''; el.anuncio.textContent = texto; }
+      escreverCampo(el.anuncio, 'textContent', ''); escreverCampo(el.anuncio, 'textContent', texto);
     }
   }
 
@@ -994,12 +1162,12 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     const bootSnap = normalizarBootSnap(bootSnapBruto);
     const pct = Math.round((estado.progresso ?? 0) * 100);
     const segundos = Math.max(0, Math.round((agora() - estado.iniciadoEm) / 1000));
-    if (el.barraFill) el.barraFill.style.width = `${pct}%`;
+    escreverCampo(campoEvento(el.barraFill, 'style'), 'width', `${pct}%`);
     if (ultimoPctBarra !== pct) { ultimoPctBarra = pct; definirAtributo(el.barra, 'aria-valuenow', String(pct)); }
     setTexto(el.estadoRotulo, estado.estado);
     if (estado.estado === 'erro') {
-      if (el.erro) el.erro.hidden = false;
-      if (el.progressoBox) el.progressoBox.hidden = true;
+      escreverCampo(el.erro, 'hidden', false);
+      escreverCampo(el.progressoBox, 'hidden', true);
       setTexto(el.erroTitulo, bootSnap?.erro?.titulo ?? 'Falha ao carregar');
       setTexto(el.erroDica, bootSnap?.erro?.dica ?? 'Veja o console do navegador e tente de novo.');
       // O detalhe completo tambem vive no #loading do bootScreen, mas
@@ -1009,34 +1177,34 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       const rotuloEtapa = bootSnap?.rotulo ?? bootSnap?.etapa ?? null;
       const textoEtapa = rotuloEtapa
         ? `Parou em: ${rotuloEtapa}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}` : '';
-      if (el.erroEtapa) { el.erroEtapa.hidden = !textoEtapa; setTexto(el.erroEtapa, textoEtapa); }
+      if (el.erroEtapa) { escreverCampo(el.erroEtapa, 'hidden', !textoEtapa); setTexto(el.erroEtapa, textoEtapa); }
       const textoMensagem = String(bootSnap?.erro?.mensagem ?? '');
-      if (el.erroMensagem) { el.erroMensagem.hidden = !textoMensagem; setTexto(el.erroMensagem, textoMensagem); }
+      if (el.erroMensagem) { escreverCampo(el.erroMensagem, 'hidden', !textoMensagem); setTexto(el.erroMensagem, textoMensagem); }
       // Captura antes de desabilitar: no DOM real, desabilitar o
       // Jogar focado derruba o foco p/ o body na hora, e body tambem
       // e onde o foco fica com painel aberto apos clique no fundo
       // dele — sem distinguir, o erro roubava o foco p/ o retry de
       // quem estava no painel (Espaco seguinte recarregava a pagina).
-      const ativoErro = elemento?.ownerDocument?.activeElement ?? null;
-      if (el.jogar) { el.jogar.disabled = true; setTexto(el.jogar, 'Não foi possível carregar'); }
+      const ativoErro = elementoAtivo(elemento);
+      if (el.jogar) { escreverCampo(el.jogar, 'disabled', true); setTexto(el.jogar, 'Não foi possível carregar'); }
       // Desabilitar o Jogar focado (pronto focou nele; contexto
       // perdido vira erro) derruba o foco p/ o body e o retry, unica
       // acao do painel, nao recebia foco nenhum. Move p/ o retry uma
       // vez por episodio de erro, sem roubar de quem esta num painel:
       // painel aberto so cede se o foco estava no proprio Jogar.
       if (!focouRetryErro && (!ativoErro
-        || ativoErro === elemento?.ownerDocument?.body || ativoErro === el.jogar)
+        || ativoErro === campoEvento(documentoElemento(elemento), 'body') || ativoErro === el.jogar)
         && !(estado.painelAberto && ativoErro !== el.jogar)) {
         focouRetryErro = true;
         estado.focoAtual = 'retry';
-        el.retry?.focus?.();
+        focarElemento(el.retry);
       }
       anunciarMarcos(bootSnap);
       return;
     }
     focouRetryErro = false;
-    if (el.erro) el.erro.hidden = true;
-    if (el.progressoBox) el.progressoBox.hidden = false;
+    escreverCampo(el.erro, 'hidden', true);
+    escreverCampo(el.progressoBox, 'hidden', false);
     setTexto(el.etapa, estado.estado === 'menu-pronto'
       ? 'Cidade pronta. Bom passeio — e cuidado com o preço.'
       : `${bootSnap?.rotulo ?? 'Carregando o mundo'}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}`);
@@ -1055,33 +1223,33 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     }
     setTexto(el.dica, dicaPara(segundos));
     if (el.jogar) {
-      el.jogar.disabled = false;
+      escreverCampo(el.jogar, 'disabled', false);
       const verbo = missao.continuar ? 'Continuar' : 'Jogar';
       setTexto(el.jogar, estado.estado === 'menu-pronto'
         ? verbo
         : estado.estado === 'aguardando'
           ? `Preparando a cidade… ${pct}%`
           : `${verbo} · ${pct}%`);
-      el.jogar.title = saveMissao
+      escreverCampo(el.jogar, 'title', saveMissao
         ? 'Retoma a missão na etapa e na posição salvas'
         : missao.continuar
           ? 'Entra pelo início do corredor; recorde e câmera salvos'
-          : 'Entrar no jogo';
+          : 'Entrar no jogo');
     }
     // Recuperou (contexto restaurado) com o foco no retry: o painel
     // some e o foco caia no body, e o focouJogar ja gasto nao
     // devolvia. Foco no retry volta p/ o Jogar ja reabilitado acima.
     if (!estado.autostart && estado.estado !== 'jogando'
-      && elemento?.ownerDocument?.activeElement === el.retry && el.jogar) {
+      && elementoAtivo(elemento) === el.retry && el.jogar) {
       focouJogar = true;
       estado.focoAtual = 'jogar';
-      el.jogar.focus?.();
+      focarElemento(el.jogar);
     }
     if (el.opcoes) {
       // Rodada 5: painel próprio, disponível já durante o carregamento
       // (persiste na hora; o main aplica ao ligar, sem esperar o Jogar).
-      el.opcoes.disabled = false;
-      el.opcoes.title = 'Qualidade, câmera e movimento da câmera';
+      escreverCampo(el.opcoes, 'disabled', false);
+      escreverCampo(el.opcoes, 'title', 'Qualidade, câmera e movimento da câmera');
     }
     if (estado.estado === 'menu-pronto' && !focouJogar && !estado.clicouJogar) {
       // Rodada 6: nao roubar o foco de quem esta ajustando opcoes/
@@ -1089,13 +1257,13 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       // aberto conta como ocupado mesmo com o foco no body (clique
       // no fundo do painel): sem isso o pronto focava o Jogar por
       // cima do painel e o Espaco seguinte entrava no jogo.
-      const ativo = elemento?.ownerDocument?.activeElement ?? null;
+      const ativo = elementoAtivo(elemento);
       const ocupado = (estado.painelAberto && ativo !== el.jogar)
-        || (ativo && ativo !== elemento?.ownerDocument?.body && ativo !== el.jogar);
+        || (ativo && ativo !== campoEvento(documentoElemento(elemento), 'body') && ativo !== el.jogar);
       if (!ocupado) {
         focouJogar = true;
         estado.focoAtual = 'jogar';
-        el.jogar?.focus?.();
+        focarElemento(el.jogar);
       }
     }
   }
@@ -1135,7 +1303,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     atualizar();
   });
   ouvir(el.recomecar, 'click', () => {
-    const tinhaFoco = elemento?.ownerDocument?.activeElement === el.recomecar;
+    const tinhaFoco = elementoAtivo(elemento) === el.recomecar;
     // Apagar falhou (storage quebrado/sem removeItem): nao fingir
     // recomeco — o save continua no disco e voltaria no proximo boot
     // como Continuar, contra o clique. Mantem save/modo e declara.
@@ -1173,16 +1341,16 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     // janela baixa — focar com preventScroll deixava o foco fora
     // da vista (mesma regra do dialogoFoco/pausa/ajuda). O foco
     // nativo so rola o painel se o alvo estiver fora da vista.
-    alvo?.focus?.();
+    focarElemento(alvo);
   }
   function fecharPaineis(devolverFoco = false) {
     const estava = estado.painelAberto;
     opcoesAbertas = false;
     controlesAbertos = false;
     creditosAbertos = false;
-    if (el.controlesPainel) el.controlesPainel.hidden = true;
+    escreverCampo(el.controlesPainel, 'hidden', true);
     definirAtributo(el.controles, 'aria-expanded', 'false');
-    if (el.creditosPainel) el.creditosPainel.hidden = true;
+    escreverCampo(el.creditosPainel, 'hidden', true);
     definirAtributo(el.creditos, 'aria-expanded', 'false');
     estado.painelAberto = null;
     renderOpcoes();
@@ -1196,7 +1364,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     if (controlesAbertos) { fecharPaineis(true); return; }
     fecharPaineis();
     controlesAbertos = true;
-    el.controlesPainel.hidden = false;
+    escreverCampo(el.controlesPainel, 'hidden', false);
     definirAtributo(el.controles, 'aria-expanded', 'true');
     estado.painelAberto = 'controles';
     focar(el.controlesPainel, 'controles-painel');
@@ -1215,32 +1383,41 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   // div — o trap nao rodava e o Shift+Tab nativo caia no ultimo
   // focavel atras do overlay (diagnostico/HUD). Mesma escuta global
   // da pausa/ajuda; sem ownerDocument ouvinte (DOM falso), o div.
-  const alvoTecla = typeof elemento?.ownerDocument?.addEventListener === 'function'
-    ? elemento.ownerDocument : elemento;
+  const documentoMenu = documentoElemento(elemento);
+  const alvoTecla = typeof campoEvento(documentoMenu, 'addEventListener') === 'function'
+    ? documentoMenu : elemento;
   ouvir(alvoTecla, 'keydown', (e) => {
     // Jogando/autostart o menu esta oculto, mas o foco pode ter
     // ficado num botao dele: sem esta guarda, seta (olhar no jogo)
     // navegava entre acoes invisiveis e o Esc de um painel que
     // ficou aberto ao entrar era consumido aqui, sem chegar a pausa.
     if (estado.estado === 'jogando' || estado.autostart
-      || elemento?.hidden === true) return;
+      || campoEvento(elemento, 'hidden') === true) return;
     // Atalho com modificador e do navegador/SO (Alt+seta volta/
     // avanca, Ctrl+Home/End, Ctrl+Tab): sem esta guarda o menu
     // consumia o evento e movia o foco entre as acoes (mesma regra
     // da pausa/ajuda). Shift segue valendo (Shift+Tab do trap).
-    if (e?.ctrlKey || e?.metaKey || e?.altKey) return;
+    // Campos fotografados uma vez e protegidos, flag so booleana
+    // de verdade (regua campoEvento, SSOT das telas): getter hostil
+    // em modificador/key/code/target derrubava o handler, e
+    // ctrlKey:'false' (truthy) engolia Tab/Esc/seta do menu —
+    // mesma fronteira ja fechada na pausa/ajuda.
+    if (campoEvento(e, 'ctrlKey') === true || campoEvento(e, 'metaKey') === true
+      || campoEvento(e, 'altKey') === true) return;
+    const tecla = campoEvento(e, 'key');
+    const codigo = campoEvento(e, 'code');
     // Menu inicial e dialogo modal sobre o HUD: sem prender o Tab,
     // ele escapava do ultimo controle do menu p/ Jogar/Reiniciar/
     // Ajuda/Pausa atras do overlay (ativaveis sem ver). Mesma regra
     // unica da pausa/ajuda (dialogoFoco.js).
-    if (e?.key === 'Tab' || e?.code === 'Tab') {
+    if (tecla === 'Tab' || codigo === 'Tab') {
       prenderTabDialogo(elemento, e);
       return;
     }
-    if (e?.key === 'Escape' || e?.code === 'Escape') {
+    if (tecla === 'Escape' || codigo === 'Escape') {
       if (!estado.painelAberto) return; // sem painel, Esc e do jogo/pausa
-      e.preventDefault?.();
-      e.stopPropagation?.();
+      impedirEvento(e);
+      impedirEvento(e, 'stopPropagation');
       fecharPaineis(true);
       return;
     }
@@ -1253,17 +1430,22 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     // devolvia a funcao/objeto herdado como passo truthy, o indice
     // virava NaN e focar(acoes[NaN]) lancava em vez de ignorar a
     // tecla que nao e seta. Shim do index.html idem.
-    const passo = e?.key === 'ArrowDown' || e?.key === 'ArrowRight' ? 1
-      : e?.key === 'ArrowUp' || e?.key === 'ArrowLeft' ? -1 : 0;
-    const home = e?.key === 'Home'; const end = e?.key === 'End';
+    const passo = tecla === 'ArrowDown' || tecla === 'ArrowRight' ? 1
+      : tecla === 'ArrowUp' || tecla === 'ArrowLeft' ? -1 : 0;
+    const home = tecla === 'Home'; const end = tecla === 'End';
     if (!passo && !home && !end) return;
     const acoes = [[el.jogar, 'jogar'], [el.recomecar, 'recomecar'],
       [el.controles, 'controles'], [el.opcoes, 'opcoes'], [el.creditos, 'creditos']]
-      .filter(([b]) => b && !b.hidden && !b.disabled);
-    const atual = elemento?.ownerDocument?.activeElement ?? e?.target ?? null;
+      .filter(([b]) => b && campoEvento(b, 'hidden') !== true && campoEvento(b, 'disabled') !== true);
+    const documento = campoEvento(elemento, 'ownerDocument');
+    const ativo = documento === CAMPO_ILEGIVEL ? null
+      : campoEvento(documento, 'activeElement');
+    const alvoTeclaEvento = campoEvento(e, 'target');
+    const atual = (ativo === CAMPO_ILEGIVEL ? null : ativo)
+      ?? (alvoTeclaEvento === CAMPO_ILEGIVEL ? null : alvoTeclaEvento) ?? null;
     const i = acoes.findIndex(([b]) => b === atual);
     if (i < 0) return;
-    e.preventDefault?.();
+    impedirEvento(e);
     const n = home ? 0 : end ? acoes.length - 1 : (i + passo + acoes.length) % acoes.length;
     focar(acoes[n][0], acoes[n][1]);
   });
@@ -1272,28 +1454,45 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
     if (creditosAbertos) { fecharPaineis(true); return; }
     fecharPaineis();
     creditosAbertos = true;
-    el.creditosPainel.hidden = false;
+    escreverCampo(el.creditosPainel, 'hidden', false);
     definirAtributo(el.creditos, 'aria-expanded', 'true');
     estado.painelAberto = 'creditos';
     focar(el.creditosPainel, 'creditos-painel');
   });
-  ouvir(el.opcaoQualidade, 'change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
-  ouvir(el.opcaoCamera, 'change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
-  ouvir(el.opcaoClima, 'change', (e) => mudarOpcao('clima', e?.target?.value ?? el.opcaoClima.value));
-  ouvir(el.opcaoFov, 'input', (e) => mudarOpcao('fov', e?.target?.value ?? el.opcaoFov.value));
+  // Alvo/valor fotografados uma vez e protegidos (regua
+  // campoEvento, SSOT das telas): getter hostil em target/value/
+  // checked derrubava o change em vez de valer sem mudanca, e
+  // checked:'false' (truthy, via Boolean) ligava a opcao sem
+  // marcar — mesma fronteira do mudo da pausa. Alvo ausente segue
+  // caindo no valor do proprio controle, como antes.
+  const valorEvento = (e, controle, campo) => {
+    const alvo = campoEvento(e, 'target');
+    if (alvo === CAMPO_ILEGIVEL) return CAMPO_ILEGIVEL;
+    const valor = campoEvento(alvo ?? controle, campo);
+    return valor == null && alvo ? campoEvento(controle, campo) : valor;
+  };
+  const aoMudarOpcao = (chave, controle, campo = 'value') => (e) => {
+    const valor = valorEvento(e, controle, campo);
+    if (valor === CAMPO_ILEGIVEL) return; // ilegivel: sem mudanca declarada
+    mudarOpcao(chave, campo === 'checked' ? valor === true : valor);
+  };
+  ouvir(el.opcaoQualidade, 'change', aoMudarOpcao('qualidade', el.opcaoQualidade));
+  ouvir(el.opcaoCamera, 'change', aoMudarOpcao('cameraModo', el.opcaoCamera));
+  ouvir(el.opcaoClima, 'change', aoMudarOpcao('clima', el.opcaoClima));
+  ouvir(el.opcaoFov, 'input', aoMudarOpcao('fov', el.opcaoFov));
   for (const chave of OPCOES_CAMERA_MENU) {
     const caixa = el.opcaoChecks?.[chave];
-    ouvir(caixa, 'change', (e) => mudarOpcao(chave, Boolean(e?.target?.checked ?? caixa.checked)));
+    ouvir(caixa, 'change', aoMudarOpcao(chave, caixa, 'checked'));
   }
   ouvir(el.retry, 'click', () => { aoRetry(); });
 
   if (estado.autostart) {
     estado.entrouEm = agora();
     mexerClasse(elemento, 'add', 'menu-oculto');
-    if (elemento) elemento.hidden = true;
+    escreverCampo(elemento, 'hidden', true);
   } else {
     mexerClasse(elemento, 'remove', 'menu-oculto');
-    if (elemento) elemento.hidden = false;
+    escreverCampo(elemento, 'hidden', false);
     atualizar();
     // Rodada 3: assina as mudancas reais do boot (etapa/progresso/
     // atraso/erro/pronto) em vez de reler snapshot a cada 200 ms.
@@ -1304,7 +1503,7 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
   }
 
   // Listeners ligados: a partir daqui o menu responde de verdade.
-  estado.menuInterativoEmMs = criarRelogioSeguro(opcoes.agoraPerf,
+  estado.menuInterativoEmMs = criarRelogioSeguro(agoraPerfBruto,
     () => globalThis.performance?.now?.() ?? null)();
   // Rodada 7: shim pre-interativo vira no-op a partir daqui.
   // C3: adocao cancela o watchdog e apaga o erro pre-modulo.
@@ -1347,15 +1546,19 @@ export function createStartScreen(elemento, opcoesBrutas = {}) {
       if (disposed) return snapshot();
       // Entrada null lancava TypeError na desestruturacao; vale o
       // estado neutro de entrada vazia (carregando, sem pontos).
-      const { completa = null, pontosSave = null } =
-        entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
-          ? entradaBruta : {};
+      // Campo lido uma vez e protegido (regua objetoOpcoes/
+      // campoOpcoes): getter hostil em completa/pontosSave derrubava
+      // o ligarMissao em vez de valer o neutro do campo, sem apagar
+      // o são ao lado.
+      const entrada = objetoOpcoes(entradaBruta);
+      const completa = campoOpcoes(entrada, 'completa', null);
+      const pontosSave = campoOpcoes(entrada, 'pontosSave', null);
       missaoCompleta = completa === true ? true : completa === false ? false : null;
       pontosSaveMenu = Number.isFinite(pontosSave) && pontosSave >= 0 ? pontosSave : null;
       missao = montarResumoMenu();
       renderCartaoMissao();
       const controlesObjetivo = q('[data-menu-controles-objetivo]');
-      if (controlesObjetivo) controlesObjetivo.textContent = missao.objetivo;
+      escreverCampo(controlesObjetivo, 'textContent', missao.objetivo);
       return snapshot();
     },
     snapshot,

@@ -14,6 +14,7 @@
 // o papel semântico decide (fail-open só no papel, o GLSL já apaga
 // por pixel fora da faixa).
 import {
+  CAMPO_ILEGIVEL_ESPUMA, lerCampoEspuma, nomeObjetoEspuma,
   objetoDesenha, materialDesenha, materiaisDesenhados,
 } from './espuma-margem.mjs';
 
@@ -29,11 +30,20 @@ const BOTTOM_TOKENS = ['terreno', 'cais', 'contencao', 'pier', 'fundo', 'areia',
 const hasToken = (text, tokens) => tokens.some((t) => norm(text).includes(t));
 
 // entry = setor do manifesto {id, role, bounds:[[minX,minY,minZ],[maxX,maxY,maxZ]]}
+// Leitura protegida campo a campo, uma única vez (régua SSOT da
+// espuma): getter hostil em entry/opts/bounds derrubava a coleta
+// inteira, inclusive o setor são ao lado.
 export function sectorRecebeCausticas(entry, opts = {}) {
-  if (!entry || entry.role === 'water-core') return false;
-  if (entry.role !== 'ground-core' && entry.role !== 'visual-cell') return false;
-  const { waterLevel = 0.35, maxDepthM = 18, faixaMolhadaM = 0.6 } =
-    opts && typeof opts === 'object' ? opts : {};
+  const role = lerCampoEspuma(entry, 'role');
+  if (role !== 'ground-core' && role !== 'visual-cell') return false;
+  const campoOpt = (chave, padrao) => {
+    const valor = lerCampoEspuma(opts, chave);
+    return valor === undefined || valor === CAMPO_ILEGIVEL_ESPUMA
+      ? padrao : valor;
+  };
+  const waterLevel = campoOpt('waterLevel', 0.35);
+  const maxDepthM = campoOpt('maxDepthM', 18);
+  const faixaMolhadaM = campoOpt('faixaMolhadaM', 0.6);
   // Nível/profundidade vêm do dado (world.waterLevel/causticsConfig):
   // inválidos caíam nas comparações com NaN e o corte por bounds
   // desligava inteiro — setor seco da Cidade Alta e fundo demais
@@ -48,12 +58,23 @@ export function sectorRecebeCausticas(entry, opts = {}) {
     && maxDepthM >= 1 && maxDepthM <= 40 ? maxDepthM : 18;
   const faixa = Number.isFinite(faixaMolhadaM)
     && faixaMolhadaM >= 0 && faixaMolhadaM <= 3 ? faixaMolhadaM : 0.6;
-  const bounds = entry.bounds;
-  if (Array.isArray(bounds) && Array.isArray(bounds[0]) && Array.isArray(bounds[1])) {
+  const bounds = lerCampoEspuma(entry, 'bounds');
+  let boundsValidos = false;
+  try {
+    boundsValidos = Array.isArray(bounds)
+      && Array.isArray(lerCampoEspuma(bounds, 0))
+      && Array.isArray(lerCampoEspuma(bounds, 1));
+  } catch { boundsValidos = false; }
+  if (boundsValidos) {
     // Só número de verdade corta: Number(null)=0/Number(true)=1
-    // inventavam bounds que o manifesto não declarou.
-    const minY = typeof bounds[0][1] === 'number' ? bounds[0][1] : NaN;
-    const maxY = typeof bounds[1][1] === 'number' ? bounds[1][1] : NaN;
+    // inventavam bounds que o manifesto não declarou. Índice
+    // ilegível vale sem corte declarado daquele lado.
+    const min = lerCampoEspuma(bounds, 0);
+    const max = lerCampoEspuma(bounds, 1);
+    const minYBruto = lerCampoEspuma(min, 1);
+    const maxYBruto = lerCampoEspuma(max, 1);
+    const minY = typeof minYBruto === 'number' ? minYBruto : NaN;
+    const maxY = typeof maxYBruto === 'number' ? maxYBruto : NaN;
     // Seco inteiro acima da banda molhada: nem caústica nem umidade.
     const topoMolhado = nivel + faixa;
     if (Number.isFinite(minY) && minY >= topoMolhado) return false;
@@ -66,8 +87,13 @@ export function sectorRecebeCausticas(entry, opts = {}) {
 // GLB (Standard) e Lambert/Phong. ShaderMaterial/Basic ficam fora —
 // sem chunk emissivemap a injeção seria custo sem efeito.
 export function materialRecebeCausticas(material) {
-  return Boolean(material && (material.isMeshStandardMaterial
-    || material.isMeshLambertMaterial || material.isMeshPhongMaterial));
+  if (!material || typeof material !== 'object') return false;
+  // Só `true` de verdade prova o tipo (mesma régua da espuma):
+  // flag coagida ('false'/1) coletava fundo sem os chunks como
+  // cobertura de caústica/cais molhado.
+  return ['isMeshStandardMaterial', 'isMeshLambertMaterial',
+    'isMeshPhongMaterial']
+    .some((chave) => lerCampoEspuma(material, chave) === true);
 }
 
 // Elegibilidade por MATERIAL, não por mesh: mesh multi-material
@@ -76,12 +102,15 @@ export function materialRecebeCausticas(material) {
 // array — enquanto o mesmo par nome/material único coletava. Nome
 // de fundo no mesh vale p/ todos os materiais dele; nome de fundo
 // só num material coleta só esse (fachada vizinha não ganha caústica).
-function materialEhFundo(object, material, entry) {
-  if (hasToken(object.name, WATER_TOKENS)) return false;
-  if (hasToken(material?.name, WATER_TOKENS)) return false;
-  if (entry.role === 'ground-core') return true;
-  return hasToken(object.name, BOTTOM_TOKENS)
-    || hasToken(material?.name, BOTTOM_TOKENS);
+// Nome ilegível/não-texto vale sem nome declarado (régua da espuma).
+function materialEhFundo(object, material, role) {
+  const nomeObjeto = nomeObjetoEspuma(object);
+  const nomeMaterial = nomeObjetoEspuma(material);
+  if (hasToken(nomeObjeto, WATER_TOKENS)) return false;
+  if (hasToken(nomeMaterial, WATER_TOKENS)) return false;
+  if (role === 'ground-core') return true;
+  return hasToken(nomeObjeto, BOTTOM_TOKENS)
+    || hasToken(nomeMaterial, BOTTOM_TOKENS);
 }
 
 // Coleta materiais únicos de fundo de UM setor carregado (traverse só
@@ -95,20 +124,31 @@ function materialEhFundo(object, material, entry) {
 export function collectBottomMaterials(root, entry, opts = {}) {
   const materials = new Set();
   let meshes = 0;
-  if (!root?.traverse || !sectorRecebeCausticas(entry, opts)) {
-    return { materials: [], meshes: 0, sector: entry?.id ?? null, role: entry?.role ?? null };
+  const roleBruto = lerCampoEspuma(entry, 'role');
+  const idBruto = lerCampoEspuma(entry, 'id');
+  const sector = idBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (idBruto ?? null);
+  const role = roleBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (roleBruto ?? null);
+  const traverse = lerCampoEspuma(root, 'traverse');
+  if (typeof traverse !== 'function'
+    || !sectorRecebeCausticas(entry, opts)) {
+    return { materials: [], meshes: 0, sector, role };
   }
-  root.traverse((object) => {
-    if (!object?.isMesh || !objetoDesenha(object)) return;
-    const list = materiaisDesenhados(object);
-    let counted = false;
-    for (const material of list) {
-      if (!materialRecebeCausticas(material) || !materialDesenha(material)) continue;
-      if (!materialEhFundo(object, material, entry)) continue;
-      materials.add(material);
-      counted = true;
-    }
-    if (counted) meshes++;
-  });
-  return { materials: [...materials], meshes, sector: entry.id ?? null, role: entry.role };
+  try {
+    traverse.call(root, (object) => {
+      // isMesh coagido ('false' truthy) não é mesh provado.
+      if (lerCampoEspuma(object, 'isMesh') !== true
+        || !objetoDesenha(object)) return;
+      const list = materiaisDesenhados(object);
+      let counted = false;
+      for (const material of list) {
+        if (!materialRecebeCausticas(material)
+          || !materialDesenha(material)) continue;
+        if (!materialEhFundo(object, material, role)) continue;
+        materials.add(material);
+        counted = true;
+      }
+      if (counted) meshes++;
+    });
+  } catch { /* traverse que lança: vale o já coletado declarado */ }
+  return { materials: [...materials], meshes, sector, role };
 }

@@ -145,16 +145,30 @@ export function distanciaBoundsXZ(posicao, boundsXz) {
 export function criarControladorSetores(opcoes = {}) {
   if (!opcoes || typeof opcoes !== 'object')
     throw new Error('sectorStreaming: opções inválidas');
-  const {
-    setores = [], carregar, descarregar = () => {},
-    onCarregado = null, onDescarregado = null,
-    agora = () => Date.now(),
-    raioCargaM = STREAMING_PADRAO.raioCargaM,
-    raioDescargaM = STREAMING_PADRAO.raioDescargaM,
-    concorrencia = STREAMING_PADRAO.concorrencia,
-    permanenciaMinimaMs = STREAMING_PADRAO.permanenciaMinimaMs,
-    retryBackoffMs = STREAMING_PADRAO.retryBackoffMs,
-  } = opcoes;
+  // Leitura protegida campo a campo, uma única vez: getter hostil nas
+  // opções derrubava a criação com o erro cru ('boom') em vez do
+  // padrão declarado do campo / reprovação nomeada, apagando os
+  // campos sãos ao lado. Ilegível vale ausente (padrão do campo);
+  // setores ilegível reprova nomeado abaixo — padrão [] fingiria
+  // streaming vazio válido.
+  const campoOpcoes = (nome, padrao) => {
+    const v = lerCampo(opcoes, nome);
+    return v === ILEGIVEL || v === undefined ? padrao : v;
+  };
+  const setoresCru = lerCampo(opcoes, 'setores');
+  const setores = setoresCru === ILEGIVEL || setoresCru === undefined ? [] : setoresCru;
+  const carregar = campoOpcoes('carregar', undefined);
+  const descarregar = campoOpcoes('descarregar', () => {});
+  const onCarregado = campoOpcoes('onCarregado', null);
+  const onDescarregado = campoOpcoes('onDescarregado', null);
+  const agora = campoOpcoes('agora', () => Date.now());
+  const raioCargaM = campoOpcoes('raioCargaM', STREAMING_PADRAO.raioCargaM);
+  const raioDescargaM = campoOpcoes('raioDescargaM', STREAMING_PADRAO.raioDescargaM);
+  const concorrencia = campoOpcoes('concorrencia', STREAMING_PADRAO.concorrencia);
+  const permanenciaMinimaMs = campoOpcoes('permanenciaMinimaMs', STREAMING_PADRAO.permanenciaMinimaMs);
+  const retryBackoffMs = campoOpcoes('retryBackoffMs', STREAMING_PADRAO.retryBackoffMs);
+  if (setoresCru === ILEGIVEL)
+    throw new Error('sectorStreaming: setores deve ser array');
   if (typeof carregar !== 'function') throw new Error('sectorStreaming: carregar é obrigatório');
   if (!Array.isArray(setores)) throw new Error('sectorStreaming: setores deve ser array');
   for (const [nome, fn] of [['descarregar', descarregar], ['agora', agora],
@@ -184,12 +198,17 @@ export function criarControladorSetores(opcoes = {}) {
   // não envenena a espera já validada.
   if (!Array.isArray(retryBackoffMs) || !retryBackoffMs.length)
     throw new Error('sectorStreaming: retryBackoffMs inválido');
+  // Fotografia por índice, leitura única protegida: item mutante
+  // validava um valor e a cópia por spread gravava outro (ou getter
+  // hostil vazava cru) — o validado é o congelado.
+  const backoffFoto = [];
   for (let i = 0; i < retryBackoffMs.length; i++) {
-    const v = retryBackoffMs[i];
-    if (!Number.isFinite(v) || v < 0 || v > 3_600_000)
+    const v = lerCampo(retryBackoffMs, i);
+    if (v === ILEGIVEL || !Number.isFinite(v) || v < 0 || v > 3_600_000)
       throw new Error('sectorStreaming: retryBackoffMs inválido');
+    backoffFoto.push(v);
   }
-  const backoffRetryMs = Object.freeze([...retryBackoffMs]);
+  const backoffRetryMs = Object.freeze(backoffFoto);
 
   const estados = new Map();
   for (const setor of setores) {
@@ -446,7 +465,16 @@ export function criarControladorSetores(opcoes = {}) {
   // (ultimaPosicao/desejado dos demais) não é sequestrado pelo destino
   // do restore; só os exigidos viram desejados. Timeout nomeado (C3):
   // carregar pendurado rejeita em vez de travar menu/reset para sempre.
-  async function ensureReadyAt(posicao, { incluirRaioCarga: incluirRaioCargaCru = false, timeoutMs = 30000 } = {}) {
+  async function ensureReadyAt(posicao, opcoesEspera = {}) {
+    // Opções lidas protegidas, uma única vez: getter hostil em
+    // timeoutMs/incluirRaioCarga (ou opções null) derrubava a espera
+    // com erro cru em vez do padrão declarado do campo.
+    const campoEspera = (nome, padrao) => {
+      const v = lerCampo(opcoesEspera, nome);
+      return v === ILEGIVEL || v === undefined ? padrao : v;
+    };
+    const incluirRaioCargaCru = campoEspera('incluirRaioCarga', false);
+    const timeoutMs = campoEspera('timeoutMs', 30000);
     // Só booleano de verdade liga o raio (mesma régua do restore):
     // 'false' (string truthy de URL/save) carregava o raio inteiro
     // num restore que declarou só o ponto.
@@ -525,12 +553,20 @@ export function criarControladorSetores(opcoes = {}) {
 
   // Hooks externos (visual/colisão) com replay dos já residentes, como
   // setSectorHooks da cidade. Retorna função para desregistrar.
-  function registrarHooks(hooks) {
+  function registrarHooks(hooksCru) {
     if (descartado) throw new Error('sectorStreaming: registrarHooks em controlador descartado');
-    if (!hooks || typeof hooks !== 'object' ||
-        (hooks.onCarregado !== undefined && typeof hooks.onCarregado !== 'function') ||
-        (hooks.onDescarregado !== undefined && typeof hooks.onDescarregado !== 'function'))
+    // Fotografia protegida, leitura única: getter hostil vazava cru
+    // na conferência e hook mutante era relido a cada carga/descarga
+    // (validava uma função, chamava outra). O registrado é a
+    // fotografia; ilegível reprova nomeado.
+    const onCarregadoHook = lerCampo(hooksCru, 'onCarregado');
+    const onDescarregadoHook = lerCampo(hooksCru, 'onDescarregado');
+    if (!hooksCru || typeof hooksCru !== 'object' ||
+        onCarregadoHook === ILEGIVEL || onDescarregadoHook === ILEGIVEL ||
+        (onCarregadoHook !== undefined && typeof onCarregadoHook !== 'function') ||
+        (onDescarregadoHook !== undefined && typeof onDescarregadoHook !== 'function'))
       throw new Error('sectorStreaming: hooks inválidos');
+    const hooks = { onCarregado: onCarregadoHook, onDescarregado: onDescarregadoHook };
     hooksExternos.add(hooks);
     if (hooks.onCarregado) {
       // C8: replay que lança no meio NÃO deixa o hook registrado — e os

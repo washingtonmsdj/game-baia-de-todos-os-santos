@@ -9,8 +9,8 @@
 //   node scripts/verificar-canonico.mjs --gerar-manifesto  (JSON p/ stdout)
 // Exit 0 = íntegro; 1 = divergência/ausente; 2 = uso.
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
-import { dirname, relative, resolve } from 'node:path';
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJsonEstrito } from './gerar-notices.mjs';
 
@@ -28,11 +28,27 @@ async function sha256Arquivo(caminhoAbs) {
   return { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, lfs: false };
 }
 
-function coletarCarimbos(obj, saida = []) {
+function coletarCarimbos(obj, saida = { carimbos: [], falhas: [] }) {
   if (Array.isArray(obj)) { for (const v of obj) coletarCarimbos(v, saida); }
   else if (obj && typeof obj === 'object') {
-    if (typeof obj.arquivo === 'string' && /^[0-9a-f]{64}$/.test(obj.sha256 ?? '')) {
-      saida.push({ arquivo: obj.arquivo, sha256: obj.sha256, bytes: obj.bytes ?? null });
+    // sha256 null/ausente é pendência declarada do registro (pacote de
+    // runtime/fonte declarada), não carimbo. Mas sha256 presente e
+    // malformado (maiúsculas, curto, não-texto) ou sem arquivo válido
+    // dentro do repo não pode sumir do denominador: antes, um segundo
+    // carimbo quebrado ao lado de um íntegro aprovava como 1/1.
+    if ('sha256' in obj && obj.sha256 !== null) {
+      const arquivo = obj.arquivo;
+      const rel = typeof arquivo === 'string' && arquivo.length > 0
+        ? relative(repo, resolve(repo, arquivo)) : '..';
+      const dentroDoRepo = typeof arquivo === 'string' && arquivo.length > 0
+        && !isAbsolute(arquivo) && rel !== '..' && !rel.startsWith(`..${sep}`);
+      if (!dentroDoRepo) {
+        saida.falhas.push(`${String(arquivo)}: carimbo malformado (arquivo ausente ou fora do repo)`);
+      } else if (typeof obj.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(obj.sha256)) {
+        saida.falhas.push(`${arquivo}: carimbo malformado (sha256 não é hex minúsculo de 64)`);
+      } else {
+        saida.carimbos.push({ arquivo, sha256: obj.sha256, bytes: obj.bytes ?? null });
+      }
     }
     for (const v of Object.values(obj)) coletarCarimbos(v, saida);
   }
@@ -44,9 +60,11 @@ async function verificar(registroRel) {
   // (errado seguido do certo) fazia a última vencer e o congelamento
   // aprovava carimbo lavado (sonda 18/12: 1/1 íntegros, rc 0).
   const registro = parseJsonEstrito(await readFile(resolve(repo, registroRel), 'utf8'));
-  const carimbos = coletarCarimbos(registro);
-  if (carimbos.length === 0) throw new Error(`${registroRel}: nenhum carimbo arquivo+sha256`);
-  const falhas = [];
+  const { carimbos, falhas } = coletarCarimbos(registro);
+  const total = carimbos.length + falhas.length;
+  if (total === 0) {
+    throw new Error(`${registroRel}: nenhum carimbo arquivo+sha256`);
+  }
   for (const c of carimbos) {
     try {
       const atual = await sha256Arquivo(resolve(repo, c.arquivo));
@@ -60,16 +78,36 @@ async function verificar(registroRel) {
     }
   }
   for (const f of falhas) console.error(`FALHA canônico: ${f}`);
-  console.log(`canônico ${registro.id ?? registroRel}: ${carimbos.length - falhas.length}/${carimbos.length} íntegros`);
+  console.log(`canônico ${registro.id ?? registroRel}: ${total - falhas.length}/${total} íntegros`);
   return falhas.length === 0 ? 0 : 1;
 }
 
 async function gerarManifesto() {
   // Manifesto completo da próxima versão: todo o código do lab + todo o
-  // dado servido. Hash de 9 arquivos não congela build nenhum.
-  const raizes = ['src', 'public/data', 'public/world'];
+  // dado servido. Hash de 9 arquivos não congela build nenhum. As
+  // raízes antigas (src + public/data + public/world) omitiam em
+  // silêncio o vendor do Rapier que o main importa e os assets
+  // servidos de public/assets (carro/Torino/cidade, ponteiros LFS):
+  // o congelamento aprovava troca de física/asset sem divergir
+  // (sonda 18/12: 204 entradas, zero vendor/assets). public inteiro
+  // cobre data/world/assets e os créditos servidos.
+  const raizes = ['src', 'vendor', 'public'];
   const arquivos = [];
+  // Symlink (e qualquer entrada que não é arquivo nem diretório) era
+  // pulado em silêncio: isFile()/isDirectory() falsos, manifesto sem
+  // ele e rc 0 — código servido pelo Vite através do link ficava fora
+  // do congelamento e trocar o alvo não divergia (sonda 18/12: link
+  // de arquivo e de diretório omitidos). Fail-closed nomeado: link
+  // dentro das raízes exige declarar no congelamento, não sumir.
+  const exigirRegular = async (abs) => {
+    const st = await lstat(abs);
+    if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) {
+      throw new Error(`entrada fora do congelamento (symlink ou especial): ${relative(repo, abs).replaceAll('\\', '/')}`);
+    }
+    return st;
+  };
   for (const raiz of raizes) {
+    await exigirRegular(resolve(lab, raiz));
     const pilha = [resolve(lab, raiz)];
     while (pilha.length) {
       const dir = pilha.pop();
@@ -77,11 +115,14 @@ async function gerarManifesto() {
         const abs = resolve(dir, e.name);
         if (e.isDirectory()) pilha.push(abs);
         else if (e.isFile()) arquivos.push(abs);
+        else await exigirRegular(abs);
       }
     }
   }
-  arquivos.push(resolve(lab, 'package.json'), resolve(lab, 'package-lock.json'),
-    resolve(lab, 'index.html'));
+  for (const fixo of ['package.json', 'package-lock.json', 'index.html']) {
+    await exigirRegular(resolve(lab, fixo));
+    arquivos.push(resolve(lab, fixo));
+  }
   const manifesto = [];
   for (const abs of arquivos.sort()) {
     const { sha256, bytes } = await sha256Arquivo(abs);
@@ -91,8 +132,15 @@ async function gerarManifesto() {
   return 0;
 }
 
-const arg = process.argv[2];
+const args = process.argv.slice(2);
 try {
+  // Argumento extra era ignorado em silêncio (--gerar-manifesto extra
+  // gerava rc 0; registro.json extra verificava só o primeiro) e flag
+  // desconhecida virava caminho de registro: uso errado nomeado, rc 2.
+  if (args.length > 1 || (args[0]?.startsWith('-') && args[0] !== '--gerar-manifesto')) {
+    throw new Error(`uso: verificar-canonico.mjs [registro.json | --gerar-manifesto] (recebido: ${args.join(' ')})`);
+  }
+  const arg = args[0];
   process.exitCode = arg === '--gerar-manifesto'
     ? await gerarManifesto()
     : await verificar(arg ?? 'docs/reports/canonical/boas-slice-v0.json');

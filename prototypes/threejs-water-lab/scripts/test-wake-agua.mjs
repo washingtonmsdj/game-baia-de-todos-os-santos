@@ -250,6 +250,24 @@ test('carimbo futuro não mantém wake ativo; estado/snapshot malformado é vazi
     assert.deepEqual(amostrarWake(0, -10, quebrado, tempo, 1),
       { espuma: 0, turbidez: 0 });
   }
+  // Histórico acima dos 16 slots do shader: o 17º carimbo vivo
+  // contava espuma na CPU que a GPU nunca recebe (e lista gigante
+  // travava a amostra). Acima do teto vale malformado (zero); no
+  // teto exato o carimbo vivo segue contando.
+  const morto = [0, 0, -1e9, 0];
+  const semBarco = {
+    ...snap, ativo: true,
+    barco: { ...snap.barco, intensidade: 0 },
+    splash: [0, 0, -1e9, 0],
+  };
+  const noTeto = Array.from({ length: WAKE.historicoN - 1 },
+    () => [...morto]);
+  noTeto.push([0, -10, tempo, 1]);
+  assert.ok(amostrarWake(0, -10,
+    { ...semBarco, historico: noTeto }, tempo, 1).espuma > 0.5);
+  assert.deepEqual(amostrarWake(0, -10,
+    { ...semBarco, historico: [...noTeto, [0, -10, tempo, 1]] },
+    tempo, 1), { espuma: 0, turbidez: 0 });
   // Caminho válido inalterado.
   assert.ok(amostrarWake(0, -12, snap, tempo, 1).turbidez > 0.15);
 });
@@ -318,6 +336,103 @@ test('XZ absurdo não registra barco/splash nem publica raio gigante', () => {
   assert.equal(snapshotWake(borda, 0).carimbosVivos, 1);
   // Caminho válido inalterado.
   assert.ok(amostrarWake(0, -12, snap, tempo, 1).turbidez > 0.15);
+});
+
+test('getter hostil/mutante não lança nem troca o ponto validado', () => {
+  // Mutante: barco.x válido na conferência e 1e308 nas leituras
+  // seguintes carimbava/ultimoCarimbo fora do mundo (snapshot
+  // vazio eterno). Fotografia única: lido 1×, carimbo no ponto são.
+  let leituras = 0;
+  const mutante = {
+    get x() { leituras += 1; return leituras <= 1 ? 0 : 1e308; },
+    z: 0, heading: 0, speed: 7,
+  };
+  const e = criarEstadoWake();
+  assert.equal(registrarBarcoWake(e, mutante, 1), true);
+  assert.equal(leituras, 1);
+  assert.deepEqual(e.ultimoCarimbo, { x: 0, z: 0, tempo: 1 });
+  assert.equal(snapshotWake(e, 1).carimbosVivos, 1);
+  // Hostil no barco: reprova sem lançar, estado intacto.
+  const hostil = { get x() { throw new Error('boom'); }, z: 0, speed: 7 };
+  assert.equal(registrarBarcoWake(criarEstadoWake(), hostil, 1), false);
+  // Hostil no estado/carimbo: snapshot vazio declarado, sem lançar.
+  const e2 = criarEstadoWake();
+  registrarBarcoWake(e2, { x: 0, z: 0, heading: 0, speed: 7 }, 1);
+  e2.carimbos[0] = { get x() { throw new Error('boom'); }, z: 0, tempo: 1, intensidade: 1 };
+  assert.equal(snapshotWake(e2, 1).ativo, false);
+  const e3 = criarEstadoWake();
+  Object.defineProperty(e3, 'barco', { get() { throw new Error('boom'); } });
+  assert.equal(snapshotWake(e3, 1).ativo, false);
+  // Carimbo hostil no registro: anel reparado e barco novo carimba.
+  const e4 = criarEstadoWake();
+  e4.carimbos[0] = { get x() { throw new Error('boom'); }, z: 0, tempo: 0, intensidade: 1 };
+  assert.equal(registrarBarcoWake(e4, { x: 0, z: 0, heading: 0, speed: 7 }, 1), true);
+  assert.equal(snapshotWake(e4, 1).carimbosVivos, 1);
+  // Anel revogado/length hostil: Array.isArray/length crus lançavam
+  // no snapshot do frame; protegido vale vazio declarado e o
+  // registro repara o anel e carimba o barco novo.
+  const e5 = criarEstadoWake();
+  const revogavel = Proxy.revocable([...e5.carimbos], {});
+  e5.carimbos = revogavel.proxy;
+  revogavel.revoke();
+  assert.equal(snapshotWake(e5, 1).ativo, false);
+  const e6 = criarEstadoWake();
+  e6.carimbos = new Proxy([...e6.carimbos], {
+    get(alvo, chave) {
+      if (chave === 'length') throw new Error('boom');
+      return alvo[chave];
+    },
+  });
+  assert.equal(snapshotWake(e6, 1).ativo, false);
+  assert.equal(registrarBarcoWake(e6, { x: 0, z: 0, heading: 0, speed: 7 }, 1), true);
+  assert.equal(snapshotWake(e6, 1).carimbosVivos, 1);
+  // Caminho válido inalterado.
+  const { snap, tempo } = cenario(7);
+  assert.ok(amostrarWake(0, -12, snap, tempo, 1).turbidez > 0.15);
+});
+
+test('amostrarWake fotografa o snapshot: hostil/mutante/ativo coagido', () => {
+  const { snap, tempo } = cenario(7);
+  const valido = amostrarWake(0, -12, snap, tempo, 1);
+  assert.ok(valido.turbidez > 0.15);
+  // Hostil em barco/histórico: zero declarado, sem lançar o cru.
+  const barcoHostil = {
+    ...snap,
+    barco: { ...snap.barco, get x() { throw new Error('boom'); } },
+  };
+  assert.deepEqual(amostrarWake(0, -12, barcoHostil, tempo, 1),
+    { espuma: 0, turbidez: 0 });
+  const itemHostil = [0, -12, tempo, 1];
+  Object.defineProperty(itemHostil, '0',
+    { get() { throw new Error('boom'); } });
+  assert.deepEqual(amostrarWake(0, -12,
+    { ...snap, historico: [itemHostil] }, tempo, 1),
+  { espuma: 0, turbidez: 0 });
+  // Mutante: barco.x e carimbo lidos 1×; o conferido é o amostrado
+  // (antes validava em 0 e amostava em 40000 na releitura).
+  let leiturasX = 0;
+  const barcoMutante = {
+    ...snap,
+    barco: {
+      ...snap.barco,
+      get x() { leiturasX += 1; return leiturasX === 1 ? 0 : 40000; },
+    },
+  };
+  assert.deepEqual(amostrarWake(0, -12, barcoMutante, tempo, 1), valido);
+  assert.equal(leiturasX, 1);
+  let leiturasItem = 0;
+  const itemMutante = [0, -12, tempo, 1];
+  Object.defineProperty(itemMutante, '0', {
+    get() { leiturasItem += 1; return leiturasItem === 1 ? 0 : 40000; },
+  });
+  const comCarimbo = amostrarWake(0, -12,
+    { ...snap, historico: [itemMutante] }, tempo, 1);
+  assert.ok(comCarimbo.turbidez > 0.15);
+  assert.equal(leiturasItem, 1);
+  // ativo coagido não liga a amostra (splash vivo não vaza).
+  assert.deepEqual(amostrarWake(0.4, 0,
+    { ...snap, ativo: 'false', splash: [0, 0, tempo, 1] }, tempo, 1),
+  { espuma: 0, turbidez: 0 });
 });
 
 console.log(`\n${passed} testes wake ok`);

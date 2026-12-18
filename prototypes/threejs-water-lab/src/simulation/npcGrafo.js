@@ -6,11 +6,38 @@
 // brecha >= crossing_time_min_s, do_not_cross nao entra nem roteia.
 const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const dist3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+// Leitura protegida campo a campo, uma unica vez (mesma regua dos
+// preparadores irmaos): getter hostil/revogado na posicao, no no ou
+// na aresta lancava o erro cru e derrubava a decisao inteira,
+// apagando o vizinho sao; ilegivel vale ausente/invalido declarado.
+const ILEGIVEL_GRAFO=Symbol('ilegivel-grafo');
+const lerCampoGrafo=(obj,campo)=>{
+  try{return obj?.[campo];}catch{return ILEGIVEL_GRAFO;}
+};
+const itensGrafo=lista=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(lista);}catch{ehLista=false;}
+  if(!ehLista)return [];
+  const tamanho=lerCampoGrafo(lista,'length');
+  if(!Number.isInteger(tamanho)||tamanho<0)return [];
+  const itens=[];
+  for(let i=0;i<tamanho;i++){
+    const item=lerCampoGrafo(lista,i);
+    itens.push(item===ILEGIVEL_GRAFO?undefined:item);
+  }
+  return itens;
+};
 // Por indice, nao p.every: every pula buraco de array esparso e
 // posicao [,,] aprovava no gate SSOT — NPC nascia [NaN,undefined,NaN]
-// e ficava andando no lugar, sem fallback declarado.
-const finite3=p=>Array.isArray(p)&&p.length===3
-  &&[0,1,2].every(i=>Number.isFinite(p[i]));
+// e ficava andando no lugar, sem fallback declarado. Fotografia
+// unica: o conferido e o valor lido, sem reler indice mutante.
+const fotoPosicao=p=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(p);}catch{ehLista=false;}
+  if(!ehLista||lerCampoGrafo(p,'length')!==3)return null;
+  const foto=[lerCampoGrafo(p,0),lerCampoGrafo(p,1),lerCampoGrafo(p,2)];
+  return foto.every(v=>Number.isFinite(v))?foto:null;
+};
 // Tetos de sanidade dos tempos de travessia declarados no dado (real
 // vigente: brecha 3-11 s, observacao 1 s). Sem teto, 1e308 passava no
 // gate e o NPC esperava a observacao/brecha para sempre no meio-fio.
@@ -36,7 +63,73 @@ export const SPEED_NPC_MAX_M_S=10;
 export const LANE_NPC_MAX_M=5;
 export const REPLAN_COOLDOWN_MAX_S=60;
 export const ESPERA_REPLANEJAR_MAX_S=300;
-export const posicaoValida=p=>finite3(p)&&p.every(v=>Math.abs(v)<=COORD_MAX_M);
+export const posicaoValida=p=>{
+  const foto=fotoPosicao(p);
+  return foto!==null&&foto.every(v=>Math.abs(v)<=COORD_MAX_M);
+};
+
+// Fotografia do grafo/aresta: so campos do contrato, uma leitura
+// protegida por campo. Getter hostil/revogado em schema/no/aresta/
+// control lancava o erro cru no gate SSOT (validarGrafoNPC) e na
+// regra de travessia em vez de reprovar nomeado/fechar do_not_cross,
+// e mutante validava um valor e o GrafoNPC roteava com outro
+// (cost_m lido 4x). Ilegivel vale sentinela: reprova no nome do
+// campo sem apagar o vizinho sao; id/kind Symbol nao lancam na
+// interpolacao do erro (rotulo so ecoa primitivo seguro).
+const rotuloGrafo=v=>['string','number','boolean'].includes(typeof v)
+  ?String(v):'ilegivel';
+const fotoCampos=(bruto,campos)=>{
+  const foto={};
+  for(const campo of campos){
+    const valor=lerCampoGrafo(bruto,campo);
+    if(valor!==undefined)foto[campo]=valor;
+  }
+  return foto;
+};
+const fotoControl=bruto=>{
+  if(!bruto||typeof bruto!=='object')return bruto;
+  return fotoCampos(bruto,['schema','control_type','signal_group',
+    'npc_rule','vehicle_rule','location_verified','fidelity_claim',
+    'approved']);
+};
+const fotoAresta=bruto=>{
+  const foto=fotoCampos(bruto,['id','from','to','kind','access',
+    'bidirectional','signal_group','crossing_time_min_s',
+    'exige_trafego_livre','espera_observacao_s','width_m','cost_m',
+    'marking','classification','control_rule','ped_phase_min_s',
+    'width_status','curb_step_m','comprimento_m','approved',
+    'crossing_id']);
+  const control=lerCampoGrafo(bruto,'control');
+  if(control!==undefined)foto.control=fotoControl(control);
+  const conflitos=lerCampoGrafo(bruto,'conflict_lane_ids');
+  if(conflitos!==undefined){
+    let ehLista=false;
+    try{ehLista=Array.isArray(conflitos);}catch{ehLista=false;}
+    foto.conflict_lane_ids=ehLista?itensGrafo(conflitos):conflitos;
+  }
+  return foto;
+};
+const fotoNo=bruto=>{
+  const foto=fotoCampos(bruto,['id','kind','access','approved','stop_id']);
+  foto.position=fotoPosicao(lerCampoGrafo(bruto,'position'));
+  return foto;
+};
+const fotoSpawn=bruto=>fotoCampos(bruto,['node_id','rate_per_min']);
+const listaFotoGrafo=(valor,fotoItem)=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(valor);}catch{return ILEGIVEL_GRAFO;}
+  return ehLista?itensGrafo(valor).map(fotoItem):valor;
+};
+const fotoGrafo=bruto=>{
+  const foto=fotoCampos(bruto,['schema','coordinate_space','approved',
+    'status','source_schema','source_id','source_status']);
+  foto.nodes=listaFotoGrafo(lerCampoGrafo(bruto,'nodes'),fotoNo);
+  foto.edges=listaFotoGrafo(lerCampoGrafo(bruto,'edges'),fotoAresta);
+  const spawns=lerCampoGrafo(bruto,'spawns');
+  if(spawns!==undefined)foto.spawns=listaFotoGrafo(spawns,fotoSpawn);
+  return foto;
+};
+
 // Vocabulario de kind da aresta pedestrian-runtime-v1 (uniao dos
 // produtores: grafo real sidewalk/steps/access, rede autoral
 // sidewalk/corner/crossing, calcada/slice sidewalk/crossing).
@@ -73,16 +166,24 @@ export const accessBloqueiaRotaNPC=access=>
 // exigir ida-e-volta e gate humano, nao esta regua).
 export function componentesPedonais(grafo){
   const adj=new Map(),duplicados=new Set();
-  for(const n of Array.isArray(grafo?.nodes)?grafo.nodes:[]){
-    if(typeof n?.id!=='string'||!n.id||duplicados.has(n.id))continue;
-    if(adj.has(n.id)){adj.delete(n.id);duplicados.add(n.id);continue;}
-    adj.set(n.id,[]);
+  for(const n of itensGrafo(lerCampoGrafo(grafo,'nodes'))){
+    const id=lerCampoGrafo(n,'id');
+    if(typeof id!=='string'||!id||duplicados.has(id))continue;
+    if(adj.has(id)){adj.delete(id);duplicados.add(id);continue;}
+    adj.set(id,[]);
   }
-  for(const e of Array.isArray(grafo?.edges)?grafo.edges:[]){
-    if(!e||!adj.has(e.from)||!adj.has(e.to)||e.from===e.to)continue;
+  for(const bruto of itensGrafo(lerCampoGrafo(grafo,'edges'))){
+    if(!bruto||typeof bruto!=='object')continue;
+    // Fotografia dos campos que a regua le, uma vez cada: ilegivel
+    // em access/bidirectional exclui a aresta (fail-closed, nao
+    // vale o padrao candidate/ida-e-volta), vizinha sa segue.
+    const e=fotoAresta(bruto);
+    if(!adj.has(e.from)||!adj.has(e.to)||e.from===e.to)continue;
     if(!KINDS_ARESTA_NPC.includes(e.kind))continue;
+    if(e.access===ILEGIVEL_GRAFO)continue;
     if(e.access!=null&&!ACCESS_ARESTA_NPC.includes(e.access))continue;
     if(accessBloqueiaRotaNPC(e.access))continue;
+    if(e.bidirectional===ILEGIVEL_GRAFO)continue;
     if(e.bidirectional!=null&&typeof e.bidirectional!=='boolean')continue;
     if(regraControleTravessia(e).rule==='do_not_cross')continue;
     adj.get(e.from).push(e.to);
@@ -106,8 +207,9 @@ export function componentesPedonais(grafo){
 // sinalizado (signal_group declarado, ex. slice) ou o legado explicito
 // exige_trafego_livre entram — signal_group=null sozinho NUNCA vira
 // nao semaforizada por omissao: e do_not_cross (fail-closed).
-export function regraControleTravessia(edge){
-  if(edge?.kind!=='crossing')return {rule:null,source:null,valido:true,motivo:null,
+export function regraControleTravessia(edgeBruto){
+  const edge=fotoAresta(edgeBruto);
+  if(edge.kind!=='crossing')return {rule:null,source:null,valido:true,motivo:null,
     control_type:null,signal_group:null,crossing_time_min_s:null};
   const tempo=Number.isFinite(edge.crossing_time_min_s)&&edge.crossing_time_min_s>0
     &&edge.crossing_time_min_s<=BRECHA_TRAVESSIA_MAX_S
@@ -123,7 +225,8 @@ export function regraControleTravessia(edge){
       signal_group:null,crossing_time_min_s:tempo};
   const c=edge.control;
   if(c){
-    const base={source:'control',control_type:c.control_type??null,
+    const base={source:'control',
+      control_type:typeof c.control_type==='string'?c.control_type:null,
       signal_group:edge.signal_group??null,crossing_time_min_s:tempo};
     if(c.schema!=='boas/crossing-control-decision-v1')
       return {...base,rule:'do_not_cross',valido:false,motivo:'control-schema-invalido'};
@@ -160,59 +263,60 @@ export function regraControleTravessia(edge){
     control_type:null,signal_group:null,crossing_time_min_s:tempo};
 }
 
-export function validarGrafoNPC(grafo){
+export function validarGrafoNPC(grafoBruto){
+  const grafo=fotoGrafo(grafoBruto);
   const erros=[],avisos=[];
-  if(grafo?.schema!=='boas/pedestrian-runtime-v1')erros.push('schema boas/pedestrian-runtime-v1 ausente');
-  if(grafo?.coordinate_space!=='X,Z,-Y')erros.push('coordinate_space deve ser X,Z,-Y');
+  if(grafo.schema!=='boas/pedestrian-runtime-v1')erros.push('schema boas/pedestrian-runtime-v1 ausente');
+  if(grafo.coordinate_space!=='X,Z,-Y')erros.push('coordinate_space deve ser X,Z,-Y');
   // Entrada nula/não-lista lançava TypeError aqui e derrubava quem
   // esperava {ok,erros} para cair no fallback declarado
   // (prepararFontePedonal); validarRedeCalcada já reprovava nomeado.
-  if(!Array.isArray(grafo?.nodes))erros.push('nodes não é lista');
-  if(!Array.isArray(grafo?.edges))erros.push('edges não é lista');
-  if(grafo?.spawns!=null&&!Array.isArray(grafo.spawns))erros.push('spawns não é lista');
+  if(!Array.isArray(grafo.nodes))erros.push('nodes não é lista');
+  if(!Array.isArray(grafo.edges))erros.push('edges não é lista');
+  if(grafo.spawns!=null&&!Array.isArray(grafo.spawns))erros.push('spawns não é lista');
   // Id e string por contrato (localeCompare/hashEstavel rio abaixo):
   // id numerico/booleano passava aqui e componentesPedonais lancava
   // TypeError em vez de prepararFontePedonal cair no fallback.
   const idValido=id=>typeof id==='string'&&id.length>0;
   const nodes=new Map();
-  for(const n of Array.isArray(grafo?.nodes)?grafo.nodes:[]){
-    if(!idValido(n?.id)||nodes.has(n.id))erros.push(`nó inválido/duplicado: ${n?.id}`);
-    if(!posicaoValida(n?.position))erros.push(`posição inválida: ${n?.id}`);
-    if(idValido(n?.id))nodes.set(n.id,n);
+  for(const n of Array.isArray(grafo.nodes)?grafo.nodes:[]){
+    if(!idValido(n.id)||nodes.has(n.id))erros.push(`nó inválido/duplicado: ${rotuloGrafo(n.id)}`);
+    if(!posicaoValida(n.position))erros.push(`posição inválida: ${rotuloGrafo(n.id)}`);
+    if(idValido(n.id))nodes.set(n.id,n);
   }
   if(nodes.size<2)erros.push('grafo precisa de ao menos 2 nós');
   const ids=new Set();
-  for(const e of Array.isArray(grafo?.edges)?grafo.edges:[]){
-    if(!idValido(e?.id)||ids.has(e.id))erros.push(`aresta inválida/duplicada: ${e?.id}`);
-    if(idValido(e?.id))ids.add(e.id);
+  for(const e of Array.isArray(grafo.edges)?grafo.edges:[]){
+    if(!idValido(e.id)||ids.has(e.id))erros.push(`aresta inválida/duplicada: ${rotuloGrafo(e.id)}`);
+    if(idValido(e.id))ids.add(e.id);
     if(!e)continue;
-    if(!nodes.has(e.from)||!nodes.has(e.to))erros.push(`aresta sem nó: ${e.id}`);
-    if(e.from===e.to)erros.push(`aresta laço: ${e.id}`);
-    if(!KINDS_ARESTA_NPC.includes(e.kind))erros.push(`kind inválido: ${e.id}:${e.kind}`);
+    if(!nodes.has(e.from)||!nodes.has(e.to))erros.push(`aresta sem nó: ${rotuloGrafo(e.id)}`);
+    if(e.from===e.to)erros.push(`aresta laço: ${rotuloGrafo(e.id)}`);
+    if(!KINDS_ARESTA_NPC.includes(e.kind))erros.push(`kind inválido: ${rotuloGrafo(e.id)}:${rotuloGrafo(e.kind)}`);
     if(e.access!=null&&!ACCESS_ARESTA_NPC.includes(e.access))
-      erros.push(`access inválido: ${e.id}:${e.access}`);
+      erros.push(`access inválido: ${rotuloGrafo(e.id)}:${rotuloGrafo(e.access)}`);
     else if(accessBloqueiaRotaNPC(e.access))
-      avisos.push(`aresta ${e.access} fora da rota: ${e.id}`);
+      avisos.push(`aresta ${e.access} fora da rota: ${rotuloGrafo(e.id)}`);
     // bidirectional e booleano por contrato: 'false'/0/null nao sao
     // false, entao o GrafoNPC (bidirectional!==false) roteava a
     // aresta de mao unica declarada nos dois sentidos.
     if(e.bidirectional!=null&&typeof e.bidirectional!=='boolean')
-      erros.push(`bidirectional inválido: ${e.id}:${e.bidirectional}`);
+      erros.push(`bidirectional inválido: ${rotuloGrafo(e.id)}:${rotuloGrafo(e.bidirectional)}`);
     if(e.kind==='crossing'){
       const regra=regraControleTravessia(e);
-      if(!regra.valido)erros.push(`travessia com control invalido (${regra.motivo}): ${e.id}`);
-      else if(regra.rule==='do_not_cross')avisos.push(`travessia do_not_cross fora da rota: ${e.id}`);
+      if(!regra.valido)erros.push(`travessia com control invalido (${regra.motivo}): ${rotuloGrafo(e.id)}`);
+      else if(regra.rule==='do_not_cross')avisos.push(`travessia do_not_cross fora da rota: ${rotuloGrafo(e.id)}`);
     }
     // >0 sozinho aceitava Infinity (1e999 no JSON) e string/boolean
     // coagidos; a fonte da calçada já exigia finito no mesmo campo.
     if(e.width_m!=null&&!(Number.isFinite(e.width_m)&&e.width_m>0
         &&e.width_m<=LARGURA_MAX_M))
-      erros.push(`largura inválida: ${e.id}`);
+      erros.push(`largura inválida: ${rotuloGrafo(e.id)}`);
     // cost_m negativo/NaN passava na validação e o Dijkstra devolvia
     // rota null (NPC nascia sem rota) sem nomear o dado quebrado.
     if(e.cost_m!=null&&!(Number.isFinite(e.cost_m)&&e.cost_m>=0
         &&e.cost_m<=CUSTO_ARESTA_MAX_M))
-      erros.push(`custo inválido: ${e.id}`);
+      erros.push(`custo inválido: ${rotuloGrafo(e.id)}`);
     // cost_m dentro da faixa mas mentiroso contra a geometria
     // passava: 0,01 numa aresta de 1 km virava atalho do Dijkstra
     // (NPC anda 1 km com custo declarado de centímetros, limite de
@@ -232,7 +336,7 @@ export function validarGrafoNPC(grafo){
         nodes.get(e.to).position);
       if(e.cost_m<geometrica-Math.max(1,geometrica*0.2)
           ||e.cost_m>2*geometrica+11)
-        erros.push(`custo incoerente com a geometria: ${e.id} cost_m=${e.cost_m} distancia=${Math.round(geometrica*100)/100}`);
+        erros.push(`custo incoerente com a geometria: ${rotuloGrafo(e.id)} cost_m=${e.cost_m} distancia=${Math.round(geometrica*100)/100}`);
     }
     // espera_observacao_s NaN/negativa passava (a fonte autoral não
     // validava como a da calçada) e a comparação espera<exigido era
@@ -241,16 +345,16 @@ export function validarGrafoNPC(grafo){
     if(e.espera_observacao_s!=null&&
        !(Number.isFinite(e.espera_observacao_s)&&e.espera_observacao_s>=0
          &&e.espera_observacao_s<=ESPERA_OBSERVACAO_MAX_S))
-      erros.push(`espera_observacao_s inválida: ${e.id}`);
+      erros.push(`espera_observacao_s inválida: ${rotuloGrafo(e.id)}`);
     // Brecha absurda idem: crossing_time_min_s gigante passava e
     // nenhum carro a qualquer distancia satisfazia a brecha.
     if(e.crossing_time_min_s!=null&&
        !(Number.isFinite(e.crossing_time_min_s)&&e.crossing_time_min_s>=0
          &&e.crossing_time_min_s<=BRECHA_TRAVESSIA_MAX_S))
-      erros.push(`crossing_time_min_s inválido: ${e.id}`);
+      erros.push(`crossing_time_min_s inválido: ${rotuloGrafo(e.id)}`);
   }
-  for(const s of Array.isArray(grafo?.spawns)?grafo.spawns:[])
-    if(!nodes.has(s?.node_id))erros.push(`spawn sem nó: ${s?.node_id}`);
+  for(const s of Array.isArray(grafo.spawns)?grafo.spawns:[])
+    if(!nodes.has(s.node_id))erros.push(`spawn sem nó: ${rotuloGrafo(s.node_id)}`);
   return {ok:erros.length===0,erros,avisos,nodes:nodes.size,edges:ids.size};
 }
 
@@ -284,7 +388,10 @@ class HeapDijkstra{
 }
 
 export class GrafoNPC{
-  constructor(grafo){
+  constructor(grafoBruto){
+    // Mesma fotografia validada e roteada: mutante nao valida um
+    // cost_m/posicao e constroi a adjacencia com outro.
+    const grafo=fotoGrafo(grafoBruto);
     const v=validarGrafoNPC(grafo);
     if(!v.ok)throw new Error(v.erros.join('; '));
     this.grafo=grafo;this.nodes=new Map(grafo.nodes.map(n=>[n.id,n]));this.adj=new Map([...this.nodes.keys()].map(id=>[id,[]]));
@@ -349,6 +456,10 @@ export class GrafoNPC{
 
 // Bloqueios dinâmicos compartilhados (obra, alagamento, evento, interdição).
 // Tempo em segundos de simulação, o mesmo relógio que o NPC acumula no update.
+// Régua única do relógio: finito >= 0, sem coerção ('5'/true não são
+// segundos de simulação). Fora dela, ninguém expira nem declara
+// inativo — ativo() e idsAtivos() concordam sempre (fail-closed).
+const relogioBloqueioValido=agora=>Number.isFinite(agora)&&agora>=0;
 export class RegistroBloqueios{
   constructor(){this.itens=new Map();this.versao=0;}
   bloquear(edgeId,opcoes={}){
@@ -364,7 +475,7 @@ export class RegistroBloqueios{
     // permanente e duracao=null, declarado.
     if(typeof edgeId!=='string'||!edgeId)
       throw new Error('bloqueio-invalido:edgeId:'+edgeId);
-    if(!(Number.isFinite(agora)&&agora>=0))
+    if(!relogioBloqueioValido(agora))
       throw new Error('bloqueio-invalido:agora:'+agora);
     if(duracao!=null&&!(Number.isFinite(duracao)&&duracao>=0
         &&Number.isFinite(agora+duracao)))
@@ -377,13 +488,24 @@ export class RegistroBloqueios{
   limparExpirados(agora){
     // Relogio invalido nao expira nada (fail-closed: mantem o
     // bloqueio) nem finge limpeza.
-    if(!(Number.isFinite(agora)&&agora>=0))return false;
+    if(!relogioBloqueioValido(agora))return false;
     let mudou=false;
     for(const [id,b] of this.itens)if(b.ate!=null&&agora>=b.ate){this.itens.delete(id);mudou=true;}
     if(mudou)this.versao++;
     return mudou;
   }
-  ativo(edgeId,agora=0){const b=this.itens.get(edgeId);return !!b&&(b.ate==null||agora<b.ate);}
+  ativo(edgeId,agora=0){
+    const b=this.itens.get(edgeId);
+    // Relógio inválido (NaN/Infinity/negativo/'5') dizia inativo
+    // (agora<ate falso ou coagido) enquanto idsAtivos() — o que o
+    // NPC consome — mantinha o bloqueio: quem consultava ativo()
+    // via a aresta livre e o NPC seguia sem rota por ela. Sem
+    // relógio provado, bloqueio presente segue ativo, como em
+    // limparExpirados (fail-closed, mesma régua).
+    if(!b)return false;
+    if(!relogioBloqueioValido(agora))return true;
+    return b.ate==null||agora<b.ate;
+  }
   // Copia: devolver o item vivo deixava o chamador mutar ate=NaN e
   // reintroduzir o bloqueio eterno por fora da validacao.
   info(edgeId){const b=this.itens.get(edgeId);return b?{...b}:null;}
@@ -445,13 +567,20 @@ export function brechaAceitavelTravessia(from,to,cars=[],opcoes={}){
   if(!travessiaLivreDeCarros(from,to,cars))return false;
   if(!(tempoMinimoS>0))return true;
   const dx=to[0]-from[0],dz=to[2]-from[2],len2=dx*dx+dz*dz;
-  for(const car of cars??[]){
-    const pos=car?.p??car?.position;if(!finite3(pos))continue;
-    const speed=car.speed,speedValida=velocidadeCarroValida(speed);
+  // Mesma regua da travessia livre (que ja barrou lista/item
+  // malformados): getter mutante/hostil entre as duas leituras nao
+  // reabre a brecha nem lanca.
+  const lista=Array.isArray(cars)?cars:[];
+  for(let i=0;i<lista.length;i++){
+    const car=lista[i],lido=lerCarro(car);
+    if(!lido||!posicaoValida(lido.pos))return false;
+    const pos=lido.pos;
+    const speed=lido.speed,speedValida=velocidadeCarroValida(speed);
     if(speedValida&&speed<=.5)continue; // parado provado cede
     const u0=len2>0?Math.max(0,Math.min(1,((pos[0]-from[0])*dx+(pos[2]-from[2])*dz)/len2)):0;
     const dSeg=Math.hypot(pos[0]-(from[0]+dx*u0),pos[2]-(from[2]+dz*u0));
-    const bruto=car.heading??car.direction??car.velocity;
+    let bruto=null;
+    try{bruto=car.heading??car.direction??car.velocity;}catch{bruto=null;}
     // Normalizar pelo maior componente antes do hypot: heading
     // diagonal finito absurdo ([1.7e308,0,1.7e308], aceito pelo
     // registro do veiculo do jogador) transbordava o hypot p/

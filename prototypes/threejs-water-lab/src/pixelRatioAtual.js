@@ -7,13 +7,39 @@
 // (janela arrastada p/ outro monitor, zoom do SO), o renderer ficava
 // com o pixelRatio velho ate a proxima decisao de qualidade.
 
-const finitoPositivo = (valor, padrao) => {
-  const numero = Number(valor);
-  return Number.isFinite(numero) && numero > 0 ? numero : padrao;
+// Piso simétrico ao teto abaixo (mesma família do ALVO_FPS_MIN
+// do qualidadeAdaptativa): max_pixel_ratio/DPR/manual de 1e-308
+// passava no "finito positivo" e desejado() devolvia 1e-308 p/ o
+// setPixelRatio — canvas de ~0 px, jogo invisível sem erro
+// nenhum. 0,1 é generoso p/ qualquer tier/hardware (zoom de
+// 25% do navegador já dá DPR 0,25; manifesto fraco de 0,2/0,25
+// segue valendo exato); abaixo vale o padrão declarado, como
+// opção inválida. GTX 750 é piso de referência, não teto: tier
+// baixo de verdade continua podendo declarar resolução baixa.
+export const PIXEL_RATIO_MIN = 0.1;
+// Só número de verdade (mesma régua do qualidadeAdaptativa):
+// Number() coagia '0.5'/true p/ escala/teto e lançava em Symbol.
+const finitoPositivo = (valor, padrao, teto = Infinity) => (
+  typeof valor === 'number' && Number.isFinite(valor)
+  && valor >= PIXEL_RATIO_MIN && valor <= teto
+    ? valor : padrao
+);
+// Teto de sanidade do teto do manifesto (mesma família do
+// ALVO_FPS_MAX do qualidadeAdaptativa): max_pixel_ratio 9999/1e308
+// passava no "finito positivo" e anulava o teto declarado — manual
+// "alta" (= teto do manifesto) renderizava no DPR cheio do monitor
+// e, com DPR também absurdo, desejado() devolvia 1e308 p/ o
+// setPixelRatio. 4 é generoso p/ DPR real; acima vale o padrão
+// declarado 1, como opção inválida.
+export const TETO_PIXEL_RATIO_MAX = 4;
+// Leitura protegida, uma vez: opções null/getter hostil valem
+// ausente (padrão declarado), sem derrubar a criação.
+const lerCampo = (opcoes, campo) => {
+  try { return opcoes?.[campo]; } catch { return undefined; }
 };
 
-export function createPixelRatioState({ tetoManifesto = 1 } = {}) {
-  const teto = finitoPositivo(tetoManifesto, 1);
+export function createPixelRatioState(opcoes) {
+  const teto = finitoPositivo(lerCampo(opcoes, 'tetoManifesto'), 1, TETO_PIXEL_RATIO_MAX);
   let modo = 'automatica';
   let escalaAtual = 1;
   let tetoManualAtual = teto;

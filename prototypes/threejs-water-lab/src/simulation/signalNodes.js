@@ -6,6 +6,7 @@
 // (fail-closed): a fase ped nao comporta a travessia a 1,2 m/s + folga,
 // entao o NPC espera no no de espera ate o slice regenerar a fase.
 import {mensagemDeErro} from '../erroCore.mjs';
+import {parseJsonEstrito} from '../runtime/jsonEstrito.mjs';
 import {posicaoValida} from './npcGrafo.js';
 const finito = (v) => typeof v === 'number' && Number.isFinite(v);
 // Regua SSOT do grafo NPC (finito por indice + teto de coordenada
@@ -15,8 +16,77 @@ const finito = (v) => typeof v === 'number' && Number.isFinite(v);
 const pos3 = posicaoValida;
 const perto = (a, b, tol = 0.02) => pos3(a) && pos3(b) && a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
-export function validarSignalNodes(doc, config = null, configSha256 = null) {
+// Fotografia protegida do dado/config, campo a campo e uma unica vez
+// (mesma regua de npcGrafo/fontes pedonais): a fronteira lia cru —
+// getter hostil/revogado em schema/timing/nodes lancava o erro cru em
+// vez de cair no fallback declarado, e getter mutante em
+// timing.ped_phase_ok validava false (gate fechado consistente) e a
+// releitura no preparar publicava true, abrindo a travessia fechada
+// com o resumo declarando false. O fotografado e o validado/publicado;
+// campo ilegivel (getter/proxy/Symbol/BigInt/funcao, fora do contrato
+// JSON) reprova nomeado sem apagar o vizinho sao da fotografia.
+const ILEGIVEL_SIGNAL = Symbol('ilegivel-signal');
+const lerCampoSignal = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL_SIGNAL; }
+};
+const FOTO_SIGNAL_MAX_ITENS = 100000;
+const FOTO_SIGNAL_MAX_PROFUNDIDADE = 32;
+function fotografarSignal(bruto) {
+  let ilegivel = false;
+  const vistos = new Map();
+  const foto = (valor, profundidade) => {
+    if (valor === null || valor === undefined ||
+        typeof valor === 'string' || typeof valor === 'number' ||
+        typeof valor === 'boolean') return valor;
+    if (typeof valor !== 'object' || profundidade > FOTO_SIGNAL_MAX_PROFUNDIDADE) {
+      ilegivel = true; return undefined;
+    }
+    if (vistos.has(valor)) return vistos.get(valor);
+    let ehLista = false;
+    try { ehLista = Array.isArray(valor); } catch { ilegivel = true; return undefined; }
+    if (ehLista) {
+      const tamanho = lerCampoSignal(valor, 'length');
+      if (!Number.isSafeInteger(tamanho) || tamanho < 0 ||
+          tamanho > FOTO_SIGNAL_MAX_ITENS) { ilegivel = true; return undefined; }
+      const copia = [];
+      vistos.set(valor, copia);
+      for (let i = 0; i < tamanho; i++) {
+        const item = lerCampoSignal(valor, i);
+        if (item === ILEGIVEL_SIGNAL) { ilegivel = true; copia.push(undefined); }
+        else copia.push(foto(item, profundidade + 1));
+      }
+      return copia;
+    }
+    let chaves;
+    try { chaves = Object.keys(valor); } catch { ilegivel = true; return undefined; }
+    if (chaves.length > FOTO_SIGNAL_MAX_ITENS) { ilegivel = true; return undefined; }
+    const copia = {};
+    vistos.set(valor, copia);
+    for (const chave of chaves) {
+      const item = lerCampoSignal(valor, chave);
+      if (item === ILEGIVEL_SIGNAL) { ilegivel = true; continue; }
+      // defineProperty: '__proto__' do dado vira campo proprio, nao
+      // troca o prototipo da fotografia.
+      Object.defineProperty(copia, chave, { value: foto(item, profundidade + 1),
+        enumerable: true, writable: true, configurable: true });
+    }
+    return copia;
+  };
+  return { valor: foto(bruto, 0), ilegivel };
+}
+
+export function validarSignalNodes(docBruto, configBruto = null, configSha256 = null) {
+  const docFoto = fotografarSignal(docBruto);
+  const configFoto = fotografarSignal(configBruto);
+  return validarSignalNodesFoto(docFoto.valor, configFoto.valor, configSha256,
+    docFoto.ilegivel, configFoto.ilegivel);
+}
+
+function validarSignalNodesFoto(doc, config = null, configSha256 = null,
+    docIlegivel = false, configIlegivel = false) {
   const erros = [], avisos = [];
+  if (docIlegivel) erros.push('signal-nodes ilegivel (campo nao legivel no dado)');
+  if (configIlegivel) erros.push('config do slice ilegivel (campo nao legivel)');
   if (!doc || doc.schema !== 'boas/signal-nodes-v1') {
     return { ok: false, erros: [`schema inesperado: ${doc?.schema ?? 'ausente'}`], avisos };
   }
@@ -182,12 +252,18 @@ export function validarSignalNodes(doc, config = null, configSha256 = null) {
   return { ok: erros.length === 0, erros, avisos };
 }
 
-export function prepararSignalNodes(doc, config = null, configSha256 = null) {
-  if (!doc) {
+export function prepararSignalNodes(docBruto, configBruto = null, configSha256 = null) {
+  if (!docBruto) {
     return { fonte: 'fallback-slice', motivo: 'signal-nodes ausente/nao carregado', pedPhaseOk: null,
       resumo: { loaded: false, fonte: 'fallback-slice', motivo: 'signal-nodes ausente/nao carregado' } };
   }
-  const validacao = validarSignalNodes(doc, config, configSha256);
+  // Uma fotografia so: a validada e a que resumo/pedPhaseOk/doc
+  // publicam (mutante nao troca o valor entre validar e publicar).
+  const docFoto = fotografarSignal(docBruto);
+  const configFoto = fotografarSignal(configBruto);
+  const doc = docFoto.valor ?? {};
+  const validacao = validarSignalNodesFoto(doc, configFoto.valor, configSha256,
+    docFoto.ilegivel, configFoto.ilegivel);
   const resumo = { loaded: validacao.ok, schema: doc.schema ?? null, status: doc.status ?? null,
     approved: doc.approved ?? null, source_slice: doc.source_slice ?? null,
     nodes: doc.nodes?.length ?? 0, heads: doc.heads?.length ?? 0,
@@ -207,13 +283,24 @@ export function prepararSignalNodes(doc, config = null, configSha256 = null) {
 }
 
 export async function carregarSignalNodes(fetchFn, opcoes = {}) {
-  const { config = null, configSha256 = null, url = '/data/signal-nodes.json' } = opcoes ?? {};
+  // Opcoes lidas campo a campo protegidas: desestruturar cru lancava
+  // fora do try em getter hostil/proxy revogado, em vez do fallback.
+  const campoOpcao = (chave, padrao) => {
+    const valor = lerCampoSignal(opcoes, chave);
+    return valor === undefined || valor === ILEGIVEL_SIGNAL ? padrao : valor;
+  };
+  const config = campoOpcao('config', null);
+  const configSha256 = campoOpcao('configSha256', null);
+  const urlBruta = campoOpcao('url', '/data/signal-nodes.json');
+  const url = typeof urlBruta === 'string' && urlBruta ? urlBruta : '/data/signal-nodes.json';
   try {
     const resposta = await fetchFn(url);
     // ok so vale booleano true: 'false'/1/[] (truthy) abriam o gate
     // ped a partir de uma resposta HTTP de erro com JSON valido.
     if (resposta?.ok !== true) throw new Error(`HTTP ${resposta?.status ?? 'sem resposta'} em ${url}`);
-    return prepararSignalNodes(await resposta.json(), config, configSha256);
+    // Parser estrito SSOT: resposta.json() cru lavava "ped_phase_ok"
+    // duplicado (false seguido de true abria o gate ped).
+    return prepararSignalNodes(parseJsonEstrito(await resposta.text()), config, configSha256);
   } catch (erro) {
     const motivo = `signal-nodes nao carregado: ${mensagemDeErro(erro)}`;
     return { fonte: 'fallback-slice', motivo, pedPhaseOk: null,
@@ -226,7 +313,14 @@ export async function carregarSignalNodes(fetchFn, opcoes = {}) {
 // pedPhaseOk booleano true. Coagido ('false'/1/[], familia URL/save)
 // lia por truthiness e abria a travessia declarada fechada.
 export function gatePedAberto(gate) {
-  return gate?.fonte !== 'signal-nodes' || gate.pedPhaseOk === true;
+  // Leitura protegida, uma vez por campo: getter hostil/proxy revogado
+  // no gate injetado lancava no update (permits/demanda/foco). Gate
+  // presente mas ilegivel nao prova fallback declarado: fecha
+  // (fail-closed); ausente/fallback legivel segue sem travar.
+  const fonte = lerCampoSignal(gate, 'fonte');
+  if (fonte === ILEGIVEL_SIGNAL) return false;
+  if (fonte !== 'signal-nodes') return true;
+  return lerCampoSignal(gate, 'pedPhaseOk') === true;
 }
 
 // Estado dos focos por grupo na fase vigente (para view/smoke provarem que

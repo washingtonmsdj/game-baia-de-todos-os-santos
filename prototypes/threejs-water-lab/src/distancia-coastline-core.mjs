@@ -32,15 +32,33 @@ export const CANDIDATE_COASTLINE_DISTANCE = Object.freeze({
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
+// Fotografia protegida, campo a campo e uma única vez (mesma régua
+// dos núcleos irmãos): getter hostil em schema/config/cameraForward
+// lançava o erro cru no boot/update do som, e config mutante
+// validava audibleDistanceM são e depois declarava audível margem
+// a 5 km — o conferido não era o usado. Ilegível vale ausente.
+const lerCosta = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const ehListaCosta = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+const fotografarConfigCosta = (doc) => ({
+  schema: lerCosta(doc, 'schema'),
+  approved: lerCosta(doc, 'approved'),
+  audibleDistanceM: lerCosta(doc, 'audibleDistanceM'),
+});
+
 export function validateCoastlineDistance(doc) {
   const errors = [];
   if (!doc || typeof doc !== 'object') return { ok: false, errors: ['documento ausente'] };
-  if (doc.schema !== COASTLINE_DISTANCE_SCHEMA) errors.push(`schema esperado ${COASTLINE_DISTANCE_SCHEMA}`);
-  if (typeof doc.approved !== 'boolean') errors.push('approved deve ser boolean');
+  const foto = fotografarConfigCosta(doc);
+  if (foto.schema !== COASTLINE_DISTANCE_SCHEMA) errors.push(`schema esperado ${COASTLINE_DISTANCE_SCHEMA}`);
+  if (typeof foto.approved !== 'boolean') errors.push('approved deve ser boolean');
   // Mesmo teto do som/borda (candidato 90 m): alcance absurdo do dado
   // declarava audível margem a quilômetros no snapshot.
-  if (!finite(doc.audibleDistanceM) || doc.audibleDistanceM <= 0
-    || doc.audibleDistanceM > 500) errors.push('audibleDistanceM deve ser (0, 500]');
+  if (!finite(foto.audibleDistanceM) || foto.audibleDistanceM <= 0
+    || foto.audibleDistanceM > 500) errors.push('audibleDistanceM deve ser (0, 500]');
   return { ok: errors.length === 0, errors };
 }
 
@@ -54,10 +72,8 @@ export function validateCoastlineDistance(doc) {
 // Blender; runtime*/three*/'X,Z,-Y' é runtime; resto é não-declarado
 // (null) e quem chama cai na heurística/padrão declarado dele.
 export function espacoCoordenadaDeclarado(doc) {
-  let declared;
-  try {
-    declared = doc?.coordinate_space ?? doc?.coordinateSpace ?? doc?.space;
-  } catch { return null; }
+  const declared = lerCosta(doc, 'coordinate_space')
+    ?? lerCosta(doc, 'coordinateSpace') ?? lerCosta(doc, 'space');
   if (typeof declared !== 'string') return null;
   const s = declared.trim().toLowerCase();
   if (/^blender(?=$|[^a-z])/.test(s)) return 'blender';
@@ -71,9 +87,10 @@ function detectSpace(doc, explicit) {
   const declared = espacoCoordenadaDeclarado(doc);
   if (declared) return declared;
   // water-polygon-v1 já sai convertido p/ runtime (X,-Y) no export.
-  if (doc?.schema === 'boas/water-polygon-v1') return 'runtime';
+  if (lerCosta(doc, 'schema') === 'boas/water-polygon-v1') return 'runtime';
   // Foundation do projeto é blender_world_meters mesmo sem ler o campo.
-  if (doc?.city && (doc.city.coastline || doc.city.waterfront)) return 'blender';
+  const city = lerCosta(doc, 'city');
+  if (city && (lerCosta(city, 'coastline') || lerCosta(city, 'waterfront'))) return 'blender';
   return 'runtime';
 }
 
@@ -90,22 +107,33 @@ const coordOk = (v) => finite(v) && Math.abs(v) <= COORD_MAX_M;
 
 // Um ponto qualquer -> {x,z} runtime, ou null se não-finito/ilegível.
 function toRuntimePoint(p, space) {
-  if (Array.isArray(p)) {
-    if (!coordOk(p[0]) || !coordOk(p[1])) return null;
-    return space === 'blender' ? { x: p[0], z: -p[1] } : { x: p[0], z: p[1] };
+  // Fotografia campo a campo, uma leitura por campo: ponto hostil
+  // dentro da polilinha lançava o erro cru e derrubava a criação
+  // do campo; ilegível vale ponto inválido (quebra o trecho).
+  if (ehListaCosta(p)) {
+    const a = lerCosta(p, 0);
+    const b = lerCosta(p, 1);
+    if (!coordOk(a) || !coordOk(b)) return null;
+    return space === 'blender' ? { x: a, z: -b } : { x: a, z: b };
   }
   if (p && typeof p === 'object') {
-    if (coordOk(p.x) && coordOk(p.z)) return { x: p.x, z: p.z };
-    if (coordOk(p.x) && coordOk(p.y)) {
-      return space === 'blender' ? { x: p.x, z: -p.y } : { x: p.x, z: p.y };
+    const x = lerCosta(p, 'x');
+    const z = lerCosta(p, 'z');
+    if (coordOk(x) && coordOk(z)) return { x, z };
+    const y = lerCosta(p, 'y');
+    if (coordOk(x) && coordOk(y)) {
+      return space === 'blender' ? { x, z: -y } : { x, z: y };
     }
   }
   return null;
 }
 
-const isPointLike = (v) =>
-  (Array.isArray(v) && finite(v[0]) && finite(v[1]))
-  || (v && typeof v === 'object' && finite(v.x) && (finite(v.y) || finite(v.z)));
+const isPointLike = (v) => {
+  if (ehListaCosta(v)) return finite(lerCosta(v, 0)) && finite(lerCosta(v, 1));
+  if (!v || typeof v !== 'object') return false;
+  return finite(lerCosta(v, 'x'))
+    && (finite(lerCosta(v, 'y')) || finite(lerCosta(v, 'z')));
+};
 
 // Coleta polilinhas de um nó qualquer: lista de pontos, lista de
 // polilinhas, {points|coordinates|nodes|ring|polygon}, GeoJSON
@@ -114,40 +142,94 @@ const isPointLike = (v) =>
 // (ou hostil) e a recursão estourava a pilha (RangeError) derrubando
 // a criação do campo em vez do silêncio declarado sem margem.
 const COLLECT_MAX_DEPTH = 64;
+// Tetos de sanidade da coleta: coastline densa real fica em ~200 mil
+// pontos; lista acima de 1 milhão ou varredura total acima de
+// 2 milhões de itens é dado malformado/hostil (lista esparsa com
+// length de dezenas de milhões travava a criação do campo) e vale
+// sem margem declarada, nunca loop sem teto. Folga p/ cidade maior
+// em qualquer tier — teto do dado, não da GPU.
+const COLLECT_LIST_MAX = 1_000_000;
+const COLLECT_ITEMS_MAX = 2_000_000;
 
-function collectPolylines(node, out, closedHint = false, depth = 0) {
-  if (!node || depth > COLLECT_MAX_DEPTH) return;
-  if (Array.isArray(node)) {
+// Fotografia protegida de uma lista: length e itens lidos uma vez
+// via lerCosta (getter hostil/proxy revogado vale item ausente);
+// length ilegível/absurdo vale lista malformada (null).
+function fotografarListaCosta(node, orcamento) {
+  const length = lerCosta(node, 'length');
+  if (!Number.isSafeInteger(length) || length < 0
+    || length > COLLECT_LIST_MAX) return null;
+  const itens = [];
+  for (let i = 0; i < length; i += 1) {
+    if (orcamento.restante <= 0) return null;
+    orcamento.restante -= 1;
+    itens.push(lerCosta(node, i));
+  }
+  return itens;
+}
+
+function collectPolylines(node, out, closedHint = false, depth = 0,
+  orcamento = { restante: COLLECT_ITEMS_MAX }) {
+  if (!node || depth > COLLECT_MAX_DEPTH || orcamento.restante <= 0) return;
+  if (ehListaCosta(node)) {
+    const itens = fotografarListaCosta(node, orcamento);
+    if (!itens) return;
     // Lista de pontos (aceita ponto inválido no meio: ele é pulado na
     // construção, não derruba a polilinha) vs lista de polilinhas.
-    const hasPoint = node.some(isPointLike);
-    const hasNestedLine = node.some(
-      (v) => Array.isArray(v) && v.some(isPointLike),
-    );
+    const hasPoint = itens.some(isPointLike);
+    const hasNestedLine = itens.some((v) => {
+      if (!ehListaCosta(v)) return false;
+      const filhos = fotografarListaCosta(v, orcamento);
+      return filhos !== null && filhos.some(isPointLike);
+    });
     if (hasPoint && !hasNestedLine) {
-      out.push({ points: node, closed: closedHint });
+      out.push({ points: itens, closed: closedHint });
     } else {
-      for (const child of node) collectPolylines(child, out, closedHint, depth + 1);
+      for (const child of itens) {
+        collectPolylines(child, out, closedHint, depth + 1, orcamento);
+      }
     }
     return;
   }
   if (typeof node !== 'object') return;
-  const type = node.type;
-  if (type === 'LineString') return collectPolylines(node.coordinates, out, false, depth + 1);
-  if (type === 'MultiLineString') return collectPolylines(node.coordinates, out, false, depth + 1);
-  if (type === 'Polygon') return collectPolylines(node.coordinates, out, true, depth + 1);
-  if (type === 'MultiPolygon') return collectPolylines(node.coordinates, out, true, depth + 1);
-  if (type === 'Feature') return collectPolylines(node.geometry, out, closedHint, depth + 1);
-  if (type === 'FeatureCollection') return collectPolylines(node.features, out, closedHint, depth + 1);
-  const closed = closedHint || node.closed === true || node.ring === true;
-  for (const key of ['points', 'coordinates', 'nodes', 'ring', 'polygon', 'polyline', 'line']) {
-    if (node[key]) collectPolylines(node[key], out, closed, depth + 1);
+  // Nó GeoJSON/objeto fotografado campo a campo: type/coordinates/
+  // points/segments hostis valem ausentes, sem lançar no boot.
+  const type = lerCosta(node, 'type');
+  if (type === 'LineString' || type === 'MultiLineString') {
+    return collectPolylines(lerCosta(node, 'coordinates'), out, false, depth + 1, orcamento);
   }
-  if (Array.isArray(node.segments)) {
-    for (const s of node.segments) {
-      if (Array.isArray(s) && s.length >= 2) out.push({ points: [s[0], s[1]], closed: false });
-      else if (s && (s.a || s.from) && (s.b || s.to)) {
-        out.push({ points: [s.a ?? s.from, s.b ?? s.to], closed: false });
+  if (type === 'Polygon' || type === 'MultiPolygon') {
+    return collectPolylines(lerCosta(node, 'coordinates'), out, true, depth + 1, orcamento);
+  }
+  if (type === 'Feature') {
+    return collectPolylines(lerCosta(node, 'geometry'), out, closedHint, depth + 1, orcamento);
+  }
+  if (type === 'FeatureCollection') {
+    return collectPolylines(lerCosta(node, 'features'), out, closedHint, depth + 1, orcamento);
+  }
+  const closed = closedHint || lerCosta(node, 'closed') === true
+    || lerCosta(node, 'ring') === true;
+  for (const key of ['points', 'coordinates', 'nodes', 'ring', 'polygon', 'polyline', 'line']) {
+    const filho = lerCosta(node, key);
+    if (filho) collectPolylines(filho, out, closed, depth + 1, orcamento);
+  }
+  const segments = lerCosta(node, 'segments');
+  if (ehListaCosta(segments)) {
+    const itens = fotografarListaCosta(segments, orcamento);
+    if (!itens) return;
+    for (const s of itens) {
+      if (ehListaCosta(s)) {
+        const length = lerCosta(s, 'length');
+        if (Number.isSafeInteger(length) && length >= 2) {
+          out.push({ points: [lerCosta(s, 0), lerCosta(s, 1)], closed: false });
+        }
+      } else if (s && typeof s === 'object') {
+        const a = lerCosta(s, 'a');
+        const from = lerCosta(s, 'from');
+        const b = lerCosta(s, 'b');
+        const to = lerCosta(s, 'to');
+        if ((a || from) && (b || to)) {
+          out.push({ points: [a ?? from, b ?? to], closed: false });
+        }
       }
     }
   }
@@ -166,16 +248,19 @@ const SOURCES = [
 ];
 
 export function extractCoastlineSegments(doc, opcoes) {
-  const { coordinateSpace = null } = opcoes ?? {};
+  const coordinateSpace = lerCosta(opcoes, 'coordinateSpace') ?? null;
   const space = detectSpace(doc, coordinateSpace);
   // Entrada direta: lista de segmentos/polilinhas já em runtime.
-  if (Array.isArray(doc)) {
+  if (ehListaCosta(doc)) {
     const lines = [];
     collectPolylines(doc, lines, false);
     return buildSegments(lines, space, 'direct');
   }
   for (const [name, pick] of SOURCES) {
-    const node = pick(doc);
+    // Fonte ilegível (getter hostil no documento) vale fonte ausente
+    // e a próxima preferência ainda pode declarar a margem.
+    let node;
+    try { node = pick(doc); } catch { node = null; }
     if (!node) continue;
     const lines = [];
     collectPolylines(node, lines, name.includes('polygon'));
@@ -286,11 +371,16 @@ function segmentNearest(s, x, z) {
 // + nearest/segmentIndex p/ snapshot e smoke. Sem dado: ok=false e
 // distanceAt=null sempre (silêncio declarado, nunca margem inventada).
 export function createCoastlineDistance(doc, opcoes) {
-  const {
-    coordinateSpace = null,
-    config = CANDIDATE_COASTLINE_DISTANCE,
-  } = opcoes ?? {};
-  const cfg = validateCoastlineDistance(config).ok ? config : CANDIDATE_COASTLINE_DISTANCE;
+  const coordinateSpace = lerCosta(opcoes, 'coordinateSpace') ?? null;
+  const configCru = lerCosta(opcoes, 'config');
+  const config = configCru === undefined
+    ? CANDIDATE_COASTLINE_DISTANCE : configCru;
+  // Alcance fotografado uma única vez: o audibleDistanceM conferido
+  // é o usado em toda consulta (mutante não reabre o teto depois).
+  const fotoConfig = fotografarConfigCosta(config);
+  const audibleDistanceM = validateCoastlineDistance(fotoConfig).ok
+    ? fotoConfig.audibleDistanceM
+    : CANDIDATE_COASTLINE_DISTANCE.audibleDistanceM;
   const { segments, source, coordinateSpace: space, skipped, polylines } =
     extractCoastlineSegments(doc, { coordinateSpace });
   const root = buildBvh(segments);
@@ -300,7 +390,7 @@ export function createCoastlineDistance(doc, opcoes) {
   let last = null;
 
   function distanceAt(x, z, opcoes) {
-    const { cameraForward = null } = opcoes ?? {};
+    const cameraForward = lerCosta(opcoes, 'cameraForward') ?? null;
     // Mesma régua dos pontos do dado: consulta finita absurda
     // (1e308) transbordava dist2 p/ Infinity e o snapshot declarava
     // distanceM Infinity com bearing inventado, em vez do silêncio
@@ -327,8 +417,14 @@ export function createCoastlineDistance(doc, opcoes) {
     const dx = best.nx - x;
     const dz = best.nz - z;
     let bearingRad = null;
-    const fx = Array.isArray(cameraForward) ? cameraForward[0] : cameraForward?.x;
-    const fz = Array.isArray(cameraForward) ? cameraForward[1] : cameraForward?.z;
+    // Forward fotografado campo a campo: hostil vale sem forward
+    // provado (bearing null, distância segue), nunca lançamento
+    // no update do som.
+    const ehArrayForward = ehListaCosta(cameraForward);
+    const fx = ehArrayForward
+      ? lerCosta(cameraForward, 0) : lerCosta(cameraForward, 'x');
+    const fz = ehArrayForward
+      ? lerCosta(cameraForward, 1) : lerCosta(cameraForward, 'z');
     if (finite(fx) && finite(fz) && distanceM > 1e-9) {
       // Normalização escalada pelo maior componente: forward
       // diagonal finito absurdo ([1.5e308,1.5e308]) transbordava o
@@ -354,9 +450,12 @@ export function createCoastlineDistance(doc, opcoes) {
       nearest: { x: best.nx, z: best.nz },
       segmentIndex: best.segmentIndex,
       segmentT: best.t,
-      audible: distanceM <= cfg.audibleDistanceM,
+      audible: distanceM <= audibleDistanceM,
     };
-    return last;
+    // Cópia na saída: devolver o `last` interno deixava o chamador
+    // mutar distanceM/nearest e falsificar o snapshot declarado
+    // sem consulta nova (vazamento por referência).
+    return { ...last, nearest: { ...last.nearest } };
   }
 
   return {
@@ -380,7 +479,7 @@ export function createCoastlineDistance(doc, opcoes) {
         segments: segments.length,
         distanceM: last?.distanceM ?? null,
         bearingRad: last?.bearingRad ?? null,
-        nearest: last?.nearest ?? null,
+        nearest: last ? { ...last.nearest } : null,
         audible: last?.audible ?? null,
       };
     },

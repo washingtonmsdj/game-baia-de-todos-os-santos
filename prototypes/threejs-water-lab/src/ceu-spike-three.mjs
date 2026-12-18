@@ -29,6 +29,7 @@ import {
   ATLAS_LUZ, avaliarSpike, custosDeclarados, gerarAtlasNuvem,
   parseCeuSpike, planoCsm2, planoHillaire,
 } from './ceu-spike-core.mjs';
+import { campoOpcoesCeu } from './ceu-core.mjs';
 
 const inativo = (extra = {}) => ({
   ativo: false,
@@ -41,11 +42,58 @@ const inativo = (extra = {}) => ({
   },
 });
 
-function criarCsm2({ scene, camera, estado, opcoes }) {
+// Estado do céu fotografado campo a campo, uma vez e protegido:
+// getter hostil em direcaoSol/cobertura/cores derrubava a criação
+// do spike (a entrada/opções já eram protegidas, o estado não) e
+// direção curta/malformada gravava NaN no uniforme do canopy.
+// Campo ilegível/fora do domínio vale ausente (padrão declarado
+// de quem consome); campo são ao lado segue valendo.
+function fotografarEstadoSpike(estado) {
+  if (!estado || typeof estado !== 'object') return {};
+  const campo = (chave) => campoOpcoesCeu(estado, chave, null);
+  const cor = (valor) => (Number.isInteger(valor)
+    && valor >= 0 && valor <= 0xffffff ? valor : null);
+  const finito = (valor) => (Number.isFinite(valor) ? valor : null);
+  let direcaoSol = null;
+  const bruta = campo('direcaoSol');
+  if (Array.isArray(bruta) && bruta.length === 3) {
+    try {
+      const componentes = [bruta[0], bruta[1], bruta[2]];
+      if (componentes.every(Number.isFinite)
+        && Math.hypot(...componentes) > 1e-9) direcaoSol = componentes;
+    } catch { direcaoSol = null; }
+  }
+  return {
+    direcaoSol,
+    intensidadeSol: (() => {
+      const valor = finito(campo('intensidadeSol'));
+      return valor != null && valor >= 0 ? valor : null;
+    })(),
+    corSol: cor(campo('corSol')),
+    coberturaNuvem: finito(campo('coberturaNuvem')),
+    corNuvemClara: cor(campo('corNuvemClara')),
+    corNuvemSombra: cor(campo('corNuvemSombra')),
+  };
+}
+
+// Scene/camera também são fronteira: objeto truthy qualquer
+// ({}, getter hostil em add/isScene) lançava o erro cru dentro do
+// CSM/scene.add em vez de spike inativo declarado — a entrada só
+// conferia presença. Sem prova de Scene/Camera de verdade (leitura
+// protegida, mesma régua do estado), o modo visual não nasce.
+function sceneCameraSpikeValidos(scene, camera) {
+  return campoOpcoesCeu(scene, 'isScene', null) === true
+    && typeof campoOpcoesCeu(scene, 'add', null) === 'function'
+    && typeof campoOpcoesCeu(scene, 'remove', null) === 'function'
+    && campoOpcoesCeu(camera, 'isCamera', null) === true;
+}
+
+function criarCsm2({ scene, camera, estado: estadoBruto, opcoes }) {
+  const estado = fotografarEstadoSpike(estadoBruto);
   const plano = planoCsm2({
-    perto: camera?.near,
-    longe: opcoes.longe ?? 400,
-    mapa: opcoes.mapa ?? 1024,
+    perto: campoOpcoesCeu(camera, 'near', null),
+    longe: campoOpcoesCeu(opcoes, 'longe', 400) ?? 400,
+    mapa: campoOpcoesCeu(opcoes, 'mapa', 1024) ?? 1024,
   });
   const csm = new CSM({
     camera,
@@ -54,40 +102,65 @@ function criarCsm2({ scene, camera, estado, opcoes }) {
     maxFar: plano.longe,
     mode: 'practical',
     shadowMapSize: plano.mapa,
-    shadowBias: opcoes.bias ?? -0.0002,
+    shadowBias: campoOpcoesCeu(opcoes, 'bias', -0.0002) ?? -0.0002,
     lightDirection: new THREE.Vector3(...(estado?.direcaoSol ?? [0, 1, 0]))
       .multiplyScalar(-1).normalize(),
     lightIntensity: estado?.intensidadeSol ?? 2.8,
     lightColor: new THREE.Color(estado?.corSol ?? 0xfff0d5),
   });
   csm.fade = true;
-  let materiaisRegistrados = 0;
+  // Identidades já registradas: setor streamado/clone que
+  // re-registra o material compartilhado contava 2x no snapshot
+  // (instrumento de medição mentindo) e reaplicava o setup.
+  const materiaisRegistrados = new Set();
+  // Dispose terminal: sem isto o snapshot seguia ativo:true após
+  // descartar e update/registro pós-dispose mexiam no CSM morto
+  // (instrumento de medição mentindo, mesma régua do ceu-three).
+  let descartado = false;
   return {
-    ativo: true,
+    get ativo() { return !descartado; },
     modo: 'csm2',
     csm,
-    update(novoEstado) {
-      if (novoEstado?.direcaoSol) {
+    update(novoEstadoBruto) {
+      if (descartado) return;
+      const novoEstado = fotografarEstadoSpike(novoEstadoBruto);
+      if (novoEstado.direcaoSol) {
         csm.lightDirection.set(...novoEstado.direcaoSol).multiplyScalar(-1).normalize();
       }
       csm.update();
     },
     registrarMaterial(material) {
-      if (!material?.isMeshStandardMaterial && !material?.isMeshPhongMaterial) return false;
-      csm.setupMaterial(material);
-      materiaisRegistrados++;
+      // Fronteira do material streamado: getter hostil/revogado em
+      // isMesh* lançava o erro cru p/ a carga do setor (scene/camera
+      // já eram protegidos, o material não), e setup que lança
+      // (material congelado) idem. Ilegível/sem prova = false
+      // declarado, sem contar; já registrado = true sem recontar
+      // nem reaplicar o setup.
+      if (descartado) return false;
+      if (!material || (typeof material !== 'object'
+        && typeof material !== 'function')) return false;
+      if (materiaisRegistrados.has(material)) return true;
+      const elegivel = campoOpcoesCeu(material, 'isMeshStandardMaterial', null) === true
+        || campoOpcoesCeu(material, 'isMeshPhongMaterial', null) === true;
+      if (!elegivel) return false;
+      try {
+        csm.setupMaterial(material);
+      } catch { return false; }
+      materiaisRegistrados.add(material);
       return true;
     },
     dispose() {
+      if (descartado) return;
+      descartado = true;
       csm.remove();
       csm.dispose?.();
     },
     snapshot() {
       return {
-        ativo: true,
+        ativo: !descartado,
         modo: 'csm2',
         plano,
-        materiaisRegistrados,
+        materiaisRegistrados: materiaisRegistrados.size,
         breaks: csm.breaks ? [...csm.breaks] : null,
         custos: custosDeclarados(),
         veredito: avaliarSpike('csm2', null),
@@ -96,10 +169,11 @@ function criarCsm2({ scene, camera, estado, opcoes }) {
   };
 }
 
-function criarAtlas({ scene, camera, estado, opcoes }) {
+function criarAtlas({ scene, camera, estado: estadoBruto, opcoes }) {
+  const estado = fotografarEstadoSpike(estadoBruto);
   const atlas = gerarAtlasNuvem({
-    tamanho: opcoes.tamanhoAtlas ?? 256,
-    cobertura: estado?.coberturaNuvem ?? opcoes.cobertura ?? 0.45,
+    tamanho: campoOpcoesCeu(opcoes, 'tamanhoAtlas', 256) ?? 256,
+    cobertura: estado?.coberturaNuvem ?? campoOpcoesCeu(opcoes, 'cobertura', 0.45) ?? 0.45,
   });
   const textura = new THREE.DataTexture(
     atlas.dados, atlas.tamanho, atlas.tamanho, THREE.RGBAFormat);
@@ -186,31 +260,56 @@ function criarAtlas({ scene, camera, estado, opcoes }) {
     grupo.add(malha);
     camadas.push(material);
   }
-  scene.add(grupo);
+  try {
+    scene.add(grupo);
+  } catch (erro) {
+    // Cena que recusa o canopy não deixa textura/materiais órfãos:
+    // descarta o parcial e a entrada declara o spike inativo.
+    for (const filho of grupo.children) {
+      filho.geometry.dispose();
+      filho.material.dispose();
+    }
+    textura.dispose();
+    throw erro;
+  }
+  let descartado = false;
   return {
-    ativo: true,
+    get ativo() { return !descartado; },
     modo: 'atlas',
     grupo,
-    update(novoEstado, tempoSegundos = 0, posicaoCamera = null) {
+    update(novoEstadoBruto, tempoSegundos = 0, posicaoCamera = null) {
+      if (descartado) return;
+      const novoEstado = fotografarEstadoSpike(novoEstadoBruto);
       for (const material of camadas) {
-        material.uniforms.uTempo.value = tempoSegundos;
-        if (novoEstado?.direcaoSol) {
+        // Tempo não-finito gravava NaN no uniforme (canopy some sem
+        // declaração): ilegível mantém o tempo anterior.
+        if (Number.isFinite(tempoSegundos)) {
+          material.uniforms.uTempo.value = tempoSegundos;
+        }
+        if (novoEstado.direcaoSol) {
           material.uniforms.uDirecaoSol.value.set(...novoEstado.direcaoSol);
         }
         // Troca de clima/hora recolore o canopy junto (sem isto a
         // cor ficava a da criação p/ sempre).
-        if (Number.isInteger(novoEstado?.corNuvemClara)) {
+        if (novoEstado.corNuvemClara != null) {
           material.uniforms.uCorNuvem.value.setHex(novoEstado.corNuvemClara);
         }
-        if (Number.isInteger(novoEstado?.corNuvemSombra)) {
+        if (novoEstado.corNuvemSombra != null) {
           material.uniforms.uCorSombra.value.setHex(novoEstado.corNuvemSombra);
         }
       }
-      const p = posicaoCamera ?? camera?.position;
-      if (p) grupo.position.set(p.x ?? 0, 0, p.z ?? 0);
+      const p = posicaoCamera ?? campoOpcoesCeu(camera, 'position', null);
+      if (p && typeof p === 'object') {
+        const x = campoOpcoesCeu(p, 'x', null);
+        const z = campoOpcoesCeu(p, 'z', null);
+        grupo.position.set(
+          Number.isFinite(x) ? x : 0, 0, Number.isFinite(z) ? z : 0);
+      }
     },
     registrarMaterial() { return false; },
     dispose() {
+      if (descartado) return;
+      descartado = true;
       scene.remove(grupo);
       for (const filho of grupo.children) {
         filho.geometry.dispose();
@@ -220,7 +319,7 @@ function criarAtlas({ scene, camera, estado, opcoes }) {
     },
     snapshot() {
       return {
-        ativo: true,
+        ativo: !descartado,
         modo: 'atlas',
         drawCalls: camadas.length,
         atlas: {
@@ -243,15 +342,34 @@ export function criarCeuSpike(entrada = {}) {
   // opaco; fora do contrato vale o padrão inteiro declarado
   // (mesma régua de planoCsm2/configSombra) = spike desligado.
   if (!entrada || typeof entrada !== 'object') entrada = {};
-  let { scene, camera, estado = null, flag = null, opcoes = {} } = entrada;
+  // Getter hostil na entrada derrubava o spike (que nasce desligado
+  // declarado): régua única do núcleo, ilegível vale ausente.
+  const campo = (chave, padrao) => campoOpcoesCeu(entrada, chave, padrao);
+  const scene = campo('scene', null);
+  const camera = campo('camera', null);
+  const estado = campo('estado', null);
+  const flag = campo('flag', null);
+  let opcoes = campo('opcoes', {});
   if (!opcoes || typeof opcoes !== 'object') opcoes = {};
   const { modo, recusado } = typeof flag === 'string' && !flag.includes('=')
     ? parseCeuSpike(`ceuSpike=${flag}`)
     : parseCeuSpike(flag);
   if (!modo) return inativo({ recusado });
   if (!scene || !camera) return inativo({ recusado, erro: 'scene/camera ausentes' });
-  if (modo === 'csm2') return criarCsm2({ scene, camera, estado, opcoes });
-  if (modo === 'atlas') return criarAtlas({ scene, camera, estado, opcoes });
+  if (modo === 'csm2' || modo === 'atlas') {
+    if (!sceneCameraSpikeValidos(scene, camera)) {
+      return inativo({ recusado, erro: 'scene/camera ilegiveis' });
+    }
+    try {
+      return modo === 'csm2'
+        ? criarCsm2({ scene, camera, estado, opcoes })
+        : criarAtlas({ scene, camera, estado, opcoes });
+    } catch {
+      // Construção que lança (scene.add/CSM recusando) vale spike
+      // inativo declarado, nunca o erro cru na integração.
+      return inativo({ recusado, erro: `${modo} nao configuravel` });
+    }
+  }
   // hillaire: plano + bloqueios, zero objeto visual (declarado).
   const plano = planoHillaire(opcoes);
   return {

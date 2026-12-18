@@ -6,15 +6,104 @@
 // medido NÃO vira lombada inventada no chão plano — é omitida com
 // motivo declarado no resumo/snapshot. Nada aprovado por inércia:
 // approved=false e terrain_review viajam junto.
-import {quadDegenerado, malhaDegenerada, pontosValidos3} from './geometriaQuadCore.mjs';
+import {quadDegenerado, malhaDegenerada, pontosValidos3, lerCampo, ehLista,
+  itensLista, fotografarPontos3, fotografarIndices, CAMPO_ILEGIVEL}
+  from './geometriaQuadCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 
+// Fotografia única do doc (só campos do contrato, leitura protegida):
+// o validado é o resumido/renderizado — getter hostil reprova nomeado
+// e grade/quad mutante não troca o Y entre validar e renderizar.
+// Vocabulário de support do gerador (crossing_geometry.py emite
+// pending; drape_crossing_geometry.py emite os demais). Fora dele é
+// dado inventado, não veredito.
+const SUPPORTS = new Set(['pending', 'draped_candidate',
+  'unsupported_partial', 'unsupported', 'curb_not_found',
+  'high_edge_on_road', 'slope_exceeds_1_12']);
+function fotoVereditos(v) {
+  if (v === undefined) return undefined;
+  if (!v || typeof v !== 'object' || Array.isArray(v))
+    return CAMPO_ILEGIVEL;
+  let chaves = [];
+  try { chaves = Object.keys(v); } catch { return CAMPO_ILEGIVEL; }
+  const copia = {};
+  for (const k of chaves) {
+    const valor = lerCampo(v, k);
+    // Contagem só vale inteiro não-negativo; o resto (texto, fração,
+    // getter hostil) marca o mapa inteiro como ilegível em vez de
+    // sumir da foto e passar como ausente.
+    if (!Number.isInteger(valor) || valor < 0) return CAMPO_ILEGIVEL;
+    copia[k] = valor;
+  }
+  return copia;
+}
+function fotoGrade(grid) {
+  if (!grid) return null;
+  if (typeof grid !== 'object')
+    return {positions: undefined, indices: undefined};
+  return {
+    positions: fotografarPontos3(lerCampo(grid, 'positions')),
+    indices: fotografarIndices(lerCampo(grid, 'indices')),
+  };
+}
+function fotografarDoc(doc) {
+  const meshesBrutas = lerCampo(doc, 'meshes');
+  const meshesItens = ehLista(meshesBrutas) ? itensLista(meshesBrutas)
+    : (meshesBrutas === undefined ? undefined : CAMPO_ILEGIVEL);
+  const crossingsBrutas = lerCampo(doc, 'crossings');
+  const crossingsItens = ehLista(crossingsBrutas)
+    ? itensLista(crossingsBrutas)
+    : (crossingsBrutas === undefined ? undefined : CAMPO_ILEGIVEL);
+  const drape = lerCampo(doc, 'drape');
+  const stats = lerCampo(doc, 'stats');
+  const status = lerCampo(doc, 'status');
+  return {
+    schema: lerCampo(doc, 'schema'),
+    approved: lerCampo(doc, 'approved'),
+    status: typeof status === 'string' ? status : 'candidate',
+    drape: drape && typeof drape === 'object'
+      ? {verdicts: fotoVereditos(lerCampo(drape, 'verdicts'))}
+      : (drape === CAMPO_ILEGIVEL ? null : drape),
+    stats: stats && typeof stats === 'object'
+      ? {drape_verdicts: fotoVereditos(lerCampo(stats, 'drape_verdicts'))}
+      : null,
+    crossings: ehLista(crossingsItens) ? crossingsItens.map((c) =>
+      (!c || typeof c !== 'object') ? c : {
+        id: lerCampo(c, 'id'), signal_group: lerCampo(c, 'signal_group'),
+      }) : crossingsItens,
+    meshes: ehLista(meshesItens) ? meshesItens.map((m) => {
+      if (!m || typeof m !== 'object') return m;
+      const drapeMesh = lerCampo(m, 'drape');
+      const rise = drapeMesh && typeof drapeMesh === 'object'
+        ? lerCampo(drapeMesh, 'rise_m') : null;
+      return {
+        id: lerCampo(m, 'id'), crossing: lerCampo(m, 'crossing'),
+        role: lerCampo(m, 'role'), support: lerCampo(m, 'support'),
+        approved: lerCampo(m, 'approved'),
+        grid: fotoGrade(lerCampo(m, 'grid')),
+        quad_draped: fotografarPontos3(lerCampo(m, 'quad_draped')),
+        quad: fotografarPontos3(lerCampo(m, 'quad')),
+        drape: {rise_m: Number.isFinite(rise) ? rise : null},
+      };
+    }) : meshesItens,
+  };
+}
+function preparar(doc) {
+  const foto = fotografarDoc(doc);
+  return {foto, v: validarFoto(foto)};
+}
+
 export function validarCrossingGeometry(doc) {
+  return preparar(doc).v;
+}
+
+function validarFoto(doc) {
   const erros = [], avisos = [];
   if (doc?.schema !== 'boas/crossing-geometry-v1')
     erros.push('schema boas/crossing-geometry-v1 ausente');
   const ids = new Set();
   let zebras = 0, rampas = 0, drapadas = 0;
+  const vereditos = {};
   if (doc?.meshes !== undefined && !Array.isArray(doc.meshes))
     erros.push('meshes deve ser array');
   // crossings não-array passava e criarMeshesCrossing lançava
@@ -76,20 +165,38 @@ export function validarCrossingGeometry(doc) {
         (m.grid ? malhaDegenerada(pos, m.grid.indices) : quadDegenerado(pos)))
       erros.push(`geometria degenerada: ${rotulo(m.id)}`);
     if (m.support === 'draped_candidate') drapadas++;
+    // Support fora do vocabulário do gerador passava e a rampa era
+    // omitida com motivo inventado (zebra renderizava igual).
+    if (m.support != null && !SUPPORTS.has(m.support))
+      erros.push(`support desconhecido: ${rotulo(m.id)} ${rotulo(m.support)}`);
+    else if (m.support != null)
+      vereditos[m.support] = (vereditos[m.support] ?? 0) + 1;
     if (m.approved === true) avisos.push(`mesh aprovada no dado: ${rotulo(m.id)}`);
   }
   if (!ids.size) erros.push('nenhuma mesh de travessia');
   if (!doc?.drape) avisos.push('sem drape: support pendente, zebra no Y declarado');
+  // SSOT do veredito é a contagem das meshes: o mapa declarado
+  // (drape.verdicts/stats.drape_verdicts) era republicado cru no
+  // resumo — draped_candidate:999 e curb_not_found:-5 passavam com
+  // 1 mesh só. Declarado divergente/ilegível reprova nomeado.
+  for (const [nome, declarado] of [['drape.verdicts', doc?.drape?.verdicts],
+      ['stats.drape_verdicts', doc?.stats?.drape_verdicts]]) {
+    if (declarado === undefined) continue;
+    const chaves = declarado === CAMPO_ILEGIVEL ? null
+      : new Set([...Object.keys(declarado), ...Object.keys(vereditos)]);
+    if (!chaves || [...chaves].some((k) =>
+        !SUPPORTS.has(k) || (declarado[k] ?? 0) !== (vereditos[k] ?? 0)))
+      erros.push(`vereditos do drape divergem das meshes: ${nome}`);
+  }
   return {ok: erros.length === 0, erros, avisos, meshes: ids.size,
-    zebras, rampas, drapadas,
-    vereditos: doc?.drape?.verdicts ?? doc?.stats?.drape_verdicts ?? {}};
+    zebras, rampas, drapadas, vereditos};
 }
 
-export function resumoCrossingGeometry(doc) {
-  const v = validarCrossingGeometry(doc);
+export function resumoCrossingGeometry(docBruto) {
+  const {foto: doc, v} = preparar(docBruto);
   const omitidas = (Array.isArray(doc?.meshes) ? doc.meshes : [])
     .filter(m => m?.role === 'curb-ramp' && m.support !== 'draped_candidate')
-    .map(m => ({id: m.id, motivo: m.support ?? 'pending',
+    .map(m => ({id: m.id, motivo: typeof m.support === 'string' ? m.support : 'pending',
       rise_m: m.drape?.rise_m ?? null}));
   return {ok: v.ok, approved: doc?.approved === true,
     status: doc?.status ?? 'candidate',
@@ -113,22 +220,22 @@ export async function carregarCrossingGeometry(fetchFn, url = '/data/crossing-ge
 
 // THREE injetado (duck-typed p/ teste headless). Retorna Group com uma
 // malha por peça renderizável + resumo com omitidas declaradas.
-export function criarMeshesCrossing(THREE, doc, opcoes = {}) {
-  const v = validarCrossingGeometry(doc);
+export function criarMeshesCrossing(THREE, docBruto, opcoes = {}) {
+  const {foto: doc, v} = preparar(docBruto);
   if (!v.ok) throw new Error(v.erros.join('; '));
   // Opções não-objeto (null de save/config) caem no padrão, sem lançar;
   // incluir rampa não medida só com true de verdade — 'false'/1/[]
   // truthy renderizava rampa sem meio-fio medido (lombada inventada).
   const opts = opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes)
     ? opcoes : {};
-  const incluirRampasNaoMedidas = opts.incluirRampasNaoMedidas === true;
+  const incluirRampasNaoMedidas = lerCampo(opts, 'incluirRampasNaoMedidas') === true;
   const grupo = new THREE.Group();
   grupo.name = 'crossing-geometry';
-  const matZebra = opts.zebraMaterial ?? new THREE.MeshBasicMaterial({
+  const matZebra = [lerCampo(opts, 'zebraMaterial')].find((x) => x != null && x !== CAMPO_ILEGIVEL) ?? new THREE.MeshBasicMaterial({
     color: 0xf5f5f0, transparent: true, opacity: 0.92,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     depthWrite: false});
-  const matRampa = opts.rampMaterial ?? new THREE.MeshBasicMaterial({
+  const matRampa = [lerCampo(opts, 'rampMaterial')].find((x) => x != null && x !== CAMPO_ILEGIVEL) ?? new THREE.MeshBasicMaterial({
     color: 0x9a9a94, polygonOffset: true,
     polygonOffsetFactor: -1, polygonOffsetUnits: -1});
   let renderizadas = 0;
@@ -145,7 +252,8 @@ export function criarMeshesCrossing(THREE, doc, opcoes = {}) {
     const mesh = new THREE.Mesh(geo, m.role === 'zebra' ? matZebra : matRampa);
     mesh.name = m.id;
     mesh.userData = {role: m.role, crossing: m.crossing,
-      support: m.support ?? 'pending', approved: m.approved === true,
+      support: typeof m.support === 'string' ? m.support : 'pending',
+      approved: m.approved === true,
       signal_group: doc.crossings?.find(c => c.id === m.crossing)
         ?.signal_group ?? null};
     mesh.renderOrder = m.role === 'zebra' ? 2 : 1;

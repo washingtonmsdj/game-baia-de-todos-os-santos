@@ -28,16 +28,47 @@ export const RATE_SPAWN_MAX_POR_MIN = 600;
 const distXZ = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// demais núcleos): getter hostil em opções/config/grafo/nó/aresta/
+// entrada derrubava o resolver inteiro com o erro cru, apagando o
+// spawn são ao lado, e getter mutante validava um valor e publicava
+// outro (rate_per_min validado 2, publicado 1e308; position do nó
+// validada perto, medida longe). Campo ilegível vale ausente/padrão
+// declarado dele; o valor fotografado é o valor usado/publicado.
+const ler = (obj, campo) => { try { return obj?.[campo]; } catch { return undefined; } };
+const ehLista = v => { try { return Array.isArray(v); } catch { return false; } };
+const itens = v => {
+  if (!ehLista(v)) return [];
+  const tamanho = ler(v, 'length');
+  if (!Number.isInteger(tamanho) || tamanho < 0) return [];
+  const lista = [];
+  for (let i = 0; i < tamanho; i++) lista.push(ler(v, i));
+  return lista;
+};
+// Posição fotografada por índice antes da régua SSOT: posicaoValida
+// relê os índices e um getter mutante/hostil no dado trocava a
+// posição conferida pela medida. Inválida/ilegível = null declarado.
+const fotoPosicao = p => {
+  if (!ehLista(p) || ler(p, 'length') !== 3) return null;
+  const foto = [ler(p, 0), ler(p, 1), ler(p, 2)];
+  return posicaoValida(foto) ? foto : null;
+};
+// Identidade malformada (Symbol/objeto) no motivo: interpolar cru
+// lançava TypeError e derrubava a rejeição nomeada.
+const textoSeguro = v => (typeof v === 'string' || typeof v === 'number'
+  || typeof v === 'boolean' || typeof v === 'bigint') ? String(v) : '(ilegível)';
+
 export function spawnJogador(config) {
-  if (!posicaoValida(config?.spawn))
+  const foto = fotoPosicao(ler(config, 'spawn'));
+  if (!foto)
     throw new Error('config.spawn deve ser [x,y,z] finito dentro do teto de coordenada (pés do jogador, metros)');
-  return config.spawn;
+  return foto;
 }
 
 function adjacencia(grafo) {
   // Grafo malformado (nodes/edges nao-lista, entrada nula) lancava
   // TypeError em vez de rejeitar com motivo como o resto do resolver.
-  const listaNodes = Array.isArray(grafo?.nodes) ? grafo.nodes : [];
+  const listaNodes = itens(ler(grafo, 'nodes'));
   // Identidade pela regua SSOT do validarGrafoNPC: id texto nao-vazio
   // e unico. Id numerico casava com node_id numerico e no duplicado
   // fazia a ultima copia vencer no Map (origem longe virava a copia
@@ -45,12 +76,33 @@ function adjacencia(grafo) {
   // Duplicado e ambiguo: nenhuma copia roteia.
   const nodes = new Map(), duplicados = new Set();
   for (const n of listaNodes) {
-    if (typeof n?.id !== 'string' || !n.id || duplicados.has(n.id)) continue;
-    if (nodes.has(n.id)) { nodes.delete(n.id); duplicados.add(n.id); continue; }
-    nodes.set(n.id, n);
+    const id = ler(n, 'id');
+    if (typeof id !== 'string' || !id || duplicados.has(id)) continue;
+    if (nodes.has(id)) { nodes.delete(id); duplicados.add(id); continue; }
+    nodes.set(id, { id, position: fotoPosicao(ler(n, 'position')) });
   }
   const adj = new Map([...nodes.keys()].map(id => [id, []]));
-  for (const e of Array.isArray(grafo?.edges) ? grafo.edges : []) {
+  for (const bruto of itens(ler(grafo, 'edges'))) {
+    // Aresta fotografada campo a campo (controle incluso, p/ a régua
+    // SSOT da travessia não reler o dado cru): campo ilegível vale
+    // ausente e a aresta simplesmente não roteia, sem derrubar as sãs.
+    const controlBruto = ler(bruto, 'control');
+    const e = {
+      from: ler(bruto, 'from'), to: ler(bruto, 'to'),
+      kind: ler(bruto, 'kind'), access: ler(bruto, 'access'),
+      bidirectional: ler(bruto, 'bidirectional'),
+      cost_m: ler(bruto, 'cost_m'),
+      crossing_time_min_s: ler(bruto, 'crossing_time_min_s'),
+      signal_group: ler(bruto, 'signal_group'),
+      exige_trafego_livre: ler(bruto, 'exige_trafego_livre'),
+      espera_observacao_s: ler(bruto, 'espera_observacao_s'),
+      control: controlBruto ? {
+        schema: ler(controlBruto, 'schema'),
+        control_type: ler(controlBruto, 'control_type'),
+        signal_group: ler(controlBruto, 'signal_group'),
+        npc_rule: ler(controlBruto, 'npc_rule'),
+      } : controlBruto,
+    };
     if (!e || accessBloqueiaRotaNPC(e.access) || !nodes.has(e.from) || !nodes.has(e.to)) continue;
     // Mesma regua de aresta roteavel do validarGrafoNPC: kind/access
     // fora do vocabulario ('road', access 'no') e bidirectional
@@ -102,14 +154,16 @@ function distancias(adj, origem) {
 }
 
 export function entradasAutorais(opcoes = {}) {
-  const { grafo, config } = opcoes ?? {};
+  const grafo = ler(opcoes, 'grafo'), config = ler(opcoes, 'config');
   const fontes = [
-    ['config.spawns.npc', config?.spawns?.npc],
-    ['config.npc_spawns', config?.npc_spawns],
-    ['grafo.spawns', grafo?.spawns],
+    ['config.spawns.npc', ler(ler(config, 'spawns'), 'npc')],
+    ['config.npc_spawns', ler(config, 'npc_spawns')],
+    ['grafo.spawns', ler(grafo, 'spawns')],
   ];
-  for (const [fonte, lista] of fontes)
-    if (Array.isArray(lista) && lista.length) return { fonte, lista };
+  for (const [fonte, bruta] of fontes) {
+    const lista = itens(bruta);
+    if (lista.length) return { fonte, lista };
+  }
   return { fonte: null, lista: [] };
 }
 
@@ -117,9 +171,15 @@ export function entradasAutorais(opcoes = {}) {
 // Rejeita com motivo: nó inexistente, longe demais do jogador (>raioMaxM),
 // em cima do jogador (<distanciaMinJogadorM, pop-in), sem rota >= rotaMinM.
 export function resolverSpawnsAutorais(opcoes = {}) {
-  const { grafo, config, quantidade = 6, raioMaxM = 120,
-    distanciaMinJogadorM = 6, rotaMinM = 25,
-    rotaMaxPreferidaM = 200 } = opcoes ?? {};
+  const campo = (nome, padrao) => {
+    const valor = ler(opcoes, nome);
+    return valor === undefined ? padrao : valor;
+  };
+  const grafo = campo('grafo'), config = campo('config');
+  const quantidade = campo('quantidade', 6), raioMaxM = campo('raioMaxM', 120);
+  const distanciaMinJogadorM = campo('distanciaMinJogadorM', 6);
+  const rotaMinM = campo('rotaMinM', 25);
+  const rotaMaxPreferidaM = campo('rotaMaxPreferidaM', 200);
   const jogador = spawnJogador(config);
   // Gates de distancia/rota com parametro NaN/Infinity furavam em
   // silencio: raio NaN/Infinity aceitava spawn a 500 m, distanciaMin
@@ -138,30 +198,38 @@ export function resolverSpawnsAutorais(opcoes = {}) {
     return { pares: [], aceitos: [], rejeitados: [],
       resumo: { fonte: 'sem-autoral',
         motivo: parametroInvalido[0] === 'quantidade'
-          ? `quantidade de spawn NPC inválida: ${quantidade}`
-          : `parâmetro de spawn NPC inválido: ${parametroInvalido[0]}=${parametroInvalido[1]}`,
+          ? `quantidade de spawn NPC inválida: ${textoSeguro(quantidade)}`
+          : `parâmetro de spawn NPC inválido: ${parametroInvalido[0]}=${textoSeguro(parametroInvalido[1])}`,
         player_spawn: jogador.slice(), raio_max_m: raioMaxM,
         aceitos: 0, rejeitados: 0, spawns: [] } };
   const { nodes, adj } = adjacencia(grafo);
   const { fonte, lista } = entradasAutorais({ grafo, config });
   const aceitos = [], rejeitados = [];
-  for (const entrada of lista) {
-    const origem = entrada?.node_id ?? entrada?.origem;
+  for (const bruta of lista) {
+    // Entrada fotografada campo a campo: o rejeitado publica a
+    // fotografia (serializável), não o objeto cru do dado.
+    const entrada = {
+      id: ler(bruta, 'id'), node_id: ler(bruta, 'node_id'),
+      origem: ler(bruta, 'origem'), destino: ler(bruta, 'destino'),
+      rate_per_min: ler(bruta, 'rate_per_min'),
+      delay_s: ler(bruta, 'delay_s'),
+    };
+    const origem = entrada.node_id ?? entrada.origem;
     const rejeita = motivo => rejeitados.push({ entrada, motivo });
-    if (!origem || !nodes.has(origem)) { rejeita(`nó de spawn inexistente no grafo: ${origem}`); continue; }
-    if (!posicaoValida(nodes.get(origem).position)) { rejeita(`posição inválida: ${origem}`); continue; }
+    if (!origem || !nodes.has(origem)) { rejeita(`nó de spawn inexistente no grafo: ${textoSeguro(origem)}`); continue; }
+    if (!posicaoValida(nodes.get(origem).position)) { rejeita(`posição inválida: ${textoSeguro(origem)}`); continue; }
     const distJogador = distXZ(nodes.get(origem).position, jogador);
     if (distJogador > raioMaxM) { rejeita(`longe do jogador: ${distJogador.toFixed(1)} m > ${raioMaxM} m`); continue; }
     if (distJogador < distanciaMinJogadorM) { rejeita(`em cima do jogador: ${distJogador.toFixed(1)} m < ${distanciaMinJogadorM} m`); continue; }
     const dist = distancias(adj, origem);
-    let destino = entrada?.destino ?? null, cost = null;
+    let destino = entrada.destino ?? null, cost = null;
     if (destino) {
-      if (!nodes.has(destino)) { rejeita(`destino autoral inexistente: ${destino}`); continue; }
+      if (!nodes.has(destino)) { rejeita(`destino autoral inexistente: ${textoSeguro(destino)}`); continue; }
       // Destino com posicao invalida mas cost_m finito declarado
       // aceitava spawn p/ no NaN (origem ja era conferida, destino nao).
-      if (!posicaoValida(nodes.get(destino).position)) { rejeita(`posição inválida: ${destino}`); continue; }
+      if (!posicaoValida(nodes.get(destino).position)) { rejeita(`posição inválida: ${textoSeguro(destino)}`); continue; }
       cost = dist.get(destino) ?? null;
-      if (!Number.isFinite(cost)) { rejeita(`sem rota ${origem} -> ${destino} (componentes distintos)`); continue; }
+      if (!Number.isFinite(cost)) { rejeita(`sem rota ${textoSeguro(origem)} -> ${textoSeguro(destino)} (componentes distintos)`); continue; }
     } else {
       // Destino derivado, não inventado: nó real alcançável, rota longa o
       // bastante para andar, curta o bastante para continuar perto.
@@ -182,7 +250,7 @@ export function resolverSpawnsAutorais(opcoes = {}) {
     // objeto/numero/vazio e colisao com o id gerado (declarado
     // 'npc-spawn-2' + entrada sem id) entravam crus e o spawn_id
     // dos pares/resumo nao identificava spawn nenhum.
-    const idDeclarado = entrada?.id ?? null;
+    const idDeclarado = entrada.id ?? null;
     if (idDeclarado !== null && (typeof idDeclarado !== 'string' || !idDeclarado)) {
       rejeita('id de spawn inválido'); continue;
     }
@@ -203,10 +271,10 @@ export function resolverSpawnsAutorais(opcoes = {}) {
       // Negativo do dado viajava: delay -999 virava wait negativo no
       // UrbanSimulation (spawn imediato sem declarar) e rate -5 era
       // resumo mentindo. Fora do dominio = null, como nao-finito.
-      rate_per_min: Number.isFinite(entrada?.rate_per_min) && entrada.rate_per_min >= 0
+      rate_per_min: Number.isFinite(entrada.rate_per_min) && entrada.rate_per_min >= 0
         && entrada.rate_per_min <= RATE_SPAWN_MAX_POR_MIN
         ? entrada.rate_per_min : null,
-      delay_s: Number.isFinite(entrada?.delay_s) && entrada.delay_s >= 0
+      delay_s: Number.isFinite(entrada.delay_s) && entrada.delay_s >= 0
         && entrada.delay_s <= DELAY_SPAWN_MAX_S
         ? entrada.delay_s : null,
     });

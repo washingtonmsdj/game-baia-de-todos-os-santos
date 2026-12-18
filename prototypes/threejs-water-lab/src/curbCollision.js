@@ -14,11 +14,48 @@
 // subir o meio-fio a pé é passo, não parede — a face lateral impede
 // atravessar a laje por dentro/por baixo e a rampa dá a subida suave
 // na travessia. Visual simples acompanha a colisão: sem laje invisível.
-import {quadDegenerado, pontosValidos3} from './geometriaQuadCore.mjs';
+import {quadDegenerado, pontosValidos3, lerCampo, ehLista, itensLista,
+  fotografarPontos3, CAMPO_ILEGIVEL} from './geometriaQuadCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 const ROLES = new Set(['curb', 'walkable', 'curb-ramp']);
 
+// Fotografia única do doc (só campos do contrato, leitura protegida):
+// o validado é o aplicado/renderizado — getter hostil reprova nomeado
+// e quad mutante não troca o Y entre validar e entregar ao colisor.
+function fotografarDoc(doc) {
+  const meshesBrutas = lerCampo(doc, 'meshes');
+  const meshesItens = ehLista(meshesBrutas) ? itensLista(meshesBrutas)
+    : (meshesBrutas === undefined ? undefined : CAMPO_ILEGIVEL);
+  const skipped = lerCampo(doc, 'skipped');
+  const nSkipped = ehLista(skipped) ? lerCampo(skipped, 'length') : 0;
+  const status = lerCampo(doc, 'status');
+  const sha = lerCampo(doc, 'source_sha256');
+  return {
+    schema: lerCampo(doc, 'schema'),
+    approved: lerCampo(doc, 'approved'),
+    status: typeof status === 'string' ? status : 'candidate',
+    source_sha256: typeof sha === 'string' && sha ? sha : null,
+    skipped: {length: Number.isInteger(nSkipped) && nSkipped > 0 ? nSkipped : 0},
+    meshes: ehLista(meshesItens) ? meshesItens.map((m) =>
+      (!m || typeof m !== 'object') ? m : {
+        id: lerCampo(m, 'id'), edge: lerCampo(m, 'edge'),
+        crossing: lerCampo(m, 'crossing'), role: lerCampo(m, 'role'),
+        collision: lerCampo(m, 'collision'),
+        approved: lerCampo(m, 'approved'),
+        quad: fotografarPontos3(lerCampo(m, 'quad')),
+      }) : meshesItens,
+  };
+}
+function preparar(doc) {
+  const foto = fotografarDoc(doc);
+  return {foto, v: validarFoto(foto)};
+}
+
 export function validarCurbAuthoring(doc) {
+  return preparar(doc).v;
+}
+
+function validarFoto(doc) {
   const erros = [], avisos = [];
   if (doc?.schema !== 'boas/curb-authoring-v1')
     erros.push('schema boas/curb-authoring-v1 ausente');
@@ -76,18 +113,34 @@ function quadMesh(m, role) {
 
 // Separa chão de parede no formato que partitionCollision/urbanWorld/
 // UrbanPlayer já consomem. Não muta o config original.
-export function aplicarCurbCollision(config, doc) {
-  const v = validarCurbAuthoring(doc);
+export function aplicarCurbCollision(config, docBruto) {
+  const {foto: doc, v} = preparar(docBruto);
   if (!v.ok) throw new Error(v.erros.join('; '));
   const ground = [], lateral = [];
   for (const m of doc.meshes) {
     if (m.role === 'curb') lateral.push(quadMesh(m, 'lateral_collision'));
     else ground.push(quadMesh(m, m.role));
   }
+  // Config fotografado campo a campo: spread cru lançava em getter
+  // hostil (inclusive chave desconhecida) e lista hostil idem.
+  const configFoto = {};
+  if (config && typeof config === 'object') {
+    let chaves = [];
+    try { chaves = Object.keys(config); } catch { chaves = []; }
+    for (const k of chaves) {
+      const valor = lerCampo(config, k);
+      if (valor !== CAMPO_ILEGIVEL) configFoto[k] = valor;
+    }
+  }
+  const listaConfig = (k) => {
+    const lista = lerCampo(config, k);
+    const itens = ehLista(lista) ? itensLista(lista) : [];
+    return ehLista(itens) ? itens : [];
+  };
   const configEfetivo = {
-    ...config,
-    surfaces: [...(config?.surfaces ?? []), ...ground],
-    lateralCollision: [...(config?.lateralCollision ?? []), ...lateral],
+    ...configFoto,
+    surfaces: [...listaConfig('surfaces'), ...ground],
+    lateralCollision: [...listaConfig('lateralCollision'), ...lateral],
   };
   const resumo = {
     loaded: true, approved: doc.approved === true,
@@ -96,7 +149,7 @@ export function aplicarCurbCollision(config, doc) {
     groundMeshes: ground.length, lateralMeshes: lateral.length,
     slabs: v.slabs, ramps: v.ramps, curbs: v.curbs,
     triangles: (ground.length + lateral.length) * 2,
-    skipped: doc.skipped?.length ?? 0,
+    skipped: doc.skipped.length,
     avisos: v.avisos,
   };
   return {config: configEfetivo, ground, lateral, resumo};
@@ -117,18 +170,18 @@ export async function carregarCurbAuthoring(fetchFn, url = '/data/curb-authoring
 // Visual declarado da colisão (THREE injetado, duck-typed p/ teste):
 // laje/rampa cinza-claro, face do meio-fio cinza-escuro. Sem isto a
 // laje elevada seria degrau invisível sobre o terreno plano do slice.
-export function criarMeshesCurb(THREE, doc, opcoes = {}) {
-  const v = validarCurbAuthoring(doc);
+export function criarMeshesCurb(THREE, docBruto, opcoes = {}) {
+  const {foto: doc, v} = preparar(docBruto);
   if (!v.ok) throw new Error(v.erros.join('; '));
   // Opções não-objeto (null de save/config) caem no padrão, sem lançar.
   const opts = opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes)
     ? opcoes : {};
   const grupo = new THREE.Group();
   grupo.name = 'curb-authoring';
-  const matSlab = opts.slabMaterial ?? new THREE.MeshBasicMaterial({
+  const matSlab = [lerCampo(opts, 'slabMaterial')].find((x) => x != null && x !== CAMPO_ILEGIVEL) ?? new THREE.MeshBasicMaterial({
     color: 0xb8b4a8, polygonOffset: true,
     polygonOffsetFactor: -1, polygonOffsetUnits: -1});
-  const matCurb = opts.curbMaterial ?? new THREE.MeshBasicMaterial({
+  const matCurb = [lerCampo(opts, 'curbMaterial')].find((x) => x != null && x !== CAMPO_ILEGIVEL) ?? new THREE.MeshBasicMaterial({
     color: 0x6e6a60, side: THREE.DoubleSide ?? 2});
   let renderizadas = 0;
   for (const m of doc.meshes) {

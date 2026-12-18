@@ -40,6 +40,15 @@ const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 // Infinity no rejeitado (JSON null) em vez de poi ausente nomeado.
 const dist3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 const arred1=v=>Math.round(v*10)/10;
+// Leitura protegida campo a campo, uma unica vez: getter hostil
+// lancava na entrada inteira e getter mutante validava uma posicao
+// e publicava outra (1e308) apesar da regua posicaoValida.
+const ler=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
+const fotografiaPosicao=p=>{
+  if(!Array.isArray(p)||p.length!==3)return null;
+  const foto=[ler(p,0),ler(p,1),ler(p,2)];
+  return posicaoValida(foto)?foto:null;
+};
 
 // POIs a partir de marcos.json (SSOT): aceita o documento cru
 // ({marcos:[{id,label,position}]}) ou o resultado de validarMarcos
@@ -49,30 +58,40 @@ const arred1=v=>Math.round(v*10)/10;
 export function poisRotinaDeMarcos(marcosDoc=null){
   if(!marcosDoc)return {pois:POIS_ROTINA,fonte:'hardcoded-fallback',
     motivo:'marcosDoc ausente: POIS_ROTINA hardcoded',approved:false};
-  const lista=Array.isArray(marcosDoc.marcos)?marcosDoc.marcos:null;
+  const marcosBrutos=ler(marcosDoc,'marcos');
+  const lista=Array.isArray(marcosBrutos)?marcosBrutos:null;
+  const loaded=ler(marcosDoc,'loaded');
+  const approved=ler(marcosDoc,'approved')===true;
   // loaded presente so vale booleano true (resultado de
   // validarMarcos); documento cru nao traz o campo e segue aceito.
   // 'false'/0/1/[] passavam pelo ===false e rotina nascia de
   // documento declarado nao carregado, mesma familia ja fechada
   // no minimapa/marcosReais.
-  if(!lista||(marcosDoc.loaded!==undefined&&marcosDoc.loaded!==true))
+  if(!lista||(loaded!==undefined&&loaded!==true)){
+    const motivoDoc=ler(marcosDoc,'motivo');
     return {pois:[],fonte:'marcos-json',approved:false,
-      motivo:'marcosDoc invalido: '+(marcosDoc.motivo??'sem lista de marcos')};
+      motivo:'marcosDoc invalido: '+(typeof motivoDoc==='string'&&motivoDoc
+        ?motivoDoc:'sem lista de marcos')};}
   const porId=new Map(),duplicados=[];
-  for(const m of lista){if(porId.has(m?.id))duplicados.push(m.id);else porId.set(m?.id,m);}
+  for(let i=0;i<lista.length;i++){
+    const m=ler(lista,i),id=ler(m,'id');
+    if(typeof id!=='string'||!id)continue;
+    if(porId.has(id))duplicados.push(id);else porId.set(id,m);}
   const dupRotina=duplicados.filter(id=>POIS_ROTINA.some(r=>r.id===id));
-  if(dupRotina.length)return {pois:[],fonte:'marcos-json',approved:marcosDoc.approved===true,
+  if(dupRotina.length)return {pois:[],fonte:'marcos-json',approved,
     motivo:'poi-duplicado-marcos:'+[...new Set(dupRotina)].join(',')};
   const pois=[],ausentes=[];
   for(const ref of POIS_ROTINA){
     const m=porId.get(ref.id);
-    const p=m?.position;
-    if(!m||!posicaoValida(p)){ausentes.push(ref.id);continue;}
-    pois.push({id:ref.id,label:m.label??ref.label,position:p.slice()});
+    const p=m?fotografiaPosicao(ler(m,'position')):null;
+    if(!p){ausentes.push(ref.id);continue;}
+    const label=ler(m,'label');
+    pois.push({id:ref.id,label:typeof label==='string'&&label?label:ref.label,
+      position:p});
   }
-  if(ausentes.length)return {pois,fonte:'marcos-json',approved:marcosDoc.approved===true,
+  if(ausentes.length)return {pois,fonte:'marcos-json',approved,
     motivo:'poi-ausente-marcos:'+ausentes.join(',')};
-  return {pois,fonte:'marcos-json',motivo:null,approved:marcosDoc.approved===true};
+  return {pois,fonte:'marcos-json',motivo:null,approved};
 }
 
 // Resolve cada POI para o no mais perto do grafo em XZ, com teto de
@@ -82,24 +101,56 @@ export function poisRotinaDeMarcos(marcosDoc=null){
 // 3D espuria. componente (Set de ids roteaveis) opcional: POI fora dela
 // e rejeitado com motivo, sem snap.
 export function resolverPoisRotina(graph,pois=POIS_ROTINA,maxDistM=40,opcoes={}){
-  const {componente=null}=opcoes??{};
-  const nodes=[...graph.nodes.values()].filter(n=>posicaoValida(n?.position));
+  const componente=ler(opcoes,'componente')??null;
+  const componenteHas=componente===null?null:ler(componente,'has');
+  const componenteValida=componente===null
+    ||typeof componenteHas==='function';
+  // Grafo/POI/componente malformados lancavam TypeError em vez de
+  // rejeitar nomeado como o resto da fonte; no sem id texto unico
+  // (regua SSOT do grafo) tambem nao resolve POI.
+  const nodes=[];
+  try{
+    const mapa=ler(graph,'nodes');
+    if(mapa&&typeof ler(mapa,'values')==='function')
+      for(const n of mapa.values()){
+        const id=ler(n,'id'),position=fotografiaPosicao(ler(n,'position'));
+        if(typeof id==='string'&&id&&position)nodes.push({id,position});
+      }
+  }catch{/* grafo ilegivel: nodes vazio rejeita nomeado abaixo */}
   const resolvidos=[],rejeitados=[];
+  if(!Array.isArray(pois))
+    return {pois:[],rejeitados:[{id:null,distancia_m:null,motivo:'pois-invalidos'}]};
   // Teto NaN desligava a comparacao (dist>NaN e falso) e POI a 14 km
   // snapava no no mais perto como se estivesse no marco.
   const tetoValido=Number.isFinite(maxDistM)&&maxDistM>=0;
-  for(const poi of pois){
-    if(!tetoValido){rejeitados.push({id:poi.id,distancia_m:null,motivo:'max-distancia-invalida:'+maxDistM});continue;}
-    if(!posicaoValida(poi.position)){
-      rejeitados.push({id:poi.id,distancia_m:null,motivo:'poi-posicao-invalida'});continue;}
+  for(let i=0;i<pois.length;i++){
+    const poi=ler(pois,i),id=ler(poi,'id');
+    const idValido=typeof id==='string'&&id?id:null;
+    if(!tetoValido){rejeitados.push({id:idValido,distancia_m:null,motivo:'max-distancia-invalida:'+maxDistM});continue;}
+    if(!idValido){rejeitados.push({id:null,distancia_m:null,motivo:'poi-invalido'});continue;}
+    const position=fotografiaPosicao(ler(poi,'position'));
+    if(!position){
+      rejeitados.push({id,distancia_m:null,motivo:'poi-posicao-invalida'});continue;}
+    if(!componenteValida){
+      rejeitados.push({id,distancia_m:null,motivo:'componente-invalida'});continue;}
     let melhor=null,melhorDist=Infinity;
-    for(const n of nodes){const d=distXZ(n.position,poi.position);if(d<melhorDist){melhorDist=d;melhor=n;}}
-    if(!melhor||melhorDist>maxDistM){rejeitados.push({id:poi.id,distancia_m:arred1(melhorDist),motivo:'sem-no-do-grafo-perto-do-marco'});continue;}
-    const deltaY=arred1(melhor.position[1]-poi.position[1]);
-    if(componente&&!componente.has(melhor.id)){
-      rejeitados.push({id:poi.id,node:melhor.id,distancia_m:arred1(melhorDist),
-        delta_y_m:deltaY,motivo:'poi-fora-da-maior-componente-roteavel'});continue;}
-    resolvidos.push({...poi,node:melhor.id,distancia_m:arred1(melhorDist),
+    for(const n of nodes){const d=distXZ(n.position,position);if(d<melhorDist){melhorDist=d;melhor=n;}}
+    if(!melhor||melhorDist>maxDistM){rejeitados.push({id,distancia_m:melhor?arred1(melhorDist):null,motivo:'sem-no-do-grafo-perto-do-marco'});continue;}
+    const deltaY=arred1(melhor.position[1]-position[1]);
+    let naComponente=null;
+    if(componente){
+      try{naComponente=componenteHas.call(componente,melhor.id)===true;}
+      catch{naComponente=null;}
+      if(naComponente===null){
+        rejeitados.push({id,node:melhor.id,distancia_m:arred1(melhorDist),
+          delta_y_m:deltaY,motivo:'componente-invalida'});continue;}
+      if(!naComponente){
+        rejeitados.push({id,node:melhor.id,distancia_m:arred1(melhorDist),
+          delta_y_m:deltaY,motivo:'poi-fora-da-maior-componente-roteavel'});continue;}
+    }
+    const label=ler(poi,'label');
+    resolvidos.push({id,label:typeof label==='string'&&label?label:id,position,
+      node:melhor.id,distancia_m:arred1(melhorDist),
       delta_y_m:deltaY,naMaiorComponente:componente?true:null});
   }
   return {pois:resolvidos,rejeitados};
@@ -110,7 +161,7 @@ export function resolverPoisRotina(graph,pois=POIS_ROTINA,maxDistM=40,opcoes={})
 // marcosDoc opcional (SSOT dos POIs); componente opcional restringe o
 // no do POI a maior componente roteavel da fonte.
 export function criarRotinasNPC(graph,quantidade=4,marcosDoc=null,opcoes={}){
-  const {componente=null}=opcoes??{};
+  const componente=ler(opcoes,'componente')??null;
   // NaN/0/-1 devolvia ok:true com 0 rotinas (cidade sem vida em silencio);
   // 2.5 arredondava para 3 sem declarar.
   if(!Number.isInteger(quantidade)||quantidade<1){
@@ -132,14 +183,33 @@ export function criarRotinasNPC(graph,quantidade=4,marcosDoc=null,opcoes={}){
     const chave=dePoi+'>'+paraPoi;
     if(!cachePernas.has(chave)){
       const a=porId.get(dePoi),b=porId.get(paraPoi);
-      const rota=a.node===b.node?{nodes:[a.node],edges:[],cost_m:0}:graph.rota(a.node,b.node);
-      let comprimento=0;
-      if(rota)for(let k=0;k<rota.edges.length;k++)
-        comprimento+=dist3(graph.nodes.get(rota.nodes[k]).position,
-          graph.nodes.get(rota.nodes[k+1]).position);
-      cachePernas.set(chave,rota?{de:dePoi,para:paraPoi,
-        comprimento_m:arred1(comprimento),cost_m:arred1(rota.cost_m),
-        travessias:rota.edges.filter(e=>e.kind==='crossing').length}:null);
+      let rota=null;
+      try{rota=a.node===b.node?{nodes:[a.node],edges:[],cost_m:0}
+        :ler(graph,'rota')?.call(graph,a.node,b.node)??null;}
+      catch{rota=null;}
+      // Rota malformada (nodes/edges incoerentes, custo nao-finito,
+      // no sem posicao) lancava no comprimento em vez de sem-rota
+      // nomeado; fotografia valida e a que mede.
+      const rotaNodes=ler(rota,'nodes'),rotaEdges=ler(rota,'edges');
+      const costM=ler(rota,'cost_m');
+      let comprimento=0,travessias=0,valida=Array.isArray(rotaNodes)
+        &&Array.isArray(rotaEdges)&&rotaNodes.length===rotaEdges.length+1
+        &&Number.isFinite(costM)&&costM>=0;
+      if(valida)for(let k=0;k<rotaEdges.length;k++){
+        const mapa=ler(graph,'nodes');
+        const get=ler(mapa,'get');
+        let de=null,para=null;
+        try{de=get?.call(mapa,ler(rotaNodes,k));
+          para=get?.call(mapa,ler(rotaNodes,k+1));}catch{/* invalida abaixo */}
+        const posDe=fotografiaPosicao(ler(de,'position'));
+        const posPara=fotografiaPosicao(ler(para,'position'));
+        if(!posDe||!posPara){valida=false;break;}
+        comprimento+=dist3(posDe,posPara);
+        if(ler(ler(rotaEdges,k),'kind')==='crossing')travessias++;
+      }
+      cachePernas.set(chave,valida?{de:dePoi,para:paraPoi,
+        comprimento_m:arred1(comprimento),cost_m:arred1(costM),
+        travessias}:null);
     }
     return cachePernas.get(chave);
   };

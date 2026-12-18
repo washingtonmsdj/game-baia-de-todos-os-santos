@@ -14,7 +14,10 @@ import * as THREE from 'three';
 import {createSupportIndex} from './supportIndex.js';
 import {criarControladorSetores, STREAMING_PADRAO, SETOR_COORD_MAX_M, idSetorValido} from './runtime/sectorStreamingCore.mjs';
 import {arquivoRelativoPacoteValido} from './runtime/assetsCore.mjs';
-import {malhaPlanaDegenerada, pontosValidos3, quadDegenerado} from './geometriaQuadCore.mjs';
+import {malhaPlanaDegenerada, pontosValidos3, quadDegenerado, lerCampo,
+  ehLista, itensLista, fotografarPontos3, fotografarConfigColisao,
+  CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX}
+  from './geometriaQuadCore.mjs';
 import {mensagemDeErro} from './erroCore.mjs';
 import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 
@@ -25,14 +28,18 @@ export const NETWORK_PACKAGE_SCHEMA = 'authored-streets-network-package/v1';
 export const SCHEMA = 'boas/authored-streets-v1';
 
 // Grupos de material do visual (role -> grupo). Mantém draw calls fixos.
-export const MATERIAL_GROUPS = {
+// Congelado: é o vocabulário do contrato layer/role/collision — mutável,
+// importador apagando 'sidewalk' reprovava malha sã e somando role
+// inventado aprovava malha fora do vocabulário, para todo consumidor
+// (mesma régua de REPLACED_SLICE_ROLES).
+export const MATERIAL_GROUPS = Object.freeze({
   carriageway: 'pista', intersection: 'pista',
   gutter: 'sarjeta',
   curb_face: 'meio_fio', curb_top: 'meio_fio',
   sidewalk: 'calcada', ramp: 'calcada',
   transition: 'concordancia',
   retaining: 'contencao',
-};
+});
 // Vocabulário/cor dos decalques do gerador (zebra, retenção, tracejado):
 // fonte única p/ validador e montagem — kind fora daqui renderizava
 // branco inventado e quad quebrado lançava/inventava vértice na origem.
@@ -92,14 +99,82 @@ const GROUP_STYLE = {
   contencao: {color: 0x9a8f7c, roughness: 0.95},
 };
 
-// Papéis antigos do slice que a malha autoral substitui.
-export const REPLACED_SLICE_ROLES = new Set(['road', 'curb', 'walkable']);
+// Papéis antigos do slice que a malha autoral substitui. Vocabulário
+// só leitura: Set exportado mutável deixava importador apagar 'road'
+// (fita antiga ficava sob a rua autoral) e somar 'terrain' (terreno
+// removido sem recorte) para todo consumidor, em silêncio —
+// Object.freeze não trava add/delete de Set. Lista pública
+// congelada; quem decide é o Set privado. Mesma régua de
+// LATERAL_ROLES/GROUND_ROLES.
+export const REPLACED_SLICE_ROLES = Object.freeze(['road', 'curb', 'walkable']);
+const ROLES_SLICE_SUBSTITUIDOS = new Set(REPLACED_SLICE_ROLES);
 
-export function validarAuthoredStreets(doc, opcoes = {}) {
+// Fotografia única do doc p/ validação (só campos do contrato,
+// leitura protegida, mesma régua de meio-fio/travessia): getter
+// hostil/revogado lançava o erro cru do validador e positions
+// mutante era relido dezenas de vezes entre contrato/área, podendo
+// aprovar mistura de dois dados. Campo ilegível vale a sentinela e
+// reprova nomeado; o conferido é a fotografia.
+function fotoNumeros(v) {
+  if (ehLista(v)) return itensLista(v);
+  let vista = false;
+  try { vista = ArrayBuffer.isView(v); } catch { vista = false; }
+  if (!vista) return v;
+  // Mesmo teto da lista (SSOT geometriaQuadCore): typed array
+  // absurdo não vira cópia gigante no boot.
+  if (v.length > LISTA_GEOMETRIA_MAX) return CAMPO_ILEGIVEL;
+  try { return v.slice(); } catch { return CAMPO_ILEGIVEL; }
+}
+function fotografarDocRuas(doc) {
+  const gates = lerCampo(doc, 'gates');
+  const hardErrors = lerCampo(gates, 'hard_errors');
+  const meshesBrutas = lerCampo(doc, 'meshes');
+  const meshesItens = ehLista(meshesBrutas) ? itensLista(meshesBrutas)
+    : (meshesBrutas === undefined ? undefined : CAMPO_ILEGIVEL);
+  const decals = lerCampo(doc, 'decals');
+  const decalsItens = decals && typeof decals === 'object' && !ehLista(decals)
+    ? lerCampo(decals, 'items') : undefined;
+  // itensLista pode devolver a sentinela (length hostil/acima do
+  // teto): mapear direto lançava TypeError cru no validador.
+  const decalsFoto = ehLista(decalsItens) ? itensLista(decalsItens) : null;
+  return {
+    schema: lerCampo(doc, 'schema'),
+    approved: lerCampo(doc, 'approved'),
+    status: lerCampo(doc, 'status'),
+    gates: gates && typeof gates === 'object' ? {
+      passed: lerCampo(gates, 'passed'),
+      hard_errors: ehLista(hardErrors) ? itensLista(hardErrors) : hardErrors,
+    } : gates,
+    meshes: ehLista(meshesItens) ? meshesItens.map((m) =>
+      (!m || typeof m !== 'object') ? m : {
+        layer: lerCampo(m, 'layer'), role: lerCampo(m, 'role'),
+        collision: lerCampo(m, 'collision'),
+        positions: fotoNumeros(lerCampo(m, 'positions')),
+        indices: fotoNumeros(lerCampo(m, 'indices')),
+      }) : meshesItens,
+    decals: ehLista(decals) ? itensLista(decals)
+      : (decals && typeof decals === 'object' ? {
+          offset_m: lerCampo(decals, 'offset_m'),
+          items: ehLista(decalsFoto) ? decalsFoto.map((d) =>
+            (!d || typeof d !== 'object') ? d : {
+              kind: lerCampo(d, 'kind'),
+              quad: fotografarPontos3(lerCampo(d, 'quad')),
+            }) : (decalsFoto ?? decalsItens),
+        } : decals),
+  };
+}
+
+export function validarAuthoredStreets(docBruto, opcoes = {}) {
   // aceitarParcial: só laboratório/teste — aceita candidata parcial cujo único
   // problema são bloqueios declarados (nenhum erro duro). O jogo (?ruas=1)
   // continua fail-closed (padrão false; só true de verdade aceita).
-  const aceitarParcial = opcoesObjeto(opcoes).aceitarParcial === true;
+  const opc = opcoes && typeof opcoes === 'object' && !ehLista(opcoes)
+    ? opcoes : {};
+  const aceitarParcial = lerCampo(opc, 'aceitarParcial') === true;
+  const doc = fotografarDocRuas(docBruto);
+  // Rótulo seguro: layer/role/collision Symbol ou sem protótipo
+  // lançava no template do erro em vez de reprovar nomeado.
+  const rotulo = (v) => typeof v === 'string' && v ? v : '?';
   const erros = [];
   if (doc?.schema !== SCHEMA) erros.push('schema esperado ' + SCHEMA);
   if (doc?.approved !== false) erros.push('approved deve ser false (candidata)');
@@ -117,8 +192,8 @@ export function validarAuthoredStreets(doc, opcoes = {}) {
   for (const m of Array.isArray(doc?.meshes) ? doc.meshes : []) {
     if (!m || typeof m !== 'object') { erros.push('mesh inválida: não-objeto'); continue; }
     if (!contratoMalhaOk(m))
-      erros.push(`layer/role/collision inválido: ${m.layer ?? '?'} / ` +
-        `${typeof m.role === 'string' ? m.role : '?'} / ${m.collision ?? '?'}`);
+      erros.push(`layer/role/collision inválido: ${rotulo(m.layer)} / ` +
+        `${rotulo(m.role)} / ${rotulo(m.collision)}`);
     // NaN/índice fora do intervalo passavam e viravam chão sumido ou
     // geometria quebrada rio abaixo, sem reprovação nomeada na carga.
     // Coordenada finita absurda (1e308) idem: vira Infinity no
@@ -128,7 +203,7 @@ export function validarAuthoredStreets(doc, opcoes = {}) {
     if (posOk) for (let i = 0; i < m.positions.length; i++)
       if (!Number.isFinite(m.positions[i]) ||
           Math.abs(m.positions[i]) > SETOR_COORD_MAX_M) { posOk = false; break; }
-    if (!posOk) erros.push('positions inválido: ' + m.role);
+    if (!posOk) erros.push('positions inválido: ' + rotulo(m.role));
     let idxOk = lista(m.indices) && m.indices.length > 0 && m.indices.length % 3 === 0;
     if (idxOk) {
       // positions ausente/null já reprovou acima; sem esta guarda o
@@ -137,14 +212,15 @@ export function validarAuthoredStreets(doc, opcoes = {}) {
       for (let i = 0; i < m.indices.length; i++)
         if (!Number.isInteger(m.indices[i]) || m.indices[i] < 0 || m.indices[i] >= vertices) { idxOk = false; break; }
     }
-    if (!idxOk) erros.push('indices inválido: ' + m.role);
+    if (!idxOk) erros.push('indices inválido: ' + rotulo(m.role));
     // Malha inteiramente degenerada (vértices iguais/colineares)
     // aprovava: visual invisível e chão/parede que a física rejeita,
     // com o documento declarado carregado. Mesma régua do meio-fio/
     // travessia/lateral (geometriaQuadCore); triângulo degenerado ao
     // lado de triângulo real segue válido.
     else if (posOk && malhaPlanaDegenerada(m.positions, m.indices))
-      erros.push('geometria degenerada: ' + (m.role ?? m.collision));
+      erros.push('geometria degenerada: ' +
+        (typeof m.role === 'string' && m.role ? m.role : rotulo(m.collision)));
   }
   // Decalques (marcação viária) fora da validação: quad com 3 pontos
   // ganhava 4º vértice inventado na origem (triângulo atravessando o
@@ -393,7 +469,9 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
       }
       return buf;
     };
-    const malhasDoSetor = (s, buf) => s.meshes.map(e => {
+    const malhasDoSetor = (s, buf) => {
+      const faixas = [];
+      const malhas = s.meshes.map(e => {
       // Descritor binário validado na carga do setor (inclusive setor
       // distante, fora do boot): offset/comprimento fora do buffer,
       // positions não-múltiplo de 3 ou índice fora dos vértices viravam
@@ -409,6 +487,7 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
       };
       const [po, pl] = trecho(e?.positions, 'positions');
       const [io, il] = trecho(e?.indices, 'indices');
+      faixas.push([po, po + pl * 4], [io, io + il * 4]);
       if (pl % 3 || il % 3)
         throw new Error(`setor ${s.id}: positions/indices não-múltiplos de 3 (${e.role ?? '?'})`);
       const positions = new Float32Array(buf, po, pl);
@@ -431,7 +510,19 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
         throw new Error(`setor ${s.id}: geometria degenerada (${e.role ?? e.collision ?? '?'})`);
       const {positions: _p, indices: _i, ...meta} = e;
       return {...meta, sector: s.id, positions, indices};
-    });
+      });
+      // Layout do empacotador é sequencial e disjunto (positions e
+      // indices de cada malha, um após o outro): faixa sobreposta é
+      // alias de outra malha — dois descritores de chão sobre os
+      // mesmos bytes viravam colisão/suporte duplicados residentes,
+      // e indices aliasando positions reinterpretava float como
+      // índice. Mesma régua do recorte preparado.
+      faixas.sort((a, b) => a[0] - b[0]);
+      for (let i = 1; i < faixas.length; i++)
+        if (faixas[i][0] < faixas[i - 1][1])
+          throw new Error(`setor ${s.id}: faixas do binário sobrepostas`);
+      return malhas;
+    };
     const bytesTotal = man.global.bytes + man.sectors.reduce((a, s) => a + s.bytes, 0);
     const streamingAtivo = streaming && posicaoInicial != null;
     const motivoInativo = !streaming
@@ -768,12 +859,23 @@ export function aplicarAuthoredStreets(config, doc) {
   // documento já traz o terreno da área toda recortado de forma exata
   // offline); sem ele (corredor), o terreno do recorte é recortado aqui
   const cobExata = temTerrenoInteiro ? null : criarCoberturaExata(doc);
-  for (const s of config.surfaces || []) {
-    if (REPLACED_SLICE_ROLES.has(s.role)) { relatorio.removidas.push(s.name || s.role); continue; }
-    if (s.role === 'terrain' && temTerrenoInteiro) { relatorio.removidas.push(s.name || s.role); continue; }
-    if (s.role === 'terrain') {
+  // Config fotografado (régua SSOT, mesma da costa/meio-fio): getter
+  // hostil/chave desconhecida lançava no spread, surfaces/
+  // lateralCollision string inventava superfícies por caractere e
+  // elemento null derrubava o aplicar inteiro.
+  const {foto: configFoto, lista} = fotografarConfigColisao(config);
+  const nomeDe = (s) => {
+    const nome = lerCampo(s, 'name');
+    return typeof nome === 'string' && nome ? nome : null;
+  };
+  for (const s of lista('surfaces')) {
+    const role = lerCampo(s, 'role');
+    const rotulo = nomeDe(s) || (typeof role === 'string' ? role : null);
+    if (ROLES_SLICE_SUBSTITUIDOS.has(role)) { relatorio.removidas.push(rotulo); continue; }
+    if (role === 'terrain' && temTerrenoInteiro) { relatorio.removidas.push(rotulo); continue; }
+    if (role === 'terrain') {
       const r = recortarMalhaExata(s, cobExata);
-      relatorio.recortadas.push({name: s.name, triangulos_recortados: r.tocados, pedacos_gerados: r.gerados});
+      relatorio.recortadas.push({name: nomeDe(s), triangulos_recortados: r.tocados, pedacos_gerados: r.gerados});
       surfaces.push(r.mesh);
     } else surfaces.push(s);
   }
@@ -784,16 +886,24 @@ export function aplicarAuthoredStreets(config, doc) {
   // colisão de prédio: pegada candidata recortada pela rua autoral (offline,
   // tools/world/authored_streets.py building_collision); sem ela, a pegada
   // OSM do recorte avança sobre pista/calçada como parede invisível
-  let obstacles = config.obstacles;
-  const bc = doc.building_collision;
-  if (bc && Array.isArray(bc.obstacles)) {
-    obstacles = bc.obstacles;
-    relatorio.predios = {fonte: bc.source, pecas: bc.obstacles.length, area_removida_m2: bc.removed_m2};
+  let obstacles = lista('obstacles');
+  const bc = lerCampo(doc, 'building_collision');
+  const bcBruto = bc && typeof bc === 'object' ? lerCampo(bc, 'obstacles') : null;
+  if (ehLista(bcBruto)) {
+    const itens = itensLista(bcBruto);
+    obstacles = ehLista(itens)
+      ? itens.filter((e) => e && typeof e === 'object') : [];
+    const fonte = lerCampo(bc, 'source'), removida = lerCampo(bc, 'removed_m2');
+    relatorio.predios = {fonte: typeof fonte === 'string' ? fonte : null,
+      pecas: obstacles.length,
+      area_removida_m2: Number.isFinite(removida) ? removida : null};
   }
+  const docId = lerCampo(doc, 'id'), docStatus = lerCampo(doc, 'status');
   return {
-    config: {...config, surfaces, obstacles,
-      lateralCollision: [...(config.lateralCollision || []), ...(streamingAtivo ? [] : lateral)],
-      authoredStreets: {id: doc.id, approved: false, status: doc.status}},
+    config: {...configFoto, surfaces, obstacles,
+      lateralCollision: [...lista('lateralCollision'), ...(streamingAtivo ? [] : lateral)],
+      authoredStreets: {id: typeof docId === 'string' ? docId : null,
+        approved: false, status: typeof docStatus === 'string' ? docStatus : null}},
     relatorio, cobertura,
   };
 }
@@ -927,7 +1037,9 @@ const aabbLonge = (A, B) => A[1] <= B[0] - 1e-3 || B[1] <= A[0] - 1e-3 ||
 //    inferior) ou mais de acima_m ACIMA dela (encosta sobre a pista) fica.
 // Medido no recorte do MVP: 91% da área coberta está a +-0,5 m da superfície
 // autoral; a cauda fora da faixa é majoritariamente face íngreme (~75 graus).
-export const RECORTE = {declive_max_graus: 55, abaixo_m: 2.0, acima_m: 5.0};
+// Congelado: COS_DECLIVE_MAX nasce destes valores — mutar depois
+// divergia declive de faixa em silêncio para todo consumidor.
+export const RECORTE = Object.freeze({declive_max_graus: 55, abaixo_m: 2.0, acima_m: 5.0});
 const COS_DECLIVE_MAX = Math.cos(RECORTE.declive_max_graus * Math.PI / 180);
 function declivePlano(tri) {
   const [A, B, C] = tri;

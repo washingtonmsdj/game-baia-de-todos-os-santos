@@ -41,6 +41,15 @@ const round=(n,casas=1)=>+n.toFixed(casas);
 const finite3=p=>Array.isArray(p)&&p.length===3
   &&[0,1,2].every(i=>Number.isFinite(p[i]));
 const pontoValido=p=>finite3(p)&&p.every(v=>Math.abs(v)<=COORD_MAX_M);
+// Opcoes lidas campo a campo, uma unica vez e protegidas (mesma
+// regua de campoPedonal/campoCalcada nos preparadores irmaos):
+// getter hostil derrubava a decisao inteira com o erro cru,
+// apagando o campo sao ao lado; ilegivel vale o padrao declarado
+// dele, explicito invalido segue reprovando nomeado rio abaixo.
+const campoTrafego=(opcoes,chave,padrao)=>{
+  try{const valor=opcoes?.[chave];return valor===undefined?padrao:valor;}
+  catch{return padrao;}
+};
 // Por indice tambem na lista: points.every pula buraco esparso
 // ([p0,,p1] aprovava) e a polilinha lancava TypeError no ponto
 // undefined em vez de {erro} fail-closed p/ o fallback declarado —
@@ -111,7 +120,7 @@ function componentesFortes(ids,saidas,entradas){
 }
 
 export function prepararRedeAutoralTrafego(doc,opcoes={}){
-  const {larguraCarroM=null}=opcoes??{};
+  const larguraCarroM=campoTrafego(opcoes,'larguraCarroM',null);
   const erro=mensagem=>({erro:mensagem});
   if(!doc||typeof doc!=='object')return erro('doc autoral ausente');
   if(doc.approved!==false)
@@ -415,7 +424,12 @@ function atribuirSinal(points,sinais,junction){
 }
 
 export function planejarViagemAutoral(rede,opcoes={}){
-  const {de,para,id=null,sequencia=0,sinais=null,junction=null}=opcoes??{};
+  const de=campoTrafego(opcoes,'de',undefined);
+  const para=campoTrafego(opcoes,'para',undefined);
+  const id=campoTrafego(opcoes,'id',null);
+  const sequencia=campoTrafego(opcoes,'sequencia',0);
+  const sinais=campoTrafego(opcoes,'sinais',null);
+  const junction=campoTrafego(opcoes,'junction',null);
   if(!rede||rede.erro)return null;
   const origem=comoPonto(de),destino=comoPonto(para);
   if(!origem||!destino)return null;
@@ -483,7 +497,10 @@ export function planejarViagemAutoral(rede,opcoes={}){
 // candidatos da SCC maior com viagem ≥ minLengthM e saída utilizável a
 // partir do ponto de destino (senão a próxima viagem nasceria morta).
 export function escolherDestinoAutoral(rede,opcoes={}){
-  const {de,seed=0,minLengthM=COMPRIMENTO_MIN_VIAGEM_M,maxLengthM=COMPRIMENTO_MAX_VIAGEM_M}=opcoes??{};
+  const de=campoTrafego(opcoes,'de',undefined);
+  const seed=campoTrafego(opcoes,'seed',0);
+  const minLengthM=campoTrafego(opcoes,'minLengthM',COMPRIMENTO_MIN_VIAGEM_M);
+  const maxLengthM=campoTrafego(opcoes,'maxLengthM',COMPRIMENTO_MAX_VIAGEM_M);
   if(!rede||rede.erro)return null;
   const origem=comoPonto(de);
   if(!origem||!rede.sccMaior.has(origem.laneId))return null;
@@ -512,7 +529,14 @@ export function escolherDestinoAutoral(rede,opcoes={}){
 }
 
 export function planejarProximaViagemAutoral(rede,opcoes={}){
-  const {carId=0,origem,sequencia=1,seedBase=7,minLengthM=COMPRIMENTO_MIN_VIAGEM_M,maxLengthM=COMPRIMENTO_MAX_VIAGEM_M,sinais=null,junction=null}=opcoes??{};
+  const carId=campoTrafego(opcoes,'carId',0);
+  const origem=campoTrafego(opcoes,'origem',undefined);
+  const sequencia=campoTrafego(opcoes,'sequencia',1);
+  const seedBase=campoTrafego(opcoes,'seedBase',7);
+  const minLengthM=campoTrafego(opcoes,'minLengthM',COMPRIMENTO_MIN_VIAGEM_M);
+  const maxLengthM=campoTrafego(opcoes,'maxLengthM',COMPRIMENTO_MAX_VIAGEM_M);
+  const sinais=campoTrafego(opcoes,'sinais',null);
+  const junction=campoTrafego(opcoes,'junction',null);
   const destino=escolherDestinoAutoral(rede,
     {de:origem,seed:seedBase+carId*131+sequencia*17,minLengthM,maxLengthM});
   if(!destino)return null;
@@ -541,7 +565,12 @@ function escolherSpawns(rede,quantidade,seedBase){
 }
 
 export function gerarViagensAutorais(rede,opcoes={}){
-  const {quantidade=8,seedBase=7,minLengthM=COMPRIMENTO_MIN_VIAGEM_M,maxLengthM=COMPRIMENTO_MAX_VIAGEM_M,sinais=null,junction=null}=opcoes??{};
+  const quantidade=campoTrafego(opcoes,'quantidade',8);
+  const seedBase=campoTrafego(opcoes,'seedBase',7);
+  const minLengthM=campoTrafego(opcoes,'minLengthM',COMPRIMENTO_MIN_VIAGEM_M);
+  const maxLengthM=campoTrafego(opcoes,'maxLengthM',COMPRIMENTO_MAX_VIAGEM_M);
+  const sinais=campoTrafego(opcoes,'sinais',null);
+  const junction=campoTrafego(opcoes,'junction',null);
   const fallback=erro=>({viagens:[],resumo:{fonte:'fallback-tours',approved:false,erro,viagens:[]}});
   if(!rede||rede.erro)return fallback(rede?.erro??'rede autoral não preparada');
   // Quantidade NaN/negativa/zero devolvia fonte rede-autoral com 0

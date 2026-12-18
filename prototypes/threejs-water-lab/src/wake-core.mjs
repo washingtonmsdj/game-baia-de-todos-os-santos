@@ -78,16 +78,45 @@ export function criarEstadoWake() {
 // barco encostado na borda do teto não perde o snapshot inteiro.
 const coordWakeOk = (v, folga = 0) => Number.isFinite(v)
   && Math.abs(v) <= COORD_MAX_M + folga;
-const pontoWakeValido = (p, folga = 0) => Boolean(p)
-  && coordWakeOk(p.x, folga) && coordWakeOk(p.z, folga)
-  && [p.tempo, p.intensidade].every(Number.isFinite);
+// Fotografia protegida, campo a campo e uma única vez: getter
+// hostil lançava no registro/snapshot (frame do runtime) e getter
+// mutante de barco.x validava em 0 e carimbava/ultimoCarimbo em
+// 1e308 — o ponto conferido não era o ponto publicado. Ilegível
+// vale ausente; quem usa é só a fotografia validada.
+const lerWake = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Array.isArray cru lança em proxy revogado e length cru lança em
+// getter hostil: carimbos revogado/hostil derrubava o snapshot no
+// frame (contra o vazio declarado dele) e o registro nem reparava
+// o anel. Mesma régua protegida do espelho CPU (amostrarWake).
+const ehArrayWake = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+const fotografarPontoWake = (p, folga = 0) => {
+  if (!p || typeof p !== 'object') return null;
+  const foto = {
+    x: lerWake(p, 'x'), z: lerWake(p, 'z'),
+    tempo: lerWake(p, 'tempo'), intensidade: lerWake(p, 'intensidade'),
+  };
+  return coordWakeOk(foto.x, folga) && coordWakeOk(foto.z, folga)
+    && Number.isFinite(foto.tempo) && Number.isFinite(foto.intensidade)
+    ? foto : null;
+};
+const pontoWakeValido = (p, folga = 0) => fotografarPontoWake(p, folga) !== null;
 
 // Lista conferida por índice: every() pula buraco de array esparso,
 // e o buraco aprovava p/ lançar na desestruturação do espelho CPU
 // (historico esparso) ou virar historico esparso no snapshot.
+// Índice ilegível (getter hostil no array) vale item ausente.
 const listaDensaValida = (lista, itemValido) => {
-  for (let i = 0; i < lista.length; i += 1) {
-    if (!itemValido(lista[i])) return false;
+  // length fotografado e capado no anel: mutante que troca o 16
+  // conferido por length gigante não trava o reparo no laço.
+  const total = lerWake(lista, 'length');
+  if (!Number.isInteger(total) || total < 0
+    || total > WAKE.historicoN) return false;
+  for (let i = 0; i < total; i += 1) {
+    if (!itemValido(lerWake(lista, i))) return false;
   }
   return true;
 };
@@ -103,24 +132,27 @@ const listaDensaValida = (lista, itemValido) => {
 function repararEstadoWake(estado) {
   if (!estado || typeof estado !== 'object') return false;
   try {
-    if (!Array.isArray(estado.carimbos)
-      || estado.carimbos.length !== WAKE.historicoN
-      || !listaDensaValida(estado.carimbos,
+    const carimbos = lerWake(estado, 'carimbos');
+    if (!ehArrayWake(carimbos)
+      || lerWake(carimbos, 'length') !== WAKE.historicoN
+      || !listaDensaValida(carimbos,
         (c) => pontoWakeValido(c, WAKE.cascoComprimentoM / 2))) {
       estado.carimbos = criarEstadoWake().carimbos;
       estado.proximo = 0;
       estado.ultimoCarimbo = null;
-    } else if (Object.isFrozen(estado.carimbos)) {
-      estado.carimbos = [...estado.carimbos];
+    } else if (Object.isFrozen(carimbos)) {
+      estado.carimbos = [...carimbos];
     }
-    if (!Number.isInteger(estado.proximo)
-      || estado.proximo < 0 || estado.proximo >= WAKE.historicoN) {
+    const proximo = lerWake(estado, 'proximo');
+    if (!Number.isInteger(proximo)
+      || proximo < 0 || proximo >= WAKE.historicoN) {
       estado.proximo = 0;
     }
-    const ultimo = estado.ultimoCarimbo;
+    const ultimo = lerWake(estado, 'ultimoCarimbo');
     if (ultimo != null
-      && !(coordWakeOk(ultimo.x) && coordWakeOk(ultimo.z)
-        && Number.isFinite(ultimo.tempo))) {
+      && !(coordWakeOk(lerWake(ultimo, 'x'))
+        && coordWakeOk(lerWake(ultimo, 'z'))
+        && Number.isFinite(lerWake(ultimo, 'tempo')))) {
       estado.ultimoCarimbo = null;
     }
     return true;
@@ -134,41 +166,66 @@ function repararEstadoWake(estado) {
 // mínimos), p/ a curva da trilha sobreviver à virada. Parado não
 // carimba — a trilha velha desvanece sozinha em vidaTrilhaS.
 export function registrarBarcoWake(estado, barco, tempo) {
-  if (!coordWakeOk(barco?.x) || !coordWakeOk(barco?.z)
+  // Barco fotografado uma única vez: a pose validada é a pose
+  // registrada/carimbada (getter mutante não troca no meio).
+  const bx = lerWake(barco, 'x');
+  const bz = lerWake(barco, 'z');
+  const headingCru = lerWake(barco, 'heading');
+  const speedCru = lerWake(barco, 'speed');
+  const velocidadeCrua = Number.isFinite(speedCru) ? speedCru
+    : lerWake(barco, 'velocidade');
+  if (!coordWakeOk(bx) || !coordWakeOk(bz)
     || !Number.isFinite(tempo)
     || !repararEstadoWake(estado)) return false;
+  const barcoFoto = {
+    x: bx, z: bz,
+    heading: Number.isFinite(headingCru) ? headingCru : 0,
+    velocidade: Number.isFinite(velocidadeCrua) ? velocidadeCrua : 0,
+  };
   try {
-    estado.barco = {
-      x: barco.x, z: barco.z,
-      heading: Number.isFinite(barco.heading) ? barco.heading : 0,
-      velocidade: Number.isFinite(barco.speed) ? barco.speed
-        : (Number.isFinite(barco.velocidade) ? barco.velocidade : 0),
-    };
+    estado.barco = barcoFoto;
   } catch {
     return false;
   }
-  const intensidade = intensidadeWake(estado.barco.velocidade);
+  const intensidade = intensidadeWake(barcoFoto.velocidade);
   if (intensidade <= 0) return true;
-  const ultimo = estado.ultimoCarimbo;
-  const longe = !ultimo
-    || Math.hypot(barco.x - ultimo.x, barco.z - ultimo.z) >= WAKE.distanciaCarimboM;
-  const velho = !ultimo || tempo - ultimo.tempo >= WAKE.intervaloCarimboS;
+  const ultimoCru = lerWake(estado, 'ultimoCarimbo');
+  const ultimo = ultimoCru == null ? null : {
+    x: lerWake(ultimoCru, 'x'), z: lerWake(ultimoCru, 'z'),
+    tempo: lerWake(ultimoCru, 'tempo'),
+  };
+  const ultimoValido = ultimo !== null
+    && coordWakeOk(ultimo.x) && coordWakeOk(ultimo.z)
+    && Number.isFinite(ultimo.tempo);
+  const longe = !ultimoValido
+    || Math.hypot(bx - ultimo.x, bz - ultimo.z) >= WAKE.distanciaCarimboM;
+  const velho = !ultimoValido || tempo - ultimo.tempo >= WAKE.intervaloCarimboS;
   if (!longe && !velho) return true;
   // Carimbo na extremidade que fica p/ trás do movimento (é lá que
   // a água turva nasce), não no centro: de ré (velocidade < 0, o
   // stepBoat vai até −2 m/s) quem lidera é a popa e a trilha nasce
   // do lado da proa.
-  const s = Math.sin(estado.barco.heading);
-  const c = Math.cos(estado.barco.heading);
+  const s = Math.sin(barcoFoto.heading);
+  const c = Math.cos(barcoFoto.heading);
   const meio = WAKE.cascoComprimentoM / 2;
-  const sinal = estado.barco.velocidade < 0 ? -1 : 1;
+  const sinal = barcoFoto.velocidade < 0 ? -1 : 1;
+  // Anel/índice fotografados: proximo mutante não explode o anel
+  // depois do reparo conferir o índice são.
+  const carimbos = lerWake(estado, 'carimbos');
+  const proximoCru = lerWake(estado, 'proximo');
+  if (!ehArrayWake(carimbos)
+    || lerWake(carimbos, 'length') !== WAKE.historicoN) {
+    return false;
+  }
+  const proximo = Number.isInteger(proximoCru)
+    && proximoCru >= 0 && proximoCru < WAKE.historicoN ? proximoCru : 0;
   try {
-    estado.carimbos[estado.proximo] = {
-      x: barco.x - s * meio * sinal, z: barco.z - c * meio * sinal,
+    carimbos[proximo] = {
+      x: bx - s * meio * sinal, z: bz - c * meio * sinal,
       tempo, intensidade,
     };
-    estado.proximo = (estado.proximo + 1) % WAKE.historicoN;
-    estado.ultimoCarimbo = { x: barco.x, z: barco.z, tempo };
+    estado.proximo = (proximo + 1) % WAKE.historicoN;
+    estado.ultimoCarimbo = { x: bx, z: bz, tempo };
   } catch {
     return false;
   }
@@ -208,59 +265,67 @@ export function snapshotWake(estado, tempo) {
   // Estado interno malformado não vira uniforme NaN nem lança no
   // frame: barco/carimbo/splash sem campo finito (ou anel fora dos
   // 16 carimbos que o shader espera) cai no snapshot vazio declarado,
-  // mesma semântica de estado ausente/tempo inválido.
+  // mesma semântica de estado ausente/tempo inválido. Tudo é
+  // fotografado uma única vez: getter hostil vale campo ausente e
+  // getter mutante não valida um ponto e publica outro no uniforme.
+  const barcoCru = lerWake(estado, 'barco');
+  const barco = {
+    x: lerWake(barcoCru, 'x'), z: lerWake(barcoCru, 'z'),
+    heading: lerWake(barcoCru, 'heading'),
+    velocidade: lerWake(barcoCru, 'velocidade'),
+  };
+  const carimbosCru = lerWake(estado, 'carimbos');
+  const carimbos = ehArrayWake(carimbosCru)
+    && lerWake(carimbosCru, 'length') === WAKE.historicoN
+    ? Array.from({ length: WAKE.historicoN }, (_, i) => fotografarPontoWake(
+      lerWake(carimbosCru, i), WAKE.cascoComprimentoM / 2))
+    : null;
+  const splash = fotografarPontoWake(lerWake(estado, 'splash'));
   if (!Number.isFinite(tempo)
-    || !estado?.barco
-    || !coordWakeOk(estado.barco.x) || !coordWakeOk(estado.barco.z)
-    || ![estado.barco.heading,
-      estado.barco.velocidade].every(Number.isFinite)
-    || !Array.isArray(estado.carimbos)
-    || estado.carimbos.length !== WAKE.historicoN
-    || !listaDensaValida(estado.carimbos,
-      (c) => pontoWakeValido(c, WAKE.cascoComprimentoM / 2))
-    || !pontoWakeValido(estado.splash)) {
+    || !coordWakeOk(barco.x) || !coordWakeOk(barco.z)
+    || ![barco.heading, barco.velocidade].every(Number.isFinite)
+    || carimbos === null || carimbos.includes(null)
+    || splash === null) {
     return snapshotWakeVazio();
   }
   // Velocidade do snapshot é a que vai ao uniforme float32: teto do
   // alcance (9 m/s) também aqui, senão 1e308 vira Infinity na GPU
   // mesmo com intensidade/alcance já capados no núcleo.
-  const velocidade = Math.max(-9, Math.min(9, estado.barco.velocidade));
+  const velocidade = Math.max(-9, Math.min(9, barco.velocidade));
   const intensidade = intensidadeWake(velocidade);
   const alcance = alcanceWakeM(velocidade);
   // Carimbo no futuro (relógio congelado/rebobinado via freeze) não
   // está vivo: idade negativa contava como viva e mantinha ativo/raio
   // fantasmas, embora amostrarWake/GLSL já ignorassem idade < 0 —
   // mesma régua do splash abaixo.
-  const vivos = estado.carimbos.filter((c) => {
+  const vivos = carimbos.filter((c) => {
     const idade = tempo - c.tempo;
     return clamp01(c.intensidade) > 0 && idade >= 0 && idade < WAKE.vidaTrilhaS;
   });
-  const splashIdade = tempo - estado.splash.tempo;
-  const splashVivo = clamp01(estado.splash.intensidade) > 0
+  const splashIdade = tempo - splash.tempo;
+  const splashVivo = clamp01(splash.intensidade) > 0
     && splashIdade >= 0 && splashIdade < WAKE.splashVidaS;
   const ativo = intensidade > 0 || vivos.length > 0 || splashVivo;
   let raio = alcance + WAKE.cascoComprimentoM;
   for (const c of vivos) {
     raio = Math.max(raio,
-      Math.hypot(c.x - estado.barco.x, c.z - estado.barco.z) + 6);
+      Math.hypot(c.x - barco.x, c.z - barco.z) + 6);
   }
   if (splashVivo) {
     raio = Math.max(raio,
-      Math.hypot(estado.splash.x - estado.barco.x,
-        estado.splash.z - estado.barco.z) + 4);
+      Math.hypot(splash.x - barco.x, splash.z - barco.z) + 4);
   }
   return {
     ativo,
-    barco: { ...estado.barco, velocidade, intensidade, alcanceM: alcance },
-    centro: { x: estado.barco.x, z: estado.barco.z, raioM: ativo ? raio : 0 },
+    barco: { ...barco, velocidade, intensidade, alcanceM: alcance },
+    centro: { x: barco.x, z: barco.z, raioM: ativo ? raio : 0 },
     carimbosVivos: vivos.length,
     splashVivo,
     // Arrays planos p/ o adaptador Three copiar nos uniformes.
     // Intensidade fora de 0..1 é clampada aqui, não no shader.
-    historico: estado.carimbos.map(
+    historico: carimbos.map(
       (c) => [c.x, c.z, c.tempo, clamp01(c.intensidade)]),
-    splash: [estado.splash.x, estado.splash.z,
-      estado.splash.tempo, clamp01(estado.splash.intensidade)],
+    splash: [splash.x, splash.z, splash.tempo, clamp01(splash.intensidade)],
   };
 }
 
@@ -272,28 +337,66 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
   // Snapshot malformado (manual/corrompido) é zero declarado, nunca
   // lançamento nem NaN: barco/centro sem campo finito, alcance <= 0
   // (dividia o envelope) ou carimbo/splash que não é vec4 finito.
-  const vec4Finito = (v, folga = 0) => Array.isArray(v) && v.length >= 4
-    && coordWakeOk(v[0], folga) && coordWakeOk(v[1], folga)
-    && [2, 3].every((i) => Number.isFinite(v[i]));
-  if (!snapshot?.ativo || ![x, z, tempo].every(Number.isFinite)
-    || !snapshot.barco || !snapshot.centro
-    || !coordWakeOk(snapshot.barco.x) || !coordWakeOk(snapshot.barco.z)
-    || !coordWakeOk(snapshot.centro.x) || !coordWakeOk(snapshot.centro.z)
-    || ![snapshot.barco.heading,
-      snapshot.barco.velocidade, snapshot.barco.intensidade,
-      snapshot.centro.raioM].every(Number.isFinite)
-    || !(snapshot.barco.alcanceM > 0) || !Number.isFinite(snapshot.barco.alcanceM)
-    || snapshot.centro.raioM < 0
-    || !Array.isArray(snapshot.historico)
-    || !listaDensaValida(snapshot.historico,
-      (c) => vec4Finito(c, WAKE.cascoComprimentoM / 2))
-    || !vec4Finito(snapshot.splash)) {
+  // Snapshot fotografado campo a campo, uma única vez (mesma régua
+  // do registro/snapshot): getter hostil em ativo/barco/histórico
+  // lançava o erro cru no espelho CPU, mutante validava um ponto e
+  // amostava outro, e ativo 'false' (truthy) ligava a amostra.
+  // Ilegível vale snapshot malformado (zero declarado); o conferido
+  // é o amostrado.
+  const fotografarVec4 = (v, folga = 0) => {
+    let ehArray = false;
+    try { ehArray = Array.isArray(v); } catch { ehArray = false; }
+    if (!ehArray || !(lerWake(v, 'length') >= 4)) return null;
+    const foto = [lerWake(v, 0), lerWake(v, 1), lerWake(v, 2), lerWake(v, 3)];
+    return coordWakeOk(foto[0], folga) && coordWakeOk(foto[1], folga)
+      && Number.isFinite(foto[2]) && Number.isFinite(foto[3]) ? foto : null;
+  };
+  const barcoCru = lerWake(snapshot, 'barco');
+  const centroCru = lerWake(snapshot, 'centro');
+  const barco = {
+    x: lerWake(barcoCru, 'x'), z: lerWake(barcoCru, 'z'),
+    heading: lerWake(barcoCru, 'heading'),
+    velocidade: lerWake(barcoCru, 'velocidade'),
+    intensidade: lerWake(barcoCru, 'intensidade'),
+    alcanceM: lerWake(barcoCru, 'alcanceM'),
+  };
+  const centro = {
+    x: lerWake(centroCru, 'x'), z: lerWake(centroCru, 'z'),
+    raioM: lerWake(centroCru, 'raioM'),
+  };
+  const historicoCru = lerWake(snapshot, 'historico');
+  let historico = null;
+  try {
+    const historicoN = Array.isArray(historicoCru)
+      ? lerWake(historicoCru, 'length') : null;
+    // Teto do produtor/shader (historicoN carimbos): histórico maior
+    // contava na CPU carimbo que o uniforme de 16 slots nunca recebe
+    // (espelho divergia da GPU) e lista gigante travava a amostra
+    // fotografando item a item. Acima do teto vale malformado.
+    if (Number.isSafeInteger(historicoN) && historicoN >= 0
+      && historicoN <= WAKE.historicoN) {
+      historico = Array.from(
+        { length: historicoN },
+        (_, i) => fotografarVec4(
+          lerWake(historicoCru, i), WAKE.cascoComprimentoM / 2));
+      if (historico.includes(null)) historico = null;
+    }
+  } catch { historico = null; }
+  const splash = fotografarVec4(lerWake(snapshot, 'splash'));
+  if (lerWake(snapshot, 'ativo') !== true
+    || ![x, z, tempo].every(Number.isFinite)
+    || !coordWakeOk(barco.x) || !coordWakeOk(barco.z)
+    || !coordWakeOk(centro.x) || !coordWakeOk(centro.z)
+    || ![barco.heading, barco.velocidade, barco.intensidade,
+      centro.raioM].every(Number.isFinite)
+    || !(barco.alcanceM > 0) || !Number.isFinite(barco.alcanceM)
+    || centro.raioM < 0
+    || historico === null || splash === null) {
     return zero;
   }
-  const { barco } = snapshot;
-  const dx = x - snapshot.centro.x;
-  const dz = z - snapshot.centro.z;
-  if (dx * dx + dz * dz > snapshot.centro.raioM ** 2) return zero;
+  const dx = x - centro.x;
+  const dz = z - centro.z;
+  if (dx * dx + dz * dz > centro.raioM ** 2) return zero;
   const quebra = 0.55 + 0.45 * clamp01(ruido);
   // Referencial do movimento, não da proa: de ré o V/colar/churn
   // viram p/ o lado da popa que lidera (intensidade já usa |v|;
@@ -354,7 +457,7 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
 
   // Trilha turva dos carimbos: disco que cresce e desvanece em 6 s —
   // guarda a curva quando o barco vira (o V analítico é reto).
-  for (const [cx, cz, t0, intenBruta] of snapshot.historico) {
+  for (const [cx, cz, t0, intenBruta] of historico) {
     const inten = clamp01(intenBruta);
     const idade = tempo - t0;
     if (inten <= 0 || idade < 0 || idade >= WAKE.vidaTrilhaS) continue;
@@ -367,7 +470,7 @@ export function amostrarWake(x, z, snapshot, tempo, ruido = 0.5) {
   }
 
   // Splash do nadador: anel que expande e some em 1,4 s.
-  const [sx, sz, st0, sIntBruta] = snapshot.splash;
+  const [sx, sz, st0, sIntBruta] = splash;
   const sInt = clamp01(sIntBruta);
   const sIdade = tempo - st0;
   if (sInt > 0 && sIdade >= 0 && sIdade < WAKE.splashVidaS) {

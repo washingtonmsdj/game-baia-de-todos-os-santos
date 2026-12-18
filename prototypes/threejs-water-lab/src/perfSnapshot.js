@@ -1,7 +1,23 @@
 // Snapshot de performance engine-neutro (sem Three.js): o runtime alimenta
 // intervalos de frame e custo de CPU; o snapshot() devolve agregados honestos
 // para o gate D / smoke. Campo sem amostra = null, nunca zero inventado.
-export function createPerfTracker({ capacity = 240, longFrameMs = 50 } = {}) {
+// Leitura protegida, uma vez por campo: opções null/getter
+// hostil valem ausente (padrão declarado), sem derrubar a
+// criação nem apagar o campo são ao lado.
+const lerCampo = (opcoes, campo) => {
+  try { return opcoes?.[campo]; } catch { return undefined; }
+};
+// Teto de sanidade do limiar (mesmo domínio de ms do orçamento de
+// runtime, DOMINIO_TETO.ms): longFrameMs finito absurdo (1e308)
+// passava no "> 0" e desligava a métrica — frame travado de 5 s
+// contava 0 long frames e o % do bench aprovava em silêncio.
+// Acima do teto vale o padrão declarado, como opção inválida;
+// limiar são de qualquer tier/hardware segue valendo exato.
+export const LONG_FRAME_MS_MAX = 10_000;
+
+export function createPerfTracker(opcoes) {
+  let capacity = lerCampo(opcoes, 'capacity');
+  let longFrameMs = lerCampo(opcoes, 'longFrameMs');
   // Opção inválida não vira vazamento: capacity NaN fazia
   // length>NaN ser sempre falso e o array crescer 1x/frame para
   // sempre; capacity<=0 esvaziava toda amostra em silêncio.
@@ -9,7 +25,8 @@ export function createPerfTracker({ capacity = 240, longFrameMs = 50 } = {}) {
   // nome — array e shift() O(n) por frame. 3600 = 2 min a 30 FPS.
   if (!Number.isInteger(capacity) || capacity < 1) capacity = 240;
   capacity = Math.min(capacity, 3600);
-  if (!Number.isFinite(longFrameMs) || longFrameMs <= 0) longFrameMs = 50;
+  if (!Number.isFinite(longFrameMs) || longFrameMs <= 0
+    || longFrameMs > LONG_FRAME_MS_MAX) longFrameMs = 50;
   const intervals = []; // ms entre renders (inclui o teto de FPS)
   const cpu = [];       // ms de CPU do trecho update+render
   let longFrames = 0;

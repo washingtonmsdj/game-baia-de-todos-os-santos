@@ -19,7 +19,14 @@
 // always_loaded, bounds:[[minX,minY,minZ],[maxX,maxY,maxZ]]} e os
 // conjuntos loaded/pending/errors são ids. Sem three, sem DOM.
 
-export const GROUND_ROLES = new Set(['ground-cell', 'ground-core']);
+// Vocabulário só leitura: Set exportado mutável deixava importador
+// apagar 'ground-cell' e somar 'visual-cell' — readiness declarava
+// groundReady com só o visual carregado e o chão real virava visual
+// (Object.freeze não trava add/delete de Set). Lista pública
+// congelada; quem decide é o Set privado. Mesma régua de
+// LATERAL_ROLES (lateralCollision.js).
+export const GROUND_ROLES = Object.freeze(['ground-cell', 'ground-core']);
+const ROLES_CHAO = new Set(GROUND_ROLES);
 
 // Id de setor é texto não-vazio (contrato dos geradores: '0_0').
 // Número/booleano/objeto/ausente passavam no gate: loadedIds contendo
@@ -38,8 +45,18 @@ export const idSetorValido = (id) => typeof id === 'string' && id.length > 0;
 export const STREAMING_COORD_MAX_M = 50000;
 const coordValida = (v) => Number.isFinite(v) && Math.abs(v) <= STREAMING_COORD_MAX_M;
 
+// Leitura protegida, uma única vez por campo: getter que lança em
+// role/always_loaded/id/bounds derrubava o gate que existe p/
+// reprovar nomeado, e getter mutante validava um valor e publicava
+// outro (id 'a' conferido, 'b' exigido; bounds 0 validado, 100 km
+// calculado). Fotografia do setor manda em toda a decisão.
+const ILEGIVEL = Symbol('campo-ilegivel');
+const lerCampo = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL; }
+};
+
 export function isGroundSector(entry) {
-  return Boolean(entry && GROUND_ROLES.has(entry.role));
+  return ROLES_CHAO.has(lerCampo(entry, 'role'));
 }
 
 // Residente só com booleano de verdade: always_loaded:'false' (string
@@ -49,7 +66,7 @@ export function isGroundSector(entry) {
 // régua estrita do validador Python (always is True/False). SSOT p/
 // gate e StreamingCity.
 export function isResidentSector(entry) {
-  return entry?.always_loaded === true;
+  return lerCampo(entry, 'always_loaded') === true;
 }
 
 // Posicao aceita nos dois formatos que o runtime usa: {x,z} (camera,
@@ -59,69 +76,137 @@ export function isResidentSector(entry) {
 // de draw calls: groundReady=false com 11/50 e as 4 ground-cells
 // desejadas residentes). Invalida retorna null, nunca chuta origem.
 export function normalizePositionXZ(position) {
-  if (Array.isArray(position)) {
-    const [x, , z] = position;
-    return coordValida(x) && coordValida(z) ? { x, z } : null;
-  }
-  if (position && coordValida(position.x) && coordValida(position.z)) {
-    return { x: position.x, z: position.z };
-  }
+  // Leitura protegida, uma única vez por coordenada: getter que lança
+  // derrubava gate/restore em vez de declarar posição inválida, e
+  // getter mutante validava uma coordenada e devolvia outra (ex.:
+  // valida 0, publica 1e308 fora do teto de sanidade).
+  try {
+    if (Array.isArray(position)) {
+      const [x, , z] = position;
+      return coordValida(x) && coordValida(z) ? { x, z } : null;
+    }
+    if (position && typeof position === 'object') {
+      const x = position.x, z = position.z;
+      return coordValida(x) && coordValida(z) ? { x, z } : null;
+    }
+  } catch { /* ilegível vale posição inválida, nunca lança */ }
   return null;
 }
 
-export function distanceToBoundsXZ(position, bounds) {
-  const pos = normalizePositionXZ(position);
-  if (!pos || !Array.isArray(bounds) || !Array.isArray(bounds[0]) || !Array.isArray(bounds[1])) {
-    return Infinity;
-  }
-  // Bounds invertidos/NaN/absurdos: distancia 0 falsa declararia
-  // chao presente (absurdo = setor contendo o mapa inteiro).
-  if (![bounds[0][0], bounds[0][2], bounds[1][0], bounds[1][2]].every(coordValida) ||
-      bounds[0][0] > bounds[1][0] || bounds[0][2] > bounds[1][2]) return Infinity;
-  const dx = Math.max(bounds[0][0] - pos.x, 0, pos.x - bounds[1][0]);
-  const dz = Math.max(bounds[0][2] - pos.z, 0, pos.z - bounds[1][2]);
+// Fotografia dos bounds: cada coordenada lida uma única vez e
+// protegida — ilegível vale sem bounds (distância infinita), nunca
+// lança nem troca o valor entre validar e calcular.
+function fotografarBoundsXZ(bounds) {
+  try {
+    if (!Array.isArray(bounds)) return null;
+    const min = bounds[0], max = bounds[1];
+    if (!Array.isArray(min) || !Array.isArray(max)) return null;
+    const foto = [min[0], min[2], max[0], max[2]];
+    // Bounds invertidos/NaN/absurdos: distancia 0 falsa declararia
+    // chao presente (absurdo = setor contendo o mapa inteiro).
+    if (!foto.every(coordValida) || foto[0] > foto[2] || foto[1] > foto[3]) return null;
+    return foto;
+  } catch { return null; }
+}
+
+const distanciaFotoXZ = (pos, foto) => {
+  if (!pos || !foto) return Infinity;
+  const dx = Math.max(foto[0] - pos.x, 0, pos.x - foto[2]);
+  const dz = Math.max(foto[1] - pos.z, 0, pos.z - foto[3]);
   return Math.hypot(dx, dz);
+};
+
+export function distanceToBoundsXZ(position, bounds) {
+  return distanciaFotoXZ(normalizePositionXZ(position), fotografarBoundsXZ(bounds));
+}
+
+// Fotografia única do setor p/ gate/prioridade/ordenação: id, role,
+// always_loaded e bounds lidos uma vez; campo ilegível vale ausente
+// (id inválido reprova fail-closed, role ilegível não é chão).
+function fotografarSetor(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  return {
+    id: lerCampo(entry, 'id'),
+    chao: ROLES_CHAO.has(lerCampo(entry, 'role')),
+    residente: lerCampo(entry, 'always_loaded') === true,
+    bounds: fotografarBoundsXZ(lerCampo(entry, 'bounds')),
+  };
 }
 
 // Conjunto malformado (número/string) não lança nem vira ids de
 // caracteres: vazio declarado, prontidão reprova pelo faltante.
-const asSet = (value) => (value instanceof Set ? value
-  : value instanceof Map ? new Set(value.keys())
-  : Array.isArray(value) ? new Set(value) : new Set());
+const asSet = (value) => {
+  try {
+    return value instanceof Set ? value
+      : value instanceof Map ? new Set(value.keys())
+      : Array.isArray(value) ? new Set(value) : new Set();
+  } catch { return new Set(); } // ilegível vale vazio: reprova pelo faltante
+};
 
 // Prioridade de carga: chão sob os pés primeiro, residente depois,
 // chão próximo antes de visual sob os pés, resto por distância.
 // Sem isto, com concorrência 2, células visuais grandes podiam
 // ocupar as vagas e o terreno chegava depois da fachada.
-export function sectorLoadPriority(entry, position) {
-  const distance = distanceToBoundsXZ(position, entry?.bounds);
-  if (isGroundSector(entry) && distance === 0) return 0;
-  if (isResidentSector(entry)) return 1;
-  if (isGroundSector(entry)) return 2;
+const prioridadeFoto = (foto, pos) => {
+  const distance = distanciaFotoXZ(pos, foto?.bounds);
+  if (foto?.chao && distance === 0) return 0;
+  if (foto?.residente) return 1;
+  if (foto?.chao) return 2;
   if (distance === 0) return 3;
   return 4;
+};
+
+export function sectorLoadPriority(entry, position) {
+  return prioridadeFoto(fotografarSetor(entry), normalizePositionXZ(position));
 }
 
 export function compareSectorsForLoad(position) {
-  return (a, b) => sectorLoadPriority(a, position) - sectorLoadPriority(b, position)
-    || distanceToBoundsXZ(position, a?.bounds) - distanceToBoundsXZ(position, b?.bounds)
-    || String(a?.id).localeCompare(String(b?.id));
+  const pos = normalizePositionXZ(position);
+  return (a, b) => {
+    const fa = fotografarSetor(a), fb = fotografarSetor(b);
+    return prioridadeFoto(fa, pos) - prioridadeFoto(fb, pos)
+      || distanciaFotoXZ(pos, fa?.bounds) - distanciaFotoXZ(pos, fb?.bounds)
+      || String(fa?.id).localeCompare(String(fb?.id));
+  };
 }
 
 export function sortSectorsForLoad(sectors, position) {
-  return [...(Array.isArray(sectors) ? sectors : [])].sort(compareSectorsForLoad(position));
+  const pos = normalizePositionXZ(position);
+  const lista = [];
+  if (Array.isArray(sectors)) {
+    for (let i = 0; i < sectors.length; i++) {
+      let setor;
+      try { setor = sectors[i]; } catch { continue; }
+      const foto = fotografarSetor(setor);
+      lista.push({ setor, foto, distancia: distanciaFotoXZ(pos, foto?.bounds) });
+    }
+  }
+  // Chaves fotografadas antes de ordenar: getter mutante não inverte
+  // a fila relendo id/bounds a cada comparação.
+  return lista.sort((a, b) => prioridadeFoto(a.foto, pos) - prioridadeFoto(b.foto, pos)
+    || a.distancia - b.distancia
+    || String(a.foto?.id).localeCompare(String(b.foto?.id)))
+    .map((item) => item.setor);
 }
 
-export function readinessAt(sectors, loadedIds, position, { pendingIds, errorIds } = {}) {
+export function readinessAt(sectors, loadedIds, position, opcoes = {}) {
   const loaded = asSet(loadedIds);
-  const pending = asSet(pendingIds);
-  const errors = asSet(errorIds);
-  const all = (Array.isArray(sectors) ? sectors : [])
-    .filter((s) => s && typeof s === 'object');
-  const containing = all.filter((s) => distanceToBoundsXZ(position, s.bounds) === 0);
-  const requiredGround = containing.filter(isGroundSector);
-  const requiredResident = all.filter(isResidentSector);
-  const requiredVisual = containing.filter((s) => !isGroundSector(s) && !isResidentSector(s));
+  const pending = asSet(lerCampo(opcoes, 'pendingIds'));
+  const errors = asSet(lerCampo(opcoes, 'errorIds'));
+  const pos = normalizePositionXZ(position);
+  const all = [];
+  if (Array.isArray(sectors)) {
+    for (let i = 0; i < sectors.length; i++) {
+      let setor;
+      try { setor = sectors[i]; } catch { continue; }
+      const foto = fotografarSetor(setor);
+      if (foto) all.push(foto);
+    }
+  }
+  const containing = all.filter((s) => distanciaFotoXZ(pos, s.bounds) === 0);
+  const requiredGround = containing.filter((s) => s.chao);
+  const requiredResident = all.filter((s) => s.residente);
+  const requiredVisual = containing.filter((s) => !s.chao && !s.residente);
 
   // Setor exigido com id inválido ou duplicado (em qualquer lugar da
   // lista, mesmo fora do ponto: a carga daquele id pode ser do outro
@@ -135,8 +220,9 @@ export function readinessAt(sectors, loadedIds, position, { pendingIds, errorIds
       idsInvalidos.add(idsVistos.get(s.id));
     } else idsVistos.set(s.id, s);
   }
+  const idPublico = (s) => (s.id === ILEGIVEL ? null : s.id);
   const missing = (list) => list
-    .filter((s) => idsInvalidos.has(s) || !loaded.has(s.id)).map((s) => s.id);
+    .filter((s) => idsInvalidos.has(s) || !loaded.has(s.id)).map(idPublico);
   const missingGround = missing(requiredGround);
   const missingResident = missing(requiredResident);
   const missingVisual = missing(requiredVisual);
@@ -148,7 +234,6 @@ export function readinessAt(sectors, loadedIds, position, { pendingIds, errorIds
   const visualReady = missingVisual.length === 0;
   const ready = groundReady && residentReady && visualReady;
 
-  const pos = normalizePositionXZ(position);
   let reason = 'ready';
   if (!ready) {
     if (!pos) reason = 'invalid-position';
@@ -167,13 +252,13 @@ export function readinessAt(sectors, loadedIds, position, { pendingIds, errorIds
     residentReady,
     visualReady,
     reason,
-    requiredGround: requiredGround.map((s) => s.id),
+    requiredGround: requiredGround.map(idPublico),
     missingGround,
     pendingGround,
     errorGround,
-    requiredResident: requiredResident.map((s) => s.id),
+    requiredResident: requiredResident.map(idPublico),
     missingResident,
-    requiredVisual: requiredVisual.map((s) => s.id),
+    requiredVisual: requiredVisual.map(idPublico),
     missingVisual,
   };
 }

@@ -14,6 +14,16 @@
 import { COORD_MAX_M } from './geometriaQuadCore.mjs';
 
 export function createSupportIndex(surfaces, opcoes = {}) {
+  // Leitura protegida campo a campo, uma única vez (mesma régua dos
+  // núcleos irmãos): getter hostil derrubava a criação do índice
+  // inteiro — inclusive a mesh sã ao lado — e getter mutante
+  // validava cellSize 4 e entregava 0 no uso (laço de células em
+  // Infinity), ou validava o teto de células e entregava 1e308
+  // (triângulo de 20 km iterando milhões de células). Ilegível vale
+  // ausente/padrão declarado; a fotografia validada é a usada.
+  const ler = (obj, campo) => {
+    try { return obj?.[campo]; } catch { return undefined; }
+  };
   // Opção inválida cai no padrão declarado: cellSize 0/NaN fazia o laço
   // de células iterar em Infinity (gx++ sem avançar) e maxCells NaN
   // desligava o teto que manda triângulo grande para `large`. Finito
@@ -22,26 +32,43 @@ export function createSupportIndex(surfaces, opcoes = {}) {
   // maxCellsPerTriangle 1e308 desligava o `large`, iterando milhões
   // de células de um triângulo válido de 20 km. Faixas generosas na
   // régua das grades irmãs (costa: cell >= 1; teto de células 4096).
-  const cellSize = Number.isFinite(opcoes?.cellSize) &&
-    opcoes.cellSize >= 1 && opcoes.cellSize <= 1024
-    ? opcoes.cellSize : 4;
+  const cellSizeBruto = ler(opcoes, 'cellSize');
+  const cellSize = Number.isFinite(cellSizeBruto) &&
+    cellSizeBruto >= 1 && cellSizeBruto <= 1024
+    ? cellSizeBruto : 4;
+  const maxCellsBruto = ler(opcoes, 'maxCellsPerTriangle');
   const maxCellsPerTriangle =
-    Number.isFinite(opcoes?.maxCellsPerTriangle) &&
-    opcoes.maxCellsPerTriangle >= 1 && opcoes.maxCellsPerTriangle <= 4096
-      ? opcoes.maxCellsPerTriangle : 256;
+    Number.isFinite(maxCellsBruto) &&
+    maxCellsBruto >= 1 && maxCellsBruto <= 4096
+      ? maxCellsBruto : 256;
   const cells = new Map();
   const large = [];
   let triangles = 0;
   let entries = 0;
 
-  for (const mesh of surfaces || []) {
-    const p = mesh?.positions || [];
-    const idx = mesh?.indices || [];
-    for (let i = 0; i + 2 < idx.length; i += 3) {
-      const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
-      const ax = p[a], ay = p[a + 1], az = p[a + 2];
-      const bx = p[b], by = p[b + 1], bz = p[b + 2];
-      const cx = p[c], cy = p[c + 1], cz = p[c + 2];
+  // Só lista de verdade (array) é superfície: não-iterável lançava
+  // TypeError cru e string iterava caractere a caractere. Mesh com
+  // positions/indices ilegíveis ou fora do formato (array/view, a
+  // régua do authoredStreets/groundSurface) vale ausente, sem
+  // apagar a sã ao lado; elemento hostil idem, por índice.
+  const lista = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
+  const totalMeshes = Array.isArray(surfaces) ? ler(surfaces, 'length') : 0;
+  for (let m = 0; Number.isInteger(totalMeshes) && m < totalMeshes; m++) {
+    const mesh = ler(surfaces, m);
+    const p = ler(mesh, 'positions');
+    const idx = ler(mesh, 'indices');
+    if (!lista(p) || !lista(idx)) continue;
+    const totalIdx = ler(idx, 'length');
+    if (!Number.isInteger(totalIdx) || totalIdx < 0) continue;
+    for (let i = 0; i + 2 < totalIdx; i += 3) {
+      // Índice só inteiro >= 0 de verdade: '0' coagido inventava
+      // triângulo e Symbol/BigInt lançava na multiplicação.
+      const ia = ler(idx, i), ib = ler(idx, i + 1), ic = ler(idx, i + 2);
+      if (![ia, ib, ic].every((v) => Number.isInteger(v) && v >= 0)) continue;
+      const a = ia * 3, b = ib * 3, c = ic * 3;
+      const ax = ler(p, a), ay = ler(p, a + 1), az = ler(p, a + 2);
+      const bx = ler(p, b), by = ler(p, b + 1), bz = ler(p, b + 2);
+      const cx = ler(p, c), cy = ler(p, c + 1), cz = ler(p, c + 2);
       // Mesmo teto de sanidade do chão oficial (SSOT geometriaQuadCore):
       // coordenada finita absurda (ex.: triângulo pequeno em x=1e17)
       // punha o índice da célula em magnitude onde gx++ não avança —

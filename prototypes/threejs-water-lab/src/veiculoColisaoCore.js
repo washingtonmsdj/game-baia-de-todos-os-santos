@@ -40,12 +40,33 @@ export const PARAMETROS_COLISAO_VEICULO = Object.freeze({
 import { VEICULO_LIMITES } from './veiculoCore.js';
 
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
+// Leitura protegida campo a campo, uma unica vez por campo — mesma
+// regua dos nucleos irmaos de camera: getter hostil em opcoes/
+// parametros/posicao/contato derrubava o passo de colisao inteiro,
+// e getter mutante validava um valor e resolvia com outro. Campo
+// ilegivel vale ausente (padrao/sem contato provado, declarado).
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Array.isArray cru lanca em proxy revogado: bounds/normal/lista/
+// direcao revogados derrubavam a colisao em vez do sem-contato/
+// ausente declarado — mesma regua dos nucleos de camera.
+const ehArray = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
 // Tetos de sanidade (finito nao basta), reusando a SSOT do veiculoCore:
 // dimensao/coordenada absurdas do dado geravam envelope de 1e308 m e
 // bounds de obstaculo gigante gerava profundidade de 1e9 m — o resolver
 // teleportava o carro p/ fora do mundo. Obstaculo real e predio do
 // slice (dezenas de metros); 2 km de extensao ja e dado corrompido.
 const EXTENSAO_OBSTACULO_MAX_M = 2000;
+// Teto de contagem das listas (obstaculos/carros IA): lista esparsa
+// com length de dezenas de milhoes (dado corrompido/hostil) travava
+// indexar/contatos fotografando buraco — contatos roda por subpasso.
+// 1 milhao e folga de sobra p/ cidade maior escalando por setores
+// em qualquer tier (GTX 750 e piso, nao teto); a leitura para no
+// teto e o sao dentro dele segue exato, mesma regua das ondas.
+export const LISTA_COLISAO_MAX = 1_000_000;
 const PROFUNDIDADE_MAX_M = 100; // MTV real <= raio do envelope (+ nasceu dentro)
 function exigirDimensoes(nome, comprimento, largura) {
   if (!Number.isFinite(comprimento) || !(comprimento > 0)
@@ -55,11 +76,15 @@ function exigirDimensoes(nome, comprimento, largura) {
     throw new Error(`${nome} exige comprimento/largura do asset (sem default)`);
 }
 // Bounds de obstaculo dentro do mundo e com extensao de predio.
-function boundsValidos(lo, hi) {
-  if (![lo?.[0], lo?.[1], lo?.[2], hi?.[0], hi?.[1], hi?.[2]]
-    .every(Number.isFinite)) return false;
-  if (!(hi[0] > lo[0]) || !(hi[2] > lo[2])) return false;
-  return Math.abs(lo[0]) <= VEICULO_LIMITES.coordMaxM
+// Fotografia uma unica vez: o bounds validado e o bounds usado.
+function fotografiaBounds(bounds) {
+  if (!ehArray(bounds)) return null;
+  const loBruto = ler(bounds, 0), hiBruto = ler(bounds, 1);
+  const lo = [ler(loBruto, 0), ler(loBruto, 1), ler(loBruto, 2)];
+  const hi = [ler(hiBruto, 0), ler(hiBruto, 1), ler(hiBruto, 2)];
+  if (![...lo, ...hi].every(Number.isFinite)) return null;
+  if (!(hi[0] > lo[0]) || !(hi[2] > lo[2])) return null;
+  const valido = Math.abs(lo[0]) <= VEICULO_LIMITES.coordMaxM
     && Math.abs(hi[0]) <= VEICULO_LIMITES.coordMaxM
     && Math.abs(lo[2]) <= VEICULO_LIMITES.coordMaxM
     && Math.abs(hi[2]) <= VEICULO_LIMITES.coordMaxM
@@ -67,14 +92,15 @@ function boundsValidos(lo, hi) {
     && Math.abs(hi[1]) <= VEICULO_LIMITES.alturaMaxM
     && hi[0] - lo[0] <= EXTENSAO_OBSTACULO_MAX_M
     && hi[2] - lo[2] <= EXTENSAO_OBSTACULO_MAX_M;
+  return valido ? { lo, hi } : null;
 }
 // Parametros de colisao invalidos (NaN/negativo) caem no padrao
 // declarado em vez de empurrar a posicao p/ NaN.
 function parametrosValidos(parametros) {
-  const bruto = { ...PARAMETROS_COLISAO_VEICULO, ...(parametros ?? {}) };
   const faixa = (chave, lo, hi) => Math.min(hi,
-    Math.max(lo, finito(bruto[chave], PARAMETROS_COLISAO_VEICULO[chave])));
-  return { ...bruto,
+    Math.max(lo, finito(ler(parametros, chave),
+      PARAMETROS_COLISAO_VEICULO[chave])));
+  return {
     insetM: faixa('insetM', 0, 1), limiarImpactoMS: faixa('limiarImpactoMS', 0, 100),
     atritoRaspagemPorS: faixa('atritoRaspagemPorS', 0, 100),
     margemSaidaM: faixa('margemSaidaM', 0, 1),
@@ -87,8 +113,8 @@ function parametrosValidos(parametros) {
 // velocidade normal 0 (impacto virava raspagem); normal ínfima com
 // direção válida também era descartada pela magnitude crua.
 const normalUnitaria = (normal) => {
-  if (!Array.isArray(normal)) return null;
-  const [x, z] = normal;
+  if (!ehArray(normal)) return null;
+  const x = ler(normal, 0), z = ler(normal, 1);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
   const escala = Math.max(Math.abs(x), Math.abs(z));
   if (!(escala > 0)) return null;
@@ -96,16 +122,28 @@ const normalUnitaria = (normal) => {
   const norma = Math.hypot(sx, sz);
   return [sx / norma, sz / norma];
 };
-const contatoValido = (c) => c && Number.isFinite(c.profundidade)
-  && c.profundidade > 0 && c.profundidade <= PROFUNDIDADE_MAX_M
-  && normalUnitaria(c.normal) !== null;
+// Fotografia do contato: profundidade/normal/tipo lidos uma vez —
+// o contato validado e o contato resolvido/publicado.
+function fotografiaContato(c) {
+  const profundidade = ler(c, 'profundidade');
+  const normalBruta = ler(c, 'normal');
+  const normal = ehArray(normalBruta)
+    ? [ler(normalBruta, 0), ler(normalBruta, 1)] : null;
+  if (!Number.isFinite(profundidade) || !(profundidade > 0)
+    || profundidade > PROFUNDIDADE_MAX_M
+    || normalUnitaria(normal) === null) return null;
+  return { profundidade, normal, tipo: ler(c, 'tipo') ?? null };
+}
+const contatoValido = (c) => fotografiaContato(c) !== null;
 
 // Envelope normalizado: centro, eixos unitarios e semi-extensoes ja com
 // inset. heading 0 = frente +Z, lateral +X.
 export function criarEnvelope(opcoes = {}) {
-  const { x, z, heading = 0, comprimento, largura,
-    inset: insetBruto = PARAMETROS_COLISAO_VEICULO.insetM } = opcoes ?? {};
-  let inset = insetBruto;
+  const x = ler(opcoes, 'x'), z = ler(opcoes, 'z');
+  const heading = ler(opcoes, 'heading') ?? 0;
+  const comprimento = ler(opcoes, 'comprimento');
+  const largura = ler(opcoes, 'largura');
+  let inset = ler(opcoes, 'inset') ?? PARAMETROS_COLISAO_VEICULO.insetM;
   exigirDimensoes('criarEnvelope', comprimento, largura);
   if (![x, z, heading].every(Number.isFinite)
     || Math.abs(x) > VEICULO_LIMITES.coordMaxM
@@ -127,16 +165,28 @@ export function criarEnvelope(opcoes = {}) {
 // Envelope valido: mesma regua do SAT (colisaoObbObb) e dos cantos —
 // envelope invalido nao e colisao nem tem canto provado (antes
 // cantosEnvelope(null) lancava e frente NaN devolvia canto NaN).
-const envelopeValido = (e) => e && [e.x, e.z, e.semiComprimento, e.semiLargura,
-  e.frente?.[0], e.frente?.[1], e.lado?.[0], e.lado?.[1]]
-  .every(Number.isFinite) && e.semiComprimento >= 0 && e.semiLargura >= 0
-  && e.semiComprimento <= EXTENSAO_OBSTACULO_MAX_M / 2
-  && e.semiLargura <= EXTENSAO_OBSTACULO_MAX_M / 2
-  && Math.abs(e.x) <= VEICULO_LIMITES.coordMaxM
-  && Math.abs(e.z) <= VEICULO_LIMITES.coordMaxM;
+function fotografiaEnvelope(e) {
+  const frente = ler(e, 'frente'), lado = ler(e, 'lado');
+  const foto = {
+    x: ler(e, 'x'), z: ler(e, 'z'),
+    semiComprimento: ler(e, 'semiComprimento'),
+    semiLargura: ler(e, 'semiLargura'),
+    frente: [ler(frente, 0), ler(frente, 1)],
+    lado: [ler(lado, 0), ler(lado, 1)],
+  };
+  const valido = [foto.x, foto.z, foto.semiComprimento, foto.semiLargura,
+    ...foto.frente, ...foto.lado].every(Number.isFinite)
+    && foto.semiComprimento >= 0 && foto.semiLargura >= 0
+    && foto.semiComprimento <= EXTENSAO_OBSTACULO_MAX_M / 2
+    && foto.semiLargura <= EXTENSAO_OBSTACULO_MAX_M / 2
+    && Math.abs(foto.x) <= VEICULO_LIMITES.coordMaxM
+    && Math.abs(foto.z) <= VEICULO_LIMITES.coordMaxM;
+  return valido ? foto : null;
+}
 
-export function cantosEnvelope(env) {
-  if (!envelopeValido(env)) return [];
+export function cantosEnvelope(envBruto) {
+  const env = fotografiaEnvelope(envBruto);
+  if (!env) return [];
   const cantos = [];
   for (const sf of [1, -1]) for (const sl of [1, -1])
     cantos.push([
@@ -151,11 +201,13 @@ export function cantosEnvelope(env) {
 // = menor sobreposicao entre os eixos candidatos (MTV). Toque exato
 // (sobreposicao 0) nao e colisao. Centros coincidentes no eixo minimo:
 // sinal deterministico (+eixo); o adaptador trata nasceu-sobreposto.
-export function colisaoObbObb(envA, envB) {
+export function colisaoObbObb(envABruto, envBBruto) {
   // Envelope invalido nao e colisao: sem isto o SAT devolvia
   // {profundidade: Infinity, normal: null} e o resolver empurrava
   // a posicao p/ NaN (carro IA com direction NaN fazia isso).
-  if (!envelopeValido(envA) || !envelopeValido(envB)) return null;
+  const envA = fotografiaEnvelope(envABruto);
+  const envB = fotografiaEnvelope(envBBruto);
+  if (!envA || !envB) return null;
   const d = [envA.x - envB.x, envA.z - envB.z];
   let menor = Infinity, normal = null;
   for (const eixo of [envA.frente, envA.lado, envB.frente, envB.lado]) {
@@ -181,9 +233,9 @@ export function colisaoObbObb(envA, envB) {
 export function colisaoObbAabb(env, bounds) {
   // Bounds nao-lista (objeto/numero do dado quebrado) lancava na
   // desestruturacao; sem lista nao ha volume colidivel provado.
-  if (!Array.isArray(bounds)) return null;
-  const [lo, hi] = bounds;
-  if (!boundsValidos(lo, hi)) return null; // degenerado/absurdo nao e volume
+  const foto = fotografiaBounds(bounds);
+  if (!foto) return null; // degenerado/absurdo nao e volume
+  const { lo, hi } = foto;
   const semiComprimento = (hi[2] - lo[2]) / 2, semiLargura = (hi[0] - lo[0]) / 2;
   const outro = { x: (lo[0] + hi[0]) / 2, z: (lo[2] + hi[2]) / 2,
     semiComprimento, semiLargura, frente: [0, 1], lado: [1, 0] };
@@ -195,13 +247,17 @@ export function colisaoObbAabb(env, bounds) {
 // (headingVec * velocidade escalar). Heading nunca muda por colisao.
 // Sem colisao (null) devolve tipo 'livre' sem tocar pos/velocidade.
 export function resolverDeslizamento(opcoes = {}) {
-  const { pos, heading, colisao, dt = 0 } = opcoes ?? {};
-  let { velocidade, parametros = PARAMETROS_COLISAO_VEICULO } = opcoes ?? {};
-  parametros = parametrosValidos(parametros);
-  velocidade = finito(velocidade, 0);
-  if (!contatoValido(colisao) || !Number.isFinite(pos?.x)
-    || !Number.isFinite(pos?.z) || !Number.isFinite(heading))
-    return { pos: { ...pos }, velocidade, tipo: 'livre', velocidadeNormal: 0 };
+  const posBruta = ler(opcoes, 'pos');
+  const pos = { x: ler(posBruta, 'x'), z: ler(posBruta, 'z') };
+  const heading = ler(opcoes, 'heading');
+  const colisao = fotografiaContato(ler(opcoes, 'colisao'));
+  const dt = ler(opcoes, 'dt') ?? 0;
+  const parametros = parametrosValidos(ler(opcoes, 'parametros'));
+  const velocidade = finito(ler(opcoes, 'velocidade'), 0);
+  if (!colisao || !Number.isFinite(pos.x)
+    || !Number.isFinite(pos.z) || !Number.isFinite(heading))
+    return { pos: Number.isFinite(pos.x) && Number.isFinite(pos.z)
+      ? pos : {}, velocidade, tipo: 'livre', velocidadeNormal: 0 };
   const [nx, nz] = normalUnitaria(colisao.normal);
   const saida = colisao.profundidade + parametros.margemSaidaM;
   const novaPos = { x: pos.x + nx * saida, z: pos.z + nz * saida };
@@ -240,20 +296,33 @@ export function indexarObstaculos(obstacles) {
   const indice = [];
   // Nao-lista (objeto/string do dado quebrado) lancava no forEach e
   // derrubava update/restore; sem lista nao ha obstaculo provado.
-  if (!Array.isArray(obstacles)) return indice;
-  obstacles.forEach((obstacle, i) => {
-    const bounds = obstacle?.bounds;
-    if (!Array.isArray(bounds)) return;
-    const [lo, hi] = bounds;
+  if (!ehArray(obstacles)) return indice;
+  const total = ler(obstacles, 'length');
+  if (!Number.isSafeInteger(total) || total < 0) return indice;
+  for (let i = 0; i < Math.min(total, LISTA_COLISAO_MAX); i++) {
+    const foto = fotografiaBounds(ler(ler(obstacles, i), 'bounds'));
     // Bounds malformado/nao-finito/absurdo nao entra no indice (antes
     // lancava TypeError ou gerava profundidade que teleportava o carro).
-    if (!boundsValidos(lo, hi)) return;
-    indice.push({ id: `obstaculo:${i}`, bounds, lo, hi,
+    if (!foto) continue;
+    const { lo, hi } = foto;
+    indice.push({ id: `obstaculo:${i}`, bounds: [lo, hi], lo, hi,
       cx: (lo[0] + hi[0]) / 2, cz: (lo[2] + hi[2]) / 2,
       raio: Math.hypot(hi[0] - lo[0], hi[2] - lo[2]) / 2 });
-  });
+  }
   return indice;
 }
+
+// Id publicavel como chave de contato/evento: texto nao-vazio ou
+// numero finito — mesma regua do idValido do batidaPedestreCore.
+// Fora disso (Symbol/objeto/''/NaN/booleano) vale sem-id: Symbol e
+// objeto com toString hostil lancavam na interpolacao da chave
+// 'carro-ia:...' e derrubavam o update do veiculo inteiro, e
+// ''/NaN compartilhados fundiam carros distintos num contato so
+// (o mais profundo mascarado pelo ultimo, igual ao undefined).
+const idValido = (id) => (typeof id === 'string' && id !== '')
+  || Number.isFinite(id);
+const indiceSeguro = (indice) => (Number.isSafeInteger(indice)
+  && indice >= 0 ? indice : 0);
 
 // Identidade do carro de IA no passo (SSOT): sem id, o indice e a
 // identidade — a mesma derivacao vale p/ a chave do contato aqui e
@@ -261,7 +330,8 @@ export function indexarObstaculos(obstacles) {
 // la (String(car.id)) fazia o contato 'carro-ia:sem-id:0' nunca casar
 // com 'undefined' e a batida de carro sem id nunca disparava.
 export function identidadeCarroIA(car, indice) {
-  return car?.id ?? `sem-id:${indice}`;
+  const id = ler(car, 'id');
+  return idValido(id) ? id : `sem-id:${indiceSeguro(indice)}`;
 }
 
 // Todos os contatos do envelope do jogador numa posicao:
@@ -272,9 +342,14 @@ export function identidadeCarroIA(car, indice) {
 // as mesmas dimensoes do dirigivel (mesmo asset) e heading de
 // direction (atan2, mesma convencao).
 export function contatosEnvelope(opcoes = {}) {
-  const { x, y, z, heading, comprimento, largura, altura,
-    obstaculosIndexados = [], carrosIA = [],
-    inset = PARAMETROS_COLISAO_VEICULO.insetM } = opcoes ?? {};
+  const x = ler(opcoes, 'x'), y = ler(opcoes, 'y'), z = ler(opcoes, 'z');
+  const heading = ler(opcoes, 'heading');
+  const comprimento = ler(opcoes, 'comprimento');
+  const largura = ler(opcoes, 'largura');
+  const altura = ler(opcoes, 'altura');
+  const obstaculosIndexados = ler(opcoes, 'obstaculosIndexados') ?? [];
+  const carrosIA = ler(opcoes, 'carrosIA') ?? [];
+  const inset = ler(opcoes, 'inset') ?? PARAMETROS_COLISAO_VEICULO.insetM;
   if (![x, y, z, heading].every(Number.isFinite)
     || Math.abs(x) > VEICULO_LIMITES.coordMaxM
     || Math.abs(z) > VEICULO_LIMITES.coordMaxM
@@ -285,30 +360,49 @@ export function contatosEnvelope(opcoes = {}) {
   // Lista nao-array (simulation.cars quebrado) lancava no for..of e
   // derrubava o quadro; sem lista nao ha contato provado (mesma
   // regua do detector de batida/indexarObstaculos).
-  for (const o of Array.isArray(obstaculosIndexados) ? obstaculosIndexados : []) {
-    if (![o?.cx, o?.cz, o?.raio, o?.lo?.[1], o?.hi?.[1]]
-      .every(Number.isFinite)) continue;
-    const dx = o.cx - x, dz = o.cz - z, limite = env.raio + o.raio;
+  const itens = (lista) => {
+    if (!ehArray(lista)) return [];
+    const total = ler(lista, 'length');
+    if (!Number.isSafeInteger(total) || total < 0) return [];
+    return Array.from({ length: Math.min(total, LISTA_COLISAO_MAX) },
+      (_, i) => ler(lista, i));
+  };
+  for (const [indice, o] of itens(obstaculosIndexados).entries()) {
+    const lo = ler(o, 'lo'), hi = ler(o, 'hi');
+    const cx = ler(o, 'cx'), cz = ler(o, 'cz'), raio = ler(o, 'raio');
+    const loY = ler(lo, 1), hiY = ler(hi, 1);
+    if (![cx, cz, raio, loY, hiY].every(Number.isFinite)) continue;
+    const dx = cx - x, dz = cz - z, limite = env.raio + raio;
     if (dx * dx + dz * dz >= limite * limite) continue;
-    if (!(y < o.hi[1] && y + altura > o.lo[1])) continue;
-    const c = colisaoObbAabb(env, o.bounds);
-    if (c) contatos[o.id] = { ...c, tipo: 'obstaculo' };
+    if (!(y < hiY && y + altura > loY)) continue;
+    const c = colisaoObbAabb(env, ler(o, 'bounds'));
+    // Mesma regua de identidade do carro IA: id Symbol virava chave
+    // invisivel p/ Object.keys (resolver/adaptador nao viam o
+    // contato e o carro atravessava o obstaculo) e ''/NaN/ausente
+    // fundiam obstaculos distintos. Sem id valido vale o formato
+    // do produtor (indexarObstaculos: 'obstaculo:<indice>').
+    const idObstaculo = ler(o, 'id');
+    if (c) contatos[idValido(idObstaculo) ? String(idObstaculo)
+      : `obstaculo:${indice}`] = { ...c, tipo: 'obstaculo' };
   }
-  for (const [indice, car] of (Array.isArray(carrosIA) ? carrosIA : []).entries()) {
+  for (const [indice, car] of itens(carrosIA).entries()) {
     // Carro IA sem posicao finita nao colide (antes lancava ou gerava
     // contato de profundidade infinita com normal null).
-    if (![car?.p?.[0], car?.p?.[1], car?.p?.[2]].every(Number.isFinite)
-      || Math.abs(car.p[0]) > VEICULO_LIMITES.coordMaxM
-      || Math.abs(car.p[2]) > VEICULO_LIMITES.coordMaxM) continue;
-    if (Math.abs(car.p[1] - y) >= 2) continue;
-    const dx = car.p[0] - x, dz = car.p[2] - z, limite = env.raio * 2;
+    const p = ler(car, 'p');
+    const px = ler(p, 0), py = ler(p, 1), pz = ler(p, 2);
+    if (![px, py, pz].every(Number.isFinite)
+      || Math.abs(px) > VEICULO_LIMITES.coordMaxM
+      || Math.abs(pz) > VEICULO_LIMITES.coordMaxM) continue;
+    if (Math.abs(py - y) >= 2) continue;
+    const dx = px - x, dz = pz - z, limite = env.raio * 2;
     if (dx * dx + dz * dz >= limite * limite) continue;
-    const dirOk = Array.isArray(car.direction)
-      && Number.isFinite(car.direction[0]) && Number.isFinite(car.direction[2])
-      && Math.hypot(car.direction[0], car.direction[2]) > 1e-9;
-    const headingIA = dirOk
-      ? Math.atan2(car.direction[0], car.direction[2]) : heading;
-    const outro = criarEnvelope({ x: car.p[0], z: car.p[2], heading: headingIA,
+    const direction = ler(car, 'direction');
+    const dirX = ehArray(direction) ? ler(direction, 0) : undefined;
+    const dirZ = ehArray(direction) ? ler(direction, 2) : undefined;
+    const dirOk = Number.isFinite(dirX) && Number.isFinite(dirZ)
+      && Math.hypot(dirX, dirZ) > 1e-9;
+    const headingIA = dirOk ? Math.atan2(dirX, dirZ) : heading;
+    const outro = criarEnvelope({ x: px, z: pz, heading: headingIA,
       comprimento, largura, inset });
     const c = colisaoObbObb(env, outro);
     // Sem id, o indice e a identidade do passo (mesma regra do
@@ -335,15 +429,37 @@ export function contatosEnvelope(opcoes = {}) {
 // Contato novo ou aprofundando resolve contra o de maior profundidade,
 // iterando no maximo 2x (canto de duas paredes sem jitter infinito).
 export function resolverContatosEnvelope(opcoes = {}) {
-  const { pos, heading, velocidade, dt = 0, contatosEm } = opcoes ?? {};
-  let { contatosAntes = {}, parametros = PARAMETROS_COLISAO_VEICULO } = opcoes ?? {};
-  parametros = parametrosValidos(parametros);
-  // Contato invalido vindo do callback nao empurra nem bloqueia.
-  const contatosValidos = (m) => Object.fromEntries(
-    Object.entries(m ?? {}).filter(([, c]) => contatoValido(c)));
-  const contatosEmValidos = (p) => contatosValidos(
-    typeof contatosEm === 'function' ? contatosEm(p) : null);
-  contatosAntes = contatosValidos(contatosAntes);
+  const posBruta = ler(opcoes, 'pos');
+  const pos = { x: ler(posBruta, 'x'), z: ler(posBruta, 'z') };
+  const heading = ler(opcoes, 'heading');
+  const velocidade = ler(opcoes, 'velocidade');
+  const dt = ler(opcoes, 'dt') ?? 0;
+  const contatosEm = ler(opcoes, 'contatosEm');
+  const parametros = parametrosValidos(ler(opcoes, 'parametros'));
+  // Contato invalido vindo do callback nao empurra nem bloqueia;
+  // callback que lanca idem (sem contato provado, como o raycast
+  // injetado da mira) — antes derrubava o passo do veiculo inteiro.
+  const contatosValidos = (m) => {
+    let chaves;
+    try { chaves = Object.keys(m ?? {}); } catch { return {}; }
+    // Mapa absurdo do callback: sem contato provado, nao truncar em
+    // silencio (o mais profundo poderia ficar fora da leitura).
+    if (chaves.length > LISTA_COLISAO_MAX) return {};
+    const validos = {};
+    for (const id of chaves) {
+      const foto = fotografiaContato(ler(m, id));
+      if (foto) validos[id] = foto;
+    }
+    return validos;
+  };
+  const contatosEmValidos = (p) => {
+    let mapa = null;
+    try {
+      mapa = typeof contatosEm === 'function' ? contatosEm(p) : null;
+    } catch { mapa = null; }
+    return contatosValidos(mapa);
+  };
+  const contatosAntes = contatosValidos(ler(opcoes, 'contatosAntes') ?? {});
   const contatosIniciais = contatosEmValidos(pos);
   let atual = { ...pos }, vel = finito(velocidade, 0), tipo = 'livre';
   let contatoId = null, tipoContato = null, profundidade = 0, normal = null;

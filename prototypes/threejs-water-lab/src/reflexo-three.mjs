@@ -8,10 +8,42 @@
 // qualidade off: controlador desligado declarado, céu analítico do
 // shader segue sozinho — nada de reflexo fingido.
 import {
-  CANDIDATE_WATER_REFLECTION, REFLECTION_EXCLUDED_LAYER, REFLEXO_FILTRO, qualityPreset,
+  CANDIDATE_WATER_REFLECTION, REFLECTION_EXCLUDED_LAYER, REFLEXO_FILTRO,
+  fotografarConfigReflexo, qualityPreset,
   reflectionViewFactor, shouldRenderReflection, stepReflectionTimeGate,
   validateWaterReflection,
 } from './reflexo-core.mjs';
+import { CAMPO_ILEGIVEL_ESPUMA, lerCampoEspuma } from './espuma-margem.mjs';
+
+// Leitura/escrita protegidas (mesma régua da espuma/caústicas):
+// getter hostil em entrada/opções/objeto da cena derrubava o
+// controlador/update inteiros (inclusive o objeto são ao lado) e
+// config mutante trocava strength entre validar e usar. Campo
+// ilegível vale o padrão declarado dele; o validado é o usado.
+const campo = (obj, chave, padrao) => {
+  const valor = lerCampoEspuma(obj, chave);
+  return valor === undefined || valor === CAMPO_ILEGIVEL_ESPUMA
+    ? padrao : valor;
+};
+const escrever = (obj, chave, valor) => {
+  try { obj[chave] = valor; return true; } catch { return false; }
+};
+const finito = (v) => typeof v === 'number' && Number.isFinite(v);
+// Lista fotografada por índice: não-array vale o padrão declarado,
+// elemento ilegível vale ausente, vizinho são segue valendo.
+const listaFoto = (valor, padrao) => {
+  try {
+    if (!Array.isArray(valor)) return padrao;
+    const foto = [];
+    const total = lerCampoEspuma(valor, 'length');
+    if (!Number.isInteger(total) || total < 0) return padrao;
+    for (let i = 0; i < total; i++) {
+      const item = lerCampoEspuma(valor, i);
+      if (item !== CAMPO_ILEGIVEL_ESPUMA) foto.push(item);
+    }
+    return foto;
+  } catch { return padrao; }
+};
 
 // Detalhe que a textura planar distorcida nao resolve (props da
 // vida-visual, passaros) + o plano de mar duplicado da vida-visual
@@ -45,12 +77,27 @@ export const REFLECTION_FAR_M = 450;
 // ja habilita aqui. Raycast padrao (layer 0) deixa de acertar o
 // objeto: nao marcar o que precisa de clique/colisao por raycast.
 export function markExcludedFromReflection(object, opcoes) {
-  const { camera = null } = opcoes ?? {};
-  if (!object) return 0;
+  const camera = campo(opcoes, 'camera', null);
+  if (!object || (typeof object !== 'object' && typeof object !== 'function')) return 0;
   let marked = 0;
-  const visit = (o) => { o.layers?.set?.(REFLECTION_EXCLUDED_LAYER); marked++; };
-  if (object.traverse) object.traverse(visit); else visit(object);
-  camera?.layers?.enable?.(REFLECTION_EXCLUDED_LAYER);
+  const visit = (o) => {
+    const layers = lerCampoEspuma(o, 'layers');
+    const set = lerCampoEspuma(layers, 'set');
+    try {
+      if (typeof set === 'function') { set.call(layers, REFLECTION_EXCLUDED_LAYER); marked++; }
+    } catch { /* objeto ilegível vale não marcado, vizinho segue */ }
+  };
+  const traverse = lerCampoEspuma(object, 'traverse');
+  let visitou = false;
+  if (typeof traverse === 'function') {
+    try { traverse.call(object, visit); visitou = true; } catch { visitou = marked > 0; }
+  }
+  if (!visitou) visit(object);
+  const camLayers = lerCampoEspuma(camera, 'layers');
+  const enable = lerCampoEspuma(camLayers, 'enable');
+  try {
+    if (typeof enable === 'function') enable.call(camLayers, REFLECTION_EXCLUDED_LAYER);
+  } catch { /* câmera ilegível não desfaz a marcação */ }
   return marked;
 }
 
@@ -79,21 +126,34 @@ function criarAlvoReflexo(THREE, size) {
 // Âncoras conferidas ANTES de mutar: shader diferente = recusa sem
 // deixar material meio-patchado. Idempotente.
 export function applyPlanarReflection(material, uniforms) {
-  if (!material?.isShaderMaterial || typeof material.fragmentShader !== 'string'
-      || !material.uniforms || !uniforms?.uReflectionMap) return false;
-  if (material.userData?.boasReflection) {
+  // Fotografia da fronteira: campo ilegível vale ausente e recusa
+  // sem mutar; o conferido é o usado.
+  const fragmentShader = lerCampoEspuma(material, 'fragmentShader');
+  const materialUniforms = lerCampoEspuma(material, 'uniforms');
+  const userDataBruto = lerCampoEspuma(material, 'userData');
+  const ehShader = lerCampoEspuma(material, 'isShaderMaterial');
+  if (!ehShader || ehShader === CAMPO_ILEGIVEL_ESPUMA
+      || typeof fragmentShader !== 'string'
+      || !materialUniforms || materialUniforms === CAMPO_ILEGIVEL_ESPUMA
+      || !campo(uniforms, 'uReflectionMap', null)) return false;
+  const atribuirUniformes = () => {
+    try { Object.assign(materialUniforms, uniforms); return true; } catch { return false; }
+  };
+  if (campo(userDataBruto, 'boasReflection', false)) {
     // Shader já patchado: quem reaplica assume os uniformes. Sem
     // trocar, controlador recriado no mesmo material (dispose +
     // novo runtime/qualidade) renderizava o passe e declarava
     // força no snapshot, mas o shader seguia lendo os uniformes do
     // controlador descartado — força 0 e textura de alvo disposed:
     // reflexo morto em silêncio pagando o passe planar inteiro.
-    Object.assign(material.uniforms, uniforms);
-    return true;
+    return atribuirUniformes();
   }
-  if (!material.fragmentShader.includes(FRAGMENT_ANCHOR)
-      || !material.fragmentShader.includes(REFLECTED_ANCHOR)) return false;
-  material.fragmentShader = material.fragmentShader
+  if (!fragmentShader.includes(FRAGMENT_ANCHOR)
+      || !fragmentShader.includes(REFLECTED_ANCHOR)) return false;
+  // Uniformes antes do shader: atribuição que lança recusa sem
+  // deixar material meio-patchado.
+  if (!atribuirUniformes()) return false;
+  const shaderPatchado = fragmentShader
     .replace(FRAGMENT_ANCHOR, `${FRAGMENT_ANCHOR}
 uniform sampler2D uReflectionMap;
 uniform mat4 uReflectionMatrix;
@@ -118,9 +178,34 @@ uniform float uReflectionDistortion;`)
     + rugosidade * ${REFLEXO_FILTRO_GLSL.biasPorRugosidade}, 0.0, ${REFLEXO_FILTRO_GLSL.biasMax});
   vec3 planar = texture2D(uReflectionMap, clamp(reflUv, 0.001, 0.999), reflBias).rgb;
   reflected = mix(reflected, planar, reflValid * uReflectionStrength);`);
-  Object.assign(material.uniforms, uniforms);
-  material.userData = { ...(material.userData ?? {}), boasReflection: true };
-  material.needsUpdate = true;
+  // Patch só vale com registro confirmado (mesma régua da espuma):
+  // userData não-gravável deixava o shader patchado sem registro e
+  // a reaplicação duplicava declaração de uniforme/bloco — GLSL
+  // não compila e a água morre. Escrita que não entra (lança ou
+  // setter que ignora) desfaz o patch e recusa sem meio-termo.
+  if (!escrever(material, 'fragmentShader', shaderPatchado)
+      || lerCampoEspuma(material, 'fragmentShader') !== shaderPatchado) {
+    escrever(material, 'fragmentShader', fragmentShader);
+    return false;
+  }
+  // Cópia campo a campo protegida: spread cru com chave hostil
+  // lançava e apagava as flags dos outros sistemas do userData.
+  const userData = {};
+  if (userDataBruto && typeof userDataBruto === 'object'
+      && userDataBruto !== CAMPO_ILEGIVEL_ESPUMA) {
+    let chaves = [];
+    try { chaves = Object.keys(userDataBruto); } catch { chaves = []; }
+    for (const chave of chaves) {
+      const valor = lerCampoEspuma(userDataBruto, chave);
+      if (valor !== CAMPO_ILEGIVEL_ESPUMA) userData[chave] = valor;
+    }
+  }
+  if (!escrever(material, 'userData', { ...userData, boasReflection: true })
+      || campo(lerCampoEspuma(material, 'userData'), 'boasReflection', false) !== true) {
+    escrever(material, 'fragmentShader', fragmentShader);
+    return false;
+  }
+  escrever(material, 'needsUpdate', true);
   return true;
 }
 
@@ -144,46 +229,88 @@ const BIAS = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1];
 // hideObjects, ex. halo de espuma) durante o passe e restaura alvo e
 // visibilidade mesmo se o render lançar.
 export function createPlanarReflection(entrada) {
-  const {
-    THREE, renderer, scene, camera, waterMesh, hideObjects = [],
-    waterLevel = 0.35, quality = 'medium', resolution = null,
-    excludeLayer = REFLECTION_EXCLUDED_LAYER,
-    autoExcludeNames = REFLECTION_AUTO_EXCLUDE_NAMES,
-    config = CANDIDATE_WATER_REFLECTION,
-  } = entrada ?? {};
+  const THREE = campo(entrada, 'THREE', null);
+  const renderer = campo(entrada, 'renderer', null);
+  const scene = campo(entrada, 'scene', null);
+  const camera = campo(entrada, 'camera', null);
+  const waterMesh = campo(entrada, 'waterMesh', null);
+  const hideObjects = listaFoto(campo(entrada, 'hideObjects', []), [])
+    .filter((o) => o && (typeof o === 'object' || typeof o === 'function'));
+  const waterLevelBruto = campo(entrada, 'waterLevel', 0.35);
+  const waterLevel = finito(waterLevelBruto) ? waterLevelBruto : 0.35;
+  const quality = campo(entrada, 'quality', 'medium');
+  const resolution = campo(entrada, 'resolution', null);
+  const excludeLayerBruta = campo(entrada, 'excludeLayer', REFLECTION_EXCLUDED_LAYER);
+  const excludeLayer = Number.isInteger(excludeLayerBruta)
+    && excludeLayerBruta >= 0 && excludeLayerBruta <= 31
+    ? excludeLayerBruta : REFLECTION_EXCLUDED_LAYER;
+  const autoExcludeNames = listaFoto(
+    campo(entrada, 'autoExcludeNames', REFLECTION_AUTO_EXCLUDE_NAMES),
+    REFLECTION_AUTO_EXCLUDE_NAMES).filter((n) => typeof n === 'string');
+  // Fotografia validada é a usada (uniformes/força do update).
+  const config = fotografarConfigReflexo(
+    campo(entrada, 'config', CANDIDATE_WATER_REFLECTION));
   const preset = qualityPreset(quality);
-  const valid = Boolean(THREE?.WebGLRenderTarget && THREE?.Matrix4
-    && renderer?.render && renderer?.setRenderTarget
-    && scene && camera?.clone && camera?.position
-    && waterMesh?.material && preset?.planar
-    && validateWaterReflection(config).ok);
-  if (!valid) {
-    return {
-      enabled: false, uniforms: null,
-      update: () => false, dispose: () => {}, setResolution: () => false, setUpdateHz: () => false,
-      snapshot: { enabled: false, quality, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1, excludedLayer: excludeLayer, excludedObjects: 0 },
-    };
-  }
+  // Snapshot só declara qualidade do vocabulário: ecoar a crua
+  // quebrava o JSON do diagnóstico (BigInt/Symbol) ou inchava com
+  // texto gigante do dado. Inválida em texto trunca em 160 (mesma
+  // régua do spike do céu); resto vale null declarado.
+  const qualityDeclarada = preset ? quality
+    : (typeof quality === 'string' ? quality.slice(0, 160) : null);
+  const desligado = () => ({
+    enabled: false, uniforms: null,
+    update: () => false, dispose: () => {}, setResolution: () => false, setUpdateHz: () => false,
+    snapshot: { enabled: false, quality: qualityDeclarada, resolution: 0, renders: 0, skipped: 0, skippedTopDown: 0, skippedGate: 0, updateHz: 0, gateAccMs: 0, viewFactor: 1, excludedLayer: excludeLayer, excludedObjects: 0 },
+  });
+  const waterMaterial = lerCampoEspuma(waterMesh, 'material');
+  const valid = Boolean(
+    typeof lerCampoEspuma(THREE, 'WebGLRenderTarget') === 'function'
+    && typeof lerCampoEspuma(THREE, 'Matrix4') === 'function'
+    && typeof lerCampoEspuma(renderer, 'render') === 'function'
+    && typeof lerCampoEspuma(renderer, 'setRenderTarget') === 'function'
+    && scene && scene !== CAMPO_ILEGIVEL_ESPUMA
+    && typeof lerCampoEspuma(camera, 'clone') === 'function'
+    && lerCampoEspuma(camera, 'position')
+    && lerCampoEspuma(camera, 'position') !== CAMPO_ILEGIVEL_ESPUMA
+    && waterMaterial && waterMaterial !== CAMPO_ILEGIVEL_ESPUMA
+    && preset?.planar
+    && config && validateWaterReflection(config).ok);
+  if (!valid) return desligado();
 
   // Resolucao do alvo: preset, com override validado (A/B 512x384
   // na rodada 10 sem trocar de qualidade/gate).
   const validResolution = (px) => Number.isInteger(px) && px >= 64 && px <= 2048;
   let size = validResolution(resolution) ? resolution : preset.resolution;
-  let target = criarAlvoReflexo(THREE, size);
-  const virtualCamera = camera.clone();
-  // Camera virtual so na layer 0: clone herdaria a layer de exclusao
-  // se a camera principal a tiver habilitada, e o detalhe marcado
-  // voltaria ao passe.
-  virtualCamera.layers?.set?.(0);
-  if (excludeLayer !== 0) virtualCamera.layers?.disable?.(excludeLayer);
-  const textureMatrix = new THREE.Matrix4();
+  let target = null;
+  let virtualCamera = null;
+  let textureMatrix = null;
+  try {
+    target = criarAlvoReflexo(THREE, size);
+    virtualCamera = camera.clone();
+    // Camera virtual so na layer 0: clone herdaria a layer de exclusao
+    // se a camera principal a tiver habilitada, e o detalhe marcado
+    // voltaria ao passe.
+    const vcLayers = lerCampoEspuma(virtualCamera, 'layers');
+    const vcSet = lerCampoEspuma(vcLayers, 'set');
+    if (typeof vcSet === 'function') vcSet.call(vcLayers, 0);
+    if (excludeLayer !== 0) {
+      const vcDisable = lerCampoEspuma(vcLayers, 'disable');
+      if (typeof vcDisable === 'function') vcDisable.call(vcLayers, excludeLayer);
+    }
+    const Matrix4 = lerCampoEspuma(THREE, 'Matrix4');
+    textureMatrix = new Matrix4();
+  } catch {
+    // Setup ilegível = desligado declarado, sem reflexo fingido.
+    try { target?.dispose?.(); } catch { /* já desligado */ }
+    return desligado();
+  }
   const uniforms = {
-    uReflectionMap: { value: target.texture },
+    uReflectionMap: { value: lerCampoEspuma(target, 'texture') },
     uReflectionMatrix: { value: textureMatrix },
     uReflectionStrength: { value: 0 }, // só liga após o 1º passe real
     uReflectionDistortion: { value: config.distortion },
   };
-  const applied = applyPlanarReflection(waterMesh.material, uniforms);
+  const applied = applyPlanarReflection(waterMaterial, uniforms);
   let renders = 0;
   let skipped = 0;
   let skippedTopDown = 0;
@@ -209,10 +336,16 @@ export function createPlanarReflection(entrada) {
   // este aqui vira desligado declarado — não renderiza passe que
   // ninguém amostra nem declara força que o shader não vê.
   const donoAtual = () => applied
-    && waterMesh.material?.uniforms?.uReflectionMap === uniforms.uReflectionMap;
+    && campo(campo(waterMaterial, 'uniforms', null), 'uReflectionMap', null)
+      === uniforms.uReflectionMap;
 
   function update(frame = 0, opcoes) {
-    const { cameraY = camera.position.y, underwaterBlend = 0, viewCos = null, dt = null } = opcoes ?? {};
+    const posicaoCamera = lerCampoEspuma(camera, 'position');
+    const cameraY = campo(opcoes, 'cameraY',
+      campo(posicaoCamera, 'y', undefined));
+    const underwaterBlend = campo(opcoes, 'underwaterBlend', 0);
+    const viewCos = campo(opcoes, 'viewCos', null);
+    const dt = campo(opcoes, 'dt', null);
     // Dispose é terminal: update enfileirado depois dele não pode
     // religar a força sobre o alvo já descartado (o ramo abaixo
     // restaura strength de renders>0 antes do check de disposed).
@@ -260,87 +393,171 @@ export function createPlanarReflection(entrada) {
       }
     }
     // Câmera espelhada: posição/olhar/up refletidos no plano da água.
-    const pos = camera.position;
+    // Fotografia da câmera: campo ilegível vale o padrão declarado
+    // dele; sem posição provada não renderiza passe fingido.
+    const posBruta = lerCampoEspuma(camera, 'position');
+    const pos = {
+      x: campo(posBruta, 'x', NaN), y: campo(posBruta, 'y', NaN),
+      z: campo(posBruta, 'z', NaN),
+    };
+    if (!finito(pos.x) || !finito(pos.y) || !finito(pos.z)) {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
     // getWorldDirection real do Three chama target.set(...).normalize():
     // alvo precisa ser Vector3 de verdade (objeto puro quebrava o animate
     // a cada frame com ?water=1). Fallback puro mantem a mesma interface.
-    const forward = THREE.Vector3 ? new THREE.Vector3(0, 0, -1) : {
+    const Vector3 = lerCampoEspuma(THREE, 'Vector3');
+    let forward = {
       x: 0, y: 0, z: -1,
       set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; },
       normalize() { const l = Math.hypot(this.x, this.y, this.z) || 1; this.x /= l; this.y /= l; this.z /= l; return this; },
     };
-    camera.getWorldDirection?.(forward);
+    try {
+      if (typeof Vector3 === 'function') forward = new Vector3(0, 0, -1);
+    } catch { /* segue o fallback puro */ }
+    const getWorldDirection = lerCampoEspuma(camera, 'getWorldDirection');
+    try {
+      if (typeof getWorldDirection === 'function') {
+        getWorldDirection.call(camera, forward);
+      }
+    } catch { /* direção ilegível vale o padrão (0,0,-1) abaixo */ }
+    const dir = {
+      x: campo(forward, 'x', NaN), y: campo(forward, 'y', NaN),
+      z: campo(forward, 'z', NaN),
+    };
+    if (!finito(dir.x) || !finito(dir.y) || !finito(dir.z)) {
+      dir.x = 0; dir.y = 0; dir.z = -1;
+    }
     const mirrorY = (y) => 2 * waterLevel - y;
-    virtualCamera.position.set(pos.x, mirrorY(pos.y), pos.z);
-    const up = camera.up ?? { x: 0, y: 1, z: 0 };
-    virtualCamera.up.set(up.x, -up.y, up.z);
-    virtualCamera.fov = camera.fov; virtualCamera.aspect = camera.aspect;
-    virtualCamera.near = camera.near;
-    virtualCamera.far = Math.min(camera.far || REFLECTION_FAR_M, REFLECTION_FAR_M);
-    virtualCamera.lookAt(pos.x + forward.x, mirrorY(pos.y + forward.y), pos.z + forward.z);
-    virtualCamera.updateProjectionMatrix();
-    virtualCamera.updateMatrixWorld();
-    virtualCamera.matrixWorldInverse.copy(virtualCamera.matrixWorld).invert();
+    const upBruto = lerCampoEspuma(camera, 'up');
+    const up = {
+      x: campo(upBruto, 'x', 0), y: campo(upBruto, 'y', 1),
+      z: campo(upBruto, 'z', 0),
+    };
+    if (!finito(up.x) || !finito(up.y) || !finito(up.z)) {
+      up.x = 0; up.y = 1; up.z = 0;
+    }
+    let view = null;
+    let proj = null;
+    try {
+      virtualCamera.position.set(pos.x, mirrorY(pos.y), pos.z);
+      virtualCamera.up.set(up.x, -up.y, up.z);
+      for (const chave of ['fov', 'aspect', 'near']) {
+        const valor = campo(camera, chave, null);
+        if (finito(valor)) escrever(virtualCamera, chave, valor);
+      }
+      const far = campo(camera, 'far', null);
+      escrever(virtualCamera, 'far',
+        Math.min(finito(far) && far > 0 ? far : REFLECTION_FAR_M, REFLECTION_FAR_M));
+      virtualCamera.lookAt(pos.x + dir.x, mirrorY(pos.y + dir.y), pos.z + dir.z);
+      virtualCamera.updateProjectionMatrix();
+      virtualCamera.updateMatrixWorld();
+      virtualCamera.matrixWorldInverse.copy(virtualCamera.matrixWorld).invert();
+      view = virtualCamera.matrixWorldInverse.elements;
+      proj = virtualCamera.projectionMatrix.elements;
+    } catch {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
 
     // Clipping oblíquo: plano y=waterLevel em espaço de vista da
     // câmera espelhada (normal (0,1,0), d = waterLevel - pos.y).
-    const view = virtualCamera.matrixWorldInverse.elements;
-    const clip = [view[4], view[5], view[6], waterLevel - pos.y];
-    const proj = virtualCamera.projectionMatrix.elements;
+    const viewFoto = Array.from({ length: 16 }, (_, i) => lerCampoEspuma(view, i));
+    const projFoto = Array.from({ length: 16 }, (_, i) => lerCampoEspuma(proj, i));
+    if (!viewFoto.every(finito) || !projFoto.every(finito)) {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
+    const clip = [viewFoto[4], viewFoto[5], viewFoto[6], waterLevel - pos.y];
     const q = [
-      (Math.sign(clip[0]) + proj[8]) / proj[0],
-      (Math.sign(clip[1]) + proj[9]) / proj[5],
+      (Math.sign(clip[0]) + projFoto[8]) / projFoto[0],
+      (Math.sign(clip[1]) + projFoto[9]) / projFoto[5],
       -1,
-      (1 + proj[10]) / proj[14],
+      (1 + projFoto[10]) / projFoto[14],
     ];
     const scale = 2 / (clip[0] * q[0] + clip[1] * q[1] + clip[2] * q[2] + clip[3] * q[3]);
-    proj[2] = clip[0] * scale;
-    proj[6] = clip[1] * scale;
-    proj[10] = clip[2] * scale + 1;
-    proj[14] = clip[3] * scale;
+    projFoto[2] = clip[0] * scale;
+    projFoto[6] = clip[1] * scale;
+    projFoto[10] = clip[2] * scale + 1;
+    projFoto[14] = clip[3] * scale;
+    try {
+      proj[2] = projFoto[2]; proj[6] = projFoto[6];
+      proj[10] = projFoto[10]; proj[14] = projFoto[14];
+    } catch {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
 
     // Matriz projetiva: bias * projeção * vista (amostra por vWorldPos).
-    const m = multiply4(BIAS, multiply4(proj, view));
-    textureMatrix.set(
-      m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
-      m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15],
-    );
+    const m = multiply4(BIAS, multiply4(projFoto, viewFoto));
+    try {
+      textureMatrix.set(
+        m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13],
+        m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15],
+      );
+    } catch {
+      uniforms.uReflectionStrength.value = 0;
+      skipped++;
+      return false;
+    }
 
     // Auto-exclusao por nome/userData: varredura so no passe devido
     // (15 Hz), nao por frame. Objeto ja invisivel nao entra na lista
     // (restaurar nao pode ressuscitar o que estava oculto).
     const autoHidden = [];
-    if (scene?.traverse && autoExcludeNames?.length) {
+    const traverse = lerCampoEspuma(scene, 'traverse');
+    if (typeof traverse === 'function' && autoExcludeNames.length) {
       const names = new Set([...autoExcludeNames, ...REFLECTION_AUTO_EXCLUDE_ROOTS]);
       // Nome de detalhe vale em qualquer material do mesh: em
       // multi-material (array/grupos do GLB) `material?.name` é
       // undefined e a janela/vidro do grupo entrava no passe planar,
       // enquanto o mesmo par com material único era excluído. Só
       // texto de verdade entra no padrão (nome objeto lançava no
-      // template e derrubava o update inteiro).
+      // template e derrubava o update inteiro). Campo ilegível vale
+      // ausente: objeto sem prova de detalhe segue no passe e o são
+      // ao lado segue excluído.
       const texto = (v) => (typeof v === 'string' ? v : '');
-      const detalhe = (o) => {
-        const materiais = Array.isArray(o.material) ? o.material : [o.material];
+      const detalhe = (nome, materialBruto) => {
+        const materiais = Array.isArray(materialBruto)
+          ? listaFoto(materialBruto, []) : [materialBruto];
         return REFLECTION_AUTO_EXCLUDE_PATTERN.test(
-          [texto(o.name), ...materiais.map((m) => texto(m?.name))].join(' | '));
+          [nome, ...materiais.map((m) => texto(campo(m, 'name', '')))].join(' | '));
       };
-      scene.traverse((o) => {
-        if (o !== waterMesh && o.visible !== false
-            && (names.has(o.name) || o.userData?.boasSemReflexo
-              || detalhe(o))) autoHidden.push(o);
-      });
+      try {
+        traverse.call(scene, (o) => {
+          if (!o || o === waterMesh) return;
+          if (campo(o, 'visible', true) === false) return;
+          const nome = texto(campo(o, 'name', ''));
+          const semReflexo = campo(campo(o, 'userData', null), 'boasSemReflexo', false);
+          if (names.has(nome) || semReflexo
+            || detalhe(nome, lerCampoEspuma(o, 'material'))) autoHidden.push(o);
+        });
+      } catch { /* varredura ilegível vale o já coletado */ }
     }
     excludedObjects = autoHidden.length;
     const hidden = [waterMesh, ...hideObjects, ...autoHidden].filter(Boolean);
-    const visibility = hidden.map((o) => o.visible);
-    const previousTarget = renderer.getRenderTarget?.() ?? null;
+    const visibility = hidden.map((o) => campo(o, 'visible', true));
+    const getRenderTarget = lerCampoEspuma(renderer, 'getRenderTarget');
+    let previousTarget = null;
     try {
-      hidden.forEach((o) => { o.visible = false; });
-      renderer.setRenderTarget(target);
-      renderer.render(scene, virtualCamera);
+      if (typeof getRenderTarget === 'function') {
+        previousTarget = getRenderTarget.call(renderer) ?? null;
+      }
+    } catch { previousTarget = null; }
+    const setRenderTarget = lerCampoEspuma(renderer, 'setRenderTarget');
+    const render = lerCampoEspuma(renderer, 'render');
+    try {
+      hidden.forEach((o) => { escrever(o, 'visible', false); });
+      setRenderTarget.call(renderer, target);
+      render.call(renderer, scene, virtualCamera);
     } finally {
-      renderer.setRenderTarget(previousTarget);
-      hidden.forEach((o, i) => { o.visible = visibility[i]; });
+      try { setRenderTarget.call(renderer, previousTarget); } catch { /* restaura o que der */ }
+      hidden.forEach((o, i) => { escrever(o, 'visible', visibility[i]); });
     }
     uniforms.uReflectionStrength.value = config.strength * viewFactor;
     renders++;
@@ -364,21 +581,22 @@ export function createPlanarReflection(entrada) {
     },
     setResolution(px) {
       if (disposed || !validResolution(px) || px === size) return false;
-      const next = criarAlvoReflexo(THREE, px);
-      target.dispose?.();
+      let next = null;
+      try { next = criarAlvoReflexo(THREE, px); } catch { return false; }
+      try { target?.dispose?.(); } catch { /* alvo novo já vale */ }
       target = next;
       size = px;
-      uniforms.uReflectionMap.value = target.texture;
+      uniforms.uReflectionMap.value = lerCampoEspuma(target, 'texture');
       return true;
     },
     dispose() {
       disposed = true;
       uniforms.uReflectionStrength.value = 0;
-      target.dispose?.();
+      try { target?.dispose?.(); } catch { /* dispose é terminal */ }
     },
     get snapshot() {
       return {
-        enabled: donoAtual() && !disposed, quality, resolution: size,
+        enabled: donoAtual() && !disposed, quality: qualityDeclarada, resolution: size,
         updateEvery: preset.updateEvery, updateHz: effectiveHz, presetUpdateHz: preset.updateHz,
         gateAccMs: Math.round(gateAccS * 1000),
         renders, skipped, skippedTopDown, skippedGate,

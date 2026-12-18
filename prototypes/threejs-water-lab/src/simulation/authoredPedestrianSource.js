@@ -30,9 +30,38 @@ export const ROTA_PAR_MIN_M=25;
 export const ROTA_PAR_MAX_M=150;
 export const MAIOR_COMPONENTE_MIN_PCT=90;
 
-// Por indice: every pula buraco esparso ([x,,z] aprovava, y NaN).
-const finite3=p=>Array.isArray(p)&&p.length===3
-  &&[0,1,2].every(i=>Number.isFinite(p[i]));
+// Leitura protegida campo a campo, uma unica vez (mesma regua de
+// npcRotinas/npcGrafo): getter hostil no doc/nav/no/aresta lancava o
+// erro cru na exportacao direta e getter mutante validava um dado e
+// publicava outro. Ilegivel vale ausente; o fotografado e o usado.
+const ILEGIVEL=Symbol('ilegivel');
+const lerCampoAutoral=(obj,campo)=>{
+  try{return obj?.[campo];}catch{return ILEGIVEL;}
+};
+// Rotulo de motivo so ecoa primitivo seguro (Symbol/objeto lancava
+// TypeError na interpolacao e quebrava a serializacao do resumo).
+const rotuloAutoral=v=>typeof v==='string'||Number.isFinite(v)?v:'ilegivel';
+// Lista fotografada por indice: nao-array/revogada vale null, item
+// hostil/buraco vale ausente sem apagar o vizinho sao.
+const itensAutorais=v=>{
+  let ehLista=false;
+  try{ehLista=Array.isArray(v);}catch{return null;}
+  if(!ehLista)return null;
+  const tamanho=lerCampoAutoral(v,'length');
+  if(!Number.isSafeInteger(tamanho)||tamanho<0)return null;
+  const itens=[];
+  for(let i=0;i<tamanho;i++){
+    const item=lerCampoAutoral(v,i);
+    itens.push(item===ILEGIVEL?undefined:item);
+  }
+  return itens;
+};
+// Posicao fotografada indice a indice (buraco/hostil vale ausente).
+const fotoPosicaoAutoral=p=>{
+  const itens=itensAutorais(p);
+  return itens&&itens.length===3?itens:null;
+};
+const finite3=p=>p!==null&&[0,1,2].every(i=>Number.isFinite(p[i]));
 const distXZ=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 const dist3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 const arred1=v=>Math.round(v*10)/10;
@@ -49,9 +78,11 @@ export function custoArestaAutoral(edge,fromPos,toPos){
   let custo=comprimento;
   const inclinacao=comprimento>0?Math.abs(toPos[1]-fromPos[1])/comprimento:0;
   if(inclinacao>LIMIAR_INCLINACAO)custo*=1+inclinacao;
-  if(edge.kind==='crossing')
-    custo+=edge.marking==='marked'?CUSTO_TRAVESSIA_MARCADA_M:CUSTO_TRAVESSIA_NAO_MARCADA_M;
-  if(Number.isFinite(edge.curb_step_m)&&edge.curb_step_m>LIMIAR_DEGRAU_MEIO_FIO_M)
+  if(lerCampoAutoral(edge,'kind')==='crossing')
+    custo+=lerCampoAutoral(edge,'marking')==='marked'
+      ?CUSTO_TRAVESSIA_MARCADA_M:CUSTO_TRAVESSIA_NAO_MARCADA_M;
+  const degrau=lerCampoAutoral(edge,'curb_step_m');
+  if(Number.isFinite(degrau)&&degrau>LIMIAR_DEGRAU_MEIO_FIO_M)
     custo+=CUSTO_DEGRAU_MEIO_FIO_M;
   return custo;
 }
@@ -67,39 +98,87 @@ export const componentesRoteaveis=componentesPedonais;
 // ('rede' | 'corredor' | null): corredor nao vira rede global por
 // omissao — sem Cairu/Mercado/costura ele mentiria como fonte autoral.
 export function grafoNPCDaRedeAutoral(ruasDoc,opcoes={}){
-  const {ruasFonte=null}=opcoes??{};
+  const ruasFonteBruta=lerCampoAutoral(opcoes,'ruasFonte');
+  const ruasFonte=ruasFonteBruta===ILEGIVEL?null:ruasFonteBruta??null;
   const recusado=(motivo,extra={})=>({ok:false,motivo,grafo:null,
     resumo:{fonte:'rede-autoral',recusada:true,motivo,approved:false,...extra}});
-  const nav=ruasDoc?.navigation;
-  if(!nav||!Array.isArray(nav.nodes)||!Array.isArray(nav.edges))
+  // Doc/nav fotografados campo a campo: o conferido e o publicado.
+  const docId=lerCampoAutoral(ruasDoc,'id');
+  const docApproved=lerCampoAutoral(ruasDoc,'approved')===true;
+  const docStatus=lerCampoAutoral(ruasDoc,'status');
+  const docSchema=lerCampoAutoral(ruasDoc,'schema');
+  const nav=lerCampoAutoral(ruasDoc,'navigation');
+  const navNodes=nav===ILEGIVEL?null:itensAutorais(lerCampoAutoral(nav,'nodes'));
+  const navEdges=nav===ILEGIVEL?null:itensAutorais(lerCampoAutoral(nav,'edges'));
+  if(!navNodes||!navEdges)
     return recusado('ruas-sem-rede-global:ausente');
   if(ruasFonte!=null&&ruasFonte!=='rede')
-    return recusado(`ruas-sem-rede-global:${ruasFonte}`);
-  if(ruasFonte==null&&ruasDoc.id!=='mvp-network'&&nav.nodes.length<1000)
-    return recusado(`ruas-sem-rede-global:${ruasDoc.id??'sem-id'}-escala-${nav.nodes.length}-nos`);
+    return recusado(`ruas-sem-rede-global:${rotuloAutoral(ruasFonte)}`);
+  if(ruasFonte==null&&docId!=='mvp-network'&&navNodes.length<1000)
+    return recusado(`ruas-sem-rede-global:${rotuloAutoral(docId??'sem-id')}-escala-${navNodes.length}-nos`);
   const nodes=new Map();
-  for(const n of nav.nodes){
-    if(!n?.id||nodes.has(n.id)||!finite3(n.position))
-      return recusado(`no-autoral-invalido:${n?.id??'sem-id'}`);
-    nodes.set(n.id,{id:n.id,position:n.position.slice(),kind:n.kind??null,
-      access:'candidate',approved:ruasDoc.approved===true});
+  for(const n of navNodes){
+    const id=lerCampoAutoral(n,'id');
+    const position=fotoPosicaoAutoral(lerCampoAutoral(n,'position'));
+    const kind=lerCampoAutoral(n,'kind');
+    if(!id||id===ILEGIVEL||nodes.has(id)||!finite3(position))
+      return recusado(`no-autoral-invalido:${rotuloAutoral(id??'sem-id')}`);
+    nodes.set(id,{id,position,kind:kind===ILEGIVEL?null:kind??null,
+      access:'candidate',approved:docApproved});
   }
   const edges=[],ids=new Set(),lacosDescartados=[];
   const travessiasPorRegra={wait_signal_phase:0,gap_acceptance:0,do_not_cross:0};
   let travessiasSemContrato=0,esperaPadraoAplicada=0;
-  for(const e of nav.edges){
-    if(!nodes.has(e?.from)||!nodes.has(e?.to))
-      return recusado(`aresta-autoral-sem-no:${e?.id??`${e?.from}>${e?.to}`}`);
+  for(const eBruta of navEdges){
+    // Aresta fotografada so nos campos do contrato, uma leitura por
+    // campo; ilegivel vale ausente (bidirectional ilegivel reprova
+    // nomeado no gate, nao vira mao dupla por omissao).
+    const campo=nome=>{
+      const valor=lerCampoAutoral(eBruta,nome);
+      return valor===ILEGIVEL?undefined:valor;
+    };
+    const controlBruto=campo('control');
+    let control=null;
+    if(controlBruto&&typeof controlBruto==='object'){
+      let chaves=[];
+      try{chaves=Object.keys(controlBruto);}catch{chaves=[];}
+      control={};
+      for(const chave of chaves){
+        const valor=lerCampoAutoral(controlBruto,chave);
+        if(valor!==ILEGIVEL)control[chave]=valor;
+      }
+    }
+    const bidirectionalBruto=lerCampoAutoral(eBruta,'bidirectional');
+    const e={id:campo('id'),from:campo('from'),to:campo('to'),
+      kind:campo('kind'),access:campo('access'),
+      approved:campo('approved'),bidirectional:bidirectionalBruto,
+      marking:campo('marking'),classification:campo('classification'),
+      signal_group:campo('signal_group'),control,
+      crossing_time_min_s:campo('crossing_time_min_s'),
+      ped_phase_min_s:campo('ped_phase_min_s'),
+      espera_observacao_s:campo('espera_observacao_s'),
+      width_m:campo('width_m'),width_status:campo('width_status'),
+      curb_step_m:campo('curb_step_m'),
+      conflict_lane_ids:itensAutorais(campo('conflict_lane_ids'))};
+    // Id so texto/numero viaja; outro tipo sintetiza declarado em
+    // vez de quebrar motivo/resumo (validarGrafoNPC reprovaria).
+    const idDeclarado=typeof e.id==='string'||Number.isFinite(e.id)?e.id:null;
+    if(!nodes.has(e.from)||!nodes.has(e.to))
+      return recusado(`aresta-autoral-sem-no:${idDeclarado??`${rotuloAutoral(e.from)}>${rotuloAutoral(e.to)}`}`);
     // Vocabulario do navigation vigente: sidewalk/corner/crossing
     // (+ crossing_unmarked legado, recusado sem contrato abaixo).
     // Kind fora dele ('crossingg', 'road', null) caia no ramo da
     // calcada e roteava sem controle de travessia — fail-open.
     if(!['sidewalk','corner','crossing','crossing_unmarked'].includes(e.kind))
-      return recusado(`aresta-autoral-kind-invalido:${e.id??`${e.from}>${e.to}`}:${e.kind}`);
+      return recusado(`aresta-autoral-kind-invalido:${idDeclarado??`${rotuloAutoral(e.from)}>${rotuloAutoral(e.to)}`}:${rotuloAutoral(e.kind)}`);
     // Laco (from===to): ruido geometrico sem efeito de rota, divida do
     // gerador — descarta declarado, nao recusa a fonte (revisao §2.1).
-    if(e.from===e.to){lacosDescartados.push(e.id??`nav:${e.kind}:${e.from}>${e.to}`);continue;}
-    const id=e.id??`nav:${e.kind}:${e.from}>${e.to}`;
+    if(e.from===e.to){
+      lacosDescartados.push(idDeclarado
+        ??`nav:${e.kind}:${rotuloAutoral(e.from)}>${rotuloAutoral(e.to)}`);
+      continue;
+    }
+    const id=idDeclarado??`nav:${e.kind}:${rotuloAutoral(e.from)}>${rotuloAutoral(e.to)}`;
     if(ids.has(id))return recusado(`id-aresta-autoral-colidiu:${id}`);
     ids.add(id);
     const fromPos=nodes.get(e.from).position,toPos=nodes.get(e.to).position;
@@ -122,14 +201,14 @@ export function grafoNPCDaRedeAutoral(ruasDoc,opcoes={}){
       edges.push({...base,
         marking:e.marking??null,classification:e.classification??null,
         signal_group:e.signal_group??null,
-        control:e.control?{...e.control}:null,control_rule:regra.rule,
+        control,control_rule:regra.rule,
         crossing_time_min_s:e.crossing_time_min_s??null,
         ped_phase_min_s:e.ped_phase_min_s??null,
         espera_observacao_s:espera,
         exige_trafego_livre:regra.rule==='gap_acceptance',
         width_m:e.width_m??undefined,width_status:e.width_status??null,
         curb_step_m:e.curb_step_m??null,
-        conflict_lane_ids:Array.isArray(e.conflict_lane_ids)?e.conflict_lane_ids.slice():null});
+        conflict_lane_ids:e.conflict_lane_ids});
     }else{
       // Calcada/esquina/rampa: width_m omitido (nao medido na rede).
       edges.push(base);
@@ -139,8 +218,10 @@ export function grafoNPCDaRedeAutoral(ruasDoc,opcoes={}){
     return recusado(`travessias-sem-contrato:${travessiasSemContrato}`,
       {travessiasPorRegra,lacosDescartados:lacosDescartados.length});
   const grafo={schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',
-    approved:ruasDoc.approved===true,status:ruasDoc.status??'candidate',
-    source_schema:ruasDoc.schema??null,source_id:ruasDoc.id??null,
+    approved:docApproved,
+    status:typeof docStatus==='string'?docStatus:'candidate',
+    source_schema:typeof docSchema==='string'?docSchema:null,
+    source_id:typeof docId==='string'||Number.isFinite(docId)?docId:null,
     nodes:[...nodes.values()],edges,spawns:[]};
   const v=validarGrafoNPC(grafo);
   if(!v.ok)return recusado(`grafo-autoral-invalido:${v.erros[0]}`);
@@ -149,7 +230,7 @@ export function grafoNPCDaRedeAutoral(ruasDoc,opcoes={}){
   const maiorPct=grafo.nodes.length?maior.length/grafo.nodes.length*100:0;
   const resumo={fonte:'rede-autoral',recusada:false,motivo:null,
     nodes:grafo.nodes.length,edges:grafo.edges.length,
-    approved:grafo.approved,status:grafo.status,ruasId:ruasDoc.id??null,
+    approved:grafo.approved,status:grafo.status,ruasId:grafo.source_id,
     componentes:componentes.length,maiorComponente:maior.length,
     maiorComponentePct:arred1(maiorPct),
     travessiasTotal:Object.values(travessiasPorRegra).reduce((a,b)=>a+b,0),
@@ -247,8 +328,13 @@ export function paresSpawnAutoral(graph,maiorComponente,config,quantidade=6){
 // teto de correcao por passo (sem salto vertical >0,3 m/tick) e
 // contadores p/ o resumo declarar correcoes/nulls/cobertura.
 export const TETO_CORRECAO_GROUNDY_MAX_M=2;
+// Leitura protegida campo a campo, uma unica vez (mesma regua de
+// npcRotinas): getter hostil nas opcoes/posicao lancava no update
+// do NPC e getter mutante validava uma celula e amostrava outra.
 export function criarGroundYNPC(amostrador,opcoes={}){
-  let {tetoCorrecaoM=0.3}=opcoes??{};
+  let tetoCorrecaoM=lerCampoAutoral(opcoes,'tetoCorrecaoM');
+  if(tetoCorrecaoM===ILEGIVEL)tetoCorrecaoM=undefined;
+  tetoCorrecaoM??=0.3;
   // Teto NaN envenenava o Y devolvido (NaN); negativo invertia o clamp
   // e o NPC saltava alem da correcao; finito absurdo (1e308) anulava o
   // clamp e o NPC teleportava vertical ate o Y amostrado. Fora do
@@ -259,15 +345,19 @@ export function criarGroundYNPC(amostrador,opcoes={}){
   const stats={ligado:typeof amostrador==='function',correcoes:0,nulls:0,
     consultas:0,cobertura:'setores-residentes',tetoCorrecaoM};
   const groundY=p=>{
-    if(!stats.ligado||!posicaoValida(p))return null;
+    if(!stats.ligado)return null;
+    // Fotografia unica da posicao: a validada e a amostrada/corrigida.
+    const fotoBruta=fotoPosicaoAutoral(p);
+    const foto=fotoBruta&&fotoBruta.every(v=>v!==ILEGIVEL)?fotoBruta:null;
+    if(!foto||!posicaoValida(foto))return null;
     stats.consultas++;
-    const chave=Math.round(p[0])+','+Math.round(p[2]);
+    const chave=Math.round(foto[0])+','+Math.round(foto[2]);
     // Null NÃO entra no cache: fora de cobertura hoje pode ser setor
     // do streaming que ainda não carregou — cachear o null desligava
     // o groundY naquela célula para sempre (até o teto do cache).
     if(!cache.has(chave)){
       let y=null;
-      try{y=amostrador(p[0],p[2]);}catch{y=null;}
+      try{y=amostrador(foto[0],foto[2]);}catch{y=null;}
       // Y amostrado absurdo (malha quebrada) entrava no cache e puxava
       // o NPC 0,3 m/tick para sempre (levitacao sem teto). Fora do
       // dominio de coordenada do grafo = sem cobertura, nao cacheia.
@@ -276,9 +366,9 @@ export function criarGroundYNPC(amostrador,opcoes={}){
       cache.set(chave,y);
     }
     const y=cache.get(chave);
-    const correcao=y-p[1];
+    const correcao=y-foto[1];
     if(Math.abs(correcao)>0.01)stats.correcoes++;
-    return p[1]+Math.max(-tetoCorrecaoM,Math.min(tetoCorrecaoM,correcao));
+    return foto[1]+Math.max(-tetoCorrecaoM,Math.min(tetoCorrecaoM,correcao));
   };
   return {groundY,stats};
 }
@@ -290,21 +380,55 @@ export function criarGroundYNPC(amostrador,opcoes={}){
 // fonte devolve fallback (se dado) com motivo fundido, ou fonte null
 // declarada para o chamador cair para a fonte anterior.
 export function prepararFontePedonalAutoral(opcoes={}){
-  let {ruasDoc=null,ruasFonte=null,config,marcosDoc=null,quantidade=6,
-    fallback=null,groundAmostrador=null}=opcoes??{};
+  // Opcoes lidas campo a campo, uma unica vez e protegidas (mesma
+  // regua de campoPedonal/campoCalcada nos preparadores irmaos):
+  // getter hostil derrubava a decisao inteira com o erro cru,
+  // apagando o campo sao ao lado; ilegivel vale o padrao declarado
+  // dele, explicito invalido segue recusando nomeado rio abaixo.
+  const campoAutoral=(chave,padrao)=>{
+    const valor=lerCampoAutoral(opcoes,chave);
+    return valor===undefined||valor===ILEGIVEL?padrao:valor;
+  };
+  const ruasDoc=campoAutoral('ruasDoc',null);
+  const ruasFonte=campoAutoral('ruasFonte',null);
+  const config=campoAutoral('config',undefined);
+  const marcosDoc=campoAutoral('marcosDoc',null);
+  const quantidade=campoAutoral('quantidade',6);
+  const fallbackBruto=campoAutoral('fallback',null);
+  const groundAmostrador=campoAutoral('groundAmostrador',null);
+  // Fallback fotografado chave a chave: spread cru lancava em
+  // getter hostil de qualquer chave e derrubava a recusa nomeada;
+  // ilegivel vale ausente, revogado vale sem fallback declarado.
+  const copiaProtegida=obj=>{
+    if(!obj||typeof obj!=='object')return null;
+    let chaves;
+    try{chaves=Object.keys(obj);}catch{return null;}
+    const copia={};
+    for(const chave of chaves){
+      const valor=lerCampoAutoral(obj,chave);
+      if(valor!==undefined&&valor!==ILEGIVEL)copia[chave]=valor;
+    }
+    return copia;
+  };
+  const fallback=copiaProtegida(fallbackBruto);
   const recusar=(motivo,resumoExtra={})=>{
     const resumo={fonte:'rede-autoral',recusada:true,motivo,approved:false,...resumoExtra};
     if(fallback)return {...fallback,
       motivo:`npc=autoral recusada (${motivo}); fallback ${fallback.fonte}`,
-      resumo:{...fallback.resumo,autoralRecusada:resumo}};
+      resumo:{...copiaProtegida(fallback.resumo),autoralRecusada:resumo}};
     return {fonte:null,motivo,grafo:null,pares:[],rotinas:null,resumo};
   };
   // Quantidade inválida recusava nada: NaN/0/-1 gerava fonte
   // 'rede-autoral' com 0 pares e o UrbanSimulation quebrava no
   // par indefinido. Fail-closed nomeado, fallback declarado.
+  // Symbol/objeto na interpolacao lancava TypeError cru.
   if(!Number.isInteger(quantidade)||quantidade<1)
-    return recusar(`quantidade-npc-autoral-invalida:${quantidade}`);
-  const adaptado=grafoNPCDaRedeAutoral(ruasDoc,{ruasFonte});
+    return recusar('quantidade-npc-autoral-invalida:'
+      +(typeof quantidade==='number'||typeof quantidade==='string'
+        ?quantidade:typeof quantidade));
+  let adaptado;
+  try{adaptado=grafoNPCDaRedeAutoral(ruasDoc,{ruasFonte});}
+  catch{return recusar('ruas-doc-ilegivel');}
   if(!adaptado.ok)return recusar(adaptado.motivo,adaptado.resumo);
   const {grafo,maiorComponente}=adaptado;
   let graph;

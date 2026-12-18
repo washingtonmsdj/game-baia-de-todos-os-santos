@@ -38,7 +38,11 @@ export function ehVivo(nome) {
 // comando "reproduzível" que não roda a prova nenhuma. Operador de
 // shell (; & | < > ` $) também reprova: encadear `; true` depois do
 // smoke mascararia o exit da prova ao copiar o comando. Env que troca
-// o interpretador (PATH/NODE_*/LD_PRELOAD) idem.
+// o interpretador ou injeta código/config (PATH/NODE_*/LD_*/DYLD_*/
+// GIT_CONFIG_*, mesma régua dos workflows) idem: LD_AUDIT=stub.so e
+// GIT_CONFIG_PARAMETERS=… passavam e o comando copiado carregava
+// código do repo antes do main / trocava filter/hooks do git que o
+// smoke invoca (sonda 18/12).
 export function comandoReproduzivel(comando, arquivo) {
   if (typeof comando !== 'string' || typeof arquivo !== 'string') return false;
   const escapado = arquivo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -49,7 +53,7 @@ export function comandoReproduzivel(comando, arquivo) {
   if (!forma.test(comando)) return false;
   let resto = comando;
   for (let m = /^([A-Za-z_][A-Za-z0-9_]*)=[^\s]+ /.exec(resto); m; m = /^([A-Za-z_][A-Za-z0-9_]*)=[^\s]+ /.exec(resto)) {
-    if (/^(PATH|NODE_.*|LD_PRELOAD|DYLD_.*)$/.test(m[1])) return false;
+    if (/^(PATH|NODE_.*|LD_.*|DYLD_.*|GIT_CONFIG_.*)$/.test(m[1])) return false;
     resto = resto.slice(m[0].length);
   }
   return true;
@@ -123,6 +127,14 @@ export function validarManifesto(manifesto, arquivos, { hoje, conferirOrfas = fa
       if (!Array.isArray(e.precisa) || e.precisa.some((p) => !texto(p))) erros.push(`${e.arquivo}: vigente sem lista "precisa" de textos`);
       if (typeof e.ci !== 'boolean') erros.push(`${e.arquivo}: vigente sem campo ci (boolean)`);
       if (e.ci === false && !texto(e.ci_motivo)) erros.push(`${e.arquivo}: ci=false sem ci_motivo`);
+      // ci=true é cobertura declarada, não intenção: nenhum workflow
+      // executa smoke vivo hoje (validate-runtime.yml só roda check,
+      // agregador e este validador; README: cada vigente ci=false +
+      // motivo). Aceitar ci=true — inclusive plataforma windows num
+      // runner ubuntu — fabricava prova de CI que nunca roda (sonda
+      // 18/12). Ligar um vigente na CI exige o passo no workflow e
+      // atualizar este contrato no mesmo ciclo, não só o manifesto.
+      if (e.ci === true) erros.push(`${e.arquivo}: ci=true sem workflow que execute o smoke (nenhum workflow roda smoke vivo; declare ci=false + ci_motivo ou ligue na CI e atualize o validador)`);
       if (!e.ultima_execucao) erros.push(`${e.arquivo}: vigente sem ultima_execucao (use "desconhecida" declarada, não invente data)`);
       if (!e.revisar_em) erros.push(`${e.arquivo}: vigente sem revisar_em`);
       // Porta tem de ser porta: "abc"/99999/5173.5 passava e a colisão

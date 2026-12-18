@@ -23,6 +23,22 @@ export function rotuloValorSeguro(valor) {
   return typeof valor;
 }
 
+// Escape de HTML (SSOT boot/ajuda/pausa/creditos): cada
+// superficie tinha sua copia String(valor ?? '') e valor
+// ilegivel (Object.create(null), toString que lanca) derrubava
+// o render inteiro em vez de valer ausente declarado; objeto/
+// Symbol viravam '[object Object]'/'Symbol(x)' na tela. So
+// texto/numero/booleano/bigint ecoam escapados; o resto vale
+// '' declarado, nunca uma segunda excecao no render.
+export function escaparHtml(valor) {
+  const texto = typeof valor === 'string' ? valor
+    : (typeof valor === 'number' || typeof valor === 'boolean'
+      || typeof valor === 'bigint') ? String(valor) : '';
+  return texto
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
 export function mensagemDeErro(error) {
   try {
     const bruto = error?.message ?? error;

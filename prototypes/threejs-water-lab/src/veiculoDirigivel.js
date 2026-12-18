@@ -7,6 +7,9 @@ import {criarRaycastRapier,resolverSegmentoCamera,posicaoSegmentoChase,passoDist
 import {criarDetectorAtropelamento,passoDetectorAtropelamento,snapshotDetectorAtropelamento,contatoCarroPedestre} from './batidaPedestreCore.js';
 import {apoiarVeiculo,suavizarGrounding} from './veiculoGroundingCore.js';
 import {normalizarRumo} from './avatarAnimCore.js';
+import {spawnVeiculoDoDado} from './roadNetwork.js';
+import {CAMPO_ILEGIVEL,campoEvento,impedirEvento,
+  ligarOuvinte,desligarOuvinte} from './dialogoFoco.js';
 
 // Veículo dirigível mínimo do slice urbano (experimental, opt-in ?vehicle=1).
 // Spawn vindo do dado: road-network.json (spawns.vehicle, gerado pelo
@@ -35,17 +38,31 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   let disposed=false;
   const interacaoPermitida=()=>{if(disposed)return false;try{return podeInteragirFn?podeInteragirFn()===true:false;}catch{return false;}};
   function definirPodeInteragir(fn){podeInteragirFn=typeof fn==='function'?fn:null;return interacaoPermitida();}
-  // Sampler que lanca (setor malformado) ou nao-funcao = sem chao
-  // provado (null), mesma semantica que passoVeiculo/apoiarVeiculo ja
+  // Sampler que lanca (setor malformado), nao-funcao ou devolve
+  // altura invalida (NaN/texto/absurda do dado) = sem chao provado
+  // (null), mesma semantica que passoVeiculo/apoiarVeiculo ja
   // aplicam: spawn cai no Y do dado/rota, saida no Y do carro e
-  // restore no fallback declarado — antes os tres lancavam e
-  // derrubavam criacao/saida/restore com excecao opaca.
+  // restore no fallback declarado — antes lancava e derrubava
+  // criacao/saida/restore com excecao opaca, e o retorno quebrado
+  // (so o null era tratado) derrubava a criacao no criarVeiculo.
   const amostrarChao=(x,z)=>{
-    try{return typeof sampleGround==='function'?sampleGround(x,z):null;}
+    try{const y=typeof sampleGround==='function'?sampleGround(x,z):null;
+      return Number.isFinite(y)&&Math.abs(y)<=VEICULO_LIMITES.alturaMaxM
+        ?y:null;}
     catch{return null;}
   };
   const route=simulation.routes.find(r=>r.id==='chile')||simulation.routes[0];
-  const dado=roadNetwork?.resumo?.loaded?roadNetwork.resumo.vehicleSpawn:null;
+  // Spawn do dado so vale pela regua do produtor (spawnVeiculoDoDado,
+  // SSOT): o adaptador lia o resumo cru — loaded 'false' coagido
+  // ligava o spawn, position ausente/curta/absurda e getter hostil
+  // lancavam na criacao (ou spawn com undefined no snapshot) em vez
+  // de cair na projecao declarada da rota chile. loaded so vale
+  // booleano true, mesma regua das demais fronteiras.
+  const lerResumo=(obj,campo)=>{try{return obj?.[campo];}catch{return undefined;}};
+  const resumoRede=lerResumo(roadNetwork,'resumo');
+  const dado=lerResumo(resumoRede,'loaded')===true
+    ?spawnVeiculoDoDado({spawns:{vehicle:lerResumo(resumoRede,'vehicleSpawn')}})
+    :null;
   let spawn,spawnSource,spawnEdge=null,spawnLane=null;
   if(dado) {
     const groundY=amostrarChao(dado.position[0],dado.position[2]);
@@ -334,28 +351,61 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     // botao do HUD focado retem Space/Enter (ativacao nativa; o
     // preventDefault daqui roubava o clique por teclado e ligava o
     // freio de mao). WASD/setas com botao focado seguem dirigindo.
-    if(e.ctrlKey||e.metaKey||e.altKey)return;
-    const alvo=e.target;
-    if(alvo&&(alvo.isContentEditable
-      ||['INPUT','SELECT','TEXTAREA'].includes(alvo.tagName)))return;
-    if(alvo?.tagName==='BUTTON'&&['Space','Enter'].includes(e.code))return;
-    if(e.code==='KeyE'&&!e.repeat&&interacaoPermitida()){
-      if(state.ocupado)sairVeiculo();else entrarVeiculo();
+    // Fronteira de evento (SSOT dialogoFoco, mesma regua do
+    // jogador): campo ilegivel nao derruba o handler global nem
+    // inventa comando, e flag coagida ('false' truthy) nao bloqueia
+    // a tecla sa. Modificador/alvo ilegivel bloqueia fail-closed
+    // (nao prova que nao e atalho/campo do menu); codigo so texto
+    // entra no conjunto; repeat ilegivel nao prova primeiro aperto
+    // do E (nao alterna entrar/sair).
+    const modificadores=['ctrlKey','metaKey','altKey']
+      .map(campo=>campoEvento(e,campo));
+    if(modificadores.some(v=>v===CAMPO_ILEGIVEL||v===true))return;
+    const alvo=campoEvento(e,'target');
+    if(alvo===CAMPO_ILEGIVEL)return;
+    let tag=null;
+    if(alvo){
+      const editavel=campoEvento(alvo,'isContentEditable');
+      tag=campoEvento(alvo,'tagName');
+      if(editavel===CAMPO_ILEGIVEL||tag===CAMPO_ILEGIVEL
+        ||editavel===true
+        ||['INPUT','SELECT','TEXTAREA'].includes(tag))return;
     }
-    if(state.ocupado&&['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
-    if(interacaoPermitida())keys.add(e.code);
+    const codigo=campoEvento(e,'code');
+    if(typeof codigo!=='string')return;
+    if(tag==='BUTTON'&&['Space','Enter'].includes(codigo))return;
+    if(codigo==='KeyE'&&interacaoPermitida()){
+      const repeat=campoEvento(e,'repeat');
+      if(repeat!==CAMPO_ILEGIVEL&&repeat!==true){
+        if(state.ocupado)sairVeiculo();else entrarVeiculo();
+      }
+    }
+    if(state.ocupado&&['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(codigo))impedirEvento(e);
+    if(interacaoPermitida())keys.add(codigo);
   };
-  const aoKeyUp=e=>{if(!disposed)keys.delete(e.code);};
+  const aoKeyUp=e=>{
+    if(disposed)return;
+    const codigo=campoEvento(e,'code');
+    // Soltura ilegivel limpa tudo: tecla presa aceleraria p/ sempre.
+    if(typeof codigo==='string')keys.delete(codigo);
+    else keys.clear();
+  };
   const aoBlur=()=>keys.clear();
-  addEventListener('keydown',aoKeyDown);
-  addEventListener('keyup',aoKeyUp);
-  addEventListener('blur',aoBlur);
+  // Registro pela mesma regua: ouvinte global/documento hostil ou
+  // quebrado vale sem aquele ouvinte declarado, nao derruba a
+  // criacao; documento capturado p/ remover do mesmo alvo.
+  const documentoBruto=campoEvento(globalThis,'document');
+  const documento=documentoBruto
+    &&(typeof documentoBruto==='object'
+      ||typeof documentoBruto==='function')?documentoBruto:null;
+  ligarOuvinte(globalThis,'keydown',aoKeyDown);
+  ligarOuvinte(globalThis,'keyup',aoKeyUp);
+  ligarOuvinte(globalThis,'blur',aoBlur);
   // Trocar de aba nao dispara blur da janela e o keyup da tecla solta
   // fora nunca chega: sem limpar na visibilidade (como o jogador ja
   // faz), voltar p/ a aba encontrava o W preso e o carro acelerava
-  // sozinho. Documento capturado p/ remover do mesmo alvo no dispose.
-  const documento=globalThis.document;
-  documento?.addEventListener?.('visibilitychange',aoBlur);
+  // sozinho.
+  ligarOuvinte(documento,'visibilitychange',aoBlur);
 
   function update(dt) {
     if(disposed||!state.ocupado)return;
@@ -517,10 +567,10 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   }
   function dispose() {
     if(disposed)return;disposed=true;
-    removeEventListener('keydown',aoKeyDown);
-    removeEventListener('keyup',aoKeyUp);
-    removeEventListener('blur',aoBlur);
-    documento?.removeEventListener?.('visibilitychange',aoBlur);
+    desligarOuvinte(globalThis,'keydown',aoKeyDown);
+    desligarOuvinte(globalThis,'keyup',aoKeyUp);
+    desligarOuvinte(globalThis,'blur',aoBlur);
+    desligarOuvinte(documento,'visibilitychange',aoBlur);
     keys.clear();batidaPendente=null;
     // NPC nao pode seguir cedendo p/ um carro que nao existe mais.
     if(state.ocupado)simulation.definirVeiculoJogador?.(null);

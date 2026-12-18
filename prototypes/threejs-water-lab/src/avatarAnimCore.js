@@ -42,12 +42,27 @@ const ema = (atual, alvo, dt, tau) => {
   const t = Number.isFinite(tau) && tau > 0 ? tau : 0.001;
   return finito(atual, alvo) + (alvo - finito(atual, alvo)) * (1 - Math.exp(-dt / t));
 };
+// Leitura/escrita protegidas campo a campo, uma única vez por campo
+// — mesma régua dos núcleos irmãos de câmera: getter hostil em
+// opções/parâmetros/estado derrubava o passo inteiro, estado
+// null/primitivo lançava na leitura e estado congelado na escrita.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+const escrever = (obj, campo, valor) => {
+  try { obj[campo] = valor; } catch { /* estado só-leitura: saída vale */ }
+};
 
 // Parâmetros inválidos (velAndar 0, rampa invertida, amplitude
 // absurda) geravam juntas NaN ou ângulos de 1e308 no avatar: faixa
 // + padrão declarado, igual ao cameraChaseCore/cameraMiraCore.
 function parametrosValidos(parametros = {}) {
-  const bruto = { ...PARAMETROS_ANIM_AVATAR, ...(parametros ?? {}) };
+  const bruto = {};
+  for (const chave of Object.keys(PARAMETROS_ANIM_AVATAR)) {
+    const valor = ler(parametros, chave);
+    bruto[chave] = valor === undefined
+      ? PARAMETROS_ANIM_AVATAR[chave] : valor;
+  }
   const faixa = (chave, lo, hi) =>
     clamp(finito(bruto[chave], PARAMETROS_ANIM_AVATAR[chave]), lo, hi);
   const P = {
@@ -105,8 +120,10 @@ export function atualizarRumo(rumoAtual, yawForcado, dt, taxaMax = PARAMETROS_AN
 // pessoa também (strafe estilo GTA); parado sem mirar mantém o rumo,
 // salvo avatarSegueCameraParado (decisão de leitura, flag barata).
 export function decidirYawForcado(opcoes = {}) {
-  const { miraBlend = 0, yawCamera = 0, velocidade = 0,
-    avatarSegueCameraParado = false } = opcoes ?? {}; // null = padrão
+  const miraBlend = ler(opcoes, 'miraBlend') ?? 0;
+  const yawCamera = ler(opcoes, 'yawCamera') ?? 0;
+  const velocidade = ler(opcoes, 'velocidade') ?? 0;
+  const avatarSegueCameraParado = ler(opcoes, 'avatarSegueCameraParado') ?? false;
   // 'false' (URL/save) é truthy: só booleano de verdade segue parado,
   // e número coagido não finge mira/marcha. Yaw coagido idem: true
   // virava rumo de 1 rad no adaptador (true + π) e '1'/objeto/NaN
@@ -125,11 +142,13 @@ export function decidirYawForcado(opcoes = {}) {
 // a marcha desliga e o corpo fica vertical,
 // como a cápsula atual; veículo nem chama (avatar invisível).
 export function passoAnimacaoAvatar(estado, opcoes = {}) {
-  const { dt, velocidade = 0, grounded: groundedBruto = true,
-    velocityY = 0, miraBlend = 0, modoAgua = null,
-    parametros = {} } = opcoes ?? {}; // null = padrão
-  let grounded = groundedBruto;
-  const P = parametrosValidos(parametros);
+  const dt = ler(opcoes, 'dt');
+  const velocidade = ler(opcoes, 'velocidade') ?? 0;
+  let grounded = ler(opcoes, 'grounded') ?? true;
+  const velocityY = ler(opcoes, 'velocityY') ?? 0;
+  const miraBlend = ler(opcoes, 'miraBlend') ?? 0;
+  const modoAgua = ler(opcoes, 'modoAgua') ?? null;
+  const P = parametrosValidos(ler(opcoes, 'parametros') ?? {});
   // Estado envenenado não pode envenenar a pose para sempre: fase NaN
   // parado nunca avançava (só anda quem soma fase) e 0 × NaN punha
   // todas as juntas em NaN; fase/tempo absurdos transbordavam o seno.
@@ -137,13 +156,19 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
   // produz (wrap de 1000, blends 0..1) — caminho válido inalterado.
   const cicloSaneado = (v) => (Number.isFinite(v)
     ? ((v % 1000) + 1000) % 1000 : 0);
-  estado.fase = cicloSaneado(estado.fase);
-  estado.tempo = cicloSaneado(estado.tempo);
-  estado.amplitude = clamp(finito(estado.amplitude, 0), 0, 1);
-  estado.ar = clamp(finito(estado.ar, 0), 0, 1);
-  estado.mira = clamp(finito(estado.mira, 0), 0, 1);
-  estado.pouso = clamp(finito(estado.pouso, 0), 0, 1);
-  estado.groundedAnterior = estado.groundedAnterior === true;
+  const local = {
+    fase: cicloSaneado(ler(estado, 'fase')),
+    tempo: cicloSaneado(ler(estado, 'tempo')),
+    amplitude: clamp(finito(ler(estado, 'amplitude'), 0), 0, 1),
+    ar: clamp(finito(ler(estado, 'ar'), 0), 0, 1),
+    mira: clamp(finito(ler(estado, 'mira'), 0), 0, 1),
+    pouso: clamp(finito(ler(estado, 'pouso'), 0), 0, 1),
+    // Neutro declarado é groundedAnterior: true (criarEstado): campo
+    // ausente/ilegível/coagido ('false') valia false e o 1º quadro
+    // grounded disparava pouso espúrio (joelho 0,40 rad, dip −5 cm)
+    // sem queda nenhuma. Só false de verdade prova o ar anterior.
+    groundedAnterior: ler(estado, 'groundedAnterior') !== false,
+  };
   const passo = clamp(finito(dt, 0), 0, 0.25);
   const vel = clamp(Math.abs(finito(velocidade, 0)), 0, 12);
   const vy = clamp(finito(velocityY, 0), -30, 30);
@@ -156,33 +181,33 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
 
   if (passo > 0) {
     // Wrap: sessão longa não perde precisão do seno (respiração/fase).
-    estado.tempo = (finito(estado.tempo, 0) + passo) % 1000;
+    local.tempo = (finito(local.tempo, 0) + passo) % 1000;
     // Pouso: flexão rápida de joelhos (≤0,15 s), sem duplicar o dip
     // que já existe no bob da câmera.
-    if (grounded && !estado.groundedAnterior) estado.pouso = 1;
-    estado.groundedAnterior = grounded;
-    estado.pouso = Math.max(0, estado.pouso - passo / 0.15);
+    if (grounded && !local.groundedAnterior) local.pouso = 1;
+    local.groundedAnterior = grounded;
+    local.pouso = Math.max(0, local.pouso - passo / 0.15);
 
     const fatorCorrida = suave((vel - P.velAndar) / (P.velCorrer - P.velAndar));
     const comprimentoBruto = lerp(P.passoAndar, P.passoCorrer, fatorCorrida);
     const comprimentoPasso = Number.isFinite(comprimentoBruto) && comprimentoBruto > 0.05
       ? comprimentoBruto : PARAMETROS_ANIM_AVATAR.passoAndar;
     if (grounded && !naAgua && vel > 0.05) {
-      estado.fase = (finito(estado.fase, 0) + (vel * passo) / comprimentoPasso) % 1000;
+      local.fase = (finito(local.fase, 0) + (vel * passo) / comprimentoPasso) % 1000;
     }
 
     const ampAlvo = grounded && !naAgua ? suave(vel / P.velAndar) : 0;
-    estado.amplitude = ema(estado.amplitude, ampAlvo, passo, P.tauAmplitude);
-    if (ampAlvo === 0 && estado.amplitude < 0.003) estado.amplitude = 0;
-    estado.ar = ema(estado.ar, grounded || naAgua ? 0 : 1, passo, P.tauAr);
-    estado.mira = ema(estado.mira, clamp(finito(miraBlend, 0), 0, 1), passo, P.tauMira);
+    local.amplitude = ema(local.amplitude, ampAlvo, passo, P.tauAmplitude);
+    if (ampAlvo === 0 && local.amplitude < 0.003) local.amplitude = 0;
+    local.ar = ema(local.ar, grounded || naAgua ? 0 : 1, passo, P.tauAr);
+    local.mira = ema(local.mira, clamp(finito(miraBlend, 0), 0, 1), passo, P.tauMira);
   }
 
   const fatorCorrida = suave((vel - P.velAndar) / (P.velCorrer - P.velAndar));
-  const amp = estado.amplitude * lerp(1, P.fatorMarchaMira, estado.mira);
+  const amp = local.amplitude * lerp(1, P.fatorMarchaMira, local.mira);
   const ampPerna = lerp(P.ampPernaAndar, P.ampPernaCorrer, fatorCorrida) * amp;
   const ampBraco = lerp(P.ampBracoAndar, P.ampBracoCorrer, fatorCorrida) * amp;
-  const ciclo = estado.fase * Math.PI * 2;
+  const ciclo = local.fase * Math.PI * 2;
   const seno = Math.sin(ciclo);
 
   // Marcha: pernas em anti-fase, joelho dobra no balanço (quando a
@@ -196,18 +221,18 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
   let cotoveloE = 0.25 + 0.35 * amp + 0.2 * amp * Math.max(0, -seno);
   let cotoveloD = 0.25 + 0.35 * amp + 0.2 * amp * Math.max(0, seno);
   let quadrilY = -Math.abs(Math.cos(ciclo)) * lerp(P.bobAndar, P.bobCorrer, fatorCorrida) * amp;
-  let troncoPitch = P.troncoCorrer * fatorCorrida * estado.amplitude
-    + P.respiracaoAmp * Math.sin(estado.tempo * P.respiracaoHz * Math.PI * 2)
-      * (1 - estado.amplitude);
+  let troncoPitch = P.troncoCorrer * fatorCorrida * local.amplitude
+    + P.respiracaoAmp * Math.sin(local.tempo * P.respiracaoHz * Math.PI * 2)
+      * (1 - local.amplitude);
   let troncoYaw = 0.08 * amp * seno;
   let cabecaPitch = -0.5 * troncoPitch; // cabeça compensa metade do tronco
   let inclinacaoLateral = 0.04 * amp * Math.cos(ciclo);
 
   // Ar: subindo recolhe pernas e abre braços; caindo estende as
   // pernas preparando o pouso. Transição por velocityY suave.
-  if (estado.ar > 0) {
+  if (local.ar > 0) {
     const subindo = suave((vy + 1) / 3); // vy>2 cheio, vy<−1 queda cheia
-    const a = estado.ar;
+    const a = local.ar;
     quadrilE = lerp(quadrilE, lerp(-0.25, 0.7, subindo), a);
     quadrilD = lerp(quadrilD, lerp(0.15, 0.45, subindo), a);
     joelhoE = lerp(joelhoE, lerp(0.15, 1.1, subindo), a);
@@ -222,8 +247,8 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
 
   // Mira: braços à frente na altura do peito (pose de "segurando
   // algo", sem objeto), tronco alinhado ao rumo forçado, base aberta.
-  if (estado.mira > 0) {
-    const m = estado.mira;
+  if (local.mira > 0) {
+    const m = local.mira;
     ombroE = lerp(ombroE, 1.3, m);
     ombroD = lerp(ombroD, 1.3, m);
     cotoveloE = lerp(cotoveloE, 0.35, m);
@@ -234,20 +259,22 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
   }
 
   // Pouso: dip curto de joelhos/quadril.
-  if (estado.pouso > 0) {
-    joelhoE += 0.45 * estado.pouso;
-    joelhoD += 0.45 * estado.pouso;
-    quadrilY -= 0.06 * estado.pouso;
+  if (local.pouso > 0) {
+    joelhoE += 0.45 * local.pouso;
+    joelhoD += 0.45 * local.pouso;
+    quadrilY -= 0.06 * local.pouso;
   }
 
-  const estadoNome = estado.ar > 0.5 ? 'ar'
-    : estado.mira > 0.5 ? 'mira'
-    : vel > (P.velAndar + P.velCorrer) / 2 && estado.amplitude > 0.5 ? 'correr'
-    : estado.amplitude > 0.15 ? 'andar' : 'idle';
+  const estadoNome = local.ar > 0.5 ? 'ar'
+    : local.mira > 0.5 ? 'mira'
+    : vel > (P.velAndar + P.velCorrer) / 2 && local.amplitude > 0.5 ? 'correr'
+    : local.amplitude > 0.15 ? 'andar' : 'idle';
 
+  for (const campo of ['fase', 'tempo', 'amplitude', 'ar', 'mira',
+    'pouso', 'groundedAnterior']) escrever(estado, campo, local[campo]);
   return {
-    fase: estado.fase, estado: estadoNome, velocidade: vel,
-    amplitude: estado.amplitude, mira: estado.mira, ar: estado.ar,
+    fase: local.fase, estado: estadoNome, velocidade: vel,
+    amplitude: local.amplitude, mira: local.mira, ar: local.ar,
     quadrilY, troncoPitch, troncoYaw, cabecaPitch, inclinacaoLateral,
     ombroE, ombroD, cotoveloE, cotoveloD,
     quadrilE, quadrilD, joelhoE, joelhoD,
@@ -255,12 +282,20 @@ export function passoAnimacaoAvatar(estado, opcoes = {}) {
 }
 
 export function snapshotAnimacaoAvatar(pose, rumoGraus = 0, meshes = 0) {
+  // Snapshot é o que HUD/log serializam: estado fora do vocabulário
+  // do núcleo (objeto/typo), meshes coagido/negativo e velocidade/
+  // fase absurdas vazavam crus — mesma régua de saneamento do passo.
+  const estado = ler(pose, 'estado');
+  const fase = ler(pose, 'fase');
   return {
     rumoGraus: Math.round(normalizarRumo(
       finito(rumoGraus, 0) * Math.PI / 180) * 1800 / Math.PI) / 10,
-    velocidade: Math.round(pose.velocidade * 100) / 100,
-    estado: pose.estado,
-    fase: Math.round(pose.fase * 1000) / 1000,
-    meshes,
+    velocidade: Math.round(clamp(finito(ler(pose, 'velocidade'), 0), 0, 12) * 100) / 100,
+    estado: ['ar', 'mira', 'correr', 'andar', 'idle'].includes(estado)
+      ? estado : 'idle',
+    fase: Math.round((Number.isFinite(fase)
+      ? ((fase % 1000) + 1000) % 1000 : 0) * 1000) / 1000,
+    meshes: Number.isSafeInteger(meshes) && meshes >= 0 && meshes <= 1e9
+      ? meshes : 0,
   };
 }

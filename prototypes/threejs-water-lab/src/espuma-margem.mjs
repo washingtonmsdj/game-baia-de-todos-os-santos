@@ -8,9 +8,32 @@
 // A geometria do halo define a faixa da margem; o shader modula
 // alpha/cor pelo padrão+pulsos do núcleo (espuma-core.mjs).
 import {
-  CANDIDATE_SHORE_FOAM, shoreFoamIntensity, shoreFoamQuality,
-  validateShoreFoam,
+  CANDIDATE_SHORE_FOAM, fotografarConfigEspuma, shoreFoamIntensity,
+  shoreFoamQuality, validateShoreFoam,
 } from './espuma-core.mjs';
+
+// Leitura protegida campo a campo, uma única vez (mesma régua dos
+// núcleos da água): getter hostil/mutante na cena, no material ou
+// nas opções derrubava a coleta/apply inteiros — inclusive o mesh
+// são ao lado — e nome Symbol lançava na interpolação. Campo
+// ilegível vale ausente/sem prova declarada, sem apagar o são.
+export const CAMPO_ILEGIVEL_ESPUMA = Symbol('campo-ilegivel-espuma');
+export const lerCampoEspuma = (obj, chave) => {
+  try { return obj?.[chave]; } catch { return CAMPO_ILEGIVEL_ESPUMA; }
+};
+const campo = (obj, chave, padrao) => {
+  const valor = lerCampoEspuma(obj, chave);
+  return valor === undefined || valor === CAMPO_ILEGIVEL_ESPUMA
+    ? padrao : valor;
+};
+// Só texto vale nome; ilegível/não-texto vale '' (sem nome declarado).
+export const nomeObjetoEspuma = (obj) => {
+  const nome = lerCampoEspuma(obj, 'name');
+  return typeof nome === 'string' ? nome : '';
+};
+const escrever = (obj, chave, valor) => {
+  try { obj[chave] = valor; return true; } catch { return false; }
+};
 
 const norm = (text) => String(text ?? '')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -24,10 +47,15 @@ const hasToken = (text) => FOAM_TOKENS.some((t) => norm(text).includes(t));
 // Material que aceita a injeção: padrão do GLB (Standard), Lambert/
 // Phong e Basic (halo costuma ser Basic/transparent). ShaderMaterial
 // fica fora — shader próprio não tem os chunks que substituímos.
+// Só `true` de verdade prova o tipo (o Three grava booleano): flag
+// coagida ('false'/1 de dado/manual) coletava material sem os
+// chunks como cobertura de espuma — injeção no-op e snapshot
+// fingindo halo. Mesma régua em materialRecebeCausticas.
 export function materialRecebeEspuma(material) {
-  return Boolean(material && (material.isMeshStandardMaterial
-    || material.isMeshLambertMaterial || material.isMeshPhongMaterial
-    || material.isMeshBasicMaterial));
+  if (!material || typeof material !== 'object') return false;
+  return ['isMeshStandardMaterial', 'isMeshLambertMaterial',
+    'isMeshPhongMaterial', 'isMeshBasicMaterial']
+    .some((chave) => lerCampoEspuma(material, chave) === true);
 }
 
 // Régua única "o que a câmera principal de fato desenha"
@@ -54,14 +82,24 @@ export function objetoDesenha(object) {
   // ausente como cobertura. Sem layers declarado vale o padrão do
   // Three (layer 0); acesso/conversão que lança (getter/BigInt)
   // também não é prova de desenho. 1,5/'1' têm o bit e desenham.
-  try {
-    if (object.layers !== undefined
-      && ((object.layers?.mask | 0) & 1) === 0) return false;
-  } catch { return false; }
+  const layers = lerCampoEspuma(object, 'layers');
+  if (layers === CAMPO_ILEGIVEL_ESPUMA) return false;
+  if (layers !== undefined) {
+    const mask = lerCampoEspuma(layers, 'mask');
+    try {
+      if (mask === CAMPO_ILEGIVEL_ESPUMA || ((mask | 0) & 1) === 0) {
+        return false;
+      }
+    } catch { return false; }
+  }
   const vistos = new Set();
-  for (let node = object; node && !vistos.has(node); node = node.parent) {
+  for (let node = object; node && !vistos.has(node);) {
     vistos.add(node);
-    if (node.visible === false) return false;
+    const visible = lerCampoEspuma(node, 'visible');
+    if (visible === CAMPO_ILEGIVEL_ESPUMA || visible === false) return false;
+    const parent = lerCampoEspuma(node, 'parent');
+    if (parent === CAMPO_ILEGIVEL_ESPUMA) return false;
+    node = parent;
   }
   return true;
 }
@@ -105,78 +143,101 @@ export function objetoDesenha(object) {
 // destino unitário com equação Add/Max/ReverseSubtract
 // (100/104/102) devolve o fundo intacto p/ qualquer
 // cor/opacidade; Min/Subtract (103/101) pintam e desenham.
-const blendingCustomIdentidade = (material) => {
-  if (material.blending !== 5
-    || !(material.blendEquation === 100
-      || material.blendEquation === 104
-      || material.blendEquation === 102)) return false;
-  const alphaZero = material.opacity === 0;
-  const corConstante = material.blendColor;
-  const constantePreta = corConstante?.r === 0
-    && corConstante?.g === 0 && corConstante?.b === 0;
-  const constanteBranca = corConstante?.r === 1
-    && corConstante?.g === 1 && corConstante?.b === 1;
-  const fonteZerada = material.blendSrc === 200 // ZeroFactor
-    || (material.blendSrc === 213 && material.blendAlpha === 0)
-    || (material.blendSrc === 214 && material.blendAlpha === 1)
-    || (material.blendSrc === 211 && constantePreta)
-    || (material.blendSrc === 212 && constanteBranca)
+const blendingCustomIdentidade = (m) => {
+  if (m.blending !== 5
+    || !(m.blendEquation === 100
+      || m.blendEquation === 104
+      || m.blendEquation === 102)) return false;
+  const alphaZero = m.opacity === 0;
+  const constantePreta = m.blendColorR === 0
+    && m.blendColorG === 0 && m.blendColorB === 0;
+  const constanteBranca = m.blendColorR === 1
+    && m.blendColorG === 1 && m.blendColorB === 1;
+  const fonteZerada = m.blendSrc === 200 // ZeroFactor
+    || (m.blendSrc === 213 && m.blendAlpha === 0)
+    || (m.blendSrc === 214 && m.blendAlpha === 1)
+    || (m.blendSrc === 211 && constantePreta)
+    || (m.blendSrc === 212 && constanteBranca)
     || (alphaZero
-      && (material.blendSrc === 204 // SrcAlphaFactor
-        || material.blendSrc === 210 // SrcAlphaSaturateFactor
-        || (material.premultipliedAlpha
-          && (material.blendSrc === 201 // OneFactor
-            || material.blendSrc === 202)))); // SrcColorFactor
-  const destinoUnitario = material.blendDst === 201 // OneFactor
-    || (material.blendDst === 213 && material.blendAlpha === 1)
-    || (material.blendDst === 214 && material.blendAlpha === 0)
-    || (material.blendDst === 211 && constanteBranca)
-    || (material.blendDst === 212 && constantePreta)
-    || (alphaZero && material.blendDst === 205); // OneMinusSrcAlphaFactor
+      && (m.blendSrc === 204 // SrcAlphaFactor
+        || m.blendSrc === 210 // SrcAlphaSaturateFactor
+        || (m.premultipliedAlpha
+          && (m.blendSrc === 201 // OneFactor
+            || m.blendSrc === 202)))); // SrcColorFactor
+  const destinoUnitario = m.blendDst === 201 // OneFactor
+    || (m.blendDst === 213 && m.blendAlpha === 1)
+    || (m.blendDst === 214 && m.blendAlpha === 0)
+    || (m.blendDst === 211 && constanteBranca)
+    || (m.blendDst === 212 && constantePreta)
+    || (alphaZero && m.blendDst === 205); // OneMinusSrcAlphaFactor
   return fonteZerada && destinoUnitario;
 };
 // Stencil ligado que nunca passa (ver acima): máscara GLuint
 // (ToUint32) só vale nos 8 bits do buffer, ref GLint clampado a
 // eles. Acesso/conversão que lança (getter/BigInt) também não é
 // prova de desenho.
-const stencilNuncaPassa = (material) => {
-  if (!material.stencilWrite) return false;
-  if (material.stencilFunc === 512) return true; // NeverStencilFunc
-  if (!(material.stencilFunc === 513 // LessStencilFunc
-    || material.stencilFunc === 516 // GreaterStencilFunc
-    || material.stencilFunc === 517)) return false; // NotEqualStencilFunc
+const stencilNuncaPassa = (m) => {
+  if (!m.stencilWrite) return false;
+  if (m.stencilFunc === 512) return true; // NeverStencilFunc
+  if (!(m.stencilFunc === 513 // LessStencilFunc
+    || m.stencilFunc === 516 // GreaterStencilFunc
+    || m.stencilFunc === 517)) return false; // NotEqualStencilFunc
   let mascaraUtil = 0, refMascarado = 0;
   try {
-    const mascara = material.stencilFuncMask >>> 0;
+    const mascara = m.stencilFuncMask >>> 0;
     mascaraUtil = mascara & 0xff;
-    const ref = Math.min(0xff, Math.max(0, material.stencilRef | 0));
+    const ref = Math.min(0xff, Math.max(0, m.stencilRef | 0));
     refMascarado = ref & mascara;
   } catch { return true; }
-  if (material.stencilFunc === 516) return refMascarado === 0;
-  if (material.stencilFunc === 513) return refMascarado >= mascaraUtil;
+  if (m.stencilFunc === 516) return refMascarado === 0;
+  if (m.stencilFunc === 513) return refMascarado >= mascaraUtil;
   return mascaraUtil === 0;
 };
-export const materialDesenha = (material) => (material.visible === undefined
-    || Boolean(material.visible))
-  && (material.colorWrite === undefined || Boolean(material.colorWrite))
-  && !(material.depthFunc === 0
-    && (material.depthTest === undefined || Boolean(material.depthTest)))
-  && !stencilNuncaPassa(material)
-  && !(material.alphaHash && material.opacity !== undefined
-    && material.opacity < 1e-6
-    && (material.isMeshBasicMaterial || material.isMeshLambertMaterial
-      || material.isMeshMatcapMaterial || material.isMeshPhongMaterial
-      || material.isMeshStandardMaterial || material.isMeshToonMaterial))
-  && !(material.alphaTest > 0
-    && (material.opacity ?? 1) < material.alphaTest)
-  && !(material.blending !== 0
-    && material.opacity !== undefined && !(material.opacity > 0)
-    && ((material.transparent !== false
-        && material.transparent !== undefined)
-      || material.blending === 2
-      || (material.premultipliedAlpha
-        && (material.blending === 3 || material.blending === 4))))
-  && !blendingCustomIdentidade(material);
+// Fotografia única do material: cada campo lido uma vez e
+// protegido; ilegível não é prova de desenho.
+export const materialDesenha = (material) => {
+  if (!material || typeof material !== 'object') return false;
+  const chaves = ['visible', 'colorWrite', 'depthFunc', 'depthTest',
+    'stencilWrite', 'stencilFunc', 'stencilFuncMask', 'stencilRef',
+    'alphaHash', 'opacity', 'isMeshBasicMaterial',
+    'isMeshLambertMaterial', 'isMeshMatcapMaterial',
+    'isMeshPhongMaterial', 'isMeshStandardMaterial',
+    'isMeshToonMaterial', 'alphaTest', 'blending', 'transparent',
+    'premultipliedAlpha', 'blendEquation', 'blendSrc', 'blendAlpha',
+    'blendDst', 'blendColor'];
+  const m = {};
+  for (const chave of chaves) {
+    const valor = lerCampoEspuma(material, chave);
+    if (valor === CAMPO_ILEGIVEL_ESPUMA) return false;
+    m[chave] = valor;
+  }
+  for (const [campoCor, chave] of [['blendColorR', 'r'],
+    ['blendColorG', 'g'], ['blendColorB', 'b']]) {
+    const valor = lerCampoEspuma(m.blendColor, chave);
+    if (valor === CAMPO_ILEGIVEL_ESPUMA) return false;
+    m[campoCor] = valor;
+  }
+  return (m.visible === undefined || Boolean(m.visible))
+    && (m.colorWrite === undefined || Boolean(m.colorWrite))
+    && !(m.depthFunc === 0
+      && (m.depthTest === undefined || Boolean(m.depthTest)))
+    && !stencilNuncaPassa(m)
+    && !(m.alphaHash && m.opacity !== undefined
+      && m.opacity < 1e-6
+      && (m.isMeshBasicMaterial || m.isMeshLambertMaterial
+        || m.isMeshMatcapMaterial || m.isMeshPhongMaterial
+        || m.isMeshStandardMaterial || m.isMeshToonMaterial))
+    && !(m.alphaTest > 0
+      && (m.opacity ?? 1) < m.alphaTest)
+    && !(m.blending !== 0
+      && m.opacity !== undefined && !(m.opacity > 0)
+      && ((m.transparent !== false
+          && m.transparent !== undefined)
+        || m.blending === 2
+        || (m.premultipliedAlpha
+          && (m.blending === 3 || m.blending === 4))))
+    && !blendingCustomIdentidade(m);
+};
 
 // Primcount efetivo de uma InstancedBufferGeometry (régua única
 // p/ espuma/fachada/merge de cidade): o renderer desenha
@@ -217,6 +278,15 @@ export function primcountGeometriaInstanciada(geometry) {
   } catch { return 0; }
 }
 
+// Teto de contagem de materiais/grupos de UM mesh: lista esparsa/
+// proxy com length de milhões travava a coleta fotografando buraco
+// (sonda: 2 milhões = ~0,6 s e lista devolvida do mesmo tamanho).
+// Mesh real do GLB tem dezenas de grupos no máximo; 4096 é folga
+// p/ qualquer tier/cidade maior sem virar laço unbounded. Acima do
+// teto vale malformado declarado (sem desenho provado), mesma
+// régua do histórico do wake.
+export const MATERIAIS_MESH_MAX = 4096;
+
 // Materiais que o renderer desenha NESTE mesh: array só desenha
 // pelos grupos da geometria dentro do drawRange — foam sem grupo
 // (ou grupo count 0/fora do drawRange) era coletado igual e o
@@ -225,8 +295,27 @@ export function primcountGeometriaInstanciada(geometry) {
 // GLB sempre declara índice/posição e grupos.
 export function materiaisDesenhados(object) {
   if (!object || typeof object !== 'object') return [];
-  const list = Array.isArray(object.material) ? object.material : [object.material];
-  const geometry = object.geometry;
+  const materialBruto = lerCampoEspuma(object, 'material');
+  if (materialBruto === CAMPO_ILEGIVEL_ESPUMA) return [];
+  let ehArray = false;
+  try { ehArray = Array.isArray(materialBruto); } catch { return []; }
+  // Lista fotografada por índice: elemento hostil vale ausente,
+  // vizinho são segue.
+  let list;
+  if (ehArray) {
+    const comprimento = lerCampoEspuma(materialBruto, 'length');
+    if (!Number.isInteger(comprimento) || comprimento < 0
+      || comprimento > MATERIAIS_MESH_MAX) return [];
+    list = [];
+    for (let i = 0; i < comprimento; i++) {
+      const item = lerCampoEspuma(materialBruto, i);
+      list.push(item === CAMPO_ILEGIVEL_ESPUMA ? undefined : item);
+    }
+  } else {
+    list = [materialBruto];
+  }
+  const geometry = lerCampoEspuma(object, 'geometry');
+  if (geometry === CAMPO_ILEGIVEL_ESPUMA) return [];
   // Instanciado sem instância desenhada (mesma régua da fachada):
   // primcount efetivo 0 (instanceCount < 1, Infinity sem atributo
   // instanciado que o limite, atributo instanciado vazio) e
@@ -240,39 +329,92 @@ export function materiaisDesenhados(object) {
   // count >= 1 coletava halo/fundo fantasma como cobertura e a
   // água cedia a faixa. 1,5/'2'/true desenham 1/2/1 e seguem
   // coletando; acesso/conversão que lança (getter/BigInt) também
-  // não é prova de desenho.
-  if (object.isInstancedMesh) {
+  // não é prova de desenho. Capacidade alocada do instanceMatrix
+  // idem (mesma contenção da fachada/cidade): count 2 com
+  // capacidade 0/ausente não tem matriz p/ instância nenhuma —
+  // lê zero no GL e colapsa na origem, sem halo na margem — mas
+  // era coletado igual. count acima da capacidade com
+  // capacidade >= 1 segue coletando: as instâncias com matriz
+  // desenham de verdade e a cobertura é binária aqui.
+  const isInstancedMesh = lerCampoEspuma(object, 'isInstancedMesh');
+  if (isInstancedMesh === CAMPO_ILEGIVEL_ESPUMA) return [];
+  if (isInstancedMesh) {
     let primcount = 0;
-    try { primcount = object.count | 0; } catch { /* sem desenho */ }
+    try {
+      const count = lerCampoEspuma(object, 'count');
+      const instanceMatrix = lerCampoEspuma(object, 'instanceMatrix');
+      const capacidade = lerCampoEspuma(instanceMatrix, 'count');
+      if (count === CAMPO_ILEGIVEL_ESPUMA
+        || instanceMatrix === CAMPO_ILEGIVEL_ESPUMA
+        || capacidade === CAMPO_ILEGIVEL_ESPUMA) return [];
+      primcount = Math.min(count | 0, capacidade | 0);
+    } catch { /* sem desenho */ }
     if (!(primcount > 0)) return [];
   }
   if (!geometry) return list;
-  const total = geometry.index ? geometry.index.count
-    : geometry.attributes?.position?.count;
-  if (!(total > 0)) return [];
-  const range = geometry.drawRange || {};
+  const index = lerCampoEspuma(geometry, 'index');
+  if (index === CAMPO_ILEGIVEL_ESPUMA) return [];
+  let total;
+  if (index) {
+    total = lerCampoEspuma(index, 'count');
+  } else {
+    const attributes = lerCampoEspuma(geometry, 'attributes');
+    const position = lerCampoEspuma(attributes, 'position');
+    if (attributes === CAMPO_ILEGIVEL_ESPUMA
+      || position === CAMPO_ILEGIVEL_ESPUMA) return [];
+    total = lerCampoEspuma(position, 'count');
+  }
+  if (total === CAMPO_ILEGIVEL_ESPUMA || !(total > 0)) return [];
+  const rangeBruto = lerCampoEspuma(geometry, 'drawRange');
+  if (rangeBruto === CAMPO_ILEGIVEL_ESPUMA) return [];
+  const range = rangeBruto || {};
+  const rangeStart = lerCampoEspuma(range, 'start');
+  const rangeCount = lerCampoEspuma(range, 'count');
+  if (rangeStart === CAMPO_ILEGIVEL_ESPUMA
+    || rangeCount === CAMPO_ILEGIVEL_ESPUMA) return [];
   // start +Infinity também não desenha: o renderer desenha
   // [max(0,start), start+count) clampado no total, janela vazia
   // — tratar como 0 coletava a geometria inteira como cobertura.
   // count +Infinity é o padrão legítimo e segue desenhando tudo.
-  if (Number.isNaN(range.start) || range.start === -Infinity
-      || range.start === Infinity
-      || Number.isNaN(range.count) || range.count === -Infinity) return [];
-  const inicioBruto = Number.isFinite(range.start) ? range.start : 0;
+  if (Number.isNaN(rangeStart) || rangeStart === -Infinity
+      || rangeStart === Infinity
+      || Number.isNaN(rangeCount) || rangeCount === -Infinity) return [];
+  const inicioBruto = Number.isFinite(rangeStart) ? rangeStart : 0;
   const inicio = Math.min(total, Math.max(0, inicioBruto));
-  const fim = range.count === Infinity ? total
-    : Number.isFinite(range.count)
-      ? Math.min(total, Math.max(inicio, inicioBruto + range.count))
+  const fim = rangeCount === Infinity ? total
+    : Number.isFinite(rangeCount)
+      ? Math.min(total, Math.max(inicio, inicioBruto + rangeCount))
       : total;
   if (fim - inicio < 3) return [];
-  if (!Array.isArray(object.material)) return list;
+  if (!ehArray) return list;
+  const groupsBruto = lerCampoEspuma(geometry, 'groups');
+  if (groupsBruto === CAMPO_ILEGIVEL_ESPUMA) return [];
+  let groups = [];
+  try {
+    if (Array.isArray(groupsBruto)) {
+      const comprimento = lerCampoEspuma(groupsBruto, 'length');
+      if (Number.isInteger(comprimento) && comprimento >= 0
+        && comprimento <= MATERIAIS_MESH_MAX) {
+        for (let i = 0; i < comprimento; i++) {
+          const grupo = lerCampoEspuma(groupsBruto, i);
+          groups.push(grupo === CAMPO_ILEGIVEL_ESPUMA ? undefined : grupo);
+        }
+      }
+    }
+  } catch { groups = []; }
   const desenhados = [];
-  for (const grupo of geometry.groups || []) {
-    if (!Number.isFinite(grupo?.start)
-        || !(Number.isFinite(grupo?.count) || grupo?.count === Infinity)) continue;
-    const gi = Math.max(inicio, grupo.start);
-    const gf = Math.min(fim, grupo.start + grupo.count);
-    const material = object.material[grupo.materialIndex];
+  for (const grupo of groups) {
+    const gStart = lerCampoEspuma(grupo, 'start');
+    const gCount = lerCampoEspuma(grupo, 'count');
+    const gMaterialIndex = lerCampoEspuma(grupo, 'materialIndex');
+    if (gStart === CAMPO_ILEGIVEL_ESPUMA
+        || gCount === CAMPO_ILEGIVEL_ESPUMA
+        || gMaterialIndex === CAMPO_ILEGIVEL_ESPUMA) continue;
+    if (!Number.isFinite(gStart)
+        || !(Number.isFinite(gCount) || gCount === Infinity)) continue;
+    const gi = Math.max(inicio, gStart);
+    const gf = Math.min(fim, gStart + gCount);
+    const material = list[gMaterialIndex];
     if (gf - gi >= 3 && material && !desenhados.includes(material)) {
       desenhados.push(material);
     }
@@ -286,23 +428,32 @@ export function materiaisDesenhados(object) {
 export function collectFoamMaterials(root, entry) {
   const materials = new Set();
   let meshes = 0;
-  if (!root?.traverse || entry?.role !== 'water-core') {
-    return { materials: [], meshes: 0, sector: entry?.id ?? null, role: entry?.role ?? null };
+  const role = lerCampoEspuma(entry, 'role');
+  const idBruto = lerCampoEspuma(entry, 'id');
+  const sector = idBruto === CAMPO_ILEGIVEL_ESPUMA ? null : (idBruto ?? null);
+  const rolePublico = role === CAMPO_ILEGIVEL_ESPUMA ? null : (role ?? null);
+  const traverse = lerCampoEspuma(root, 'traverse');
+  if (typeof traverse !== 'function' || role !== 'water-core') {
+    return { materials: [], meshes: 0, sector, role: rolePublico };
   }
-  root.traverse((object) => {
-    if (!object?.isMesh || !objetoDesenha(object)) return;
-    const list = materiaisDesenhados(object);
-    let counted = false;
-    for (const material of list) {
-      if (!materialRecebeEspuma(material) || !materialDesenha(material)) continue;
-      const nome = `${object.name ?? ''} ${material.name ?? ''}`;
-      if (!hasToken(nome)) continue;
-      materials.add(material);
-      counted = true;
-    }
-    if (counted) meshes++;
-  });
-  return { materials: [...materials], meshes, sector: entry.id ?? null, role: entry.role };
+  try {
+    traverse.call(root, (object) => {
+      // isMesh coagido ('false' truthy) não é mesh provado.
+      if (lerCampoEspuma(object, 'isMesh') !== true
+        || !objetoDesenha(object)) return;
+      const list = materiaisDesenhados(object);
+      let counted = false;
+      for (const material of list) {
+        if (!materialRecebeEspuma(material) || !materialDesenha(material)) continue;
+        const nome = `${nomeObjetoEspuma(object)} ${nomeObjetoEspuma(material)}`;
+        if (!hasToken(nome)) continue;
+        materials.add(material);
+        counted = true;
+      }
+      if (counted) meshes++;
+    });
+  } catch { /* traverse que lança: vale o já coletado declarado */ }
+  return { materials: [...materials], meshes, sector, role };
 }
 
 // GLSL espelha foamPattern() do núcleo (mesmas constantes): CPU é a
@@ -358,22 +509,42 @@ function makeUniforms(config, waterLevel) {
 // 'off' não injeta nada. Halo vira transparente sem escrever depth:
 // espuma sobre a água não pode furar o fundo nem o cais no depth.
 export function applyShoreFoam(material, opcoes) {
-  const {
-    config = CANDIDATE_SHORE_FOAM, waterLevel = 0.35, quality = 'medium',
-  } = opcoes ?? {};
+  const configBruta = campo(opcoes, 'config', CANDIDATE_SHORE_FOAM);
+  const waterLevel = campo(opcoes, 'waterLevel', 0.35);
+  const quality = campo(opcoes, 'quality', 'medium');
   // Qualidade fora do vocabulário = 'off': não injeta nem muta o
   // material (antes injetava com força 0 permanente: transparent/
   // depthWrite trocados e alpha zerado no halo).
   const q = shoreFoamQuality(quality);
-  if (!material || q === 'off' || material.userData?.boasShoreFoam) return material;
-  if (!validateShoreFoam(config).ok) return material; // dado inválido = sem espuma
-  material.userData = material.userData ?? {};
+  if (!material || typeof material !== 'object' || q === 'off') return material;
+  const userDataBruto = lerCampoEspuma(material, 'userData');
+  if (userDataBruto === CAMPO_ILEGIVEL_ESPUMA) return material;
+  const registroExistente = lerCampoEspuma(userDataBruto, 'boasShoreFoam');
+  if (registroExistente === CAMPO_ILEGIVEL_ESPUMA
+    || registroExistente) return material;
+  // Callback/chave anteriores ilegíveis não viram padrão inócuo
+  // (mesma régua do fog direcional/caústicas): injetar por cima
+  // perdia o callback de quem chamou sem declaração. Sem prova
+  // do anterior, material fica intacto (nem transparent/depthWrite).
+  const previousBruto = lerCampoEspuma(material, 'onBeforeCompile');
+  const prevKeyBruta = lerCampoEspuma(material, 'customProgramCacheKey');
+  if (previousBruto === CAMPO_ILEGIVEL_ESPUMA
+    || prevKeyBruta === CAMPO_ILEGIVEL_ESPUMA) return material;
+  // Fotografia validada é a usada: mutante não troca scale/cor
+  // entre validar e gravar o uniforme.
+  const config = fotografarConfigEspuma(configBruta);
+  if (!config || !validateShoreFoam(config).ok) return material;
+  const userData = userDataBruto ?? {};
   const uniforms = makeUniforms(config, waterLevel);
-  material.userData.boasShoreFoam = { config, quality: q, uniforms };
-  material.transparent = true;
-  material.depthWrite = false;
-  const previous = material.onBeforeCompile;
-  material.onBeforeCompile = (shader, renderer) => {
+  if (!escrever(userData, 'boasShoreFoam', { config, quality: q, uniforms })) {
+    return material;
+  }
+  if (!userDataBruto && !escrever(material, 'userData', userData)) {
+    return material;
+  }
+  const previous = typeof previousBruto === 'function'
+    ? previousBruto : null;
+  const injetou = escrever(material, 'onBeforeCompile', (shader, renderer) => {
     previous?.(shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec3 vBoasFoamWorldPos;\n' + shader.vertexShader.replace(
@@ -401,10 +572,29 @@ export function applyShoreFoam(material, opcoes) {
       );
     }
     shader.fragmentShader = fragment;
-  };
-  const prevKey = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => `${prevKey?.() ?? ''}|boas-shore-foam-${q}`;
-  material.needsUpdate = true;
+  });
+  if (!injetou) {
+    // Material congelado com userData gravável: o registro tentado
+    // fingia espuma sem onBeforeCompile — controlador contava o
+    // material e o update dirigia uniformes nunca injetados
+    // (mesma régua das caústicas). Desfaz o registro e não toca
+    // transparent/depthWrite de halo que não existe.
+    try { delete userData.boasShoreFoam; } catch { /* tenta abaixo */ }
+    if (lerCampoEspuma(userData, 'boasShoreFoam')) {
+      escrever(userData, 'boasShoreFoam', undefined);
+    }
+    return material;
+  }
+  escrever(material, 'transparent', true);
+  escrever(material, 'depthWrite', false);
+  let prevKey = null;
+  try {
+    prevKey = typeof prevKeyBruta === 'function'
+      ? prevKeyBruta.bind(material) : null;
+  } catch { prevKey = null; }
+  escrever(material, 'customProgramCacheKey',
+    () => `${prevKey?.() ?? ''}|boas-shore-foam-${q}`);
+  escrever(material, 'needsUpdate', true);
   return material;
 }
 
@@ -412,15 +602,25 @@ export function applyShoreFoam(material, opcoes) {
 // material compartilhado; no zero, força zerada. Snapshot p/ smoke
 // provar espuma real (materiais/meshes), não só flag ligada.
 export function createShoreFoamController(entrada) {
-  const {
-    config = CANDIDATE_SHORE_FOAM, waterLevel = 0.35, quality = 'medium',
-  } = entrada ?? {};
+  const configBruta = campo(entrada, 'config', CANDIDATE_SHORE_FOAM);
+  const waterLevel = campo(entrada, 'waterLevel', 0.35);
+  const quality = campo(entrada, 'quality', 'medium');
+  // Config fotografada uma vez: validar/usar leem o mesmo fato.
+  const config = fotografarConfigEspuma(configBruta);
   const materials = new Map(); // material -> refcount
   const q = shoreFoamQuality(quality); // inválida = 'off' declarado no snapshot
   let state = { enabled: q !== 'off', quality: q, intensity: 0, time: 0 };
+  const uniformsDe = (material) => {
+    const userData = lerCampoEspuma(material, 'userData');
+    const registro = lerCampoEspuma(userData, 'boasShoreFoam');
+    const uniforms = lerCampoEspuma(registro, 'uniforms');
+    return uniforms === CAMPO_ILEGIVEL_ESPUMA ? null : uniforms;
+  };
   return {
     register(material) {
-      if (applyShoreFoam(material, { config, waterLevel, quality: q })?.userData?.boasShoreFoam) {
+      const aplicado = applyShoreFoam(material,
+        { config, waterLevel, quality: q });
+      if (uniformsDe(aplicado)) {
         materials.set(material, (materials.get(material) ?? 0) + 1);
       }
       return material;
@@ -429,8 +629,11 @@ export function createShoreFoamController(entrada) {
       const refs = materials.get(material) ?? 0;
       if (refs <= 1) {
         materials.delete(material);
-        const u = material?.userData?.boasShoreFoam?.uniforms;
-        if (u) u.uFoamStrength.value = 0;
+        const u = uniformsDe(material);
+        const strength = lerCampoEspuma(u, 'uFoamStrength');
+        if (strength && strength !== CAMPO_ILEGIVEL_ESPUMA) {
+          escrever(strength, 'value', 0);
+        }
       } else {
         materials.set(material, refs - 1);
       }
@@ -439,13 +642,15 @@ export function createShoreFoamController(entrada) {
     // Intensidade de referência na margem (distância 0,5 m) p/ força
     // global; padrão/fade fino são por pixel no GLSL.
     update(opcoes) {
-      const { time = 0, sunElevationDeg = 55, underwaterBlend = 0 } = opcoes ?? {};
+      const time = campo(opcoes, 'time', 0);
+      const sunElevationDeg = campo(opcoes, 'sunElevationDeg', 55);
+      const underwaterBlend = campo(opcoes, 'underwaterBlend', 0);
       // Tempo inválido = 0 (mesma régua das caústicas): NaN/Infinity/
       // coagido ia cru p/ uFoamTime e p/ o snapshot. Config inválida
       // (ex.: null vindo do dado) não lança nem inventa espuma:
       // intensidade/força zeradas, como no applyShoreFoam.
       const t = Number.isFinite(time) ? time : 0;
-      const cfgOk = validateShoreFoam(config).ok;
+      const cfgOk = Boolean(config) && validateShoreFoam(config).ok;
       const intensity = cfgOk ? shoreFoamIntensity({
         distanceToShoreM: Math.min(0.5, config.widthM / 2),
         time: t, sunElevationDeg, underwaterBlend, quality: q, config,
@@ -459,9 +664,15 @@ export function createShoreFoamController(entrada) {
       const tempoShader = cfgOk && Number.isFinite(Math.fround(t * config.speed))
         ? t * config.speed : 0;
       for (const m of materials.keys()) {
-        const u = m.userData.boasShoreFoam.uniforms;
-        u.uFoamTime.value = tempoShader;
-        u.uFoamStrength.value = strength;
+        const u = uniformsDe(m);
+        const uTime = lerCampoEspuma(u, 'uFoamTime');
+        const uStrength = lerCampoEspuma(u, 'uFoamStrength');
+        if (uTime && uTime !== CAMPO_ILEGIVEL_ESPUMA) {
+          escrever(uTime, 'value', tempoShader);
+        }
+        if (uStrength && uStrength !== CAMPO_ILEGIVEL_ESPUMA) {
+          escrever(uStrength, 'value', strength);
+        }
       }
       state = { enabled: q !== 'off' && intensity > 0, quality: q, intensity, time: t };
       return { ...state };

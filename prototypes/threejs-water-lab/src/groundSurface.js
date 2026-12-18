@@ -16,28 +16,60 @@ import { COORD_MAX_M } from './geometriaQuadCore.mjs';
 const CELULA_M = 16;
 export const MAX_CELULAS_POR_TRIANGULO = 1024;
 
-const lista = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
+// Leitura protegida campo a campo, uma única vez (mesma régua do
+// supportIndex): a validação lia positions/indices/role crus e a
+// montagem relia tudo — getter mutante validava chão em y=2 e
+// amostava y=999, e getter hostil (inclusive no role, só usado no
+// rótulo do erro) lançava o erro cru em vez de reprovar nomeado.
+// A fotografia validada é a montada; campo ilegível vale ausente
+// (role) ou reprova nomeado (positions/indices), como o buraco
+// esparso já reprovava.
+const ILEGIVEL = Symbol('campo-ilegivel');
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return ILEGIVEL; }
+};
+const lista = (v) => {
+  try { return Array.isArray(v) || ArrayBuffer.isView(v); }
+  catch { return false; } // proxy revogado: nem Array.isArray responde
+};
+// Cópia por índice com leitura única: elemento hostil vira ILEGIVEL
+// e a validação da fotografia reprova nomeado, sem reler o dado cru.
+function fotografarLista(v) {
+  if (!lista(v)) return null;
+  const total = ler(v, 'length');
+  if (!Number.isInteger(total) || total < 0) return null;
+  const copia = new Array(total);
+  for (let k = 0; k < total; k++) copia[k] = ler(v, k);
+  return copia;
+}
 
-function validarMesh(item, i) {
-  const nome = item?.role ?? item?.name ?? i;
-  const p = item?.positions, idx = item?.indices;
-  let posOk = lista(p) && p.length > 0 && p.length % 3 === 0;
+function fotografarMesh(item, i) {
+  const roleCru = ler(item, 'role');
+  const role = typeof roleCru === 'string' && roleCru ? roleCru : undefined;
+  const nomeCru = role ?? ler(item, 'name');
+  const nome = typeof nomeCru === 'string' && nomeCru ? nomeCru : i;
+  const p = fotografarLista(ler(item, 'positions'));
+  const idx = fotografarLista(ler(item, 'indices'));
+  let posOk = p !== null && p.length > 0 && p.length % 3 === 0;
   if (posOk) for (let k = 0; k < p.length; k++)
     if (!Number.isFinite(p[k]) || Math.abs(p[k]) > COORD_MAX_M) { posOk = false; break; }
   if (!posOk) throw new Error(`superfícies oficiais: positions inválido na mesh ${nome}`);
-  let idxOk = lista(idx) && idx.length > 0 && idx.length % 3 === 0;
+  let idxOk = idx !== null && idx.length > 0 && idx.length % 3 === 0;
   if (idxOk) {
     const vertices = p.length / 3;
     for (let k = 0; k < idx.length; k++)
       if (!Number.isInteger(idx[k]) || idx[k] < 0 || idx[k] >= vertices) { idxOk = false; break; }
   }
   if (!idxOk) throw new Error(`superfícies oficiais: indices inválido na mesh ${nome}`);
+  return { role, positions: p, indices: idx };
 }
 
 // Amostrador puro (sem fetch/Three, testável headless): maior Y do chão
 // no ponto até o teto; roadOnly restringe às meshes role 'road'.
 export function criarAmostradorChao(meshes) {
-  if (!Array.isArray(meshes) || !meshes.length)
+  const totalMeshes = lista(meshes) && Array.isArray(meshes)
+    ? ler(meshes, 'length') : 0;
+  if (!Number.isInteger(totalMeshes) || totalMeshes <= 0)
     throw new Error('superfícies oficiais: meshes ausente/vazio');
   const cells = new Map();
   const grandes = [];
@@ -45,11 +77,12 @@ export function criarAmostradorChao(meshes) {
   // Laço por índice, não forEach: buraco em array esparso era pulado
   // e a mesh faltante sumia em silêncio (chão faltando sem erro);
   // [,,] ainda nascia amostrador vazio "válido". Buraco lê undefined
-  // e validarMesh reprova nomeado.
-  for (let i = 0; i < meshes.length; i++) {
-    const item = meshes[i];
-    validarMesh(item, i);
-    const p = item.positions, idx = item.indices;
+  // e a fotografia reprova nomeado; elemento hostil idem.
+  for (let i = 0; i < totalMeshes; i++) {
+    const item = ler(meshes, i);
+    if (item === ILEGIVEL)
+      throw new Error(`superfícies oficiais: mesh ${i} ilegível`);
+    const { role, positions: p, indices: idx } = fotografarMesh(item, i);
     for (let k = 0; k + 2 < idx.length; k += 3) {
       const v = [0, 1, 2].map((j) => {
         const b = idx[k + j] * 3;
@@ -58,7 +91,7 @@ export function criarAmostradorChao(meshes) {
       const [a, b, c] = v;
       const denominator = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
       if (Math.abs(denominator) < 1e-8) continue; // degenerado em XZ: nunca é chão
-      const triangle = { v, denominator, role: item.role };
+      const triangle = { v, denominator, role };
       triangulos++;
       const x0 = Math.floor(Math.min(a[0], b[0], c[0]) / CELULA_M);
       const x1 = Math.floor(Math.max(a[0], b[0], c[0]) / CELULA_M);
@@ -85,8 +118,15 @@ export function criarAmostradorChao(meshes) {
     throw new Error('superfícies oficiais: nenhum triângulo de chão (só degenerado em XZ)');
 
   function sample(x, z, ceiling = Infinity, roadOnly = false) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    // Mesmo teto de coordenada da validação: ponto absurdo não é
+    // chão de mesh nenhuma (todas dentro do teto) — null declarado
+    // sem chave de célula/baricêntrica em magnitude absurda.
+    // roadOnly só true de verdade: 'false' truthy restringia à pista
+    // e escondia o terreno mais alto da consulta geral.
+    if (!Number.isFinite(x) || !Number.isFinite(z) ||
+        Math.abs(x) > COORD_MAX_M || Math.abs(z) > COORD_MAX_M) return null;
     if (typeof ceiling !== 'number' || Number.isNaN(ceiling)) return null;
+    roadOnly = roadOnly === true;
     let height = null;
     const candidatos = [
       ...(cells.get(`${Math.floor(x / CELULA_M)},${Math.floor(z / CELULA_M)}`) ?? []),

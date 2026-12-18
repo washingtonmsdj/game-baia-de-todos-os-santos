@@ -44,15 +44,32 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const finito = (v, padrao) => (Number.isFinite(v) ? v : padrao);
 const suave = (t) => { const x = clamp(t, 0, 1); return x * x * (3 - 2 * x); };
 const ema = (atual, alvo, dt, tau) => atual + (alvo - atual) * (1 - Math.exp(-dt / tau));
+// Leitura/escrita protegidas campo a campo, uma única vez: getter
+// hostil em opções/parâmetros/alvo/estado derrubava o passo inteiro
+// (e estado congelado lançava na escrita), em vez de valer o padrão/
+// neutro declarado do campo — mesma régua do chase/lean, os irmãos
+// que já tinham fechado esta fronteira; o bob tinha ficado.
+const ler = (obj, campo) => {
+  try { return obj?.[campo]; } catch { return undefined; }
+};
+// Array.isArray cru lança em proxy revogado: alvo/ultimoAlvo
+// revogados derrubavam o passo, em vez de
+// valerem o inválido/neutro declarado — mesma régua protegida do
+// top-down/avatar/grounding.
+const ehArray = (v) => {
+  try { return Array.isArray(v); } catch { return false; }
+};
+const escrever = (obj, campo, valor) => {
+  try { obj[campo] = valor; } catch { /* estado só-leitura: saída vale */ }
+};
 
 // Parâmetros inválidos (tau ≤ 0, rampa invertida, comprimentoPasso 0,
 // mola negativa) divergiam o EMA, punham a fase em Infinity e o bob em
 // NaN, ou faziam o dip crescer sem fim: faixa + padrão declarado,
 // igual ao cameraChaseCore/cameraMiraCore.
 function parametrosValidos(parametros = {}) {
-  const bruto = { ...PARAMETROS_BOB, ...(parametros ?? {}) };
-  const faixa = (chave, lo, hi) =>
-    clamp(finito(bruto[chave], PARAMETROS_BOB[chave]), lo, hi);
+  const faixa = (chave, lo, hi) => clamp(
+    finito(ler(parametros, chave), PARAMETROS_BOB[chave]), lo, hi);
   const P = {
     velInicio: faixa('velInicio', 0, 30), velCheia: faixa('velCheia', 0, 30),
     ampVertical: faixa('ampVertical', 0, 0.5),
@@ -92,9 +109,18 @@ export function criarEstadoBob() {
 }
 
 export function reiniciarBob(estado) {
-  estado.ultimoAlvo = null; estado.velocidade = 0; estado.velVertical = 0;
-  estado.envelope = 0; estado.fase = 0; estado.tempoQueda = 0;
-  estado.velQuedaPico = 0; estado.dip = 0; estado.dipVel = 0;
+  if (estado === null
+    || (typeof estado !== 'object' && typeof estado !== 'function'))
+    return criarEstadoBob();
+  escrever(estado, 'ultimoAlvo', null);
+  escrever(estado, 'velocidade', 0);
+  escrever(estado, 'velVertical', 0);
+  escrever(estado, 'envelope', 0);
+  escrever(estado, 'fase', 0);
+  escrever(estado, 'tempoQueda', 0);
+  escrever(estado, 'velQuedaPico', 0);
+  escrever(estado, 'dip', 0);
+  escrever(estado, 'dipVel', 0);
   return estado;
 }
 
@@ -113,93 +139,121 @@ const SAIDA = (estado, pousou = false, P = PARAMETROS_BOB) => {
 // fecha e dip termina a mola sem aplicar salto ao voltar).
 // `bobAtivo`/`dipAtivo` desligam cada efeito sem congelar o outro.
 export function passoBob(estado, opcoes = {}) {
-  // Opções null (config/save) valem o padrão declarado, sem lançar.
-  const { alvo, dt, contexto = 'pe',
-    bobAtivo: bobAtivoBruto = true, dipAtivo: dipAtivoBruto = true,
-    parametros = {} } = opcoes ?? {};
-  let bobAtivo = bobAtivoBruto, dipAtivo = dipAtivoBruto;
+  // Campos lidos uma única vez e protegidos (null = padrão, igual
+  // à desestruturação de antes): getter hostil vale o padrão do
+  // campo, sem apagar os sãos ao lado.
+  const alvoBruto = ler(opcoes, 'alvo');
+  const dt = ler(opcoes, 'dt');
+  const contextoBruto = ler(opcoes, 'contexto');
+  const contexto = contextoBruto === undefined ? 'pe' : contextoBruto;
+  const bobBruto = ler(opcoes, 'bobAtivo');
+  const dipBruto = ler(opcoes, 'dipAtivo');
+  const parametrosBruto = ler(opcoes, 'parametros');
+  const parametros = parametrosBruto === undefined ? {} : parametrosBruto;
   // Fronteira booleana estrita: 'false' (URL/save) e truthy e ligava
   // bob/dip declarados desligados.
-  bobAtivo = bobAtivo === true;
-  dipAtivo = dipAtivo === true;
+  const bobAtivo = (bobBruto === undefined ? true : bobBruto) === true;
+  const dipAtivo = (dipBruto === undefined ? true : dipBruto) === true;
   const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
   // Estado envenenado (frame anterior inválido) se recupera p/ neutro;
   // alvo inválido não amostra nem grava ultimoAlvo (antes um único
   // NaN matava bob/dip pelo resto da sessão, igual ao chase auto).
-  estado.velocidade = clamp(finito(estado.velocidade, 0), 0, 60);
-  estado.velVertical = clamp(finito(estado.velVertical, 0), -60, 60);
-  estado.envelope = clamp(finito(estado.envelope, 0), 0, 1);
-  estado.fase = normalizarFase(estado.fase);
-  estado.tempoQueda = clamp(finito(estado.tempoQueda, 0), 0, 10);
-  estado.velQuedaPico = clamp(finito(estado.velQuedaPico, 0), -60, 0);
-  estado.dip = clamp(finito(estado.dip, 0), -0.5, 0.5);
-  estado.dipVel = clamp(finito(estado.dipVel, 0), -5, 5);
-  if (!Array.isArray(estado.ultimoAlvo)
-    || ![estado.ultimoAlvo[0], estado.ultimoAlvo[1], estado.ultimoAlvo[2]]
-      .every(Number.isFinite))
-    estado.ultimoAlvo = null;
-  const alvoOk = Array.isArray(alvo)
-    && [alvo[0], alvo[1], alvo[2]].every(Number.isFinite);
+  // Estado ausente/primitivo vale o neutro declarado, sem lançar, e
+  // o passo inteiro roda em locais: estado congelado devolve a
+  // saída sem lançar na escrita. Contador/pico envenenados vazavam
+  // no snapshot: 'x'++ virava NaN e Math.min('x', dip) idem.
+  const estadoOk = estado !== null
+    && (typeof estado === 'object' || typeof estado === 'function');
+  const pousosBruto = ler(estado, 'pousos');
+  const ultimoBruto = ler(estado, 'ultimoAlvo');
+  const ultimo = ehArray(ultimoBruto)
+    ? [ler(ultimoBruto, 0), ler(ultimoBruto, 1), ler(ultimoBruto, 2)]
+    : null;
+  const atual = {
+    velocidade: clamp(finito(ler(estado, 'velocidade'), 0), 0, 60),
+    velVertical: clamp(finito(ler(estado, 'velVertical'), 0), -60, 60),
+    envelope: clamp(finito(ler(estado, 'envelope'), 0), 0, 1),
+    fase: normalizarFase(ler(estado, 'fase')),
+    tempoQueda: clamp(finito(ler(estado, 'tempoQueda'), 0), 0, 10),
+    velQuedaPico: clamp(finito(ler(estado, 'velQuedaPico'), 0), -60, 0),
+    dip: clamp(finito(ler(estado, 'dip'), 0), -0.5, 0.5),
+    dipVel: clamp(finito(ler(estado, 'dipVel'), 0), -5, 5),
+    pousos: Number.isInteger(pousosBruto) && pousosBruto >= 0
+      ? Math.min(pousosBruto, 1e9) : 0,
+    ultimoPicoDip: clamp(finito(ler(estado, 'ultimoPicoDip'), 0), -0.5, 0),
+    ultimoAlvo: ultimo && ultimo.every(Number.isFinite) ? ultimo : null,
+  };
+  const alvo = ehArray(alvoBruto)
+    ? [ler(alvoBruto, 0), ler(alvoBruto, 1), ler(alvoBruto, 2)] : null;
+  const alvoOk = alvo !== null && alvo.every(Number.isFinite);
   const P = parametrosValidos(parametros);
-  if (passo <= 0 || !alvoOk) return SAIDA(estado, false, P);
+  const gravar = () => {
+    if (!estadoOk) return;
+    for (const campo of Object.keys(atual))
+      escrever(estado, campo, atual[campo]);
+  };
+  if (passo <= 0 || !alvoOk) { gravar(); return SAIDA(atual, false, P); }
   const ativo = contexto === 'pe';
   let pousou = false;
 
-  if (estado.ultimoAlvo) {
-    const dx = alvo[0] - estado.ultimoAlvo[0];
-    const dy = alvo[1] - estado.ultimoAlvo[1];
-    const dz = alvo[2] - estado.ultimoAlvo[2];
+  if (atual.ultimoAlvo) {
+    const dx = alvo[0] - atual.ultimoAlvo[0];
+    const dy = alvo[1] - atual.ultimoAlvo[1];
+    const dz = alvo[2] - atual.ultimoAlvo[2];
     const distH = Math.hypot(dx, dz);
     if (distH / passo > 30 || Math.abs(dy) / passo > 40) { // teleporte/respawn
-      reiniciarBob(estado);
-      estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
-      return SAIDA(estado, false, P);
+      Object.assign(atual, { velocidade: 0, velVertical: 0, envelope: 0,
+        fase: 0, tempoQueda: 0, velQuedaPico: 0, dip: 0, dipVel: 0,
+        ultimoAlvo: [alvo[0], alvo[1], alvo[2]] });
+      gravar();
+      return SAIDA(atual, false, P);
     }
-    estado.velocidade = ema(estado.velocidade, distH / passo, passo, P.tauVelocidade);
-    estado.velVertical = ema(estado.velVertical, dy / passo, passo, P.tauVelVertical);
+    atual.velocidade = ema(atual.velocidade, distH / passo, passo, P.tauVelocidade);
+    atual.velVertical = ema(atual.velVertical, dy / passo, passo, P.tauVelVertical);
 
     // Queda sustentada × pouso: só conta com a EMA já abaixo do
     // limiar (degrau de escada é 1 quadro e não acumula tempo).
-    if (ativo && estado.velVertical < -P.velQuedaMin) {
-      estado.tempoQueda += passo;
-      estado.velQuedaPico = Math.min(estado.velQuedaPico, estado.velVertical);
-    } else if (estado.velVertical > -0.6) {
-      if (ativo && dipAtivo && estado.tempoQueda >= P.tempoQuedaMin
-        && estado.velQuedaPico < -P.velPousoMin) {
-        estado.dipVel -= Math.min(P.impulsoMax,
-          Math.abs(estado.velQuedaPico) * P.impulsoPorVel);
-        estado.pousos++; pousou = true;
+    if (ativo && atual.velVertical < -P.velQuedaMin) {
+      atual.tempoQueda += passo;
+      atual.velQuedaPico = Math.min(atual.velQuedaPico, atual.velVertical);
+    } else if (atual.velVertical > -0.6) {
+      if (ativo && dipAtivo && atual.tempoQueda >= P.tempoQuedaMin
+        && atual.velQuedaPico < -P.velPousoMin) {
+        atual.dipVel -= Math.min(P.impulsoMax,
+          Math.abs(atual.velQuedaPico) * P.impulsoPorVel);
+        atual.pousos++; pousou = true;
       }
-      estado.tempoQueda = 0; estado.velQuedaPico = 0;
+      atual.tempoQueda = 0; atual.velQuedaPico = 0;
     }
-    if (!ativo) { estado.tempoQueda = 0; estado.velQuedaPico = 0; }
+    if (!ativo) { atual.tempoQueda = 0; atual.velQuedaPico = 0; }
 
-    const noAr = estado.tempoQueda > 0.05 || estado.velVertical > 2.2;
+    const noAr = atual.tempoQueda > 0.05 || atual.velVertical > 2.2;
     if (ativo && !noAr)
-      estado.fase = normalizarFase(
-        estado.fase + (distH / P.comprimentoPasso) * Math.PI * 2);
+      atual.fase = normalizarFase(
+        atual.fase + (distH / P.comprimentoPasso) * Math.PI * 2);
     const envelopeAlvo = ativo && bobAtivo && !noAr
-      ? suave((estado.velocidade - P.velInicio) / (P.velCheia - P.velInicio)) : 0;
-    estado.envelope = ema(estado.envelope, envelopeAlvo, passo,
-      envelopeAlvo > estado.envelope ? P.tauEnvelopeSobe : P.tauEnvelopeDesce);
-    if (estado.envelope < 0.005 && envelopeAlvo === 0) estado.envelope = 0;
+      ? suave((atual.velocidade - P.velInicio) / (P.velCheia - P.velInicio)) : 0;
+    atual.envelope = ema(atual.envelope, envelopeAlvo, passo,
+      envelopeAlvo > atual.envelope ? P.tauEnvelopeSobe : P.tauEnvelopeDesce);
+    if (atual.envelope < 0.005 && envelopeAlvo === 0) atual.envelope = 0;
   }
-  estado.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
+  atual.ultimoAlvo = [alvo[0], alvo[1], alvo[2]];
 
   // Mola do dip em subpassos (estável mesmo com dt=0,25).
-  if (estado.dip !== 0 || estado.dipVel !== 0) {
+  if (atual.dip !== 0 || atual.dipVel !== 0) {
     const n = Math.max(1, Math.ceil(passo / (1 / 240)));
     const h = passo / n;
     for (let i = 0; i < n; i++) {
-      const acel = -P.rigidezDip * estado.dip - P.amortecimentoDip * estado.dipVel;
-      estado.dipVel += acel * h;
-      estado.dip += estado.dipVel * h;
+      const acel = -P.rigidezDip * atual.dip - P.amortecimentoDip * atual.dipVel;
+      atual.dipVel += acel * h;
+      atual.dip += atual.dipVel * h;
     }
-    if (Math.abs(estado.dip) < 0.0005 && Math.abs(estado.dipVel) < 0.005) {
-      estado.dip = 0; estado.dipVel = 0;
+    if (Math.abs(atual.dip) < 0.0005 && Math.abs(atual.dipVel) < 0.005) {
+      atual.dip = 0; atual.dipVel = 0;
     }
-    estado.ultimoPicoDip = Math.min(estado.ultimoPicoDip, estado.dip);
+    atual.ultimoPicoDip = Math.min(atual.ultimoPicoDip, atual.dip);
   }
 
-  return SAIDA(estado, pousou, P);
+  gravar();
+  return SAIDA(atual, pousou, P);
 }

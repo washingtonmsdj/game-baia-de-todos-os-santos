@@ -17,7 +17,15 @@ export const climaValido = (valor) => CLIMAS.includes(valor);
 export function resolverClima(valor, padrao = CLIMA_PADRAO) {
   if (climaValido(valor)) return { clima: valor, pedido: valor, fallback: false };
   const base = climaValido(padrao) ? padrao : CLIMA_PADRAO;
-  return { clima: base, pedido: valor ?? null, fallback: true };
+  // Pedido só declara texto: valor cru (BigInt/objeto circular de
+  // save/config) vazava p/ o climaFallback dos snapshots e quebrava
+  // a serialização do diagnóstico inteiro. Não-texto presente vira
+  // marcador declarado; ausente segue null. Texto com o teto de
+  // 160 do snapshot saneado do bus: pedido de megabytes (save/
+  // config corrompido) inchava o diagnóstico serializado inteiro.
+  const pedido = typeof valor === 'string' ? valor.slice(0, 160)
+    : valor == null ? null : '(nao-texto)';
+  return { clima: base, pedido, fallback: true };
 }
 
 export const normalizarClima = (valor, padrao = CLIMA_PADRAO) =>
