@@ -1,0 +1,1069 @@
+{
+ "schema": "boas/sidewalk-support-audit-v1",
+ "gate": {
+  "delta_z_max_m": 0.25,
+  "largura_livre_min_m": 0.9,
+  "support_roles": [
+   "crossing",
+   "curb",
+   "deck",
+   "ground",
+   "pier",
+   "platform",
+   "sidewalk",
+   "steps",
+   "terrain",
+   "walkable"
+  ]
+ },
+ "surfaces_roles": {
+  "road": 1,
+  "walkable": 1,
+  "curb": 1,
+  "terrain": 1
+ },
+ "triangles_indexed": 17121,
+ "nodes_total": 63,
+ "verdicts": {
+  "ok": 63
+ },
+ "nodes": [
+  {
+   "id": "corner:way-158089951-seg-0:right:from",
+   "kind": "corner",
+   "position": [
+    82.702,
+    69.944,
+    44.338
+   ],
+   "support_role": "terrain",
+   "support_y": 69.944,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:right:to",
+   "kind": "corner",
+   "position": [
+    81.569,
+    69.97,
+    45.942
+   ],
+   "support_role": "terrain",
+   "support_y": 69.97,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:left:from",
+   "kind": "corner",
+   "position": [
+    90.311,
+    67.189,
+    51.245
+   ],
+   "support_role": "terrain",
+   "support_y": 67.189,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-0:left:to",
+   "kind": "corner",
+   "position": [
+    89.899,
+    67.185,
+    51.828
+   ],
+   "support_role": "terrain",
+   "support_y": 67.185,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:right:from",
+   "kind": "corner",
+   "position": [
+    76.719,
+    69.937,
+    51.879
+   ],
+   "support_role": "terrain",
+   "support_y": 69.937,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "kind": "bus-stop-sidewalk",
+   "position": [
+    58.076,
+    69.798,
+    73.502
+   ],
+   "support_role": "terrain",
+   "support_y": 69.798,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:right:to",
+   "kind": "corner",
+   "position": [
+    50.211,
+    69.694,
+    82.623
+   ],
+   "support_role": "terrain",
+   "support_y": 69.694,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "bus-stop:candidata-way-158089951-seg-1",
+   "kind": "bus-stop-platform",
+   "position": [
+    58.859,
+    69.806,
+    72.593
+   ],
+   "support_role": "terrain",
+   "support_y": 69.806,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:left:from",
+   "kind": "corner",
+   "position": [
+    84.711,
+    66.972,
+    58.308
+   ],
+   "support_role": "terrain",
+   "support_y": 66.972,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-1:left:to",
+   "kind": "corner",
+   "position": [
+    56.765,
+    66.45,
+    90.718
+   ],
+   "support_role": "terrain",
+   "support_y": 66.45,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:right:from",
+   "kind": "corner",
+   "position": [
+    43.481,
+    67.49,
+    89.976
+   ],
+   "support_role": "terrain",
+   "support_y": 67.49,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "kind": "bus-stop-sidewalk",
+   "position": [
+    22.454,
+    66.216,
+    112.755
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:right:to",
+   "kind": "corner",
+   "position": [
+    11.707,
+    66.216,
+    124.398
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "bus-stop:candidata-way-158089951-seg-2",
+   "kind": "bus-stop-platform",
+   "position": [
+    23.268,
+    66.216,
+    111.873
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:left:from",
+   "kind": "corner",
+   "position": [
+    51.451,
+    66.231,
+    96.38
+   ],
+   "support_role": "terrain",
+   "support_y": 66.231,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-2:left:to",
+   "kind": "corner",
+   "position": [
+    19.406,
+    66.216,
+    131.096
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:right:from",
+   "kind": "corner",
+   "position": [
+    5.318,
+    66.216,
+    129.309
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:right:to",
+   "kind": "corner",
+   "position": [
+    2.703,
+    66.216,
+    131.054
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:left:from",
+   "kind": "corner",
+   "position": [
+    12.227,
+    66.216,
+    136.962
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-158089951-seg-3:left:to",
+   "kind": "corner",
+   "position": [
+    7.116,
+    66.216,
+    140.372
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:right:from",
+   "kind": "corner",
+   "position": [
+    58.398,
+    67.793,
+    9.851
+   ],
+   "support_role": "terrain",
+   "support_y": 67.793,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:right:to",
+   "kind": "corner",
+   "position": [
+    79.572,
+    69.842,
+    38.151
+   ],
+   "support_role": "terrain",
+   "support_y": 69.842,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:left:from",
+   "kind": "corner",
+   "position": [
+    66.055,
+    67.299,
+    3.06
+   ],
+   "support_role": "terrain",
+   "support_y": 67.299,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-0:left:to",
+   "kind": "corner",
+   "position": [
+    86.601,
+    66.686,
+    30.519
+   ],
+   "support_role": "terrain",
+   "support_y": 66.686,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-1:right:from",
+   "kind": "corner",
+   "position": [
+    83.189,
+    69.878,
+    43.004
+   ],
+   "support_role": "terrain",
+   "support_y": 69.878,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091546-seg-1:right:to",
+   "kind": "corner",
+   "position": [
+    83.776,
+    69.847,
+    43.793
+   ],
+   "support_role": "terrain",
+   "support_y": 69.847,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:right:from",
+   "kind": "corner",
+   "position": [
+    -26.013,
+    66.216,
+    110.021
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:right:to",
+   "kind": "corner",
+   "position": [
+    -22.277,
+    66.316,
+    105.664
+   ],
+   "support_role": "curb",
+   "support_y": 66.316,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:left:from",
+   "kind": "corner",
+   "position": [
+    -33.171,
+    66.216,
+    102.699
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-3:left:to",
+   "kind": "corner",
+   "position": [
+    -30.607,
+    66.21,
+    99.708
+   ],
+   "support_role": "terrain",
+   "support_y": 66.21,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-4:left:from",
+   "kind": "corner",
+   "position": [
+    -25.97,
+    66.002,
+    92.154
+   ],
+   "support_role": "terrain",
+   "support_y": 66.002,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:right:from",
+   "kind": "corner",
+   "position": [
+    -13.795,
+    66.225,
+    96.223
+   ],
+   "support_role": "terrain",
+   "support_y": 66.225,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "kind": "bus-stop-sidewalk",
+   "position": [
+    6.355,
+    68.235,
+    73.862
+   ],
+   "support_role": "terrain",
+   "support_y": 68.235,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:right:to",
+   "kind": "corner",
+   "position": [
+    16.52,
+    68.042,
+    62.581
+   ],
+   "support_role": "terrain",
+   "support_y": 68.042,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "bus-stop:candidata-way-231091547-seg-5",
+   "kind": "bus-stop-platform",
+   "position": [
+    5.551,
+    68.251,
+    74.754
+   ],
+   "support_role": "terrain",
+   "support_y": 68.251,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:left:from",
+   "kind": "corner",
+   "position": [
+    -20.77,
+    66.485,
+    88.727
+   ],
+   "support_role": "terrain",
+   "support_y": 66.485,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-5:left:to",
+   "kind": "corner",
+   "position": [
+    8.34,
+    69.985,
+    56.421
+   ],
+   "support_role": "terrain",
+   "support_y": 69.985,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:right:from",
+   "kind": "corner",
+   "position": [
+    21.151,
+    69.038,
+    57.38
+   ],
+   "support_role": "terrain",
+   "support_y": 69.038,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:right:to",
+   "kind": "corner",
+   "position": [
+    21.306,
+    69.116,
+    57.18
+   ],
+   "support_role": "terrain",
+   "support_y": 69.116,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:left:from",
+   "kind": "corner",
+   "position": [
+    13.08,
+    69.985,
+    51.143
+   ],
+   "support_role": "terrain",
+   "support_y": 69.985,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091547-seg-6:left:to",
+   "kind": "corner",
+   "position": [
+    13.999,
+    69.985,
+    49.954
+   ],
+   "support_role": "terrain",
+   "support_y": 69.985,
+   "delta_z": 0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:right:from",
+   "kind": "corner",
+   "position": [
+    11.942,
+    66.216,
+    124.253
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "kind": "bus-stop-sidewalk",
+   "position": [
+    -7.789,
+    66.217,
+    106.94
+   ],
+   "support_role": "terrain",
+   "support_y": 66.217,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:right:to",
+   "kind": "corner",
+   "position": [
+    -16.939,
+    66.216,
+    98.912
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "bus-stop:candidata-way-231091558-seg-0",
+   "kind": "bus-stop-platform",
+   "position": [
+    -6.887,
+    66.217,
+    107.732
+   ],
+   "support_role": "terrain",
+   "support_y": 66.217,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:left:from",
+   "kind": "corner",
+   "position": [
+    5.707,
+    66.216,
+    129.692
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-231091558-seg-0:left:to",
+   "kind": "corner",
+   "position": [
+    -22.272,
+    66.216,
+    105.141
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:right:from",
+   "kind": "corner",
+   "position": [
+    26.232,
+    69.9,
+    50.837
+   ],
+   "support_role": "terrain",
+   "support_y": 69.9,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:right:to",
+   "kind": "corner",
+   "position": [
+    31.512,
+    69.597,
+    44.079
+   ],
+   "support_role": "terrain",
+   "support_y": 69.597,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:left:from",
+   "kind": "corner",
+   "position": [
+    18.554,
+    69.901,
+    44.585
+   ],
+   "support_role": "terrain",
+   "support_y": 69.901,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-0:left:to",
+   "kind": "corner",
+   "position": [
+    23.587,
+    69.922,
+    38.142
+   ],
+   "support_role": "terrain",
+   "support_y": 69.922,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:right:from",
+   "kind": "corner",
+   "position": [
+    36.19,
+    69.103,
+    38.074
+   ],
+   "support_role": "terrain",
+   "support_y": 69.103,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:right:to",
+   "kind": "corner",
+   "position": [
+    40.761,
+    68.471,
+    32.191
+   ],
+   "support_role": "terrain",
+   "support_y": 68.471,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:left:from",
+   "kind": "corner",
+   "position": [
+    28.478,
+    69.946,
+    31.701
+   ],
+   "support_role": "terrain",
+   "support_y": 69.946,
+   "delta_z": -0.0,
+   "free_width_m": 1.8,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-1:left:to",
+   "kind": "corner",
+   "position": [
+    32.68,
+    69.958,
+    26.293
+   ],
+   "support_role": "terrain",
+   "support_y": 69.958,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:right:from",
+   "kind": "corner",
+   "position": [
+    45.564,
+    67.88,
+    26.282
+   ],
+   "support_role": "terrain",
+   "support_y": 67.88,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:right:to",
+   "kind": "corner",
+   "position": [
+    58.841,
+    67.688,
+    9.796
+   ],
+   "support_role": "terrain",
+   "support_y": 67.688,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:left:from",
+   "kind": "corner",
+   "position": [
+    37.838,
+    69.962,
+    19.932
+   ],
+   "support_role": "terrain",
+   "support_y": 69.962,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-30968017-seg-2:left:to",
+   "kind": "corner",
+   "position": [
+    51.774,
+    69.972,
+    2.628
+   ],
+   "support_role": "terrain",
+   "support_y": 69.972,
+   "delta_z": -0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:right:from",
+   "kind": "corner",
+   "position": [
+    1.16,
+    66.216,
+    132.583
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 1.2,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:right:to",
+   "kind": "corner",
+   "position": [
+    -26.024,
+    66.216,
+    109.403
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:left:from",
+   "kind": "corner",
+   "position": [
+    -3.509,
+    66.216,
+    136.749
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": 0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  },
+  {
+   "id": "corner:way-741297294-seg-0:left:to",
+   "kind": "corner",
+   "position": [
+    -30.161,
+    66.216,
+    114.024
+   ],
+   "support_role": "terrain",
+   "support_y": 66.216,
+   "delta_z": -0.0,
+   "free_width_m": 0.9,
+   "verdict": "ok"
+  }
+ ],
+ "edges_total": 63,
+ "edges_with_unsupported_samples": 0,
+ "edges_bad": [],
+ "crossings_total": 10,
+ "crossings": [
+  {
+   "id": "sw-53",
+   "crossing_id": "slice-crossing-chile",
+   "from": "corner:way-231091547-seg-5:left:from",
+   "to": "corner:way-231091547-seg-5:right:from",
+   "length_m": 10.239,
+   "samples": 6,
+   "road_samples": 4,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-54",
+   "crossing_id": "crossing-declarada:6939750291:way-741297294-seg-0",
+   "from": "corner:way-231091547-seg-3:right:from",
+   "to": "corner:way-741297294-seg-0:left:to",
+   "length_m": 5.765,
+   "samples": 3,
+   "road_samples": 1,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-55",
+   "crossing_id": "crossing-declarada:1703474645:way-231091558-seg-0",
+   "from": "corner:way-158089951-seg-2:right:to",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 8.002,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-56",
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-3",
+   "from": "corner:way-158089951-seg-3:left:from",
+   "to": "corner:way-231091558-seg-0:left:from",
+   "length_m": 9.765,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-57",
+   "crossing_id": "crossing-declarada:6939750291:way-231091547-seg-3",
+   "from": "corner:way-231091547-seg-3:left:from",
+   "to": "corner:way-741297294-seg-0:right:to",
+   "length_m": 9.799,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-58",
+   "crossing_id": "crossing-declarada:4007759713:way-30968017-seg-2",
+   "from": "corner:way-231091546-seg-0:right:from",
+   "to": "corner:way-30968017-seg-2:left:to",
+   "length_m": 9.8,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-59",
+   "crossing_id": "crossing-declarada:4007759713:way-231091546-seg-0",
+   "from": "corner:way-231091546-seg-0:left:from",
+   "to": "corner:way-30968017-seg-2:right:to",
+   "length_m": 9.87,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-60",
+   "crossing_id": "crossing-declarada:4007759718:way-158089951-seg-0",
+   "from": "corner:way-158089951-seg-0:left:from",
+   "to": "corner:way-231091546-seg-1:right:to",
+   "length_m": 9.912,
+   "samples": 5,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-61",
+   "crossing_id": "crossing-declarada:1703474645:way-158089951-seg-2",
+   "from": "corner:way-158089951-seg-2:left:to",
+   "to": "corner:way-231091558-seg-0:right:from",
+   "length_m": 10.126,
+   "samples": 6,
+   "road_samples": 4,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  },
+  {
+   "id": "sw-62",
+   "crossing_id": "crossing-declarada:34592721:way-231091547-seg-4",
+   "from": "corner:way-231091547-seg-4:left:from",
+   "to": "corner:way-231091558-seg-0:right:to",
+   "length_m": 11.28,
+   "samples": 6,
+   "road_samples": 3,
+   "endpoints_ok": true,
+   "verdict": "declared_candidate"
+  }
+ ],
+ "stops": [
+  {
+   "stop_id": "candidata-way-158089951-seg-2",
+   "pedestrian_node_id": "bus-stop:candidata-way-158089951-seg-2",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-158089951-seg-2",
+   "platform_verdict": "ok",
+   "sidewalk_verdict": "ok"
+  },
+  {
+   "stop_id": "candidata-way-231091547-seg-5",
+   "pedestrian_node_id": "bus-stop:candidata-way-231091547-seg-5",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-231091547-seg-5",
+   "platform_verdict": "ok",
+   "sidewalk_verdict": "ok"
+  },
+  {
+   "stop_id": "candidata-way-158089951-seg-1",
+   "pedestrian_node_id": "bus-stop:candidata-way-158089951-seg-1",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-158089951-seg-1",
+   "platform_verdict": "ok",
+   "sidewalk_verdict": "ok"
+  },
+  {
+   "stop_id": "candidata-way-231091558-seg-0",
+   "pedestrian_node_id": "bus-stop:candidata-way-231091558-seg-0",
+   "sidewalk_node_id": "sidewalk-stop:candidata-way-231091558-seg-0",
+   "platform_verdict": "ok",
+   "sidewalk_verdict": "ok"
+  }
+ ],
+ "promotable": true,
+ "_proveniencia_migracao": {
+  "status": "relatorio_fora_do_public_onda5_D8",
+  "rede_atual_no_momento_da_migracao": {
+   "file": "prototypes/threejs-water-lab/public/data/sidewalk-network.json",
+   "sha256": "0d49a70edc840f29a4ee5d709b459d16d111f0ed62d66c057e8cde15a1753c97"
+  },
+  "nota": "relatório sem consumidor de runtime; não é gate vigente — regenerar contra a rede atual antes de usar"
+ }
+}

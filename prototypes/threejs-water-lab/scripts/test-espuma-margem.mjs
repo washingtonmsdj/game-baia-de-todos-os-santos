@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   CANDIDATE_SHORE_FOAM, foamPattern, sampleShoreFoam,
-  shoreFoamIntensity, validateShoreFoam,
+  shoreFoamIntensity, shoreFoamQuality, validateShoreFoam,
 } from '../src/espuma-core.mjs';
 import {
   applyShoreFoam, collectFoamMaterials, createShoreFoamController,
@@ -16,6 +16,10 @@ test('candidato valida; dado inválido reprova', () => {
   assert.equal(CANDIDATE_SHORE_FOAM.approved, false);
   assert.equal(validateShoreFoam({ ...CANDIDATE_SHORE_FOAM, widthM: 99 }).ok, false);
   assert.equal(validateShoreFoam(null).ok, false);
+  // Cor esparsa: some() pulava o buraco e o gate aprovava undefined
+  // p/ o uniforme do halo.
+  assert.equal(validateShoreFoam({ ...CANDIDATE_SHORE_FOAM, color: new Array(3) }).ok, false);
+  assert.equal(validateShoreFoam({ ...CANDIDATE_SHORE_FOAM, color: [0.9, , 0.9] }).ok, false);
 });
 
 test('margem espuma, longe/seco/fundo não', () => {
@@ -46,6 +50,13 @@ test('noite/submerso/qualidade apagam', () => {
   const under = shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: 1 });
   assert.ok(under < surface);
   assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, quality: 'off' }), 0);
+  // Regressão: quality herdada do protótipo (dado world.foam_quality
+  // sem validação) e sol/blend NaN saíam NaN p/ o uniforme.
+  for (const quality of ['constructor', '__proto__', 'toString', 'alta']) {
+    assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, quality }), 0, quality);
+  }
+  assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, sunElevationDeg: NaN }), 0);
+  assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, underwaterBlend: NaN }), surface);
 });
 
 test('padrão determinístico 0..1 e amostra coerente', () => {
@@ -76,6 +87,275 @@ test('seleção: só foam/halo do water-core', () => {
   assert.equal(found.meshes, 2);
   assert.equal(collectFoamMaterials(scene, { id: 'g', role: 'ground-core' }).materials.length, 0);
   assert.equal(collectFoamMaterials(scene, { id: 'v', role: 'visual-cell' }).materials.length, 0);
+});
+
+test('seleção: halo que não desenha não conta como cobertura', () => {
+  // Regressão: mesh/ancestral invisível, fora da layer 0 ou material
+  // invisível/sem cor/transparente opacidade 0 era coletado igual —
+  // o runtime cedia a faixa interna da água (syncHaloYield) p/ um
+  // halo que não aparece e a espuma sumia dos dois lados.
+  const entry = { id: 'water-core', role: 'water-core' };
+  const invisiveis = [
+    { ...mesh('halo', mat('halo costeiro')), visible: false },
+    { ...mesh('halo', mat('halo costeiro')), parent: { visible: false, parent: null } },
+    { ...mesh('halo', mat('halo costeiro')), layers: { mask: 4 } },
+    mesh('halo', { ...mat('halo costeiro'), visible: false }),
+    mesh('halo', { ...mat('halo costeiro'), colorWrite: false }),
+    // Falsy declarado idem: renderer testa visible por truthiness
+    // e colorMask converte p/ booleano — 0/null/'' não desenham,
+    // mas só `=== false` era barrado e o halo contava cobertura.
+    mesh('halo', { ...mat('halo costeiro'), visible: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), visible: null }),
+    mesh('halo', { ...mat('halo costeiro'), visible: '' }),
+    mesh('halo', { ...mat('halo costeiro'), colorWrite: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), colorWrite: null }),
+    mesh('halo', { ...mat('halo costeiro'), colorWrite: '' }),
+    mesh('halo', { ...mat('halo costeiro'), transparent: true, opacity: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), transparent: true, opacity: NaN }),
+    // transparent falsy declarado idem: o renderer só força
+    // NoBlending com transparent === false exato — 0/''/null
+    // mantêm o blending Normal e o alpha 0 não desenha nada,
+    // mas a coleta contava cobertura (mesma régua da fachada).
+    mesh('halo', { ...mat('halo costeiro'), transparent: 0, opacity: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), transparent: '', opacity: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), transparent: null, opacity: 0 }),
+    // CustomBlending identidade (fonte zerada + destino
+    // unitário, Add/Max/ReverseSubtract) devolve o fundo
+    // intacto p/ qualquer opacidade — idem.
+    mesh('halo', { ...mat('halo costeiro'), opacity: 0.5, blending: 5, blendSrc: 200, blendDst: 201, blendEquation: 100 }),
+    mesh('halo', { ...mat('halo costeiro'), opacity: 0, blending: 5, blendSrc: 204, blendDst: 205, blendEquation: 104 }),
+    mesh('halo', { ...mat('halo costeiro'), opacity: 0.5, blending: 5, blendSrc: 213, blendAlpha: 0, blendDst: 214, blendEquation: 102 }),
+    mesh('halo', { ...mat('halo costeiro'), opacity: 0.5, blending: 5, blendSrc: 211, blendColor: { r: 0, g: 0, b: 0 }, blendDst: 201, blendEquation: 100 }),
+    mesh('halo', { ...mat('halo costeiro'), depthFunc: 0 }), // NeverDepth
+    mesh('halo', { ...mat('halo costeiro'), depthFunc: 0, depthTest: true }),
+    // Stencil ligado que nunca passa e alphaHash com opacidade ~0
+    // descartam todo fragmento no renderer — coletados, o runtime
+    // cedia a faixa p/ halo ausente (mesma régua da fachada).
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 512 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 513, stencilFuncMask: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 516, stencilFuncMask: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 517, stencilFuncMask: 0 }),
+    // Máscara/ref efetivos do gl.stencilFunc (mesma régua da
+    // fachada): máscara declarada sem bit útil (ToUint32/8 bits)
+    // e ref no extremo que nunca passa também descartam tudo —
+    // só conferir máscara `=== 0` coletava o halo invisível.
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 513, stencilFuncMask: 0.5, stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 513, stencilFuncMask: '0', stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 516, stencilFuncMask: NaN, stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 517, stencilFuncMask: null, stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 517, stencilFuncMask: 2 ** 32, stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 517, stencilFuncMask: 0x100, stencilRef: 0xff }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 516, stencilFuncMask: 0xff, stencilRef: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 516, stencilFuncMask: 0x0f, stencilRef: 0xf0 }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 513, stencilFuncMask: 0xff, stencilRef: 0xff }),
+    mesh('halo', { ...mat('halo costeiro'), stencilWrite: true, stencilFunc: 513, stencilFuncMask: 0x0f, stencilRef: 0x0f }),
+    // Máscara de layer efetiva idem: '0'/null não têm o bit da
+    // layer 0 no teste bitwise do Three.
+    { ...mesh('halo', mat('halo costeiro')), layers: { mask: '0' } },
+    { ...mesh('halo', mat('halo costeiro')), layers: { mask: null } },
+    { ...mesh('halo', mat('halo costeiro')), layers: null },
+    mesh('halo', { ...mat('halo costeiro'), alphaHash: true, opacity: 0 }),
+    mesh('halo', { ...mat('halo costeiro', 'isMeshBasicMaterial'), alphaHash: 1, opacity: 0, blending: 0 }),
+    mesh('halo', { ...mat('halo costeiro'), alphaTest: 0.5, opacity: 0.4 }),
+  ];
+  for (const object of invisiveis) {
+    const found = collectFoamMaterials(root([object]), entry);
+    assert.equal(found.materials.length, 0);
+    assert.equal(found.meshes, 0);
+  }
+  // Material compartilhado com mesh visível segue coletado uma vez;
+  // layer 0+2 e opacidade 0 sem transparent (opaco no Three) desenham.
+  const compartilhado = mat('halo costeiro');
+  const found = collectFoamMaterials(root([
+    { ...mesh('halo', compartilhado), visible: false },
+    { ...mesh('halo', compartilhado), layers: { mask: 0b101 } },
+    mesh('halo', { ...mat('halo costeiro'), transparent: false, opacity: 0 }),
+  ]), entry);
+  assert.equal(found.meshes, 2);
+  assert.ok(found.materials.includes(compartilhado));
+  assert.equal(found.materials.length, 2);
+  // Layers de ancestral não escondem subárvore no Three
+  // (projectObject testa por nó e percorre os filhos): grupo só
+  // na layer 2 com halo na layer 0 desenha e conta como cobertura
+  // — antes a coleta descartava e a água não cedia a faixa.
+  const sobGrupoLayer2 = collectFoamMaterials(root([
+    { ...mesh('halo', mat('halo costeiro')), layers: { mask: 1 },
+      parent: { visible: true, layers: { mask: 4 }, parent: null } },
+  ]), entry);
+  assert.equal(sobGrupoLayer2.meshes, 1);
+  assert.equal(sobGrupoLayer2.materials.length, 1);
+  // Máscara de layer com bit efetivo (1,5/'1' convertem p/ 1 no
+  // teste bitwise) segue desenhando na layer 0.
+  for (const mask of [1.5, '1']) {
+    const found = collectFoamMaterials(root([
+      { ...mesh('halo', mat('halo costeiro')), layers: { mask } },
+    ]), entry);
+    assert.equal(found.meshes, 1, String(mask));
+    assert.equal(found.materials.length, 1, String(mask));
+  }
+  // NoBlending ignora o alpha: transparente opacidade 0 desenha.
+  const semBlending = collectFoamMaterials(root([
+    mesh('halo', { ...mat('halo costeiro'), transparent: true, opacity: 0, blending: 0 }),
+  ]), entry);
+  assert.equal(semBlending.meshes, 1);
+  // Blending que usa o alpha mesmo opaco (aditivo; subtrativo/
+  // multiplicativo premultiplicados) com opacidade 0 não desenha
+  // nada — coletado, o runtime cedia a faixa p/ halo ausente e a
+  // espuma sumia dos dois lados. Aditivo com opacidade >0 desenha.
+  for (const extra of [
+    { transparent: false, opacity: 0, blending: 2 },
+    { transparent: false, opacity: 0, blending: 2, premultipliedAlpha: true },
+    { transparent: false, opacity: 0, blending: 3, premultipliedAlpha: true },
+    { transparent: false, opacity: 0, blending: 4, premultipliedAlpha: true },
+  ]) {
+    const found = collectFoamMaterials(root([
+      mesh('halo', { ...mat('halo costeiro'), ...extra }),
+    ]), entry);
+    assert.equal(found.meshes, 0);
+    assert.equal(found.materials.length, 0);
+  }
+  const aditivoVisivel = collectFoamMaterials(root([
+    mesh('halo', { ...mat('halo costeiro'), transparent: false, opacity: 0.5, blending: 2 }),
+  ]), entry);
+  assert.equal(aditivoVisivel.meshes, 1);
+  // Teste desligado não consulta a função: NeverDepth com
+  // depthTest falsy e NeverStencilFunc sem stencilWrite desenham;
+  // Equal com máscara 0 passa sempre; alphaHash com opacidade
+  // positiva desenha a fração do hash e opacidade 0 opaca sem
+  // alphaHash segue sólida — todos contam como cobertura.
+  for (const extra of [
+    { depthFunc: 0, depthTest: false },
+    { depthFunc: 0, depthTest: 0 },
+    { stencilWrite: false, stencilFunc: 512 },
+    { stencilWrite: true, stencilFunc: 514, stencilFuncMask: 0 },
+    // Stencil com bit efetivo/ref fora do extremo desenha:
+    // máscara 1,5/'1', Greater ref 1, Less ref 0xfe, NotEqual
+    // com máscara útil e Equal com máscara efetiva 0.
+    { stencilWrite: true, stencilFunc: 513, stencilFuncMask: 1.5, stencilRef: 0 },
+    { stencilWrite: true, stencilFunc: 513, stencilFuncMask: '1', stencilRef: 0 },
+    { stencilWrite: true, stencilFunc: 516, stencilFuncMask: 0xff, stencilRef: 1 },
+    { stencilWrite: true, stencilFunc: 513, stencilFuncMask: 0xff, stencilRef: 0xfe },
+    { stencilWrite: true, stencilFunc: 517, stencilFuncMask: 0xff, stencilRef: 0 },
+    { stencilWrite: true, stencilFunc: 514, stencilFuncMask: 0.5, stencilRef: 0 },
+    { alphaHash: true, opacity: 0.5 },
+    { opacity: 0 },
+    // transparent falsy com opacidade positiva desenha; custom
+    // Min pinta preto e fonte não-zerada/destino Zero desenham.
+    { transparent: 0, opacity: 0.5 },
+    { opacity: 0.5, blending: 5, blendSrc: 200, blendDst: 201, blendEquation: 103 },
+    { opacity: 0.5, blending: 5, blendSrc: 204, blendDst: 201, blendEquation: 100 },
+    { opacity: 0.5, blending: 5, blendSrc: 200, blendDst: 200, blendEquation: 100 },
+  ]) {
+    const found = collectFoamMaterials(root([
+      mesh('halo', { ...mat('halo costeiro'), ...extra }),
+    ]), entry);
+    assert.equal(found.meshes, 1, JSON.stringify(extra));
+    assert.equal(found.materials.length, 1, JSON.stringify(extra));
+  }
+  // Multi-material: foam sem grupo desenhado não é cobertura (o
+  // renderer só desenha array pelos grupos dentro do drawRange);
+  // foam com grupo desenhado segue coletado, fachada vizinha fora.
+  const geo = (groups, drawRange = { start: 0, count: Infinity }) => ({
+    index: { count: 12 }, attributes: { position: { count: 8 } },
+    groups, drawRange,
+  });
+  const foamSemGrupo = mat('foam');
+  const concreto = mat('concreto');
+  const semGrupo = collectFoamMaterials(root([
+    { ...mesh('mesh', [foamSemGrupo, concreto]),
+      geometry: geo([{ start: 0, count: 12, materialIndex: 1 }]) },
+    { ...mesh('mesh', [mat('foam'), concreto]),
+      geometry: geo([{ start: 0, count: 0, materialIndex: 0 },
+        { start: 0, count: 12, materialIndex: 1 }]) },
+    { ...mesh('mesh', [mat('foam'), concreto]),
+      geometry: geo([{ start: 6, count: 6, materialIndex: 0 },
+        { start: 0, count: 6, materialIndex: 1 }],
+      { start: 0, count: 6 }) },
+  ]), entry);
+  assert.equal(semGrupo.meshes, 0);
+  assert.equal(semGrupo.materials.length, 0);
+  const foamComGrupo = mat('foam');
+  const comGrupo = collectFoamMaterials(root([
+    { ...mesh('mesh', [foamComGrupo, concreto]),
+      geometry: geo([{ start: 0, count: 6, materialIndex: 0 },
+        { start: 6, count: 6, materialIndex: 1 }]) },
+  ]), entry);
+  assert.deepEqual(comGrupo.materials, [foamComGrupo]);
+  assert.equal(comGrupo.meshes, 1);
+  // Instanciado sem instância desenhada não é cobertura: primcount
+  // efetivo 0 (instanceCount < 1, Infinity sem atributo
+  // instanciado que o limite, atributo instanciado vazio) e
+  // InstancedMesh count < 1 não desenham nada, mas eram coletados
+  // e a água cedia a faixa. Contagem finita >= 1 e Infinity
+  // limitado por atributo instanciado desenham.
+  for (const object of [
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: 0 } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: NaN } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: 0.5 } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: Infinity } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: 5,
+        attributes: { position: { count: 8 },
+          offset: { isInstancedBufferAttribute: true, count: 0 } } } },
+    // Primcount da geometria instanciada também é GLsizei (int32):
+    // 2^31/2^32 (instanceCount, teto de atributo ou _maxInstanceCount)
+    // não desenham e Symbol/BigInt não lançam na coleta.
+    ...[2 ** 31, 2 ** 32, Symbol('x'), 10n].map((instanceCount) => (
+      { ...mesh('halo', mat('halo costeiro')),
+        geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount } })),
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true,
+        instanceCount: Infinity,
+        attributes: { position: { count: 8 },
+          offset: { isInstancedBufferAttribute: true, count: 2 ** 30,
+            meshPerAttribute: 4 } } } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true,
+        instanceCount: Infinity, _maxInstanceCount: 2 ** 31 } },
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 0,
+      geometry: geo([]) },
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: -1,
+      geometry: geo([]) },
+    // Primcount GLsizei efetivo 0/negativo e janela drawRange
+    // vazia também não desenham (ver materiaisDesenhados).
+    ...[Infinity, 'Infinity', 2 ** 31, 2 ** 32].map((count) => (
+      { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count,
+        geometry: geo([]) })),
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: geo([], { start: Infinity, count: Infinity }) },
+  ]) {
+    const found = collectFoamMaterials(root([object]), entry);
+    assert.equal(found.meshes, 0);
+    assert.equal(found.materials.length, 0);
+  }
+  for (const object of [
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: 1 } },
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount: Infinity,
+        attributes: { position: { count: 8 },
+          offset: { isInstancedBufferAttribute: true, count: 2 } } } },
+    // 2^32+1 desenha 1 instância na conversão int32; coagidos que
+    // desenham (1,5/'2'/true) seguem coletando.
+    ...[2 ** 32 + 1, 1.5, '2', true].map((instanceCount) => (
+      { ...mesh('halo', mat('halo costeiro')),
+        geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount } })),
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 2,
+      geometry: geo([]) },
+    ...[1.5, '2', true].map((count) => (
+      { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count,
+        geometry: geo([]) })),
+    { ...mesh('halo', mat('halo costeiro')),
+      geometry: geo([], { start: 6, count: Infinity }) },
+  ]) {
+    const found = collectFoamMaterials(root([object]), entry);
+    assert.equal(found.meshes, 1);
+    assert.equal(found.materials.length, 1);
+  }
 });
 
 test('injeção idempotente, transparente, off/inválido não injeta', () => {
@@ -129,4 +409,125 @@ test('integração setor: water-core entra, unload limpa', () => {
   assert.equal(c.snapshot.materials, 0);
 });
 
-console.log(`\n${passed}/10 verdes`);
+test('tempo/nível/config inválidos não envenenam uniforme nem lançam', () => {
+  // Regressão: time NaN/Infinity/coagido ia cru p/ uFoamTime e p/ o
+  // snapshot; waterLevel inválido ia cru p/ uFoamWaterLevel (fade
+  // vertical NaN com força > 0); config null lançava no update.
+  for (const time of [NaN, Infinity, '5', true, null]) {
+    const foam = mat('halo costeiro', 'isMeshBasicMaterial');
+    const c = createShoreFoamController({});
+    c.register(foam);
+    const state = c.update({ time, sunElevationDeg: 57 });
+    assert.equal(state.time, 0, String(time));
+    assert.equal(foam.userData.boasShoreFoam.uniforms.uFoamTime.value, 0, String(time));
+    assert.ok(Number.isFinite(foam.userData.boasShoreFoam.uniforms.uFoamStrength.value));
+  }
+  for (const waterLevel of [NaN, Infinity, '0.35', null]) {
+    const foam = mat('foam');
+    applyShoreFoam(foam, { waterLevel });
+    assert.equal(foam.userData.boasShoreFoam.uniforms.uFoamWaterLevel.value, 0.35,
+      String(waterLevel));
+  }
+  const valido = mat('foam');
+  applyShoreFoam(valido, { waterLevel: 0.5 });
+  assert.equal(valido.userData.boasShoreFoam.uniforms.uFoamWaterLevel.value, 0.5);
+  for (const config of [null, {}, { ...CANDIDATE_SHORE_FOAM, strength: NaN }]) {
+    const c = createShoreFoamController({ config });
+    const state = c.update({ time: 2, sunElevationDeg: 57 });
+    assert.equal(state.intensity, 0);
+    assert.equal(state.enabled, false);
+  }
+});
+
+test('config absurda reprova no gate; extremos válidos finitos', () => {
+  // Regressão: speed/scale/maxDepthM sem teto passavam no validador
+  // e tempo×speed / xz×scale estouravam p/ Infinity/NaN — intensidade
+  // e força NaN, uFoamTime Infinity, alpha envenenado no halo.
+  for (const patch of [{ speed: 1e308 }, { scale: 1e308 }, { maxDepthM: 1e308 },
+    { speed: 6 }, { scale: 11 }, { maxDepthM: 6 }]) {
+    const cfg = { ...CANDIDATE_SHORE_FOAM, ...patch };
+    assert.equal(validateShoreFoam(cfg).ok, false, JSON.stringify(patch));
+    assert.equal(shoreFoamIntensity({ distanceToShoreM: 0.5, time: 2, config: cfg }), 0);
+    assert.equal(sampleShoreFoam({ x: 10, z: 20, distanceToShoreM: 0.5, time: 2, config: cfg }), 0);
+    const foam = mat('foam');
+    applyShoreFoam(foam, { config: cfg });
+    assert.equal(foam.userData.boasShoreFoam, undefined);
+    const c = createShoreFoamController({ config: cfg });
+    const state = c.update({ time: 2, sunElevationDeg: 57 });
+    assert.equal(state.intensity, 0);
+    assert.equal(state.enabled, false);
+  }
+  const extremo = { ...CANDIDATE_SHORE_FOAM, speed: 5, scale: 10, maxDepthM: 5 };
+  assert.equal(validateShoreFoam(extremo).ok, true);
+  assert.ok(Number.isFinite(
+    shoreFoamIntensity({ distanceToShoreM: 0.5, time: 2, config: extremo })));
+  assert.ok(Number.isFinite(
+    sampleShoreFoam({ x: 10, z: 20, distanceToShoreM: 0.5, time: 2, config: extremo })));
+  // Tempo gigante não estoura o uniforme nem a intensidade.
+  const foam = mat('halo costeiro', 'isMeshBasicMaterial');
+  const c = createShoreFoamController({});
+  c.register(foam);
+  const state = c.update({ time: 1e308, sunElevationDeg: 57 });
+  assert.ok(Number.isFinite(state.intensity));
+  assert.equal(foam.userData.boasShoreFoam.uniforms.uFoamTime.value, 0);
+  assert.ok(Number.isFinite(foam.userData.boasShoreFoam.uniforms.uFoamStrength.value));
+  // Regressão: speed no teto válido (5) × tempo absurdo transbordava
+  // a fase p/ NaN e apagava a espuma no núcleo/controller, enquanto
+  // o uniforme já caía p/ fase 0 — agora os dois lados concordam.
+  assert.equal(
+    shoreFoamIntensity({ distanceToShoreM: 0.5, time: 1e308, config: extremo }),
+    shoreFoamIntensity({ distanceToShoreM: 0.5, time: 0, config: extremo }));
+  assert.equal(
+    sampleShoreFoam({ x: 5, z: 5, distanceToShoreM: 0.5, time: 1e308, config: extremo }),
+    sampleShoreFoam({ x: 5, z: 5, distanceToShoreM: 0.5, time: 0, config: extremo }));
+  const cExtremo = createShoreFoamController({ config: extremo });
+  const stateExtremo = cExtremo.update({ time: 1e308, sunElevationDeg: 57 });
+  assert.equal(stateExtremo.enabled, true);
+  assert.ok(stateExtremo.intensity > 0);
+});
+
+test('qualidade fora do vocabulário = off sem injetar nem mutar', () => {
+  // Regressão: foam_quality do dado sem validação ('alta', 'HIGH',
+  // herdada do protótipo, coagida) zerava a intensidade no núcleo,
+  // mas o adaptador injetava o shader mesmo assim — transparent/
+  // depthWrite mutados e alpha *= força 0 (halo invisível), com o
+  // runtime ainda cedendo a faixa interna da água p/ esse halo.
+  for (const quality of ['alta', 'HIGH', 'constructor', '__proto__', null, 42, true]) {
+    assert.equal(shoreFoamQuality(quality), 'off', String(quality));
+    const foam = mat('halo costeiro', 'isMeshBasicMaterial');
+    applyShoreFoam(foam, { quality });
+    assert.equal(foam.userData.boasShoreFoam, undefined, String(quality));
+    assert.equal(foam.transparent, undefined, String(quality));
+    assert.equal(foam.depthWrite, undefined, String(quality));
+    const c = createShoreFoamController({ quality });
+    c.register(foam);
+    const state = c.update({ time: 2, sunElevationDeg: 57 });
+    assert.equal(state.quality, 'off', String(quality));
+    assert.equal(state.enabled, false, String(quality));
+    assert.equal(c.snapshot.materials, 0, String(quality));
+  }
+  for (const quality of ['off', 'low', 'medium', 'high']) {
+    assert.equal(shoreFoamQuality(quality), quality);
+  }
+  const valido = mat('foam');
+  applyShoreFoam(valido, { quality: 'high' });
+  assert.equal(valido.userData.boasShoreFoam.quality, 'high');
+  const c = createShoreFoamController({ quality: 'low' });
+  c.register(mat('foam'));
+  assert.equal(c.update({ time: 2, sunElevationDeg: 57 }).quality, 'low');
+  assert.equal(c.snapshot.materials, 1);
+});
+
+
+test('opcoes null caem no padrao declarado, sem lancar', () => {
+  assert.equal(shoreFoamIntensity(null), 0);
+  assert.equal(sampleShoreFoam(null), 0);
+  const material = { userData: {}, name: 'foam' };
+  assert.equal(applyShoreFoam(material, null), material);
+  assert.ok(material.userData.boasShoreFoam);
+  const c = createShoreFoamController(null);
+  assert.equal(c.update(null).quality, 'medium');
+  assert.ok(shoreFoamIntensity({ distanceToShoreM: 0.5, time: 0 }) > 0);
+});
+
+console.log(`\n${passed}/15 verdes`);

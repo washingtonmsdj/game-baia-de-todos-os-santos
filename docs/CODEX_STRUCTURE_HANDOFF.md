@@ -1,5 +1,7 @@
 # Handoff do Codex — Fidelidade Estrutural
 
+> **Histórico:** handoff do projeto (nome "CODEX_" é legado, ver `README.md` deste diretório). Não é estado atual — estado vivo em [`PROJECT_STATUS.md`](PROJECT_STATUS.md) (consolidação) e [`BUILD_CANONICO.md`](BUILD_CANONICO.md). Não seguir instruções daqui sem conferir nas fontes vivas.
+
 ## 04/10/2026 — B41: perfil derivado da Rua da Misericórdia
 
 Autoria candidata: `blender/salvador_lacerda_r30b41_perfil_misericordia.blend`, SHA-256 `5578d54b8c8bdba81216f12745bb3e8a90e38fdec1ae857d17fe5401f38434ef`, pai B40 preservado; produção/runtime continuam B30. A causa do alerta de apoio em `way-803899198-seg-1` foi identificada no helper R30A7: Z era interpolado linearmente entre apenas três nós OSM, enquanto o pavimento da Misericórdia tem perfil vertical intermediário não linear. Reaplicar o transform do terreno foi descartado por prova: o residual mediano dos helpers passaria de ~0,18 m para ~3,38 m.

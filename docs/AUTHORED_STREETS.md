@@ -501,13 +501,16 @@ e sem céu por trás (antes × depois em `docs/reports/terrain/`).
   terreno; falta revisão visual de baixo para cima.
 - Orla/praia/oceano (acima). Largura medida das ruas (candidata). FPS em GPU real.
 
-## Rev. 7 — rampa de orla procedural (candidata)
+## Rev. 7 — rampa de orla procedural (aposentada e removida)
 
-- Classificação: `SOURCE_LIMITATION` (os dados não têm linha de costa) tratada como `ADAPT_LOCAL`, rotulada `candidate`.
-- `tools/world/build_shore_skirt.py` fecha só a borda de cota baixa do terreno (1.618 m, y < 10): rampa de 12% até a água (0,35 m) e mais 18 m até −3 m. Só desce, nunca cria terra acima da cota existente nem preenche mar como terra. A borda de cota alta (corte da exportação) não é tocada.
-- Saída: `public/data/shore-skirt.json` e `docs/reports/terrain/shore_skirt_report.json` (1.216 triângulos, 0 degenerados, 0 sobreposição com o terreno).
-- Runtime (`main.js`): visual e colisão vêm da mesma malha (política `terrain-gameplay-policy`): entra em `configColisao.surfaces` com role `terrain`. Teste de raios Rapier: 305/305 acertam a rampa. `?orla=0` desliga.
-- Não aprovada: trocar pela linha de costa real (Blender ou OSM `natural=coastline`) quando houver fonte.
+Registro histórico, não estado atual: a rampa inventava praia no corte da
+exportação e foi aposentada nas ondas de 17/12/2026 — dado, gerador, fetch e
+etapa de boot removidos, sem flag de retorno. A costa vigente é a candidata de
+`docs/COSTA_AUTORAL.md` (`approved=false`).
+
+- Classificação à época: `SOURCE_LIMITATION` (os dados não têm linha de costa) tratada como `ADAPT_LOCAL`, rotulada `candidate`.
+- O gerador fechava só a borda de cota baixa do terreno (1.618 m, y < 10): rampa de 12% até a água (0,35 m) e mais 18 m até −3 m.
+- À época: 1.216 triângulos e teste de raios Rapier 305/305 na rampa. Nada disso está no runtime atual.
 
 ## Fontes de medição — ortoimagem da Prefeitura de Salvador (registro de 17/12/2026)
 
@@ -549,3 +552,136 @@ declaradas na consolidação, não uma reauditoria feita na VM.
   (b) como salvaguarda principal — não expandir a dependência da ortoimagem
   enquanto D4 não for decidida —, com (a) tentada em paralelo como
   oportunidade, sem virar caminho crítico.
+
+## Contrato de travessias da rede autoral (onda 2, tarefa 8 — 17/12/2026)
+
+Toda travessia do `navigation` autoral carrega regra declarada
+(`boas/crossing-control-decision-v1`, gerada só via
+`tools/runtime/crossing_control.py:decide_crossing_control`) ou exclusão
+justificada — zero travessia roteável sem regra. Antes, as 509
+`crossing_unmarked` da rede eram roteáveis sem regra nenhuma
+(`regraControleTravessia` só age em `kind=crossing`).
+
+- **Formato:** `kind=crossing` normalizado + `marking=marked|unmarked`
+  (zebra × boca de braço), `id` determinístico de origem+endpoints,
+  `classification`, `signal_group`, `length_m` (endpoints do nav),
+  `timing_length_m` (comprimento canônico do timing), `width_m`/
+  `width_status` (marcada 3,0 m `design_candidate`; não marcada 1,7 m
+  `unverified`, o default que a cedência já assumia, agora declarado),
+  `curb_step_m`, timing, `conflict_lane_ids` (faixas/conectores que
+  cruzam o segmento em XZ com |ΔY| ≤ 3 m; lista vazia é declarada, não
+  omitida), `control` e `approved=false`. Consumidor do kind antigo:
+  `visualLife.js` (balizadores em boca sem zebra) — follow-up para ler
+  `marking`, registrado na tarefa 8.
+- **Regra por origem, sem semáforo inventado:** Chile `ADAPT_LOCAL` →
+  `signalized_adaptation_candidate` (única semaforizada, fase `ped`,
+  `location_verified=false`); declaradas da calçada
+  `CANDIDATE_JUNCTION_ARM` e bocas de braço/stub/reparo
+  `AUTHORED_ARM_MOUTH` (classificação nova: quem declara é a geometria)
+  → `unsignalized_candidate` (`gap_acceptance` +
+  `yield_to_pedestrian_in_crossing`). As 9 declaradas só existem no
+  perfil corredor: o perfil `network` não carrega
+  `sidewalk-network.json` (`swn=None`), por isso o pacote da rede tem
+  só a Chile marcada — causa registrada, não decisão de desenho.
+- **Exclusões `do_not_cross` pontuais:** degenerada (<1 m) ou longa sem
+  refúgio (>15 m) só sai se a maior componente roteável ficar ≥99% dos
+  nós; ponte longa fica com `long_crossing=true` para o gate humano.
+  Na rede versionada: 510 travessias = 1 semaforizada candidata + 492
+  não semaforizadas candidatas + 17 excluídas longas com motivo
+  (5 longas mantidas por conectividade, 44 sem conflito de faixa),
+  maior componente 99,56% → 99,03%. Bloquear tudo derrubaria para 2,9%.
+- **Timing com dono único:** `crossing_control.timing_travessia`
+  (1,2 m/s + 2 s, teto inteiro; brecha `ceil(L/2,7)+2` da calibração
+  de 15/12 mantida). Comprimento canônico = pontos declarados da
+  origem (Chile: 10,0 m → `ped_phase_min_s=11` igual em
+  `sidewalk-network.json`, `signal-nodes.json` e na aresta do nav;
+  fase vigente de 12 s mantida e cobre o mínimo de 10,33 s). Usar os
+  endpoints do nav (9,2 m) como canônico criaria dependência circular
+  (a calçada é entrada do gerador autoral) — divergência da
+  recomendação inicial registrada para confirmação do Ordax.
+- **Dívida estruturada:** `road_network.debt` (restrições de conversão
+  pendentes por conector, stubs sem faixas, largura de faixa candidata)
+  substitui a nota em texto livre, que passa a ser gerada da estrutura.
+- **Gates:** `crossings_without_control=0`, contagens por tipo,
+  exclusões com motivo e conflitos nos `gates` do documento, no
+  relatório compacto e resumidos em `crossing_gates` do `global.json`
+  e `gates.crossings` do manifesto. Validador fail-closed reprova
+  travessia sem `control`, id duplicado e timing divergente da fórmula.
+- **Estado do pacote:** `official_surfaces.json` está ausente neste
+  clone, então a rede inteira não regenera aqui; o contrato foi
+  aplicado ao pacote versionado pela mesma função do gerador
+  (`aplicar_contrato_travessias`, determinística e idempotente) e o
+  corredor foi regenerado por completo. Tudo segue `approved=false`.
+
+## Tráfego OD sobre a rede autoral (nº 11, candidato opt-in)
+
+Carros da IA fazem viagens origem–destino sobre `road_network.lanes` +
+`connectors` do `global.json` (candidata, `approved=false` preservado em
+dado, viagem e snapshot), sem promover nada e sem tocar o canônico v0.
+Núcleo puro em `src/simulation/redeAutoralTrafego.js` (sem renderizador,
+sem fetch; `roadNetwork.js` segue dono do slice/fallback) e mecanismos
+no `UrbanSimulation` (`src/simulation/urban.js`). A fiação no `main.js`
+é do integrador: flag ⭐ `?viagem=autoral` (com `ruas=1&traffic=1` e
+fonte `rede`), `?carros=N` opcional, fallback declarado para
+slice/tours com motivo no snapshot; `configEfetiva.viagem.optIn` mantém
+a semântica atual (`viagem==='1'`), autoral entra em campos aditivos.
+
+- **Endpoints só na maior SCC** (197/425 faixas; 228 fora, 55 sem saída,
+  58 sem entrada): stub sem saída não recebe tráfego e isso é declarado
+  no resumo — dívida do dado, nunca teleporte. Viagem de 300–900 m
+  (mínimo ⭐ 300 m; teto declarado porque destino uniforme gerava
+  viagens de até ~2 km), destino determinístico por seed com um
+  Dijkstra só, spawn espalhado ≥40 m, destino vira origem da próxima
+  viagem sem teleporte.
+- **Rota** = faixas cortadas em `depart_before_end_m` + conectores +
+  `join_after_start_m` (lógica do lab promovida ao adaptador),
+  `pontosDensos` sem suavizador de cantos, reamostragem a 1,0 m,
+  velocidade por trecho com teto de conversão de 3,5 m/s no conector.
+- **Semáforo só na Chile×Vassouras**, por geometria declarada: linha de
+  parada a ≤3 m lateral da rota, rumo alinhado e projeção antes do
+  centro; ambíguo/nenhum ⇒ `signal_group=null` contado. Medido: faixa
+  mais próxima da linha `side` a 0,23 m (grupo atribuível), da `main`
+  a 3,66 m — acima do limiar, então viagens pelo sentido main hoje não
+  ganham grupo; a calibração é no dado (slice/signal-nodes), não
+  afrouxando o limiar no runtime.
+- **Junction não semaforizado**: reserva exclusiva FIFO (um carro por
+  junction, espera fora da caixa, quem está dentro nunca espera;
+  junction semaforizado excluído — governa a fase). Espera máxima
+  medida no cenário de aceite: 1,3 s.
+- **Cedência** nas travessias do contrato de travessias:
+  `config.cedenciaCrossings` somada à fonte pedonal e deduplicada por
+  `edgeId` (492 carregadas, 448 com conflito de faixa, 44 sem conflito
+  declaradas), pré-filtro por `conflict_lane_ids` antes da varredura
+  geométrica.
+- **Custo**: projeção com janela por busca binária (equivalência com a
+  varredura inteira testada), grade espacial de agentes, cedências
+  ativas só onde há carro no alcance. População configurável
+  (`config.quantidadeCarros`, padrão 8 ⭐, teto 24 com clamp declarado).
+- **Carro contrário não é líder** e **overlap é por retângulos
+  orientados**: centros de faixas opostas ficam a ~2,8 m (mediana) e o
+  car-following antigo gerava impasse frontal medido; a métrica antiga
+  de distância pura marcava cruzamento lado-a-lado como colisão. Com
+  24 carros ainda há overlaps declarados onde centros opostos estão a
+  menos de 2,05 m (largura do carro) — dívida de faixa estreita do
+  dado (61 faixas com `width_m<2,05`), não erro de simulação.
+- **Dívida consumida sem resolver**: `turn_restrictions:
+  nao_aplicadas_pendente` nos 647 conectores (carro pode converter onde
+  o mundo real proíbe; declarado no resumo/snapshot, sem heurística
+  inventada), `speed_m_s=5` uniforme candidato mantido, largura de
+  faixa candidata não governa a simulação.
+- **Aceite headless** (`test-trafego-rede-autoral.mjs` +
+  `test-viagem-rede-autoral.mjs`): 600 s, 8 carros, dado real — 32
+  viagens concluídas, 18,1 km, `viagensSemDestino=0`, overlaps 0,
+  espera de reserva máxima 1,3 s, parado contínuo máximo 1,3 s, CPU
+  ~4 s; custo/subpasso com 24 carros ~2,2× o de 8 (120 s). Leitura
+  visual (fila, reserva, conversão em terceira pessoa) é playtest no
+  PC com GPU real, fora desta entrega.
+
+## Gate humano (ruas rev. 10 + costa)
+
+A decisão de aprovação das ruas rev. 10 (e da costa) é do gate humano
+registrado em [`GATE_HUMANO_RUAS_COSTA.md`](GATE_HUMANO_RUAS_COSTA.md):
+roteiro de sessão única no PC, ficha em `docs/reports/human-gate/` e
+validador fail-closed da ficha. Até a ficha assinada, tudo segue candidato
+com `approved=false`; gate automático verde é pré-condição, nunca decisão,
+e promoção é tarefa sequencial separada citando a ficha.

@@ -6,7 +6,8 @@
  "generated_by": "tools/runtime/curb_authoring.py",
  "source_schema": "boas/sidewalk-network-v1",
  "source_status": "candidate",
- "source_sha256": "fb038f7cf5ea00ed31cfb79e9c7a98ec16522cf1e4f092eba2637f804e1cc0d4",
+ "source_file": "public/data/sidewalk-network.json",
+ "source_sha256": "0d49a70edc840f29a4ee5d709b459d16d111f0ed62d66c057e8cde15a1753c97",
  "params": {
   "curb_m": 0.15,
   "max_slope": 0.083333,

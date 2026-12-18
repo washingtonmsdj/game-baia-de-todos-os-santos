@@ -1,39 +1,75 @@
 // Adaptador Three.js — copiar para prototypes/threejs-water-lab/src/
 // Não substitui UrbanPlayer: sobrepõe água/nado/barco ao corpo físico existente.
 import * as THREE from 'three';
-import {createWaterMesh,sampleWaterHeight,setHaloFoamYield,setWaterPalette} from './water.js';
-import {classifyPlayer,swimTargetY,stepBoat} from './agua-nado-barco-core.mjs';
-import {sampleGameplayGround,isWaterAt,configureTerrain} from './terrain.js';
+import {createWaterMesh,sampleWaterHeight,setHaloFoamYield,setWaterPalette,setCoastField,setWake,setWaterSkyGradient,setUnderwaterBlend,setCorrentesVisuais} from './water.js';
+import {CANDIDATE_SUBMERSO,validateSubmerso,corComAbsorcao,transmitanciaOlho,anguloCriticoRad} from './submerso-core.mjs';
+import {criarParticulasSubmersas} from './particulas-submersas.mjs';
+import {CANDIDATE_RAIOS_LENTE,validateRaiosLente} from './raios-lente-core.mjs';
+import {criarRaiosLente} from './raios-lente-three.mjs';
+import {criarEstadoWake,registrarBarcoWake,registrarSplashWake,snapshotWake} from './wake-core.mjs';
+import {estadoCeu,validarEstadoCeu} from './ceu-core.mjs';
+import {createCoastField,criarTexturaCampoCosta} from './campo-costa-core.mjs';
+import {classifyPlayer,swimTargetY,stepBoat,embarkCheck,EMBARK_RADIUS_M,disembarkCandidates,classificarDestinoRestoreAgua,contextoSaveAgua,planejarRestoreAgua} from './agua-nado-barco-core.mjs';
+import {sampleGameplayGround,isWaterAt} from './terrain.js';
 import {stepUnderwater,underwaterBlend,fogForBlend} from './camera-submersa-core.mjs';
 import {sampleCurrent,driftForMode,validateCurrents} from './correntes-core.mjs';
-import {CANDIDATE_CAUSTICS,validateCaustics,createShoreDistanceField} from './causticas-core.mjs';
+import {vetorBaseCorrente,estadoMare} from './correntes-visuais-core.mjs';
+import {CANDIDATE_CAUSTICS,validateCaustics} from './causticas-core.mjs';
 import {createCausticsController} from './causticas-three.mjs';
 import {collectBottomMaterials} from './causticas-fundo.mjs';
-import {CANDIDATE_SHORE_FOAM,validateShoreFoam} from './espuma-core.mjs';
+import {CANDIDATE_SHORE_FOAM,validateShoreFoam,shoreFoamQuality} from './espuma-core.mjs';
 import {collectFoamMaterials,createShoreFoamController} from './espuma-margem.mjs';
 import {CANDIDATE_WATER_REFLECTION,validateWaterReflection,createAdaptiveReflectionState,stepAdaptiveReflection,REFLECTION_ADAPTIVE_LEVELS} from './reflexo-core.mjs';
 import {createPlanarReflection} from './reflexo-three.mjs';
 import {CANDIDATE_WATER_AMBIENT_AUDIO,validateWaterAmbientAudio,ambientWaterMix} from './som-agua-core.mjs';
 import {createWaterAmbientAudio} from './som-agua-webaudio.mjs';
+import {instalarUnlockPorGesto} from './audioBus.js';
 import {CANDIDATE_COASTLINE_DISTANCE,validateCoastlineDistance} from './distancia-coastline-core.mjs';
 import {CANDIDATE_SHORE_EDGE,validateShoreEdge,createShoreMargin} from './borda-cais-core.mjs';
-import {parseWaterPolygon,validateBoatSpawnPolygon,validateChannel,embarkCheck,EMBARK_RADIUS_M} from './waterPolygonCore.mjs';
+import {mensagemDeErro} from './erroCore.mjs';
+import {normalizarRumo} from './avatarAnimCore.js';
+import {COORD_MAX_M} from './geometriaQuadCore.mjs';
 
-export async function createWaterRuntime(scene,{player,world,camera,renderer,boatSpawn={x:-390,z:120,heading:0},causticsMaterials=[],audioEnabled=false,audioVolume=1,waterDistanceAt=null,boatResolve=null}={}) {
+// C4: fetch de dado da água declarado — r.ok checado, erro nomeado,
+// nunca catch mudo. Quem chama injeta fetchSinal do boot.prefetch
+// (signal/timeout da etapa alcançam o fetch); sem injeção, fetch cru
+// mas ainda declarado no snapshot.
+export async function carregarJsonDeclarado(fetchFn,url){
+  try{
+    const r=await fetchFn(url);
+    // ok só vale booleano true (mesma régua dos demais loaders):
+    // 404 com ok:'false'/1/[] truthy carregava o corpo de erro
+    // como foundation/shore-edge válido.
+    if(r?.ok!==true) return {doc:null,loaded:false,erro:`http-${r?.status??'sem-resposta'}`};
+    return {doc:await r.json(),loaded:true,erro:null};
+  }catch(e){
+    // Valor lançado ilegível (Object.create(null), getter de
+    // name/message que lança) fazia String(...) lançar dentro do
+    // catch: o loader rejeitava em vez de declarar loaded:false e
+    // derrubava a criação do runtime sem fallback de margem.
+    // mensagemDeErro (SSOT) nunca relança; abort segue nomeado.
+    let nome=null;try{nome=e?.name;}catch{nome=null;}
+    return {doc:null,loaded:false,erro:nome==='AbortError'?'abortado':mensagemDeErro(e)};
+  }
+}
+
+export async function createWaterRuntime(scene,{player,world,camera,renderer,boatSpawn=null,causticsMaterials=[],audioEnabled=false,audioVolume=1,waterDistanceAt=null,boatCollision=null,ceu=null,audioBus=null,fetchSinal=null,podeInteragir=null}={}) {
   // Coastline é dado, não retângulo: sem ela isWaterAt() é sempre falso.
   // O mesmo documento alimenta o campo de distância da margem (som a pé):
   // city.coastline em blender_world_meters -> segmentos runtime + BVH.
   // Sem coastline no dado, campo ok=false e o som segue silêncio declarado.
-  let foundationDoc=null;
-  try { foundationDoc=await (await fetch('/data/foundation_runtime.json')).json();
-    configureTerrain(foundationDoc); } catch {}
+  const buscar=typeof fetchSinal==='function'?fetchSinal:(url)=>fetch(url);
+  const foundation=await carregarJsonDeclarado(buscar,'/data/foundation_runtime.json');
+  const foundationDoc=foundation.doc;
   // Borda do cais: fonte complementar à coastline (que passa a 1,0 m
   // do píer em runtime (-267,-304)); fallback onde o OSM falha/some.
   // shore-edge.json é gerado da geometria exportada (tools/runtime/
-  // shore_edge.py); ausente/404 = só coastline, como antes.
-  let shoreEdgeDoc=null;
-  try { const r=await fetch(world?.shore_edge_url??'/data/shore-edge.json');
-    if(r.ok) shoreEdgeDoc=await r.json(); } catch {}
+  // shore_edge.py); ausente/404 = só coastline, declarado no snapshot.
+  const shoreEdge=await carregarJsonDeclarado(buscar,world?.shore_edge_url??'/data/shore-edge.json');
+  const shoreEdgeDoc=shoreEdge.doc;
+  const dadosSnapshot=()=>({foundation:{loaded:foundation.loaded,erro:foundation.erro},
+    shoreEdge:{loaded:shoreEdge.loaded,erro:shoreEdge.erro},
+    fetchComSinal:typeof fetchSinal==='function'});
   const coastlineConfig=world?.coastline_distance&&validateCoastlineDistance(world.coastline_distance).ok
     ?world.coastline_distance:CANDIDATE_COASTLINE_DISTANCE;
   const shoreMarginConfig=world?.shore_margin&&validateShoreEdge(world.shore_margin).ok
@@ -50,76 +86,179 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const shoreSegments=[...(margin.coastline.segments??[]),
     ...(margin.shoreEdge.segments??[])];
   const mesh=createWaterMesh({...world,shoreSegments}); const waterLevel=mesh.userData.waterLevel; scene.add(mesh);
+  // Sol SSOT (N1): estado do ceu-core (objeto ou funcao viva, ex.
+  // ()=>ceu.estado() do ceu-three). Sem injecao vale estadoCeu() dia —
+  // nunca elevacao hardcoded. Agua (uSunDirection), causticas
+  // (direcaoSol+elevacao) e espuma (elevacao) leem o MESMO estado.
+  let ceuFonte=ceu;
+  // Gate SSOT do ceu-core, não régua local: direcaoSol esparsa/curta
+  // passava no every() (pula buraco) e gravava NaN no uSunDirection,
+  // direção absurda/zero zerava o sol e elevação 1e308 ia p/ caústicas/
+  // espuma. Fonte viva que lança idem: cai no padrão declarado.
+  const resolverCeu=()=>{let e=null;try{e=typeof ceuFonte==='function'?ceuFonte():ceuFonte;}catch{e=null;}
+    return validarEstadoCeu(e).ok?e:estadoCeu();};
+  // C14: update() roda por substep de fisica (ate 15x/frame lento);
+  // uniform+gradiente so reaplicam quando a chave do estado muda.
+  // definirCeu troca a fonte e forca reaplicacao (chave zerada).
+  let chaveSolCeu=null;
+  const aplicarSolCeu=()=>{const e=resolverCeu();
+    const chave=[e.clima,e.elevacaoDeg,e.azimuteDeg,...e.direcaoSol].join('|');
+    if(chave!==chaveSolCeu){chaveSolCeu=chave;
+      mesh.material.uniforms.uSunDirection?.value.set(e.direcaoSol[0],e.direcaoSol[1],e.direcaoSol[2]).normalize();
+      setWaterSkyGradient(mesh,e);}
+    return e;};
+  aplicarSolCeu();
+  // Campo assado profundidade+shoreDist (água item 3): mesmos segmentos
+  // do dado; fundo medido pelo sampler oficial com teto no nível da água
+  // (só superfície submersa conta). Sem segmentos/fundo, campo inativo
+  // declarado no snapshot e a água segue no proxy anterior.
+  // Correntes: dado engine-neutro world.water_currents; ausente/inválido
+  // = sem corrente (gameplay e visual). Definido antes do campo-costa
+  // porque o vetor base é assado nos canais B/A (item 8).
+  const currentsDoc=world?.water_currents&&validateCurrents(world.water_currents).ok?world.water_currents:null;
+  const coastField=createCoastField(shoreSegments,{depthAt:(x,z)=>{
+    const fundo=sampleGameplayGround(x,z,waterLevel);
+    return fundo==null?null:waterLevel-fundo;
+  },correnteAt:currentsDoc?(x,z)=>vetorBaseCorrente(currentsDoc,x,z):null});
+  // Uma textura RG8 só: água e caústicas amostram o mesmo campo-costa.
+  const coastTexture=criarTexturaCampoCosta(THREE,coastField);
+  if(coastField)setCoastField(mesh,coastField,coastTexture);
   const boatMesh=new THREE.Group();
+  boatMesh.rotation.order='YXZ'; // yaw primeiro: pitch/roll locais do casco, não dos eixos do mundo
   const hull=new THREE.Mesh(new THREE.BoxGeometry(2.2,.7,6),new THREE.MeshStandardMaterial({color:0x8a4b2a}));
   hull.position.y=.1; boatMesh.add(hull); scene.add(boatMesh);
-  // Spawn do barco e dado: water-polygon.json boat_spawn candidato validado
-  // contra o poligono; sem dado valido, fallback legado declarado no snapshot.
-  let waterPolygon=null, boatSpawnInfo={...boatSpawn,source:'fallback-legado',approved:false};
-  try { const r=await fetch('/data/water-polygon.json');
-    if(r.ok) waterPolygon=parseWaterPolygon(await r.json()); } catch {}
-  const spawnCheck=validateBoatSpawnPolygon(waterPolygon);
-  if(spawnCheck.ok) boatSpawnInfo={...waterPolygon.boatSpawn};
-  else console.warn('[agua] boat_spawn sem dado valido, fallback legado',spawnCheck.problems);
-  // Canal píer->oceano: faixa visual declarada (candidate) fechando o vão
-  // entre a ponta do píer e a malha do oceano; sem canal válido no dado,
-  // nenhuma faixa é inventada e o snapshot declara o motivo.
-  const channelCheck=validateChannel(waterPolygon);
-  let channelMesh=null;
-  // Com a costa autoral o oceano já chega na coastline: canal seria camada dupla.
-  if(channelCheck.ok&&!world?.ocean_reaches_coast){
-    channelMesh=createWaterMesh({oceanBounds:waterPolygon.channel.bounds,
-      shoreSegments,
-      waterLevel:(waterPolygon.channel.level??waterLevel)+0.02});
-    channelMesh.name='Bay of All Saints · canal píer-oceano candidato';
-    scene.add(channelMesh);
-  } else if(waterPolygon&&!world?.ocean_reaches_coast) console.warn('[agua] canal sem dado valido',channelCheck.problems);
-  const channelSnapshot=()=>waterPolygon?.channel?{...waterPolygon.channel,
-    ok:channelCheck.ok,problems:channelCheck.problems,mesh:!!channelMesh}:null;
-  let boat={x:boatSpawnInfo.x,z:boatSpawnInfo.z,heading:boatSpawnInfo.heading||0,speed:0,y:.53,pitch:0,roll:0}, aboard=false, time=0, mode='A PÉ';
+  // Spawn do barco: fonte única costa.doc.boat.spawn (build_coast.py),
+  // validado contra o casco e o fundo que o runtime realmente usa.
+  // Inválido = não sobe (fail-closed), nunca fallback legado silencioso.
+  // Fronteira do spawn lida uma vez e protegida: getter hostil
+  // vazava cru, ok:'false' do hullClear aprovava casco colidindo
+  // (mesma régua booleana do restore) e heading coagido/absurdo
+  // validava o casco num rumo e o passo usava outro (normalizado).
+  // Heading finito normaliza ANTES da consulta e é o guardado;
+  // coagido/não-finito e coordenada fora do teto SSOT reprovam
+  // nomeados, como o resto do fail-closed. Consulta que lança
+  // vale sem prova, nunca exceção crua no boot.
+  const spawnLido=(()=>{try{return {x:boatSpawn?.x,z:boatSpawn?.z,heading:boatSpawn?.heading};}catch{return null;}})();
+  const spawnHeading=spawnLido&&(spawnLido.heading==null||Number.isFinite(spawnLido.heading))
+    ?normalizarRumo(spawnLido.heading??0):null;
+  const spawnCheck=(()=>{
+    const problems=[];
+    const coordOk=(v)=>Number.isFinite(v)&&Math.abs(v)<=COORD_MAX_M;
+    if(!spawnLido||!coordOk(spawnLido.x)||!coordOk(spawnLido.z))problems.push('sem boat.spawn da costa');
+    else if(spawnHeading===null)problems.push('heading do boat.spawn invalido');
+    else{
+      let c=null;try{c=typeof boatCollision?.hullClear==='function'
+        ?boatCollision.hullClear(spawnLido.x,spawnLido.z,spawnHeading):null;}catch{c=null;}
+      if(c?.ok!==true){let hit=null;try{hit=c?.hit;}catch{hit=null;}
+        problems.push(`spawn colide (${typeof hit==='string'&&hit?hit:'sem colisao da costa'})`);}
+      let fundo=null;try{fundo=sampleGameplayGround(spawnLido.x,spawnLido.z,waterLevel+0.75);}catch{fundo=null;}
+      if(!Number.isFinite(fundo)||waterLevel-fundo<0.8)problems.push('profundidade insuficiente no sampler da costa');
+    }
+    return {ok:problems.length===0,problems};
+  })();
+  if(!spawnCheck.ok)throw new Error('[agua] spawn do barco invalido: '+spawnCheck.problems.join('; '));
+  const boatSpawnInfo={x:spawnLido.x,z:spawnLido.z,heading:spawnHeading,source:'coast.boat.spawn',approved:false};
+  let boat={x:boatSpawnInfo.x,z:boatSpawnInfo.z,heading:boatSpawnInfo.heading,speed:0,y:.53,pitch:0,roll:0}, aboard=false, time=0, mode='A PÉ';
   // Tempo da agua congelavel (rodada 12): A/B de resolucao do reflexo
   // na orla exige a mesma fase de onda/espuma nas duas fotos — sem
   // congelar, o diff de pixel mede a onda andando, nao a resolucao
   // (r11: diff 17,7/42,3 invalido). Congelado, uTime/causticas/espuma/
   // altura do barco param no mesmo instante; dt segue p/ camera/fog.
   // Uso de prova/debug declarado no snapshot, padrao desligado.
-  let timeFrozen=false;
+  let timeFrozen=false, disposed=false;
   const setTimeFrozen=(on,at=null)=>{
-    if(on&&typeof at==='number'&&Number.isFinite(at)) time=at;
-    timeFrozen=Boolean(on);
+    if(disposed)return {frozen:timeFrozen,time}; // dispose terminal
+    // Instante absurdo (1e308/-1e308) envenenava time/uTime igual ao
+    // dt gigante: só aceita instante são, senão congela no vigente.
+    // Booleano estrito: setTimeFrozen('false') congelava a água.
+    if(on===true&&Number.isFinite(at)&&at>=0&&at<=1e6) time=at;
+    timeFrozen=on===true;
     mesh.material.uniforms.uTime.value=time;
-    if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
     return {frozen:timeFrozen,time};
   };
-  const embarkSnapshot=()=>player?{...embarkCheck(player.feet[0],player.feet[2],boat),aboard}
-    :{ok:false,distanceM:null,radiusM:EMBARK_RADIUS_M,canEmbark:false,aboard};
-  let underwater=false, fogBlend=0; let heightAtPlayer=player?sampleWaterHeight(player.feet[0],player.feet[2],0,waterLevel):null;
-  // Correntes: dado engine-neutro world.water_currents; ausente/inválido = sem corrente.
-  const currentsDoc=world?.water_currents&&validateCurrents(world.water_currents).ok?world.water_currents:null;
+  let embarkBlock=null;
+  // Wake analítico (água item 6): estado puro do wake-core; o runtime
+  // só registra barco/splash e copia o snapshot p/ uniformes 1x/frame.
+  const wakeEstado=criarEstadoWake();
+  let wakeSnapshot=snapshotWake(wakeEstado,0), modoAnterior='A PÉ', splashBracadaEm=-1e9;
+  const wakeSnapshotPublico=()=>({ativo:wakeSnapshot.ativo,intensidade:wakeSnapshot.barco.intensidade,carimbosVivos:wakeSnapshot.carimbosVivos,splashVivo:wakeSnapshot.splashVivo,raioM:wakeSnapshot.centro.raioM});
+  const atualizarWake=()=>{
+    // Tempo congelado (A/B): não carimba nem splasha; snapshot no
+    // mesmo instante mantém o padrão parado junto das ondas.
+    if(!timeFrozen) registrarBarcoWake(wakeEstado,boat,time);
+    wakeSnapshot=snapshotWake(wakeEstado,time);
+    setWake(mesh,wakeSnapshot);
+  };
+  const embarkSnapshot=()=>player?{...embarkCheck(player.feet[0],player.feet[2],boat,{isWaterAt}),aboard,block:embarkBlock}
+    :{ok:false,distanceM:null,radiusM:EMBARK_RADIUS_M,canEmbark:false,blockedByLand:false,aboard,block:embarkBlock};
+  let underwater=false, fogBlend=0, profundidadeOlhoM=0, fogEscrito=false;
+  // Submerso (água item 7): janela de Snell no shader da água +
+  // marine snow (1 Points = 1 draw call, só visível com blend>0) +
+  // absorção por canal no fog/background. Dado world.water_underwater;
+  // ausente = candidato approved:false (?water=1 já é opt-in visual).
+  // Um blend só governa fog, janela, partículas, cáustica e espuma.
+  const submersoConfig=world?.water_underwater&&validateSubmerso(world.water_underwater).ok
+    ?world.water_underwater:CANDIDATE_SUBMERSO;
+  const particulas=criarParticulasSubmersas(THREE,{config:submersoConfig});
+  scene.add(particulas.object);
+  // God rays falsos + lente molhada (água item 9, condicional):
+  // DESLIGADO por padrão — só liga com world.water_rays_lens válido e
+  // enabled:true (opt-in declarado no snapshot, approved:false).
+  const raiosLenteConfig=world?.water_rays_lens&&validateRaiosLente(world.water_rays_lens).ok
+    ?world.water_rays_lens:CANDIDATE_RAIOS_LENTE;
+  const raiosLente=criarRaiosLente(THREE,{config:raiosLenteConfig,waterLevel});
+  scene.add(raiosLente.object);
+  const submersoSnapshot=()=>({approved:submersoConfig.approved===true,blend:fogBlend,
+    profundidadeOlhoM,transmitancia:transmitanciaOlho(profundidadeOlhoM),
+    janelaSnell:{anguloCriticoDeg:anguloCriticoRad(submersoConfig)*180/Math.PI},
+    particulas:particulas.snapshot(),raiosLente:raiosLente.snapshot(),fogDono:fogEscrito?'agua-submersa':'ceu'});
+  const atualizarSubmerso=(eyeY,surfaceY,dt,ativo)=>{
+    underwater=ativo&&stepUnderwater(underwater,eyeY,surfaceY);
+    profundidadeOlhoM=underwater?Math.max(0,surfaceY-eyeY):0;
+    const targetBlend=underwater?Math.max(underwaterBlend(eyeY,surfaceY),0.35):0;
+    fogBlend+=(targetBlend-fogBlend)*Math.min(1,dt*5);
+    if(targetBlend===0&&fogBlend<0.001) fogBlend=0;
+    // C1: água só escreve fog/background com blend>0 (ou na transição de
+    // volta, uma vez, restaurando o fog vivo do céu). Em terra o dono é
+    // o céu — snapshot e fog efetivo voltam a concordar.
+    if(scene.fog&&(fogBlend>0||fogEscrito)){
+      const ceuFog=resolverCeu();
+      const f=fogForBlend(fogBlend,{color:ceuFog.corFog,near:ceuFog.fogNear,far:ceuFog.fogFar});
+      if(f){const cor=corComAbsorcao(f.color,profundidadeOlhoM,fogBlend);
+        scene.fog.color.setHex(cor);scene.fog.near=f.near;scene.fog.far=f.far;
+        scene.background?.setHex?.(cor);fogEscrito=fogBlend>0;}}
+    setUnderwaterBlend(mesh,fogBlend);
+    particulas.update({tempo:time,cameraPos:camera?.position??null,blend:fogBlend});
+    // Mesmo blend/sol SSOT: raios somem na superfície/noite/fundo e a
+    // lente só acende na emergência (underwater true->false).
+    const ceuAtual=resolverCeu();
+    raiosLente.update({tempo:time,dt,cameraPos:camera?.position??null,blend:fogBlend,
+      elevacaoDeg:ceuAtual.elevacaoDeg,direcaoSol:ceuAtual.direcaoSol,
+      profundidadeOlhoM,submerso:underwater});
+    return submersoSnapshot();
+  }; let heightAtPlayer=player?sampleWaterHeight(player.feet[0],player.feet[2],0,waterLevel):null;
   let current={vx:0,vz:0,speed:0};
+  // Correntes/marés/chuva visuais (item 8): maré do mesmo dado das
+  // correntes, chuva do clima do ceu-core — sem fonte paralela.
+  let mareVisual=estadoMare(currentsDoc,0);
+  const atualizarCorrentesVisuais=()=>{
+    mareVisual=estadoMare(currentsDoc,time);
+    setCorrentesVisuais(mesh,{mareFator:mareVisual.fator,
+      nivelMareM:mareVisual.nivelM,
+      chuva:resolverCeu().clima==='chuva'?1:0});
+    return mareVisual;
+  };
   // Caústicas: dado engine-neutro world.water_caustics; ausente = candidato
   // (approved:false) porque ?water=1 já é opt-in visual. Só materiais
   // explícitos do fundo/cais + casco: nunca a cidade inteira (custo/falso).
   const causticsConfig=world?.water_caustics&&validateCaustics(world.water_caustics).ok
     ?world.water_caustics:CANDIDATE_CAUSTICS;
-  // Banda da margem das caústicas: campo de distância aos mesmos
-  // segmentos do dado (coastline + borda do cais) que alimentam a
-  // shoreDist da água, pré-calculado uma vez e amostrado no GLSL do
-  // fundo. Sem segmentos, campo null e o fade segue só por
-  // profundidade (snapshot caustics.shore.enabled=false).
-  const shoreFieldData=createShoreDistanceField(shoreSegments,
-    {capM:causticsConfig.shoreFieldCapM??CANDIDATE_CAUSTICS.shoreFieldCapM});
-  let shoreField=null;
-  if(shoreFieldData){
-    const shoreTex=new THREE.DataTexture(shoreFieldData.data,
-      shoreFieldData.width,shoreFieldData.height,THREE.RedFormat);
-    shoreTex.minFilter=THREE.LinearFilter; shoreTex.magFilter=THREE.LinearFilter;
-    shoreTex.wrapS=THREE.ClampToEdgeWrapping; shoreTex.wrapT=THREE.ClampToEdgeWrapping;
-    shoreTex.needsUpdate=true;
-    shoreField={...shoreFieldData,texture:shoreTex};
-  }
+  // Banda da margem das caústicas: mesmo campo-costa fundido da água
+  // (canal R = shoreDist, item 4) — sem campo R8 próprio. Sem campo,
+  // fade segue só por profundidade (snapshot campoCosta.enabled=false).
   const caustics=createCausticsController({config:causticsConfig,waterLevel,
-    quality:world?.caustics_quality??'medium',shoreField});
+    quality:world?.caustics_quality??'medium',
+    coastField:coastField?{...coastField,texture:coastTexture}:null});
   caustics.register(hull.material);
   for(const m of causticsMaterials) caustics.register(m);
   // Fundo real: materiais dos setores do loader (ground-core terreno/
@@ -131,7 +270,10 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   // approved:false, porque ?water=1 já é opt-in visual.
   const foamConfig=world?.shore_foam&&validateShoreFoam(world.shore_foam).ok
     ?world.shore_foam:CANDIDATE_SHORE_FOAM;
-  const foamQuality=world?.foam_quality??world?.caustics_quality??'medium';
+  // Qualidade fora do vocabulário = 'off' (SSOT espuma-core): sem
+  // normalizar aqui, syncHaloYield cedia a faixa interna da água
+  // p/ um halo com força 0 permanente e a espuma sumia dos dois lados.
+  const foamQuality=shoreFoamQuality(world?.foam_quality??world?.caustics_quality??'medium');
   const foam=createShoreFoamController({config:foamConfig,waterLevel,
     quality:foamQuality});
   // Reflexo planar: cena espelhada (Lacerda/cais/barco) sobre o céu
@@ -153,7 +295,8 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const reflectionQuality=world?.reflection_quality??world?.caustics_quality??'medium';
   let adaptiveState=createAdaptiveReflectionState(1);
   let adaptiveEnabled=Boolean(reflection.enabled&&reflectionQuality==='medium'
-    &&world?.reflection_resolution==null&&world?.reflection_adaptive!==false);
+    &&world?.reflection_resolution==null
+    &&(world?.reflection_adaptive==null||world?.reflection_adaptive===true));
   let adaptiveMotivo=adaptiveEnabled?'ativo'
     :!reflection.enabled?'reflexo-desligado'
     :reflectionQuality!=='medium'?'preset-explicito-'+reflectionQuality
@@ -163,7 +306,7 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     nivel:REFLECTION_ADAPTIVE_LEVELS[adaptiveState.nivel].nome,
     fpsJanela:adaptiveFps,avaliacoes:adaptiveAvaliacoes,trocas:adaptiveState.trocas});
   const sampleReflectionFps=(fps)=>{
-    if(!adaptiveEnabled)return adaptiveSnapshot();
+    if(disposed||!adaptiveEnabled)return adaptiveSnapshot();
     const r=stepAdaptiveReflection(adaptiveState,fps);
     adaptiveState=r.state;adaptiveFps=typeof fps==='number'&&Number.isFinite(fps)?Math.round(fps*10)/10:null;
     adaptiveAvaliacoes++;
@@ -171,16 +314,19 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     return adaptiveSnapshot();
   };
   const setReflectionAdaptive=(on)=>{
-    if(on&&reflection.enabled&&reflectionQuality==='medium'){
+    if(disposed)return adaptiveSnapshot();
+    if(on===true&&reflection.enabled&&reflectionQuality==='medium'){
       adaptiveEnabled=true;adaptiveMotivo='ativo-manual';
       const n=REFLECTION_ADAPTIVE_LEVELS[adaptiveState.nivel];
       reflection.setResolution(n.resolution);reflection.setUpdateHz(n.updateHz);
     }else{adaptiveEnabled=false;adaptiveMotivo='desligado-manual';}
     return adaptiveSnapshot();
   };
+  let adaptiveRafId=null;
   if(adaptiveEnabled&&typeof requestAnimationFrame==='function'){
     let frames=0,inicioJanela=null,ultimo=null,nascido=null,buraco=false;
     const tick=(agora)=>{
+      if(disposed)return;
       if(nascido===null){nascido=agora;inicioJanela=agora;ultimo=agora;}
       if(agora-ultimo>500)buraco=true;
       ultimo=agora;frames++;
@@ -189,9 +335,9 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
           sampleReflectionFps(frames/((agora-inicioJanela)/1000));
         frames=0;inicioJanela=agora;buraco=false;
       }
-      requestAnimationFrame(tick);
+      adaptiveRafId=requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    adaptiveRafId=requestAnimationFrame(tick);
   }
   // Sem contador de frame: o passe planar é gateado por tempo (dt)
   // dentro do controlador — update() roda em cada substep de 1/60 e
@@ -213,14 +359,17 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   const audioConfig=world?.water_audio&&validateWaterAmbientAudio(world.water_audio).ok
     ?world.water_audio:CANDIDATE_WATER_AMBIENT_AUDIO;
   const audio=createWaterAmbientAudio({config:audioConfig,
-    quality:audioEnabled?(world?.audio_quality??'medium'):'off'});
-  if(audioEnabled){
-    const unlock=()=>audio.unlock();
-    addEventListener('pointerdown',unlock);
-    addEventListener('keydown',unlock);
+    quality:audioEnabled?(world?.audio_quality??'medium'):'off',bus:audioBus});
+  // Gesto: com bus compartilhado quem instala (e remove) o listener é
+  // o main, uma vez para chuva+água; sem bus, instala aqui e remove
+  // após o primeiro gesto — nada de resume() a cada tecla (#3).
+  let removerUnlock=null;
+  if(audioEnabled&&!audioBus){
+    removerUnlock=instalarUnlockPorGesto(audio.bus,{aoDesbloquear:()=>audio.unlock()});
   }
   let audioMix=ambientWaterMix({quality:'off'});
-  function updateAudio({x=null,z=null,eyeY=null}={}) {
+  function updateAudio({x=null,z=null,eyeY=null,emVeiculo=false}={}) {
+    if(disposed)return audioSnapshot();
     let distanceToWaterM=null,shoreBearingRad=null;
     if(x!==null&&z!==null){
       // Injetado (main/teste) vence; senão o campo da coastline do dado.
@@ -236,11 +385,15 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
         else if(d){distanceToWaterM=d.distanceM??null;shoreBearingRad=d.bearingRad??null;}
       }catch{distanceToWaterM=null;shoreBearingRad=null;}
     }
-    audioMix=ambientWaterMix({distanceToWaterM,shoreBearingRad,mode,aboard,
+    // Dirigindo, mode/aboard/fogBlend sao o ultimo estado a pe: o mix
+    // usa ouvinte no carro sem fingir nado/submerso/barco (nao muta o
+    // estado fisico, so o mix).
+    audioMix=ambientWaterMix({distanceToWaterM,shoreBearingRad,
+      mode:emVeiculo?'A PÉ':mode,aboard:emVeiculo?false:aboard,
       overWater:x!==null&&z!==null?isWaterAt(x,z):false,
       boatSpeedMps:boat.speed,currentSpeedMps:current.speed,
       eyeHeightAboveWaterM:eyeY!==null?eyeY-waterLevel:null,
-      underwaterBlend:fogBlend,volume:audioVolume,
+      underwaterBlend:emVeiculo?0:fogBlend,volume:audioVolume,
       quality:audioEnabled?(world?.audio_quality??'medium'):'off',config:audioConfig});
     audio.update(audioMix);
     return audioSnapshot();
@@ -259,11 +412,12 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     const meshes=[...foamSectors.values()].reduce((n,f)=>n+f.meshes,0);
     haloYieldActive=foamQuality!=='off'&&meshes>0;
     setHaloFoamYield(mesh,haloYieldActive,foamConfig.widthM);
-    if(channelMesh) setHaloFoamYield(channelMesh,haloYieldActive,foamConfig.widthM);
     return haloYieldActive;
   };
   function registerSector(entry,sectorScene) {
-    if(!entry?.id || bottomSectors.has(entry.id) || foamSectors.has(entry.id)) return null;
+    // Dispose terminal: registrar setor tardio ressuscitava
+    // caústicas/espuma e escrevia uniforme em malha descartada.
+    if(disposed||!entry?.id || bottomSectors.has(entry.id) || foamSectors.has(entry.id)) return null;
     const found=collectBottomMaterials(sectorScene,entry,
       {waterLevel,maxDepthM:causticsConfig.maxDepthM});
     for(const m of found.materials) caustics.register(m);
@@ -293,12 +447,73 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
     bottomMaterials:[...bottomSectors.values()].reduce((s,f)=>s+f.materials.length,0),
     bottomMeshes:[...bottomSectors.values()].reduce((s,f)=>s+f.meshes,0)});
   const keys=new Set();
-  addEventListener('keydown',e=>{keys.add(e.code);
-    if(e.code==='KeyF'&&player){const [x,,z]=player.feet;
-      if(aboard){aboard=false;player.physics.body.setTranslation({x:boat.x+3,y:boat.y+1,z:boat.z},true);}
-      else if(embarkCheck(x,z,boat).canEmbark) aboard=true;}
-  });
-  addEventListener('keyup',e=>keys.delete(e.code));
+  // Desembarque validado (mesmo padrão da saída do carro): candidato em
+  // água livre ou com suporte perto do nível do barco; nenhum válido =
+  // continua a bordo com motivo declarado, nunca teleporte cego.
+  const pontoDesembarque=()=>{
+    for(const p of disembarkCandidates(boat)){
+      if(boatCollision?.pointBlocked(p.x,p.z)) continue;
+      const ground=sampleGameplayGround(p.x,p.z,boat.y+1.2);
+      if(ground!=null&&ground>=waterLevel-0.45&&Math.abs(ground-boat.y)<=1.2&&player.supported(p.x,p.z))
+        return {...p,y:ground+0.82,meio:'suporte'};
+      if(isWaterAt(p.x,p.z)&&(ground==null||ground<waterLevel-0.45))
+        return {...p,y:boat.y+1,meio:'agua'};
+    }
+    return null;
+  };
+  // C5: guarda injetada pelo dono (menu/pausa/ajuda/veículo/overview),
+  // mesmo padrão fail-closed do veículo: sem injeção, F/R/teclas de
+  // barco não agem. definirPodeInteragir permite injetar pós-criação.
+  let podeInteragirFn=typeof podeInteragir==='function'?podeInteragir:null;
+  const interacaoPermitida=()=>{try{return podeInteragirFn?podeInteragirFn()===true:false;}catch{return false;}};
+  const definirPodeInteragir=(fn)=>{if(disposed)return false;podeInteragirFn=typeof fn==='function'?fn:null;if(!interacaoPermitida())keys.clear();return interacaoPermitida();};
+  const aoTeclaBaixo=(e)=>{
+    if(disposed||!interacaoPermitida())return;
+    keys.add(e.code);
+    if(e.code==='KeyR')aboard=false; // saída de emergência: reset não volta ao barco
+    if(e.code==='KeyF'&&player&&!e.repeat){const [x,,z]=player.feet;
+      if(aboard){const spot=pontoDesembarque();
+        if(!spot){embarkBlock='desembarque-sem-ponto-valido';}
+        else{aboard=false;embarkBlock=null;
+          player.physics.body.setTranslation({x:spot.x,y:spot.y,z:spot.z},true);
+          player.physics.body.setNextKinematicTranslation({x:spot.x,y:spot.y,z:spot.z});
+          player.velocityY=0;}}
+      else{const chk=embarkCheck(x,z,boat,{isWaterAt});
+        if(chk.canEmbark){aboard=true;embarkBlock=null;}
+        else embarkBlock=chk.blockedByLand?'embarque-bloqueado-por-terra':'embarque-longe-do-barco';}}
+  };
+  const aoTeclaCima=(e)=>keys.delete(e.code);
+  const aoBlur=()=>keys.clear(); // tecla presa não fica no barco p/ sempre
+  addEventListener('keydown',aoTeclaBaixo);
+  addEventListener('keyup',aoTeclaCima);
+  addEventListener('blur',aoBlur);
+  // C5: dispose completo — listeners, rAF adaptativo, cena, GPU,
+  // reflexo/partículas/raios/áudio e registro de caústicas/espuma.
+  const dispose=()=>{
+    if(disposed)return false;
+    disposed=true;
+    adaptiveEnabled=false;adaptiveMotivo='descartado';
+    removeEventListener('keydown',aoTeclaBaixo);
+    removeEventListener('keyup',aoTeclaCima);
+    removeEventListener('blur',aoBlur);
+    keys.clear();
+    if(adaptiveRafId!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(adaptiveRafId);
+    adaptiveRafId=null;
+    removerUnlock?.(); removerUnlock=null;
+    for(const id of [...bottomSectors.keys(),...foamSectors.keys()])unregisterSector({id});
+    caustics.unregister(hull.material);
+    for(const m of causticsMaterials)caustics.unregister(m);
+    reflection.dispose?.();
+    particulas.dispose?.();
+    raiosLente.dispose?.();
+    audio.dispose?.();
+    scene.remove(mesh); scene.remove(boatMesh);
+    scene.remove(particulas.object); scene.remove(raiosLente.object);
+    mesh.geometry?.dispose?.(); mesh.material?.dispose?.();
+    coastTexture?.dispose?.();
+    hull.geometry?.dispose?.(); hull.material?.dispose?.();
+    return true;
+  };
   // Reflexo planar: o update roda por substep de física; com frame lento
   // (até 15 substeps) o passe saía ~4x por frame exibido (medido: 3,75).
   // Agora sai no máximo 1x por tarefa do loop, com o dt acumulado: a 60 FPS
@@ -306,34 +521,55 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
   let reflexoDt=0,reflexoNesteFrame=false;
   const atualizarReflexo=(opts)=>{reflexoDt+=opts.dt||0;if(reflexoNesteFrame)return;reflexoNesteFrame=true;queueMicrotask(()=>{reflexoNesteFrame=false;});reflection.update(0,{...opts,dt:reflexoDt});reflexoDt=0;};
   function update(dt) {
+    // Dispose terminal + dt provado: update tardio (HMR/loop velho)
+    // seguia avançando tempo, escrevendo uniforme em material
+    // descartado e transladando o corpo do nadador; dt NaN envenenava
+    // `time` p/ sempre (uTime/ondas/wake NaN, sem recuperação).
+    // No-op com snapshot do estado vigente, sem mutação.
+    if(disposed||!Number.isFinite(dt)||dt<=0)
+      return {mode,aboard,boat:{...boat},time,underwater,fogBlend,current:{...current},embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,wake:wakeSnapshotPublico(),submerso:submersoSnapshot(),audio:audioSnapshot()};
+    // Teto de passo igual ao stepBoat/main (0,25 s): dt finito gigante
+    // (engasgo/chamador errado) punha time/uTime em 1e308 — Infinity
+    // no float32 do shader e tempo congelado p/ sempre (somar 1/60
+    // não move 1e308), com o barco já capado incoerente com as ondas.
+    dt=Math.min(dt,0.25);
     if(!timeFrozen) time+=dt; mesh.material.uniforms.uTime.value=time;
-    if(channelMesh) channelMesh.material.uniforms.uTime.value=time;
     {const prevBoat=boat;boat=stepBoat(boat,aboard?{throttle:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),rudder:(keys.has('KeyA')?1:0)-(keys.has('KeyD')?1:0)}:{},dt,(x,z,t)=>sampleWaterHeight(x,z,t,waterLevel),time);
+    // Deriva entra ANTES do resolve: corrente não empurra o casco para
+    // dentro de terra/estrutura sem revalidação.
+    if(currentsDoc){const bc=sampleCurrent(currentsDoc,boat.x,boat.z,time);const bd=driftForMode('boat',bc,dt);boat={...boat,x:boat.x+bd.dx,z:boat.z+bd.dz};}
     // Costa autoral: casco contra terra/estruturas do dado (encosta, não atravessa).
-    if(boatResolve)boat=boatResolve(prevBoat,boat).state;}
-    if(currentsDoc){const bc=sampleCurrent(currentsDoc,boat.x,boat.z,time);const bd=driftForMode('boat',bc,dt);boat.x+=bd.dx;boat.z+=bd.dz;}
+    if(boatCollision)boat=boatCollision.resolveBoat(prevBoat,boat).state;}
     boatMesh.position.set(boat.x,boat.y,boat.z); boatMesh.rotation.set(boat.pitch,boat.heading,boat.roll);
-    if(!player){caustics.update({time,sunElevationDeg:57});foam.update({time,sunElevationDeg:57});
+    atualizarWake();
+    if(!player){const camY=camera?.position?.y;if(Number.isFinite(camY))atualizarSubmerso(camY,sampleWaterHeight(camera.position.x,camera.position.z,time,waterLevel),dt,true);const ceuAtual=aplicarSolCeu();caustics.update({time,sunElevationDeg:ceuAtual.elevacaoDeg,direcaoSol:ceuAtual.direcaoSol,nivelMareM:atualizarCorrentesVisuais().nivelM});foam.update({time,sunElevationDeg:ceuAtual.elevacaoDeg});
       atualizarReflexo({dt,cameraY:camera?.position?.y,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
-      return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio()};}
+      return {mode,aboard,boat,time,underwater,fogBlend,current:{...current},embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,wake:wakeSnapshotPublico(),submerso:submersoSnapshot(),audio:audioSnapshot()};} // C14: mix so pelo HUD (main chama updateAudio 1x/frame)
     const [x,feetY,z]=player.feet, surfaceY=sampleWaterHeight(x,z,time,waterLevel); heightAtPlayer=surfaceY;
     const overWater=isWaterAt(x,z);
     // Câmera submersa: olho cruzou a superfície sobre água -> fog/background
     // migram p/ submerso (histerese+blend); emergir restaura o fog do main.js.
     const eyeY=camera?.position?.y ?? feetY+1.72;
-    underwater=overWater&&stepUnderwater(underwater,eyeY,surfaceY);
-    const targetBlend=underwater?Math.max(underwaterBlend(eyeY,surfaceY),0.35):0;
-    fogBlend+=(targetBlend-fogBlend)*Math.min(1,dt*5);
-    if(targetBlend===0&&fogBlend<0.001) fogBlend=0;
-    if(scene.fog){const f=fogForBlend(fogBlend);
-      scene.fog.color.setHex(f.color);scene.fog.near=f.near;scene.fog.far=f.far;
-      scene.background?.setHex?.(f.color);}
-    // Sol fixo do water.js ~= 57°; com ciclo dia/noite, passar elevação real.
-    caustics.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
-    foam.update({time,sunElevationDeg:57,underwaterBlend:fogBlend});
+    atualizarSubmerso(eyeY,surfaceY,dt,overWater);
+    const ceuAtual=aplicarSolCeu();
+    caustics.update({time,sunElevationDeg:ceuAtual.elevacaoDeg,direcaoSol:ceuAtual.direcaoSol,underwaterBlend:fogBlend,nivelMareM:atualizarCorrentesVisuais().nivelM});
+    foam.update({time,sunElevationDeg:ceuAtual.elevacaoDeg,underwaterBlend:fogBlend});
     atualizarReflexo({dt,cameraY:eyeY,underwaterBlend:fogBlend,viewCos:reflectionViewCos()});
-    mode=aboard?'BARCO':classifyPlayer({feetY,groundY:sampleGameplayGround(x,z),surfaceY,overWater,diveKey:keys.has('KeyQ')});
+    // Teto relativo à superfície: deck/passarela acima da água não é chão
+    // do nadador (sem teto, nadar sob o píer virava A PÉ e caía p/ o fundo).
+    // +0,75 mantém a rampa de saída detectável p/ a transição nado→pé.
+    mode=aboard?'BARCO':classifyPlayer({feetY,groundY:sampleGameplayGround(x,z,surfaceY+0.75),surfaceY,overWater,diveKey:keys.has('KeyQ')});
     player.mode=mode;
+    // Splash de entrada (anel procedural no shader da água) e braçada
+    // periódica nadando na superfície; mergulho não splasha.
+    if(!timeFrozen&&!aboard){
+      if((mode==='NADANDO'||mode==='MERGULHO')&&modoAnterior!=='NADANDO'&&modoAnterior!=='MERGULHO'){
+        registrarSplashWake(wakeEstado,x,z,time,1); splashBracadaEm=time;
+      }else if(mode==='NADANDO'&&time-splashBracadaEm>=1.4){
+        registrarSplashWake(wakeEstado,x,z,time,.35); splashBracadaEm=time;
+      }
+    }
+    modoAnterior=mode;
     current=currentsDoc?sampleCurrent(currentsDoc,aboard?boat.x:x,aboard?boat.z:z,time):{vx:0,vz:0,speed:0};
     const drift=driftForMode(aboard?'boat':mode==='NADANDO'?'swim':mode==='MERGULHO'?'dive':'foot',current,dt);
     if(aboard){player.physics.body.setNextKinematicTranslation({x:boat.x,y:boat.y+1.35,z:boat.z});}
@@ -347,13 +583,47 @@ export async function createWaterRuntime(scene,{player,world,camera,renderer,boa
       player.physics.body.setNextKinematicTranslation({x:p.x+drift.dx,y:p.y+(target-p.y)*Math.min(1,dt*4),z:p.z+drift.dz});
       player.velocityY=0;
     }
-    return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},channel:channelSnapshot(),embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,audio:updateAudio({x,z,eyeY})};
+    atualizarWake(); // splash deste frame entra já
+    return {mode,aboard,boat:{...boat},surfaceY,heightAtPlayer,time,underwater,fogBlend,current:{...current},embark:embarkSnapshot(),caustics:causticsSnapshot(),foam:foamSnapshot(),reflection:reflection.snapshot,wake:wakeSnapshotPublico(),submerso:submersoSnapshot(),audio:audioSnapshot()}; // C14: idem, sem duplicar por substep
   }
   return {mesh,boatMesh,update,sampleWaterHeight:(x,z,t=time)=>sampleWaterHeight(x,z,t,waterLevel),get mode(){return mode},get aboard(){return aboard},get underwater(){return underwater},get fogBlend(){return fogBlend},get heightAtPlayer(){return heightAtPlayer},get current(){return {...current}},get caustics(){return causticsSnapshot()},get foam(){return foamSnapshot()},get reflection(){return {...reflection.snapshot,adaptive:adaptiveSnapshot()}},get reflectionAdaptive(){return adaptiveSnapshot()},sampleReflectionFps,setReflectionAdaptive,setTimeFrozen,
-    setWaterPalette:(opts)=>{const ok=setWaterPalette(mesh,opts);
-      if(channelMesh) setWaterPalette(channelMesh,opts); return ok;},
+    setWaterPalette:(opts)=>disposed?false:setWaterPalette(mesh,opts),
     get waterPalette(){return {fresnelCap:mesh.material.uniforms.uFresnelCap.value,
       reflectTint:[mesh.material.uniforms.uReflectTint.value.x,
         mesh.material.uniforms.uReflectTint.value.y,
-        mesh.material.uniforms.uReflectTint.value.z]}},get timeFrozen(){return {frozen:timeFrozen,time}},setReflectionResolution:px=>{const ok=reflection.setResolution?.(px)??false;if(ok&&adaptiveEnabled){adaptiveEnabled=false;adaptiveMotivo='trava-manual-resolucao';}return ok;},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,channelSource:channelMesh?.userData.shoreSource??null,channelMinDistM:channelMesh?.userData.shoreMinDistM??null}},get boatSpawn(){return {...boatSpawnInfo}},get waterPolygon(){return waterPolygon?{approved:waterPolygon.approved,level:waterPolygon.level,polygons:waterPolygon.polygons.length,spawnCheck,channelCheck}:null},get channel(){return channelSnapshot()},get embark(){return embarkSnapshot()},get channelMesh(){return channelMesh},unlockAudio:()=>audio.unlock(),setAudioMuted:v=>audio.setMuted(v),registerSector,unregisterSector};
+        mesh.material.uniforms.uReflectTint.value.z]}},get timeFrozen(){return {frozen:timeFrozen,time}},setReflectionResolution:px=>{if(disposed)return false;const ok=reflection.setResolution?.(px)??false;if(ok&&adaptiveEnabled){adaptiveEnabled=false;adaptiveMotivo='trava-manual-resolucao';}return ok;},get audio(){return audioSnapshot()},get coastline(){return coastline.snapshot},get margin(){return margin.snapshot},get shore(){return {source:mesh.userData.shoreSource,segments:mesh.userData.shoreSegments,minDistM:mesh.userData.shoreMinDistM,campoCosta:mesh.userData.campoCosta}},get wake(){return wakeSnapshotPublico()},get correntesVisuais(){return {...mesh.userData.correntesVisuais,correnteAssada:coastField?.hasCurrent===true,zonaMare:mareVisual.zonaId}},get submerso(){return submersoSnapshot()},get boatSpawn(){return {...boatSpawnInfo}},get embark(){return embarkSnapshot()},resetAboard:()=>{if(!disposed){aboard=false;embarkBlock=null;}},
+    // Save/restore aquatico: estadoParaSave e a fonte do contexto+
+    // pose do barco p/ o autosave; restaurarContexto so posiciona
+    // com prova (planejarRestoreAgua), senao fallback sem mutar nada.
+    estadoParaSave:()=>({contexto:contextoSaveAgua({aboard,mode}),
+      barcoPosicao:aboard?[boat.x,boat.y,boat.z]:null,
+      barcoHeadingRad:aboard?boat.heading:null}),
+    restaurarContexto:(save)=>{
+      // Dispose terminal: restore tardio teleportava o jogador e
+      // religava modo/barco de um runtime já removido da cena.
+      if(disposed)return {ok:false,contexto:save?.contexto??null,motivo:'runtime-descartado',contextoRestaurado:'ape-fallback'};
+      const destino=save?.contexto==='barco'?save.barcoPosicao:save?.posicao;
+      const prova=destino?classificarDestinoRestoreAgua({posicao:destino,contexto:save.contexto,isWaterAt,
+        groundY:sampleGameplayGround(destino[0],destino[2],waterLevel),waterLevel,
+        barco:save.contexto==='barco'?{x:destino[0],z:destino[2],heading:save.barcoHeadingRad||0}:boat,
+        hullClear:boatCollision?(bx,bz,h)=>boatCollision.hullClear(bx,bz,h):null}):null;
+      const plano=planejarRestoreAgua(save,prova);
+      if(!plano.ok||!player)return {...plano,ok:false,motivo:plano.ok?'sem-jogador':plano.motivo,contextoRestaurado:'ape-fallback'};
+      if(plano.contexto==='barco'){boat={...boat,...plano.barco,pitch:0,roll:0};aboard=true;embarkBlock=null;
+        boatMesh.position.set(boat.x,boat.y,boat.z);boatMesh.rotation.set(0,boat.heading,0);}
+      else aboard=false;
+      mode=plano.modo;player.mode=mode;
+      const [jx,jy,jz]=plano.jogadorPosicao;
+      player.physics.body.setTranslation({x:jx,y:jy+.82,z:jz},true);
+      player.physics.body.setNextKinematicTranslation({x:jx,y:jy+.82,z:jz});
+      player.velocityY=0;player.keys?.clear?.();
+      return plano;},
+    // Prova p/ opt-out condicional do restore (cidade dispensável só
+    // com destino água/barco provado aqui: isWaterAt + fundo medido +
+    // casco livre). barcoDestino = pose salva; padrão = barco atual.
+    classificarDestinoRestore:(posicao,contexto,barcoDestino=null)=>classificarDestinoRestoreAgua({
+      posicao,contexto,isWaterAt,
+      groundY:sampleGameplayGround(posicao?.x??posicao?.[0],posicao?.z??posicao?.[2],waterLevel),
+      waterLevel,barco:barcoDestino??boat,
+      hullClear:boatCollision?(bx,bz,h)=>boatCollision.hullClear(bx,bz,h):null}),definirCeu:(fonte)=>{if(disposed){const e=resolverCeu();return {clima:e.clima,elevacaoDeg:e.elevacaoDeg,direcaoSol:[...e.direcaoSol]};}ceuFonte=fonte;chaveSolCeu=null;const e=aplicarSolCeu();return {clima:e.clima,elevacaoDeg:e.elevacaoDeg,direcaoSol:[...e.direcaoSol]};},get ceu(){const e=resolverCeu();return {clima:e.clima,elevacaoDeg:e.elevacaoDeg,azimuteDeg:e.azimuteDeg,direcaoSol:[...e.direcaoSol],fonte:ceuFonte?'injetado':'ceu-core-padrao'};},setAudioMuted:v=>audio.setMuted(v),updateAudio,unlockAudio:()=>audio.unlock(),suspenderAudio:()=>audio.suspender(),retomarAudio:()=>audio.retomar(),registerSector,unregisterSector,definirPodeInteragir,dispose,get disposed(){return disposed},get dados(){return dadosSnapshot()}};
 }

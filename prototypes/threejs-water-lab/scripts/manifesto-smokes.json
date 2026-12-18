@@ -1,0 +1,699 @@
+{
+  "schema": "boas/manifesto-smokes-v1",
+  "gerado_em": "2026-12-17",
+  "nota": "Estados governados aqui (SSOT); scripts/README.md cita, não duplica. Vigente = compromisso de manter rodando; ultima_execucao desconhecida é declarada, não inventada. Validador: scripts/validar-manifesto.mjs.",
+  "entradas": [
+    {
+      "arquivo": "gates-coast.mjs",
+      "estado": "bloqueado-dado",
+      "sistema": "costa-agua",
+      "rodada": null,
+      "prova": "Gates duros da costa (mesmo código do runtime: coastCore + aplicarCostaColisao).",
+      "motivo": "gates da costa dependem de public/data/official_surfaces.json (gerado, gitignored, ausente em clone limpo)",
+      "dono": "frentes costa/dados (D1, pacote de runtime reproduzível)",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "passe-visual-agua-r7.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r7",
+      "prova": "Passe visual da água rodada 7 (agente 6).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "passe-visual-agua-r8.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r8",
+      "prova": "Passe visual da agua rodada 8 (agente 6).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "passe-visual-agua.mjs",
+      "estado": "vigente",
+      "sistema": "costa-agua",
+      "rodada": null,
+      "prova": "Passe visual da água (agente 6, qualidade da água).",
+      "comando": "node scripts/passe-visual-agua.mjs",
+      "url": "?ruas=1&water=1&vehicle=1",
+      "portas": {
+        "vite": 5276,
+        "cdp": 9376
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "prova-barco-nado-canal-r14.mjs",
+      "estado": "vigente",
+      "sistema": "costa-agua",
+      "rodada": "r14",
+      "prova": "Prova barco/nado no canal assentado (agente 6, rodada 14).",
+      "comando": "node scripts/prova-barco-nado-canal-r14.mjs --porta 5292 --cdp 9392",
+      "url": "?ruas=1&traffic=1&npc=calcada&vehicle=1&water=1&autostart=1&camera=td",
+      "portas": {
+        "vite": 5292,
+        "cdp": 9392
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17",
+      "nota": "default 5291/9391 colide com smoke-canonico.mjs; comando do manifesto usa portas deslocadas"
+    },
+    {
+      "arquivo": "prova-canal-reflexo-r13.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r13",
+      "prova": "Prova orla do reflexo (agente 6, rodada 13).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "prova-costura-real.mjs",
+      "estado": "vigente",
+      "sistema": "npc",
+      "rodada": null,
+      "prova": "Prova viva da costura: grafo real + overlay do repo, rota do spawn NPC perto do jogador até o componente de 70 (antes: sem rota).",
+      "comando": "node scripts/prova-costura-real.mjs",
+      "url": null,
+      "portas": null,
+      "plataforma": "ambas",
+      "precisa": [
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "headless, mas lê dado gerado do pacote de runtime ausente em clone limpo (D1); candidata a virar test-* quando o dado for reproduzível",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "prova-npc-grafo-real.mjs",
+      "estado": "vigente",
+      "sistema": "npc",
+      "rodada": null,
+      "prova": "Prova com o grafo real instalado: node scripts/prova-npc-grafo-real.mjs Lê public/world/pedestrian-runtime.json + public/data/urban_slice.json, prepara a fonte, simula os 6 NPCs e imprime o resumo.",
+      "comando": "node scripts/prova-npc-grafo-real.mjs",
+      "url": null,
+      "portas": null,
+      "plataforma": "ambas",
+      "precisa": [
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "headless, mas lê dado gerado do pacote de runtime ausente em clone limpo (D1); candidata a virar test-* quando o dado for reproduzível",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "prova-orla-reflexo-r11.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r11",
+      "prova": "Prova orla do reflexo (agente 6, rodada 11).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "prova-orla-reflexo-r12.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r12",
+      "prova": "Prova orla do reflexo (agente 6, rodada 12).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "prova-reflexo-gate-r9.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r9",
+      "prova": "Prova do gate do reflexo por tempo (agente 6, rodada 9).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "prova-reflexo-layers-r10.mjs",
+      "estado": "historico",
+      "sistema": "costa-agua",
+      "rodada": "r10",
+      "prova": "Prova das layers do reflexo (agente 6, rodada 10).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "prova-spawns-npc-reais.mjs",
+      "estado": "vigente",
+      "sistema": "npc",
+      "rodada": null,
+      "prova": "RESOLVIDO (lane NPC rodada 6, 2026-12-15): o vermelho era a rotina praca/mercado/elevador sobrescrevendo o spawn autoral -- os POIs ficam num componente do grafo (125 nos, Cidade Baixa) sem ligacao pedonal com o componen",
+      "comando": "node scripts/prova-spawns-npc-reais.mjs",
+      "url": null,
+      "portas": null,
+      "plataforma": "ambas",
+      "precisa": [
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "headless, mas lê dado gerado do pacote de runtime ausente em clone limpo (D1); candidata a virar test-* quando o dado for reproduzível",
+      "substituido_por": null,
+      "ultima_execucao": {
+        "quando": "2026-12-15",
+        "onde": "PC",
+        "resultado": "verde (resolvido lane NPC r6; exit 0 conferido na r10)"
+      },
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "prova-t0-livre-saturado.mjs",
+      "estado": "vigente",
+      "sistema": "performance",
+      "rodada": null,
+      "prova": "Prova T0 livre vs saturado (lane 7, rodada 11).",
+      "comando": "node scripts/prova-t0-livre-saturado.mjs",
+      "url": null,
+      "portas": {
+        "vite": 5308,
+        "cdp": 9408
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "prova-urban-slice-release.mjs",
+      "estado": "vigente",
+      "sistema": "runtime-gates",
+      "rodada": null,
+      "prova": "Prova contra os arquivos reais: runtime.json + asset da release em disco.",
+      "comando": "node scripts/prova-urban-slice-release.mjs",
+      "url": null,
+      "portas": null,
+      "plataforma": "ambas",
+      "precisa": [
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "headless, mas lê dado gerado do pacote de runtime ausente em clone limpo (D1); candidata a virar test-* quando o dado for reproduzível",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "runtime-smoke-gates-de.mjs",
+      "estado": "vigente",
+      "sistema": "runtime-gates",
+      "rodada": null,
+      "prova": "Smoke Gates D-E (performance/streaming + agua), via Chrome CDP + Vite.",
+      "comando": "CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/runtime-smoke-gates-de.mjs",
+      "url": "?water=1",
+      "portas": {
+        "vite": 5173,
+        "cdp": 9223,
+        "compartilhadas": true
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "runtime-smoke.mjs",
+      "estado": "vigente",
+      "sistema": "runtime-gates",
+      "rodada": null,
+      "prova": "Smoke Gates A-C do runtime urbano atual (urban-slice-v1), via Chrome CDP + Vite.",
+      "comando": "CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/runtime-smoke.mjs",
+      "url": null,
+      "portas": {
+        "vite": 5173,
+        "cdp": 9223,
+        "compartilhadas": true
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-authored-network-live.mjs",
+      "estado": "vigente",
+      "sistema": "ruas-autorais",
+      "rodada": null,
+      "prova": "Teste real da rede autoral no runtime Three.js (Chrome via CDP + Vite).",
+      "comando": "CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/smoke-authored-network-live.mjs",
+      "url": "?mode=",
+      "portas": {
+        "vite": 5173,
+        "cdp": 9223,
+        "compartilhadas": true
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-authored-network.mjs",
+      "estado": "vigente",
+      "sistema": "ruas-autorais",
+      "rodada": null,
+      "prova": "Smoke de cobertura da rede autoral inteira (perfil network) — Node, sem render.",
+      "comando": "node scripts/smoke-authored-network.mjs",
+      "url": null,
+      "portas": null,
+      "plataforma": "ambas",
+      "precisa": [
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "headless, mas lê dado gerado do pacote de runtime ausente em clone limpo (D1); candidata a virar test-* quando o dado for reproduzível",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-authored-streets.mjs",
+      "estado": "vigente",
+      "sistema": "ruas-autorais",
+      "rodada": null,
+      "prova": "Smoke vivo das ruas autorais (candidata) — antes × depois, mesmo ponto de vista.",
+      "comando": "CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/smoke-authored-streets.mjs",
+      "url": "?mode=",
+      "portas": {
+        "vite": 5173,
+        "cdp": 9223,
+        "compartilhadas": true
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-boot-console.mjs",
+      "estado": "vigente",
+      "sistema": "boot",
+      "rodada": null,
+      "prova": "Smoke curto de boot/console (lane pente fino runtime).",
+      "comando": "node scripts/smoke-boot-console.mjs",
+      "url": "?ruas=1&vehicle=1",
+      "portas": {
+        "vite": 5273,
+        "cdp": 9373
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-camera-modos-live.mjs",
+      "estado": "vigente",
+      "sistema": "camera",
+      "rodada": null,
+      "prova": "Teste real dos modos de câmera (Chrome via CDP + Vite).",
+      "comando": "CDP_ENDPOINT=http://127.0.0.1:9223/json BASE_URL=http://127.0.0.1:5173 node scripts/smoke-camera-modos-live.mjs",
+      "url": null,
+      "portas": {
+        "vite": 5173,
+        "cdp": 9223,
+        "compartilhadas": true
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-camera-r13.mjs",
+      "estado": "historico",
+      "sistema": "camera",
+      "rodada": "r13",
+      "prova": "Smoke vivo rodada 13 (lane 1): snapshots r5-r12 no jogo real.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-camera-r14.mjs",
+      "estado": "historico",
+      "sistema": "camera",
+      "rodada": "r14",
+      "prova": "Smoke vivo rodada 14 (lane 1): dipVeiculo em 3a pessoa, FOV de freio de velocidade alta, shake direcional.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-camera-r15.mjs",
+      "estado": "historico",
+      "sistema": "camera",
+      "rodada": "r15",
+      "prova": "Smoke vivo rodada 15 (lane 1): batida recebida parado (carro IA encosta no veiculo ocupado).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-camera-r16.mjs",
+      "estado": "historico",
+      "sistema": "camera",
+      "rodada": "r16",
+      "prova": "Smoke vivo rodada 16 (lane 1): batida recebida A PE (carro IA encosta no pedestre, so camera, sem empurrao).",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-camera-r17.mjs",
+      "estado": "vigente",
+      "sistema": "camera",
+      "rodada": "r17",
+      "prova": "Smoke vivo rodada 17 (lane 1): shake de BARCO (impacto proprio macio a bordo) e ENTRADA NA AGUA (queda -> nado).",
+      "comando": "node scripts/smoke-camera-r17.mjs",
+      "url": "?autostart=1&water=1",
+      "portas": {
+        "vite": 5317,
+        "cdp": 9417
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-canal-pier.mjs",
+      "estado": "vigente",
+      "sistema": "audio-canal",
+      "rodada": null,
+      "prova": "Smoke vivo do som do cais (Bay agente 6): Vite + Chrome CDP headless, ?water=1, gesto real via CDP (unlock do AudioContext), spawn Rua Chile (silencio declarado) x pier do Cairu (-267,-304, margem audivel).",
+      "comando": "node scripts/smoke-canal-pier.mjs",
+      "url": "?water=1",
+      "portas": {
+        "vite": 5246,
+        "cdp": 9286
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-canonico.mjs",
+      "estado": "vigente",
+      "sistema": "canonico",
+      "rodada": null,
+      "prova": "Smoke canônico fail-closed do build v0 (onda 2, tarefa 6).",
+      "comando": "node scripts/smoke-canonico.mjs",
+      "url": null,
+      "portas": {
+        "vite": 5291,
+        "cdp": 9391
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome já de pé e pacote de runtime (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-hud-rodada10.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r10",
+      "prova": "Smoke HUD/vida visual rodada 10 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas trocando pelo seletor real da pausa (fonte unica), calls + sobreposicao por clima, som da chuva (?audio=1) e mudo provados no",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada11.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r11",
+      "prova": "Smoke HUD/vida visual rodada 11 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas; sombra de contato dos props, copa por trecho e pocas so na chuva provados no snapshot, calls + sobreposicao por clima.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada12.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r12",
+      "prova": "Smoke HUD/vida visual rodada 12 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas; sombra de contato dos props, copa por trecho e pocas so na chuva provados no snapshot, calls + sobreposicao por clima.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada13.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r13",
+      "prova": "Smoke HUD/vida visual rodada 13 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas; sombra de contato dos props, copa por trecho e pocas so na chuva provados no snapshot, calls + sobreposicao por clima.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada14.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r14",
+      "prova": "Smoke HUD/vida visual rodada 14 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas; sombra de contato dos props, copa por trecho e pocas so na chuva provados no snapshot, calls + sobreposicao por clima.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada15.mjs",
+      "estado": "vigente",
+      "sistema": "hud",
+      "rodada": "r15",
+      "prova": "Smoke HUD/vida visual rodada 15 (agente 3): um boot so, mesmo enquadramento, foto dos 4 climas; sombra de contato dos props, copa por trecho e pocas so na chuva provados no snapshot, calls + sobreposicao por clima.",
+      "comando": "node scripts/smoke-hud-rodada15.mjs",
+      "url": "?ruas=1&vehicle=1&water=1&audio=1",
+      "portas": {
+        "vite": 5345,
+        "cdp": 9445
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "smoke-hud-rodada3.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r3",
+      "prova": "Smoke HUD/vida visual rodada 3 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada4.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r4",
+      "prova": "Smoke HUD/vida visual rodada 4 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada5.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r5",
+      "prova": "Smoke HUD/vida visual rodada 5 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada6.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r6",
+      "prova": "Smoke HUD/vida visual rodada 6 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada7.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r7",
+      "prova": "Smoke HUD/vida visual rodada 7 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada8.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r8",
+      "prova": "Smoke HUD/vida visual rodada 8 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-rodada9.mjs",
+      "estado": "historico",
+      "sistema": "hud",
+      "rodada": "r9",
+      "prova": "Smoke HUD/vida visual rodada 8 (agente 3): boot ?ruas=1 em porta propria, ciclo da tecla M (geral -> perto -> oculto -> geral), sobreposicao de paineis HUD, draw calls mediana, screenshots geral/perto comparaveis.",
+      "nota": "evidência de rodada anterior: não apagar, não rodar, não consertar se quebrar"
+    },
+    {
+      "arquivo": "smoke-hud-vida-visual.mjs",
+      "estado": "substituido-por",
+      "sistema": "hud",
+      "rodada": null,
+      "prova": "Smoke HUD/vida visual (agente 3): boot ?ruas=1&vehicle=1 em porta propria, mede draw calls/triangulos (mediana de 3 amostras), snapshot visualLife/ minimapa/bussola, rotulos do DOM e screenshot comparavel 1280x720.",
+      "substituido_por": "smoke-hud-rodada15.mjs"
+    },
+    {
+      "arquivo": "smoke-lab-guard.mjs",
+      "estado": "vigente",
+      "sistema": "boot",
+      "rodada": null,
+      "prova": "Smoke curto do guard dos labs (lane pente fino runtime, rodada 7).",
+      "comando": "node scripts/smoke-lab-guard.mjs --porta 5293 --cdp 9393",
+      "url": null,
+      "portas": {
+        "vite": 5293,
+        "cdp": 9393
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17",
+      "nota": "default 5291/9391 colide com smoke-canonico.mjs; comando do manifesto usa portas deslocadas"
+    },
+    {
+      "arquivo": "smoke-tela-inicio.mjs",
+      "estado": "vigente",
+      "sistema": "boot",
+      "rodada": null,
+      "prova": "Smoke da tela de inicio (lane 7).",
+      "comando": "node scripts/smoke-tela-inicio.mjs",
+      "url": "?menu=1",
+      "portas": {
+        "vite": 5297,
+        "cdp": 9397
+      },
+      "plataforma": "windows",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "Chrome só-Windows (acharChrome) + pacote de runtime ausente em clone limpo (D1); smoke vivo fora da CI nesta tarefa",
+      "substituido_por": null,
+      "ultima_execucao": "desconhecida",
+      "revisar_em": "2027-01-17"
+    },
+    {
+      "arquivo": "bench-canonico.mjs",
+      "estado": "vigente",
+      "sistema": "canonico",
+      "rodada": null,
+      "prova": "Bench comparável do canônico v0 contra o orçamento de runtime v1 (onda 5, nº 15): boot/cenas/veredito fail-closed, JSON boas/perf-bench-v1.",
+      "comando": "node scripts/bench-canonico.mjs --registro",
+      "url": null,
+      "portas": {
+        "vite": 5298,
+        "cdp": 9398
+      },
+      "plataforma": "ambas",
+      "precisa": [
+        "vite",
+        "chrome",
+        "pacote-runtime"
+      ],
+      "ci": false,
+      "ci_motivo": "exige Vite+Chrome e pacote de runtime (D1); aceite de FPS só no PC focado (GTX 750)",
+      "substituido_por": null,
+      "ultima_execucao": "2026-12-17",
+      "revisar_em": "2027-01-17"
+    }
+  ]
+}

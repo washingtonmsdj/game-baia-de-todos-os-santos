@@ -23,6 +23,10 @@ import struct
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.runtime.lfs_pointer import read_lfs_pointer
+from tools.runtime.json_estrito import carregar_json_estrito
+
 SCHEMA = 'boas/runtime-world-v1'
 REQUIRED_ASSETS = ('surfaces', 'foundation', 'roads', 'authored_streets')
 AUTHORED_SCHEMA = 'boas/authored-streets-v1'
@@ -43,13 +47,29 @@ BUDGET_CEILINGS = {
 }
 KNOWN_ROLES = {'ground-core', 'water-core', 'ground-cell', 'visual-cell'}
 RESIDENT_ROLES = {'ground-core', 'water-core'}
-LFS_PREFIX = b'version https://git-lfs.github.com/spec/'
 SHA_RE = re.compile(r'^[0-9a-f]{64}$')
 RELEASE_RE = re.compile(r'^[0-9a-f]{20}$')
 
 
 def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _obj(value):
+    """Objeto JSON ou {}: estrutura aninhada malformada reprova pelo
+    campo ausente, nunca levanta AttributeError (contrato da funcao)."""
+    return value if isinstance(value, dict) else {}
+
+
+def _int_or_zero(value):
+    return value if _is_int(value) else 0
+
+
+# Formato que cada papel promete (package_world emite assim): renomear
+# surfaces.json para .JSON/.bin nao pode pular a conferencia do dado.
+ASSET_FORMATS = {'surfaces': 'json', 'foundation': 'json', 'roads': 'json',
+                 'authored_streets': 'json', 'urban_slice': 'json',
+                 'vehicle': 'glb'}
 
 
 def validate_release(manifest, public_root, production_bytes=None,
@@ -75,7 +95,7 @@ def validate_release(manifest, public_root, production_bytes=None,
         release = release if isinstance(release, str) else ''
     if not manifest.get('area_id'):
         err('area_id ausente')
-    source = manifest.get('source') or {}
+    source = _obj(manifest.get('source'))
     if not SHA_RE.match(str(source.get('sha256', ''))):
         err('source.sha256 ausente ou invalido')
     if production_bytes is not None:
@@ -100,7 +120,7 @@ def validate_release(manifest, public_root, production_bytes=None,
     for key in REQUIRED_ASSETS:
         if key not in assets:
             err(f'asset obrigatorio ausente: {key}')
-    staging = (production_contract or {}).get('staging') or {}
+    staging = _obj(_obj(production_contract).get('staging'))
     if 'urban_slice' in staging and 'urban_slice' not in assets:
         err('contrato declara staging.urban_slice mas a release nao emite assets.urban_slice')
     # Veiculo: presente xor omitido declarado, nunca os dois nem nenhum.
@@ -109,7 +129,9 @@ def validate_release(manifest, public_root, production_bytes=None,
     if 'vehicle' not in assets and 'vehicle' not in omitted:
         err('vehicle ausente sem declaracao em omitted_assets')
     if 'vehicle' in omitted:
-        limitations = ' '.join(str(x) for x in manifest.get('limitations') or [])
+        raw_limitations = manifest.get('limitations')
+        limitations = ' '.join(str(x) for x in raw_limitations) \
+            if isinstance(raw_limitations, list) else ''
         if 'nibus' not in limitations:  # onibus/ônibus, sem depender de acento
             err('vehicle omitido sem limitacao declarada no manifesto')
         else:
@@ -121,7 +143,7 @@ def validate_release(manifest, public_root, production_bytes=None,
     seen_ids, seen_urls = {}, {}
     checked = {}
 
-    def check_entry(kind, key, entry):
+    def check_entry(kind, key, entry, formato=None):
         label = f'{kind}:{key}'
         if not isinstance(entry, dict):
             err(f'{label}: entrada nao e objeto')
@@ -144,6 +166,9 @@ def validate_release(manifest, public_root, production_bytes=None,
         if url in seen_urls:
             err(f'{label}: url duplicada com {seen_urls[url]}')
         seen_urls[url] = label
+        if formato and not url.lower().endswith('.' + formato):
+            err(f'{label}: url deveria terminar em .{formato}: {url}')
+            return None
         if not SHA_RE.match(str(sha or '')):
             err(f'{label}: sha256 invalido')
         if not _is_int(size) or size <= 0:
@@ -155,7 +180,11 @@ def validate_release(manifest, public_root, production_bytes=None,
                 'inteira, ver docs/RUNTIME_PACKAGE.md)')
             return None
         payload = path.read_bytes()
-        if payload.startswith(LFS_PREFIX):
+        try:
+            is_pointer = read_lfs_pointer(path) is not None
+        except ValueError:
+            is_pointer = True  # ponteiro malformado também não é asset
+        if is_pointer:
             err(f'{label}: arquivo e ponteiro Git LFS, nao asset '
                 'materializado (materializar com git lfs pull seletivo '
                 'ou regenerar o pacote, ver docs/RUNTIME_PACKAGE.md)')
@@ -166,13 +195,13 @@ def validate_release(manifest, public_root, production_bytes=None,
         if sha != digest:
             err(f'{label}: sha256 manifesto={sha} disco={digest}')
         checked[url] = payload
-        if url.endswith('.json'):
+        if url.lower().endswith('.json'):
             try:
-                return json.loads(payload.decode('utf-8'))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return carregar_json_estrito(payload)
+            except (UnicodeDecodeError, ValueError) as exc:
                 err(f'{label}: JSON invalido ({exc})')
                 return None
-        if url.endswith('.glb'):
+        if url.lower().endswith('.glb'):
             if len(payload) < 20:
                 err(f'{label}: GLB curto demais')
                 return None
@@ -186,15 +215,15 @@ def validate_release(manifest, public_root, production_bytes=None,
     def check_budget(label, entry, role):
         """Recalcula budget.over a partir dos limites declarados e reprova
         limite inflado: o manifesto nao pode afrouxar o proprio teto."""
-        stats = entry.get('stats') or {}
-        budget = stats.get('budget') or {}
-        limits, over = budget.get('limits') or {}, budget.get('over')
+        stats = _obj(entry.get('stats'))
+        budget = _obj(stats.get('budget'))
+        limits, over = _obj(budget.get('limits')), budget.get('over')
         ceiling = BUDGET_CEILINGS.get(role)
         if ceiling is None:
             err(f'{label}: papel sem teto de orcamento conhecido: {role!r}')
             ceiling = {}
         for name, cap in ceiling.items():
-            if not _is_int(limits.get(name)):
+            if not _is_int(limits.get(name)) or limits[name] < 0:
                 err(f'{label}: budget.limits.{name} ausente ou invalido')
             elif limits[name] > cap:
                 err(f'{label}: budget.limits.{name}={limits[name]} acima '
@@ -209,19 +238,29 @@ def validate_release(manifest, public_root, production_bytes=None,
             name for name, value in measured.items()
             if _is_int(value) and _is_int(limits.get(name))
             and value > limits[name])
-        if over is not None and sorted(over) != expected_over:
-            err(f'{label}: budget.over={over} recalculado={expected_over}')
-        if budget.get('ok') is not None and bool(budget['ok']) != (not expected_over):
+        if over is not None and not (isinstance(over, list)
+                                     and all(isinstance(x, str) for x in over)
+                                     and sorted(over) == expected_over):
+            err(f'{label}: budget.over={over!r} recalculado={expected_over}')
+        # ok só vale booleano exato: "false"/1 são truthy e declarariam
+        # orçamento são sem ser (mesma régua de gates.passed acima).
+        if budget.get('ok') is not None \
+                and budget['ok'] is not (not expected_over):
             err(f'{label}: budget.ok inconsistente com os limites')
         return expected_over
 
     parsed = {}
     for key in sorted(assets):
-        parsed[key] = check_entry('asset', key, assets[key])
+        parsed[key] = check_entry('asset', key, assets[key],
+                                  ASSET_FORMATS.get(key))
+    for key, formato in ASSET_FORMATS.items():
+        if formato == 'json' and key in assets \
+                and not isinstance(parsed.get(key), dict):
+            err(f'asset {key} deveria ser objeto JSON conferivel')
 
     slice_doc = parsed.get('urban_slice')
     if isinstance(slice_doc, dict):
-        slice_source = (slice_doc.get('source') or {}).get('sha256')
+        slice_source = _obj(slice_doc.get('source')).get('sha256')
         if slice_source != source.get('sha256'):
             err('urban_slice.source.sha256 difere da fonte da release '
                 f'({slice_source} != {source.get("sha256")})')
@@ -231,9 +270,6 @@ def validate_release(manifest, public_root, production_bytes=None,
     surfaces = parsed.get('surfaces')
     if isinstance(surfaces, dict) and surfaces.get('coordinates') != 'X,Z,-Y':
         err(f"surfaces.coordinates esperado 'X,Z,-Y', veio {surfaces.get('coordinates')!r}")
-    for key in ('foundation', 'roads'):
-        if key in parsed and parsed[key] is not None and not isinstance(parsed[key], dict):
-            err(f'asset {key} deveria ser objeto JSON')
     vehicle = assets.get('vehicle')
     if isinstance(vehicle, dict):
         for field in ('source', 'dimensions', 'provenance'):
@@ -244,7 +280,7 @@ def validate_release(manifest, public_root, production_bytes=None,
     total_bytes = total_triangles = total_calls = 0
     for sector in sectors:
         key = sector.get('id', '?') if isinstance(sector, dict) else '?'
-        check_entry('sector', key, sector)
+        check_entry('sector', key, sector, 'glb')
         if not isinstance(sector, dict):
             continue
         role = sector.get('role')
@@ -255,12 +291,12 @@ def validate_release(manifest, public_root, production_bytes=None,
             err(f'sector:{key}: papel residente {role} sem always_loaded')
         if role in KNOWN_ROLES - RESIDENT_ROLES and always is not False:
             err(f'sector:{key}: papel streamavel {role} marcado always_loaded')
-        stats = sector.get('stats') or {}
+        stats = _obj(sector.get('stats'))
         if check_budget(f'sector:{key}', sector, role):
             over_budget.append(key)
-        total_bytes += sector.get('bytes') or 0
-        total_triangles += stats.get('triangles') or 0
-        total_calls += stats.get('draw_calls') or 0
+        total_bytes += _int_or_zero(sector.get('bytes'))
+        total_triangles += _int_or_zero(stats.get('triangles'))
+        total_calls += _int_or_zero(stats.get('draw_calls'))
 
     # Malha autoral do corredor: candidata versionada na release. O
     # validador confere o dado integral e cada setor GLB; aprovar a
@@ -281,7 +317,7 @@ def validate_release(manifest, public_root, production_bytes=None,
         if authored.get('slice_status') != 'terrain_review':
             err('authored_streets.slice_status deve seguir terrain_review, '
                 f"veio {authored.get('slice_status')!r}")
-        authored_source = authored.get('source') or {}
+        authored_source = _obj(authored.get('source'))
         if not SHA_RE.match(str(authored_source.get('sha256', ''))):
             err('authored_streets.source.sha256 ausente ou invalido')
         elif authored_source['sha256'] != authored.get('sha256'):
@@ -289,7 +325,7 @@ def validate_release(manifest, public_root, production_bytes=None,
                 f"({authored_source['sha256']} != {authored.get('sha256')})")
         if not authored_source.get('file'):
             err('authored_streets.source.file ausente (proveniencia)')
-        provenance_inputs = (authored.get('provenance') or {}).get('inputs')
+        provenance_inputs = _obj(authored.get('provenance')).get('inputs')
         if not isinstance(provenance_inputs, list) or not provenance_inputs:
             err('authored_streets.provenance.inputs ausente')
         else:
@@ -308,19 +344,22 @@ def validate_release(manifest, public_root, production_bytes=None,
                     or authored_doc.get('slice_status') != 'terrain_review':
                 err('authored_streets: dado fora de candidate/approved=false/'
                     'terrain_review')
-            if not (authored_doc.get('gates') or {}).get('passed'):
+            # passed só vale como true booleano (mesma régua do runtime
+            # JS, gates.passed !== true reprova): "false"/1/lista são
+            # truthy em Python e aprovariam gate reprovado.
+            if _obj(authored_doc.get('gates')).get('passed') is not True:
                 err('authored_streets: gates do gerador reprovados no dado')
             if authored.get('doc_id') != authored_doc.get('id'):
                 err('authored_streets.doc_id difere do id do dado '
                     f"({authored.get('doc_id')!r} != {authored_doc.get('id')!r})")
-        authored_stats = authored.get('stats') or {}
+        authored_stats = _obj(authored.get('stats'))
         authored_sectors = authored.get('sectors')
         if not isinstance(authored_sectors, list) or not authored_sectors:
             err('authored_streets.sectors ausente ou vazio (visual setorizado)')
             authored_sectors = []
         for sector in authored_sectors:
             key = sector.get('id', '?') if isinstance(sector, dict) else '?'
-            check_entry('authored-sector', key, sector)
+            check_entry('authored-sector', key, sector, 'glb')
             if not isinstance(sector, dict):
                 continue
             if sector.get('role') != 'authored-streets-cell':
@@ -332,14 +371,14 @@ def validate_release(manifest, public_root, production_bytes=None,
             if check_budget(f'authored-sector:{key}', sector,
                             'authored-streets-cell'):
                 authored_over.append(key)
-            stats = sector.get('stats') or {}
+            stats = _obj(sector.get('stats'))
             authored_totals['count'] += 1
-            authored_totals['bytes'] += sector.get('bytes') or 0
-            authored_totals['triangles'] += stats.get('triangles') or 0
-            authored_totals['draw_calls'] += stats.get('draw_calls') or 0
+            authored_totals['bytes'] += _int_or_zero(sector.get('bytes'))
+            authored_totals['triangles'] += _int_or_zero(stats.get('triangles'))
+            authored_totals['draw_calls'] += _int_or_zero(stats.get('draw_calls'))
         authored_totals['over_budget'] = sorted(authored_over)
         expected_triangles = sum(
-            authored_stats.get(field) or 0
+            _int_or_zero(authored_stats.get(field))
             for field in ('visual_triangles', 'decal_triangles'))
         if authored_totals['triangles'] != expected_triangles:
             err('authored_streets: triangulos dos setores '
@@ -362,7 +401,7 @@ def validate_release(manifest, public_root, production_bytes=None,
         else:
             warn(msg)
 
-    inventory = manifest.get('inventory') or {}
+    inventory = _obj(manifest.get('inventory'))
     expected_inventory = {
         'sector_count': len(sectors),
         'sector_bytes': total_bytes,
@@ -372,8 +411,15 @@ def validate_release(manifest, public_root, production_bytes=None,
     }
     for field, expected in expected_inventory.items():
         if field in inventory:
-            actual = sorted(inventory[field]) if field == 'sectors_over_budget' else inventory[field]
-            if actual != expected:
+            actual = inventory[field]
+            if field == 'sectors_over_budget' and isinstance(actual, list) \
+                    and all(isinstance(x, str) for x in actual):
+                actual = sorted(actual)
+            # Contagem booleana não é contagem: True == 1 em Python e
+            # aprovaria inventário fingido (mesma régua de _is_int).
+            if field != 'sectors_over_budget' and not _is_int(actual):
+                err(f'inventory.{field}={inventory[field]!r} recalculado={expected!r}')
+            elif actual != expected:
                 err(f'inventory.{field}={inventory[field]!r} recalculado={expected!r}')
         else:
             warn(f'inventory.{field} ausente')
@@ -391,23 +437,27 @@ def validate_release(manifest, public_root, production_bytes=None,
         }
         for field, expected in expected_authored.items():
             actual = authored_inventory.get(field)
-            if field == 'sectors_over_budget' and isinstance(actual, list):
+            if field == 'sectors_over_budget' and isinstance(actual, list) \
+                    and all(isinstance(x, str) for x in actual):
                 actual = sorted(actual)
-            if actual != expected:
+            if field != 'sectors_over_budget' and not _is_int(actual):
+                err(f'inventory.authored_streets.{field}={actual!r} '
+                    f'recalculado={expected!r}')
+            elif actual != expected:
                 err(f'inventory.authored_streets.{field}={actual!r} '
                     f'recalculado={expected!r}')
         if authored_inventory.get('source_sha256') != \
-                (authored or {}).get('sha256'):
+                _obj(authored).get('sha256'):
             err('inventory.authored_streets.source_sha256 difere do asset')
 
     release_dir = public_root / 'world' / 'releases' / release
     release_manifest = release_dir / 'manifest.json'
     if release_manifest.is_file():
         try:
-            twin = json.loads(release_manifest.read_text(encoding='utf-8'))
+            twin = carregar_json_estrito(release_manifest.read_text(encoding='utf-8'))
             if twin != manifest:
                 err('manifest.json da release difere do runtime.json publicado')
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, ValueError) as exc:
             err(f'manifest.json da release invalido ({exc})')
     else:
         warn('release sem manifest.json gemeo do runtime.json')
@@ -425,9 +475,9 @@ def validate_release(manifest, public_root, production_bytes=None,
         'area_id': manifest.get('area_id'),
         'errors': errors,
         'warnings': warnings,
-        'assets': {key: {'id': (assets[key] or {}).get('id'),
-                         'url': (assets[key] or {}).get('url'),
-                         'bytes': (assets[key] or {}).get('bytes')}
+        'assets': {key: {'id': _obj(assets[key]).get('id'),
+                         'url': _obj(assets[key]).get('url'),
+                         'bytes': _obj(assets[key]).get('bytes')}
                    for key in sorted(assets)},
         'omitted_assets': omitted,
         'sectors': {'count': len(sectors), 'bytes': total_bytes,
@@ -470,8 +520,8 @@ def main(argv=None):
     root = Path(args.root)
     manifest_path = root / args.manifest
     try:
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        manifest = carregar_json_estrito(manifest_path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         if not manifest_path.is_file():
             # Clone limpo: runtime.json + releases/ sao gitignored e
             # gerados; ausencia e o estado esperado, nao corrupcao.
@@ -494,8 +544,8 @@ def main(argv=None):
     if production_path.is_file():
         production_bytes = production_path.read_bytes()
         try:
-            production_contract = json.loads(production_bytes.decode('utf-8'))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            production_contract = carregar_json_estrito(production_bytes)
+        except (UnicodeDecodeError, ValueError):
             production_contract = None
     report = validate_release(manifest, public_root, production_bytes,
                               production_contract, args.strict_budget)

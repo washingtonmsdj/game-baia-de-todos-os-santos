@@ -1,0 +1,480 @@
+// Teste puro (Node, sem three): água item 4 ⭐ — cais molhado +
+// caústica mascarada por normal/sol, campo das caústicas fundido no
+// campo-costa (canal R). Núcleo, injeção GLSL e seleção de materiais.
+import assert from 'node:assert/strict';
+import {
+  CANDIDATE_CAUSTICS, validateCaustics, fatorMolhado, causticsQuality,
+  fatorNormalCaustica, deslocamentoSolCaustica, causticsIntensity,
+  sampleCaustics, shoreCausticsFactor, causticPattern,
+} from '../src/causticas-core.mjs';
+import { applyCaustics, createCausticsController, CAUSTICS_GLSL }
+  from '../src/causticas-three.mjs';
+import { sectorRecebeCausticas, collectBottomMaterials }
+  from '../src/causticas-fundo.mjs';
+import { createCoastField, sampleCoastField }
+  from '../src/campo-costa-core.mjs';
+
+let passed = 0;
+const test = (name, fn) => { fn(); passed++; console.log(`ok ${passed} - ${name}`); };
+const perto = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test('candidato válido, approved:false, crista+swash dentro do topo', () => {
+  assert.equal(CANDIDATE_CAUSTICS.approved, false);
+  assert.ok(validateCaustics(CANDIDATE_CAUSTICS).ok);
+  const estoura = { ...CANDIDATE_CAUSTICS, wetCrestM: 0.55, wetSwashAmpM: 0.2 };
+  assert.equal(validateCaustics(estoura).ok, false);
+  assert.equal(validateCaustics({ ...CANDIDATE_CAUSTICS, wetAlbedoFactor: 2 }).ok, false);
+  // approved coagido não promove a candidata; ausente = dado antigo.
+  assert.equal(validateCaustics({ ...CANDIDATE_CAUSTICS, approved: 'false' }).ok, false);
+  const { approved, ...semApproved } = CANDIDATE_CAUSTICS;
+  assert.ok(validateCaustics(semApproved).ok);
+  // Cor esparsa: some() pulava o buraco e o gate aprovava undefined.
+  assert.equal(validateCaustics({ ...CANDIDATE_CAUSTICS, color: new Array(3) }).ok, false);
+  assert.equal(validateCaustics({ ...CANDIDATE_CAUSTICS, color: [0.9, , 0.9] }).ok, false);
+  // Dado antigo sem os campos do item 4 segue válido (usa candidato).
+  const { wetCrestM, wetTopM, normalFloor, ...antigo } = CANDIDATE_CAUSTICS;
+  assert.ok(validateCaustics(antigo).ok);
+});
+
+test('banda molhada: cheia na linha d\'água, zero no topo, swash move a crista', () => {
+  assert.equal(fatorMolhado({ alturaM: 0 }), 1);
+  assert.equal(fatorMolhado({ alturaM: -0.5 }), 1);
+  assert.equal(fatorMolhado({ alturaM: CANDIDATE_CAUSTICS.wetTopM }), 0);
+  assert.equal(fatorMolhado({ alturaM: 2 }), 0);
+  assert.equal(fatorMolhado({ alturaM: -4 }), 0); // fundo fundo não tinge
+  assert.equal(fatorMolhado({ alturaM: NaN }), 0);
+  // Mesma altura, fases opostas do swash: crista alta molha, baixa não.
+  const tAlta = (Math.PI / 2) / CANDIDATE_CAUSTICS.wetSwashSpeed;
+  const tBaixa = (3 * Math.PI / 2) / CANDIDATE_CAUSTICS.wetSwashSpeed;
+  const alta = fatorMolhado({ alturaM: 0.4, tempo: tAlta });
+  const baixa = fatorMolhado({ alturaM: 0.4, tempo: tBaixa });
+  assert.ok(alta > 0.8 && baixa < 0.2, `alta=${alta} baixa=${baixa}`);
+  // Regressão: tempo/fase não-finitos ou coagidos devolviam NaN fora
+  // do contrato 0..1; agora fase 0 = crista média (tempo 0 exato).
+  const media = fatorMolhado({ alturaM: 0.4, tempo: 0 });
+  for (const tempo of [NaN, Infinity, -Infinity, '2', true, null]) {
+    assert.equal(fatorMolhado({ alturaM: 0.4, tempo }), media, `tempo=${tempo}`);
+  }
+  for (const faseEspacial of [NaN, Infinity, '1', null]) {
+    assert.equal(fatorMolhado({ alturaM: 0.4, faseEspacial }), media,
+      `fase=${faseEspacial}`);
+  }
+});
+
+test('máscara de margem da banda: longe do campo-costa não molha', () => {
+  assert.equal(fatorMolhado({ alturaM: 0.1, shoreDistM: 1 }), 1);
+  assert.equal(fatorMolhado({ alturaM: 0.1, shoreDistM: 30 }), 0);
+  const meio = fatorMolhado({ alturaM: 0.1, shoreDistM: 4.5 });
+  assert.ok(meio > 0 && meio < 1);
+  // Sem dado de margem: só altura (declarado), não inventa distância.
+  assert.equal(fatorMolhado({ alturaM: 0.1, shoreDistM: null }), 1);
+});
+
+test('máscara por normal: fundo cheio, parede só o piso, teto zero', () => {
+  assert.equal(fatorNormalCaustica(1), 1);
+  perto(fatorNormalCaustica(0), CANDIDATE_CAUSTICS.normalFloor, 1e-9, 'parede');
+  assert.equal(fatorNormalCaustica(-1), 0);
+  assert.equal(fatorNormalCaustica(null), 1); // sem normal, sem inventar
+  const fundo = causticsIntensity({ depthM: 1, normalY: 1 });
+  const parede = causticsIntensity({ depthM: 1, normalY: 0 });
+  assert.ok(fundo > 0 && parede < fundo * 0.15, `fundo=${fundo} parede=${parede}`);
+  // Regressão: quality herdada do protótipo (dado world.caustics_quality
+  // sem validação), sol NaN e config ausente saíam NaN/lançavam.
+  for (const quality of ['constructor', '__proto__', 'toString', 'alta']) {
+    assert.equal(causticsIntensity({ depthM: 1, quality }), 0, quality);
+  }
+  assert.equal(causticsIntensity({ depthM: 1, sunElevationDeg: NaN }), 0);
+  assert.equal(causticsIntensity({ depthM: 1, config: null }), 0);
+  assert.ok(Number.isFinite(causticsIntensity({ depthM: 1, underwaterBlend: NaN })));
+});
+
+test('deslocamento do padrão ao longo do sol, com teto e sem NaN', () => {
+  assert.deepEqual(deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: [0, 1, 0] }), [0, 0]);
+  const [dx, dz] = deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: [0.6, 0.8, 0] });
+  perto(dx, 2 * 0.35 / 0.8 * 0.6, 1e-9, 'dx');
+  assert.equal(dz, 0);
+  const baixo = deslocamentoSolCaustica({ profundidadeM: 16, direcaoSol: [0.99, 0.1, 0] });
+  perto(Math.hypot(...baixo), CANDIDATE_CAUSTICS.sunOffsetCapM, 1e-9, 'teto');
+  assert.deepEqual(deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: null }), [0, 0]);
+  assert.deepEqual(deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: [0, -1, 0] }), [0, 0]);
+  // Regressão: campo opcional finito fora da faixa do validateCaustics
+  // entrava cru nas funções parciais — sunRefraction absurda devolvia
+  // [NaN, NaN], teto negativo invertia o deslocamento, shoreBoost
+  // negativo fator negativo e normalFloor >1 rede cheia na parede.
+  // Fora da faixa cai no candidato; dentro segue exato.
+  const sao = deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: [0.6, 0.8, 0] });
+  for (const config of [
+    { ...CANDIDATE_CAUSTICS, sunRefraction: 1e308 },
+    { ...CANDIDATE_CAUSTICS, sunOffsetCapM: -1 },
+  ]) {
+    assert.deepEqual(
+      deslocamentoSolCaustica({ profundidadeM: 2, direcaoSol: [0.6, 0.8, 0], config }), sao);
+  }
+  // Regressão: profundidade/direção finitas extremas transbordavam
+  // escala/magnitude p/ Infinity e o teto devolvia [NaN, NaN] em vez
+  // do deslocamento capado na direção do sol.
+  const cap = CANDIDATE_CAUSTICS.sunOffsetCapM;
+  assert.deepEqual(
+    deslocamentoSolCaustica({ profundidadeM: 1e308, direcaoSol: [1, 0.06, 0] }),
+    [cap, 0]);
+  assert.deepEqual(
+    deslocamentoSolCaustica({ profundidadeM: 1e308, direcaoSol: [0, 0.06, 1] }),
+    [0, cap]);
+  const diagonal = deslocamentoSolCaustica(
+    { profundidadeM: 2, direcaoSol: [1e308, 0.06, 1e308] });
+  perto(Math.hypot(...diagonal), cap, 1e-9, 'teto diagonal extrema');
+  perto(diagonal[0], diagonal[1], 1e-9, 'diagonal extrema simétrica');
+  // Horizontal minúscula × profundidade gigante: magnitude finita
+  // abaixo do teto (1e-308/0,06×1e308×0,35), não o teto nem NaN.
+  const minusculo = deslocamentoSolCaustica(
+    { profundidadeM: 1e308, direcaoSol: [1e-308, 0.06, 0] });
+  perto(minusculo[0], 1e-308 / 0.06 * 1e308 * 0.35, 1e-9, 'magnitude extrema finita');
+  assert.equal(minusculo[1], 0);
+  assert.equal(shoreCausticsFactor(0, { ...CANDIDATE_CAUSTICS, shoreBoost: -2 }),
+    CANDIDATE_CAUSTICS.shoreBoost);
+  assert.equal(shoreCausticsFactor(0, { ...CANDIDATE_CAUSTICS, shoreBandM: [-100, -50] }),
+    CANDIDATE_CAUSTICS.shoreBoost);
+  perto(fatorNormalCaustica(0, { ...CANDIDATE_CAUSTICS, normalFloor: 2 }),
+    CANDIDATE_CAUSTICS.normalFloor, 1e-9, 'piso fora da faixa');
+  assert.equal(fatorMolhado({ alturaM: 0, shoreDistM: 30,
+    config: { ...CANDIDATE_CAUSTICS, wetShoreMaskM: 0 } }), 0);
+});
+
+test('sampleCaustics: molhado acima da água, padrão deslocado pelo sol', () => {
+  const cais = sampleCaustics(10, 20, 0.45, 0, { shoreDistM: 1 });
+  assert.equal(cais.intensity, 0); // acima do nível: sem caústica
+  assert.ok(cais.molhado > 0.5, `molhado=${cais.molhado}`);
+  const fundo = sampleCaustics(10, 20, -1, 0, { direcaoSol: [0.6, 0.8, 0], normalY: 1 });
+  assert.ok(fundo.value > 0 && fundo.molhado > 0.9);
+  // Tempo inválido não envenena o molhado da amostra.
+  const semTempo = sampleCaustics(10, 20, 0.45, NaN, { shoreDistM: 1 });
+  assert.ok(Number.isFinite(semTempo.molhado) && semTempo.molhado > 0.5,
+    `molhado=${semTempo.molhado}`);
+  // Regressão: finito absurdo transbordava p/ Infinity e sin(Infinity)
+  // devolvia padrão/value/molhado NaN fora do contrato 0..1.
+  assert.equal(causticPattern(1e308, 0, 0), 0);
+  assert.equal(causticPattern(10, 10, 0, 1e308), 0);
+  assert.equal(causticPattern(10, 20, 1e308), 0);
+  const absurda = sampleCaustics(1e308, 0, -1, 0);
+  assert.ok(Number.isFinite(absurda.pattern) && Number.isFinite(absurda.value));
+  assert.equal(fatorMolhado({ alturaM: 0.4, tempo: 1e308, faseEspacial: 1e308 }),
+    fatorMolhado({ alturaM: 0.4, tempo: 0 }));
+  assert.ok(Number.isFinite(shoreCausticsFactor(5,
+    { shoreBandM: [, 40], shoreBoost: 1.25 })));
+  // Regressão: sentinela -1 do GLSL (sem campo) e distância coagida
+  // ganhavam o reforço de junto à margem na CPU, divergindo do
+  // shader (fator 1 sem dado). Válida segue reforçando/apagando.
+  const semDado = causticsIntensity({ depthM: 1, shoreDistM: null });
+  for (const distM of [null, undefined, NaN, -1, -0.1, '1', true, []]) {
+    assert.equal(shoreCausticsFactor(distM), 1, `distM=${String(distM)}`);
+    assert.equal(causticsIntensity({ depthM: 1, shoreDistM: distM }), semDado,
+      `intensidade distM=${String(distM)}`);
+  }
+  assert.equal(shoreCausticsFactor(0), CANDIDATE_CAUSTICS.shoreBoost);
+  assert.equal(shoreCausticsFactor(8), CANDIDATE_CAUSTICS.shoreBoost);
+  assert.equal(shoreCausticsFactor(40), 0);
+  assert.equal(shoreCausticsFactor(Infinity), 0);
+  // Caminho válido inalterado: padrão são segue em 0..1.
+  const sao = causticPattern(10, 20, 1);
+  assert.ok(sao >= 0 && sao <= 1, `sao=${sao}`);
+});
+
+test('campo fundido: canal R do campo-costa é a shoreDist da caústica', () => {
+  const campo = createCoastField([{ ax: 0, az: -100, bx: 0, bz: 100 }],
+    { depthAt: (x) => Math.max(0, -x * 0.2) });
+  assert.equal(campo.capDistM, 60); // mesmo teto do campo R8 removido
+  const pertoMargem = sampleCoastField(campo, -2, 0).shoreDistM;
+  const longe = sampleCoastField(campo, -50, 0).shoreDistM;
+  assert.ok(shoreCausticsFactor(pertoMargem) > 1);
+  assert.equal(shoreCausticsFactor(longe), 0);
+});
+
+const materialFake = (extra = {}) => ({
+  isMeshStandardMaterial: true, userData: {}, defines: {}, ...extra,
+});
+const shaderFake = () => ({
+  uniforms: {},
+  vertexShader: 'void main() {\n#include <project_vertex>\n}',
+  fragmentShader: 'void main() {\n#include <color_fragment>\n'
+    + '#include <roughnessmap_fragment>\n#include <emissivemap_fragment>\n}',
+});
+
+test('injeção: albedo molhado + rugosidade + caústica por normal/sol', () => {
+  const m = materialFake();
+  applyCaustics(m, {});
+  const shader = shaderFake();
+  m.onBeforeCompile(shader, null);
+  assert.ok(shader.fragmentShader.includes('boasMolhado'));
+  assert.ok(shader.fragmentShader.includes('diffuseColor.rgb *= mix(1.0, uCausticsWetAlbedo, boasMolhado)'));
+  assert.ok(shader.fragmentShader.includes('roughnessFactor = mix(roughnessFactor, uCausticsWetRoughness, boasMolhado)'));
+  assert.ok(shader.fragmentShader.includes('boasCaustics(vBoasWorldPos, vBoasWorldNormal, boasShoreDistV)'));
+  assert.ok(shader.vertexShader.includes('vBoasWorldNormal = mat3(modelMatrix) * normal'));
+  // Sem campo: máscara desligada declarada, sol padrão do ceu-core.
+  assert.equal(shader.uniforms.uCausticsCampoEnabled.value, 0);
+  const sol = shader.uniforms.uCausticsSunDir.value;
+  perto(Math.hypot(sol.x, sol.y, sol.z), 1, 1e-6, 'sol unitário');
+  assert.ok(sol.y > 0.5, 'sol de dia do ceu-core');
+  assert.ok(m.customProgramCacheKey().includes('-molhado'));
+  // Idempotente e quality off não injeta nada.
+  assert.equal(applyCaustics(m, {}), m);
+  const off = materialFake();
+  applyCaustics(off, { quality: 'off' });
+  assert.equal(off.userData.boasCaustics, undefined);
+  // Qualidade fora do vocabulário (world.caustics_quality sem
+  // validação rio acima) = 'off' declarado: antes injetava com
+  // força 0 e a banda molhada seguia ativa no albedo/rugosidade.
+  for (const quality of ['ultra', 'constructor', '__proto__', 123, null]) {
+    assert.equal(causticsQuality(quality), 'off', `quality=${quality}`);
+    const mat = materialFake();
+    const ctl = createCausticsController({ quality });
+    ctl.register(mat);
+    assert.equal(mat.userData.boasCaustics, undefined, `quality=${quality}`);
+    assert.equal(ctl.snapshot.materials, 0, `quality=${quality}`);
+    assert.equal(ctl.snapshot.quality, 'off', `quality=${quality}`);
+    assert.equal(ctl.update({ time: 1, sunElevationDeg: 55 }).enabled, false);
+  }
+  // Config inválida não lança na criação do controlador (espelho da
+  // espuma): sem injeção, intensidade zerada. Nível inválido cai no
+  // padrão declarado no uniforme, nunca NaN.
+  for (const config of [null, {}, { turbidity: NaN, speed: NaN }]) {
+    const mat = materialFake();
+    const ctl = createCausticsController({ config, waterLevel: NaN });
+    ctl.register(mat);
+    assert.equal(mat.userData.boasCaustics, undefined);
+    assert.equal(ctl.update({ time: 1, sunElevationDeg: 55 }).intensity, 0);
+  }
+  const nivel = materialFake();
+  const ctlNivel = createCausticsController({ waterLevel: NaN });
+  ctlNivel.register(nivel);
+  ctlNivel.update({ time: 1, sunElevationDeg: 55 });
+  assert.equal(nivel.userData.boasCaustics.uniforms.uCausticsWaterLevel.value, 0.35);
+});
+
+test('Lambert sem chunk de rugosidade: albedo+caústica, sem quebrar', () => {
+  const m = materialFake({ isMeshStandardMaterial: false, isMeshLambertMaterial: true });
+  applyCaustics(m, {});
+  const shader = shaderFake();
+  shader.fragmentShader = 'void main() {\n#include <color_fragment>\n'
+    + '#include <emissivemap_fragment>\n}';
+  m.onBeforeCompile(shader, null);
+  assert.ok(shader.fragmentShader.includes('boasMolhado'));
+  assert.ok(!shader.fragmentShader.includes('roughnessFactor = mix'));
+});
+
+test('controlador com campo-costa: snapshot, sol por update, refcount', () => {
+  const campo = createCoastField([{ ax: 0, az: -100, bx: 0, bz: 100 }],
+    { depthAt: () => 3 });
+  const coastField = { ...campo, texture: { fake: true } };
+  const ctl = createCausticsController({ coastField });
+  const m = materialFake();
+  ctl.register(m);
+  ctl.register(m);
+  assert.equal(ctl.snapshot.campoCosta.enabled, true);
+  assert.equal(ctl.snapshot.shore.enabled, true); // chave histórica
+  assert.equal(ctl.snapshot.molhado.topM, CANDIDATE_CAUSTICS.wetTopM);
+  ctl.update({ time: 5, direcaoSol: [0.6, 0.8, 0] });
+  const u = m.userData.boasCaustics.uniforms;
+  assert.equal(u.uCausticsWetTime.value, 5);
+  // Regressão: tempo inválido ia cru p/ os uniformes (NaN no shader
+  // com força > 0); agora fase 0 declarada no uniforme e no snapshot.
+  for (const time of [NaN, Infinity, '5', null]) {
+    ctl.update({ time });
+    assert.equal(u.uCausticsTime.value, 0, `time=${time}`);
+    assert.equal(u.uCausticsWetTime.value, 0, `time=${time}`);
+    assert.equal(ctl.snapshot.time, 0, `time=${time}`);
+  }
+  // Regressão: tempo finito gigante passava no gate de finitude e
+  // estourava p/ Infinity no float32 dos uniformes (sin NaN no GLSL
+  // com força > 0); fase 0, mesma régua da espuma de margem.
+  for (const time of [1e308, 1e39, -1e308]) {
+    ctl.update({ time });
+    assert.equal(u.uCausticsTime.value, 0, `time=${time}`);
+    assert.equal(u.uCausticsWetTime.value, 0, `time=${time}`);
+    assert.ok(Number.isFinite(Math.fround(u.uCausticsTime.value)));
+    assert.ok(Number.isFinite(Math.fround(u.uCausticsWetTime.value)));
+  }
+  ctl.update({ time: 5, direcaoSol: [0.6, 0.8, 0] });
+  perto(u.uCausticsSunDir.value.x, 0.6, 1e-9, 'sol do update');
+  assert.ok(u.uCausticsStrength.value > 0);
+  // Regressão: direção diagonal extrema transbordava o hypot cru
+  // p/ Infinity e colapsava p/ [0,0,0] (elevação 0, caústica
+  // apagada); minúscula era recusada pelo piso de magnitude. Só a
+  // direção importa: extrema e minúscula normalizam como a unitária.
+  for (const direcaoSol of [[1.5e308, 1.5e308, 0], [1e-308, 1e-308, 0]]) {
+    const estado = ctl.update({ time: 5, direcaoSol });
+    perto(ctl.snapshot.direcaoSol[0], Math.SQRT1_2, 1e-12, 'sol extremo x');
+    perto(ctl.snapshot.direcaoSol[1], Math.SQRT1_2, 1e-12, 'sol extremo y');
+    assert.ok(estado.intensity > 0, 'caústica não apaga com sol extremo');
+    perto(u.uCausticsSunDir.value.y, Math.SQRT1_2, 1e-12, 'uniforme do sol extremo');
+  }
+  // Vetor zero/esparso mantém a última direção válida.
+  ctl.update({ time: 5, direcaoSol: [0, 0, 0] });
+  perto(ctl.snapshot.direcaoSol[1], Math.SQRT1_2, 1e-12, 'zero mantém sol');
+  ctl.update({ time: 5, direcaoSol: [0, , 1] });
+  perto(ctl.snapshot.direcaoSol[1], Math.SQRT1_2, 1e-12, 'esparso mantém sol');
+  assert.equal(u.uCausticsCampoMap.value, coastField.texture);
+  ctl.unregister(m);
+  assert.ok(u.uCausticsStrength.value > 0); // refcount segura
+  ctl.unregister(m);
+  assert.equal(u.uCausticsStrength.value, 0);
+  assert.equal(ctl.snapshot.materials, 0);
+  // Campo manual quebrado não mascara: mesma régua única da
+  // água/amostra/textura — antes bounds/textura crus ativavam com
+  // inverso Infinity, cap NaN e snapshot absurdo.
+  const quebrado = createCausticsController({ coastField: {
+    texture: { fake: true },
+    bounds: { minX: 0, maxX: Number.MIN_VALUE, minZ: 0, maxZ: 10 },
+    data: [9999], width: 1e308, height: -2, capDistM: NaN,
+    capDepthM: 20, capCorrenteMS: NaN, segmentCount: -1, texelM: NaN,
+    hasDepth: true,
+  } });
+  assert.equal(quebrado.snapshot.campoCosta.enabled, false);
+  assert.equal(quebrado.snapshot.campoCosta.width, 0);
+  assert.equal(quebrado.snapshot.campoCosta.capDistM, null);
+  const mq = materialFake();
+  quebrado.register(mq);
+  const uq = mq.userData.boasCaustics.uniforms;
+  assert.equal(uq.uCausticsCampoEnabled.value, 0);
+  assert.equal(uq.uCausticsCampoMap.value, null);
+  assert.equal(uq.uCausticsCampoCapDist.value, 60);
+  assert.ok([uq.uCausticsCampoBounds.value.x, uq.uCausticsCampoBounds.value.y,
+    uq.uCausticsCampoBounds.value.z, uq.uCausticsCampoBounds.value.w]
+    .every(Number.isFinite));
+});
+
+test('setor só na banda molhada recebe; seco acima do topo, não', () => {
+  const paredeCais = { id: 'cais', role: 'ground-core', bounds: [[0, 0.4, 0], [10, 7, 10]] };
+  assert.equal(sectorRecebeCausticas(paredeCais), true); // minY 0,4 < 0,35+0,6
+  const ruaAlta = { id: 'rua', role: 'ground-core', bounds: [[0, 2, 0], [10, 7, 10]] };
+  assert.equal(sectorRecebeCausticas(ruaAlta), false);
+  const agua = { id: 'w', role: 'water-core', bounds: [[0, -5, 0], [10, 0, 10]] };
+  assert.equal(sectorRecebeCausticas(agua), false);
+  // Nível/profundidade inválidos do dado não desligam o corte por
+  // bounds (comparação com NaN registrava setor seco e fundo demais):
+  // vale o padrão declarado 0,35/18, e opts nulo não lança.
+  for (const waterLevel of [NaN, Infinity, '0.35', null]) {
+    assert.equal(sectorRecebeCausticas(ruaAlta, { waterLevel }), false, `waterLevel=${waterLevel}`);
+  }
+  const fundoDemais = { id: 'f', role: 'ground-core', bounds: [[0, -100, 0], [10, -50, 10]] };
+  for (const maxDepthM of [NaN, Infinity, -10, '18', null]) {
+    assert.equal(sectorRecebeCausticas(fundoDemais, { maxDepthM }), false, `maxDepthM=${maxDepthM}`);
+  }
+  // Finito fora do contrato idem: nível absurdo cortava a parede do
+  // cais e profundidade/faixa absurdas registravam fundo demais e
+  // rua seca — fora das faixas SSOT vale o padrão declarado, e o
+  // válido no teto segue exato.
+  assert.equal(sectorRecebeCausticas(paredeCais, { waterLevel: 100 }), true);
+  assert.equal(sectorRecebeCausticas(fundoDemais, { maxDepthM: 100 }), false);
+  const ruaSeca = { id: 'seca', role: 'ground-core', bounds: [[0, 5, 0], [10, 7, 10]] };
+  assert.equal(sectorRecebeCausticas(ruaSeca, { faixaMolhadaM: 10 }), false);
+  assert.equal(sectorRecebeCausticas(paredeCais,
+    { waterLevel: 10, maxDepthM: 40, faixaMolhadaM: 3 }), true);
+  assert.equal(sectorRecebeCausticas(ruaSeca, { faixaMolhadaM: 3 }), false);
+  assert.equal(sectorRecebeCausticas(paredeCais, null), true);
+  // Bounds coagidos não inventam corte: sem número, o papel decide.
+  assert.equal(sectorRecebeCausticas(
+    { id: 'c', role: 'ground-core', bounds: [[0, null, 0], [1, true, 1]] }), true);
+  // Coleta segue semântica: visual-cell só mesh de cais/fundo.
+  const matCais = materialFake({ name: 'cais concreto' });
+  const matFachada = materialFake({ name: 'fachada' });
+  const root = {
+    traverse: (fn) => {
+      fn({ isMesh: true, name: 'cais', material: matCais });
+      fn({ isMesh: true, name: 'predio', material: matFachada });
+    },
+  };
+  const coleta = collectBottomMaterials(root,
+    { id: 'cel', role: 'visual-cell', bounds: [[0, 0, 0], [1, 7, 1]] });
+  assert.deepEqual(coleta.materials, [matCais]);
+  // Mesh multi-material (array/grupos do GLB): nome de fundo só no
+  // material coleta esse material — antes `material?.name` em array
+  // era undefined e o cais perdia caústica/faixa molhada em silêncio,
+  // enquanto o mesmo par com material único coletava. Fachada
+  // vizinha no mesmo mesh não ganha caústica.
+  const matCaisArray = materialFake({ name: 'cais concreto' });
+  const matFachadaArray = materialFake({ name: 'fachada' });
+  const coletaArray = collectBottomMaterials({
+    traverse: (fn) => fn({
+      isMesh: true, name: 'mesh1', material: [matCaisArray, matFachadaArray],
+    }),
+  }, { id: 'cel', role: 'visual-cell', bounds: [[0, 0, 0], [1, 7, 1]] });
+  assert.deepEqual(coletaArray.materials, [matCaisArray]);
+  assert.equal(coletaArray.meshes, 1);
+  // Nome de fundo no mesh vale p/ todos os materiais dele; material
+  // de água no array continua fora mesmo em mesh de cais.
+  const matA = materialFake({ name: 'concreto' });
+  const matAgua = materialFake({ name: 'water' });
+  const coletaMeshCais = collectBottomMaterials({
+    traverse: (fn) => fn({ isMesh: true, name: 'cais', material: [matA, matAgua] }),
+  }, { id: 'cel', role: 'visual-cell', bounds: [[0, 0, 0], [1, 7, 1]] });
+  assert.deepEqual(coletaMeshCais.materials, [matA]);
+  // Fundo que a câmera principal não desenha não coleta (mesma
+  // régua SSOT da espuma): invisível/ancestral invisível, fora da
+  // layer 0, material invisível ou opacidade 0 com blending que
+  // usa alpha, sem grupo no drawRange e instanciado sem instância
+  // fingiam cobertura de caústica no snapshot.
+  const geo = (extra = {}) => ({
+    index: { count: 30 }, groups: [],
+    drawRange: { start: 0, count: Infinity }, ...extra,
+  });
+  const naoDesenham = [
+    { isMesh: true, name: 'cais', visible: false, material: materialFake({ name: 'cais' }) },
+    { isMesh: true, name: 'cais', parent: { visible: false }, material: materialFake({ name: 'cais' }) },
+    { isMesh: true, name: 'cais', layers: { mask: 4 }, material: materialFake({ name: 'cais' }) },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais', visible: false }) },
+    // Falsy declarado idem (truthiness/colorMask do renderer):
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais', visible: 0 }) },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais', colorWrite: null }) },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais', transparent: true, opacity: 0 }) },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais', blending: 2, opacity: 0 }) },
+    { isMesh: true, name: 'cais', material: [materialFake({ name: 'cais' })], geometry: geo() },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais' }),
+      geometry: geo({ drawRange: { start: 0, count: 0 } }) },
+    { isMesh: true, name: 'cais', material: materialFake({ name: 'cais' }),
+      geometry: geo({ isInstancedBufferGeometry: true, instanceCount: 0 }) },
+  ];
+  for (const objeto of naoDesenham) {
+    const c = collectBottomMaterials({ traverse: (fn) => fn(objeto) },
+      { id: 'g', role: 'ground-core' });
+    assert.deepEqual(c.materials, []);
+    assert.equal(c.meshes, 0);
+  }
+  // Caminho válido inalterado: grupo desenhado coleta, ancestral só
+  // na layer 2 não esconde (layers é por nó) e Normal opaco com
+  // opacidade 0 desenha sólido.
+  const matGrupo = materialFake({ name: 'cais' });
+  const coletaValida = collectBottomMaterials({
+    traverse: (fn) => {
+      fn({ isMesh: true, name: 'cais', parent: { layers: { mask: 4 } },
+        material: [matGrupo],
+        geometry: geo({ groups: [{ start: 0, count: 30, materialIndex: 0 }] }) });
+      fn({ isMesh: true, name: 'cais',
+        material: materialFake({ name: 'cais', opacity: 0 }) });
+    },
+  }, { id: 'g', role: 'ground-core' });
+  assert.equal(coletaValida.materials.length, 2);
+  assert.equal(coletaValida.meshes, 2);
+});
+
+test('GLSL espelha as constantes do núcleo (sem número divergente)', () => {
+  for (const token of ['uCausticsWetBand', 'uCausticsNormalFloor',
+    'uCausticsSunDir', 'uCausticsCampoMap', 'smoothstep(crista, crista + 0.18, altura)',
+    'ny <= -0.2']) {
+    assert.ok(CAUSTICS_GLSL.includes(token), token);
+  }
+  assert.ok(!CAUSTICS_GLSL.includes('uCausticsShoreMap')); // campo antigo removido
+});
+
+
+test('opcoes null caem no padrao declarado, sem lancar', () => {
+  assert.equal(fatorMolhado(null), 0);
+  assert.deepEqual(deslocamentoSolCaustica(null), [0, 0]);
+  assert.equal(causticsIntensity(null), 0);
+  assert.deepEqual(sampleCaustics(0, 0, 0, 0, null), sampleCaustics(0, 0, 0, 0, {}));
+  const material = { userData: {}, name: 'fundo' };
+  assert.equal(applyCaustics(material, null), material);
+  assert.ok(material.userData.boasCaustics);
+  assert.equal(createCausticsController(null).update(null).quality, 'medium');
+});
+
+console.log(`\n${passed} testes de caústicas/cais molhado OK`);

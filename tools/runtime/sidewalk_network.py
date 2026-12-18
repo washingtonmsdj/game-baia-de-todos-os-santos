@@ -37,12 +37,28 @@ from collections import defaultdict
 
 try:
     from tools.runtime.crossing_control import (
-        SIGNALIZED_TYPES, decide_crossing_control,
-        validate_crossing_control)
+        ESPERA_OBSERVACAO_S, SIGNALIZED_TYPES, decide_crossing_control,
+        timing_travessia, validate_crossing_control)
+    from tools.runtime.json_estrito import carregar_json_estrito
 except ImportError:  # script rodado de dentro de tools/runtime
     from crossing_control import (  # noqa: E402
-        SIGNALIZED_TYPES, decide_crossing_control,
-        validate_crossing_control)
+        ESPERA_OBSERVACAO_S, SIGNALIZED_TYPES, decide_crossing_control,
+        timing_travessia, validate_crossing_control)
+    from json_estrito import carregar_json_estrito  # noqa: E402
+
+def _ler_doc_objeto(raw, rotulo):
+    """Parser estrito SSOT: duplicada/NaN/Infinity/overflow reprovam
+    nomeados (a última chave vencia em silêncio e NaN saía literal no
+    JSON gerado, que o runtime rejeita — sonda 18/12); raiz não-objeto
+    idem, sem AttributeError opaco rio abaixo."""
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as exc:
+        raise ValueError(f"{rotulo} inválido: {exc}") from None
+    if not isinstance(doc, dict):
+        raise ValueError(f"{rotulo} inválido: raiz não é objeto JSON")
+    return doc
+
 
 SUPPORT_ROLES = {"walkable", "terrain", "crossing", "curb", "steps",
                  "sidewalk", "platform", "ground", "pier", "deck"}
@@ -54,7 +70,7 @@ CELL = 4.0
 # travessias 14 e overlaps/red 0 nos tres, viagens 30/29/29,
 # min dist carro-ped cruzando 2,15 m nos tres. 1 s observa sem o
 # custo de brecha perdida do 2 s; 0 s entra sem olhar (robo).
-ESPERA_OBSERVACAO_S = 1
+# (valor mora em crossing_control.ESPERA_OBSERVACAO_S — dono único)
 FALLBACK_OFFSET_M = 2.75  # regra antiga lane/2+0,15+1,0; só sem medição
 
 
@@ -315,21 +331,20 @@ def declare_crossings(rede, out_nodes, out_edges, add_edge):
         # de gameplay, sem afirmar semáforo real).
         control = decide_crossing_control(
             extra.get("classification"), extra.get("signal_group"))
-        # Fase ped (sinalizada): pedestre lento atravessa inteiro a
-        # 1,0 m/s + 2 s de folga.
-        tempo_travessia_s = math.ceil(length / 1.0 + 2)
-        # Brecha (gap_acceptance) recalibrada em 2026-12-15, depois que
-        # o carro passou a ceder a pedestre dentro da travessia
-        # (vehicle_rule=yield_to_pedestrian_in_crossing, parada antes
-        # do corredor com movimento capado): o NPC nao precisa mais
-        # de brecha para atravessar inteiro, so para entrar, ser
-        # reconhecido ocupante e o carro frear com margem. Formula:
-        # metade da travessia a 1,35 m/s (velocidade do NPC) + 2 s.
-        # A/B rede real 240 s: espera max ped 14,9->9,1 s, total
-        # 61,8->36,3 s, viagens/travessias iguais, overlaps/red 0.
-        brecha_min_s = math.ceil(length / 2.7) + 2
+        # Timing com dono único (crossing_control.timing_travessia):
+        # fase 1,2 m/s + 2 s com teto; brecha recalibrada em
+        # 2026-12-15 (metade a 1,35 m/s + 2 s; A/B espera max ped
+        # 14,9->9,1 s, total 61,8->36,3 s, overlaps/red 0). Para a
+        # travessia declarada na rede viária o comprimento canônico é
+        # o dos pontos declarados da origem (timing_length_m), não o
+        # dos cantos casados aqui — é o que iguala o timing entre
+        # sidewalk-network, signal-nodes e a aresta do nav autoral.
         sinalizada = control["control_type"] in SIGNALIZED_TYPES
-        crossing_time_min_s = tempo_travessia_s if sinalizada else brecha_min_s
+        timing_length_m = round(extra.get("timing_length_m") or length, 3)
+        extra = {k: v for k, v in extra.items()
+                 if k != "timing_length_m"}
+        timing = timing_travessia(timing_length_m, sinalizada=sinalizada)
+        crossing_time_min_s = timing["crossing_time_min_s"]
         requirements = dict(CROSSING_REQUIREMENTS)
         if control["control_type"] not in SIGNALIZED_TYPES:
             requirements["semaforo"] = "verificar_ausencia_ou_presenca_semaforo"
@@ -337,11 +352,11 @@ def declare_crossings(rede, out_nodes, out_edges, add_edge):
                 "approved": False, "width_m": 1.7,
                 "width_status": "unverified",
                 "support": "pending", "drape_required": True,
+                "length_m": round(length, 3),
+                "timing_length_m": timing_length_m,
                 "crossing_time_min_s": crossing_time_min_s,
-                "ped_phase_min_s": (tempo_travessia_s
-                                    if sinalizada else None),
-                "espera_observacao_s": (None if sinalizada
-                                        else ESPERA_OBSERVACAO_S),
+                "ped_phase_min_s": timing["ped_phase_min_s"],
+                "espera_observacao_s": timing["espera_observacao_s"],
                 "control": control,
                 "requirements": requirements, **extra}
         erros = validate_crossing_control(meta)
@@ -371,6 +386,8 @@ def declare_crossings(rede, out_nodes, out_edges, add_edge):
             continue
         declare(ends[0], ends[1], {
             "crossing_id": cr["id"], "declared_in": "road-network",
+            "timing_length_m": math.hypot(pts[1][0] - pts[0][0],
+                                          pts[1][2] - pts[0][2]),
             "classification": cr.get("classification"),
             "source_pedestrian_way_id": cr.get("source_pedestrian_way_id"),
             "signal_group": "ped", "endpoint_snap_m": snaps})
@@ -664,12 +681,16 @@ def main(argv=None):
     ap.add_argument("--strict", action="store_true",
                     help="exit 2 se fallback for usado numa cadeia emitida (parada em lado unmeasured)")
     args = ap.parse_args(argv)
-    def _load(path):
+    def _load(path, rotulo):
         raw = open(path, "rb").read()
-        return json.loads(raw), hashlib.sha256(raw).hexdigest()
-    rede, rede_sha = _load(args.rede_viaria)
-    paradas, paradas_sha = _load(args.paradas)
-    slice_doc, slice_sha = _load(args.superficies)
+        return _ler_doc_objeto(raw, rotulo), hashlib.sha256(raw).hexdigest()
+    try:
+        rede, rede_sha = _load(args.rede_viaria, "rede viária")
+        paradas, paradas_sha = _load(args.paradas, "paradas")
+        slice_doc, slice_sha = _load(args.superficies, "superfícies")
+    except ValueError as exc:
+        print(f"ERRO {exc}", file=sys.stderr)
+        return 1
     surfaces = load_surfaces(slice_doc)
     index = Index(triangles(surfaces))
     offsets = measure_offsets(rede, index)
@@ -683,7 +704,7 @@ def main(argv=None):
         "generator": "tools/runtime/sidewalk_network.py",
     }
     with open(args.out, "w", encoding="utf-8") as f:
-        json.dump(doc, f, ensure_ascii=False, indent=1)
+        json.dump(doc, f, ensure_ascii=False, indent=1, allow_nan=False)
     report = {
         "offsets": doc["offsets"],
         "stats": doc["stats"],
@@ -696,7 +717,7 @@ def main(argv=None):
     }
     if args.relatorio:
         with open(args.relatorio, "w", encoding="utf-8") as f:
-            json.dump(report, f, ensure_ascii=False, indent=1)
+            json.dump(report, f, ensure_ascii=False, indent=1, allow_nan=False)
     print(json.dumps(report, ensure_ascii=False))
     if doc["validation"]["erros"]:
         return 1

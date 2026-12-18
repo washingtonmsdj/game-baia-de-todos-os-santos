@@ -22,7 +22,12 @@ O que sai (runtime XZ, Y para cima, metros):
   * margem para o shader (shore-edge): só bordas reais (cais, píeres, saídas);
   * rota do barco (grade de navegação) do spawn no píer até mar aberto e volta.
 
-    python3 tools/world/build_coast.py --root . [--write]
+    python3 tools/world/build_coast.py --root . [--write] [--strict-deps]
+
+Dependências pinadas em tools/requirements-pipeline.txt. Sem
+mapbox_earcut a triangulação não existe: avisa alto em stderr e, com
+--strict-deps, reprova antes de gerar qualquer geometria (nunca
+degradar em silêncio nem gerar costa diferente por máquina).
 """
 import argparse
 import hashlib
@@ -38,6 +43,13 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, P
 from shapely.ops import unary_union
 
 try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
+try:
     import mapbox_earcut as earcut
 except ImportError:  # pragma: no cover
     earcut = None
@@ -46,7 +58,7 @@ FOUNDATION = "prototypes/threejs-water-lab/public/data/foundation_runtime.json"
 WATER_POLY = "prototypes/threejs-water-lab/public/data/water-polygon.json"
 GLB = "prototypes/threejs-water-lab/public/assets/city/salvador_lacerda_mvp_r30a11_full.glb"
 SURFACES = "prototypes/threejs-water-lab/public/data/official_surfaces.json"
-OUT = "prototypes/threejs-water-lab/public/data/coast/coast.json"
+OUT_DIR = "prototypes/threejs-water-lab/public/data/coast"  # SSOT = setores/ (D5: sem monolito)
 OUT_EDGE = "prototypes/threejs-water-lab/public/data/coast/shore-edge.json"
 REPORT = "docs/reports/coast/coast_report.json"
 
@@ -90,12 +102,36 @@ def sha(path):
     return h.hexdigest()
 
 
+def _ler_doc_objeto(path):
+    """Fonte JSON pelo parser estrito SSOT, raiz objeto exigida.
+
+    Com json.load cru, chave duplicada fazia a última vencer (ex.:
+    "origin_xz" duplicado no manifesto deslocava a grade de setores da
+    costa em relação à das ruas), NaN/1e999 atravessava como float
+    não-finito e raiz não-objeto lançava AttributeError opaco rio
+    abaixo (sonda 18/12)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as e:
+        raise SystemExit(f"entrada inválida {path}: {e}") from None
+    if not isinstance(doc, dict):
+        raise SystemExit(f"entrada com raiz não-objeto: {path}")
+    return doc
+
+
 # ---------------------------------------------------------------- terreno visual
 def read_glb(path):
     with open(path, "rb") as f:
         f.read(12)
         ln, _ = struct.unpack("<II", f.read(8))
-        j = json.loads(f.read(ln))
+        try:
+            j = carregar_json_estrito(f.read(ln))
+        except ValueError as e:
+            raise SystemExit(f"GLB com JSON inválido {path}: {e}") from None
+        if not isinstance(j, dict):
+            raise SystemExit(f"GLB com raiz JSON não-objeto: {path}")
         ln2, _ = struct.unpack("<II", f.read(8))
         blob = f.read(ln2)
     return j, blob
@@ -164,6 +200,11 @@ class TriSampler:
 # ---------------------------------------------------------------- geometria
 def triangulate(poly):
     """Polígono shapely (com furos) -> (verts2d Nx2, tris Mx3) via earcut."""
+    if earcut is None:
+        raise SystemExit(
+            "mapbox_earcut ausente: triangulação da costa impossível; "
+            "instalar tools/requirements-pipeline.txt "
+            "(ver docs/MVP_PRODUCTION_PIPELINE.md, Ambiente Python)")
     polys = list(poly.geoms) if isinstance(poly, MultiPolygon) else [poly]
     V, T = [], []
     for pg in polys:
@@ -319,8 +360,8 @@ def water_from_coastline(coast_lines, wp, prm):
 # ---------------------------------------------------------------- principal
 def build(root, prm=PARAMS):
     rep = {"status": "candidate", "approved": False, "parametros": prm}
-    fnd = json.load(open(os.path.join(root, FOUNDATION)))
-    wp = json.load(open(os.path.join(root, WATER_POLY)))
+    fnd = _ler_doc_objeto(os.path.join(root, FOUNDATION))
+    wp = _ler_doc_objeto(os.path.join(root, WATER_POLY))
     rep["fontes"] = {k: {"arquivo": p, "sha256": sha(os.path.join(root, p))}
                      for k, p in (("coastline", FOUNDATION), ("agua", WATER_POLY), ("terreno_visual", GLB))}
     wy = prm["water_y"]
@@ -746,7 +787,7 @@ def build(root, prm=PARAMS):
            "boat": nav}
     edge_doc = {"schema": "boas/shore-edge-v1", "approved": False, "candidate": True,
                 "coordinate_space": "runtime_xz", "water_level_m": wy,
-                "source": {"kind": "coast-authored", "file": OUT,
+                "source": {"kind": "coast-authored", "file": OUT_DIR + "/setores/global.json",
                            "nota": "bordas reais: coastline no domínio do terreno (cais), limite de dado, píeres e saídas"},
                 "polylines": shore_polylines}
     rep["depois"] = {"meshes": {m.id: {"triangulos": len(m.T), "vertices": len(m.P), "area_m2": round(m.area(), 0),
@@ -860,11 +901,26 @@ def split_sectors(doc, network_manifest):
     Triângulo vai inteiro para o setor do seu centro (sem cortar): a união dos
     setores reproduz a malha exata, então não há trinca na fronteira. global.json
     leva o que é do mundo todo (água, recorte do mar, barco)."""
-    try:
-        man = json.load(open(network_manifest))
-        ox, oz = man["origin_xz"]
-        size = float(man["sector_size_m"])
-    except Exception:
+    # Manifesto ausente mantém a grade padrão declarada; manifesto
+    # presente e quebrado reprova nomeado — cair no padrão em silêncio
+    # gerava setores da costa numa grade diferente da das ruas, e
+    # origin_xz duplicado/NaN ou sector_size_m 0 gerava grade absurda
+    # sem erro (sonda 18/12).
+    if os.path.isfile(network_manifest):
+        man = _ler_doc_objeto(network_manifest)
+        origem = man.get("origin_xz")
+        size = man.get("sector_size_m")
+        if (not isinstance(origem, list) or len(origem) != 2
+                or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                       or not math.isfinite(v) for v in origem)
+                or isinstance(size, bool)
+                or not isinstance(size, (int, float))
+                or not math.isfinite(size) or size <= 0):
+            raise SystemExit(
+                f"manifesto da rede com grade inválida: {network_manifest}")
+        ox, oz = float(origem[0]), float(origem[1])
+        size = float(size)
+    else:
         ox, oz, size = -512.0, -768.0, 256.0
     files, rel, sect = {}, {"origem_xz": [ox, oz], "tamanho_m": size, "setores": []}, {}
     tri_total_in, tri_total_out = 0, 0
@@ -887,14 +943,25 @@ def split_sectors(doc, network_manifest):
     entries = []
     for (i, j), meshes in sorted(sect.items()):
         name = f"sector_{i}_{j}.json"
+        bounds = [ox + i * size, oz + j * size, ox + (i + 1) * size, oz + (j + 1) * size]
         files[name] = {"schema": "boas/coast-sector-v1", "id": f"{i}_{j}", "status": "candidate", "approved": False,
-                       "bounds_xz": [ox + i * size, oz + j * size, ox + (i + 1) * size, oz + (j + 1) * size], "meshes": meshes}
+                       "bounds_xz": bounds, "meshes": meshes}
         tri = sum(len(x["indices"]) // 3 for x in meshes)
         mats = len({x["material"] for x in meshes})
+        # Metadados p/ streaming (onda 2 nº 9), mesmo formato do manifesto
+        # das ruas: bounds/bytes/sha256 por setor. bytes/sha são da
+        # serialização exata que main() escreve (separators compactos,
+        # ensure_ascii=False, utf-8) — runtime confere fail-closed.
+        serializado = json.dumps(files[name], ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
         entries.append({"id": f"{i}_{j}", "file": name, "triangulos": tri, "materiais": mats,
-                        "draw_calls_mesclado": mats, "meshes": len(meshes)})
+                        "draw_calls_mesclado": mats, "meshes": len(meshes),
+                        "bounds_xz": bounds, "bytes": len(serializado),
+                        "sha256": hashlib.sha256(serializado).hexdigest()})
     glob = {k: v for k, v in doc.items() if k != "meshes"}
     glob["schema_global"] = "boas/coast-global-v1"
+    glob["origin_xz"] = [ox, oz]
+    glob["sector_size_m"] = size
     glob["setores"] = entries
     files["global.json"] = glob
     rel["setores"] = entries
@@ -909,7 +976,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--strict-deps", action="store_true",
+                    help="reprova se mapbox_earcut estiver ausente "
+                         "(sem a flag, avisa alto e a triangulação "
+                         "reprova nomeando a dependência)")
     a = ap.parse_args(argv)
+    if earcut is None:
+        msg = ("AVISO: mapbox_earcut ausente — sem triangulação a costa "
+               "não gera; instalar tools/requirements-pipeline.txt")
+        if a.strict_deps:
+            raise SystemExit(msg + " (--strict-deps)")
+        print(msg, file=sys.stderr)
     doc, edge, rep = build(a.root)
     print(json.dumps({k: rep.get(k) for k in ("antes", "depois", "agua", "passarelas",
                                           "pier_juncao_degrau_max_m", "limite_de_dado_m", "boat")}, indent=1, ensure_ascii=False))
@@ -917,18 +994,18 @@ def main(argv=None):
     rep["setores"] = sectors["relatorio"]
     print(json.dumps(sectors["relatorio"]["resumo"], ensure_ascii=False))
     if a.write:
-        sdir = os.path.join(a.root, os.path.dirname(OUT), "setores")
+        sdir = os.path.join(a.root, OUT_DIR, "setores")
         os.makedirs(sdir, exist_ok=True)
         for name, obj in sectors["arquivos"].items():
             with open(os.path.join(sdir, name), "w", encoding="utf-8") as f:
-                json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
-        for path, obj in ((OUT, doc), (OUT_EDGE, edge), (REPORT, rep)):
+                json.dump(obj, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        for path, obj in ((OUT_EDGE, edge), (REPORT, rep)):
             full = os.path.join(a.root, path)
             os.makedirs(os.path.dirname(full), exist_ok=True)
             with open(full, "w", encoding="utf-8") as f:
-                json.dump(obj, f, ensure_ascii=False, separators=(",", ":") if path != REPORT else (", ", ": "),
+                json.dump(obj, f, ensure_ascii=False, allow_nan=False, separators=(",", ":") if path != REPORT else (", ", ": "),
                           indent=None if path != REPORT else 1)
-        print("escrito:", OUT, OUT_EDGE, REPORT)
+        print("escrito:", sdir, OUT_EDGE, REPORT)
 
 
 if __name__ == "__main__":

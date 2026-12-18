@@ -31,9 +31,14 @@ Uso no PC:
 Saida: resultado.json sempre; pedestrian-runtime-costura-14-5.json
 so se o gate passar. O grafo do repo NAO e tocado por este script;
 aplicar e passo separado com hash conferido.
-Somente stdlib.
+Parser JSON estrito SSOT do repo; resto somente stdlib.
 """
 import argparse, collections, copy, hashlib, heapq, json, math, os, struct, sys
+
+try:
+    from json_estrito import carregar_json_estrito
+except ImportError:  # importado como tools.runtime.<modulo>
+    from tools.runtime.json_estrito import carregar_json_estrito
 
 FROM_NODE = "osm:9940018868"
 TO_EDGE = "way-804043428-seg-1"
@@ -45,6 +50,19 @@ MAX_DY_M = 0.35
 SAMPLE_STEP_M = 0.25
 PEDESTRIAN_ROLES = ("walkable", "crossing", "road", "terrain")
 REPORT_ROLES = PEDESTRIAN_ROLES + ("curb",)
+
+
+def _doc_objeto_estrito(texto, origem):
+    # Gate fail-closed: chave duplicada fazia a ultima vencer
+    # ("approved":true,"approved":false / "nodes":[],<valido> gerava
+    # a costura) e NaN/raiz lista crashavam opacos (sonda 18/12).
+    try:
+        doc = carregar_json_estrito(texto)
+    except ValueError as exc:
+        raise ValueError(f"{origem} invalido: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError(f"{origem} invalido: raiz nao e objeto")
+    return doc
 
 
 def dist3(a, b):
@@ -114,7 +132,23 @@ def indexed_triangles_near(mesh, cx, cz, radius):
     official_surfaces: positions legadas x=Blender.X, y=Blender.Z,
     z=Blender.Y + indices. Malha INDEXADA (nunca triangle soup).
     """
-    p, idx = mesh["positions"], mesh["indices"]
+    # Fail-closed: malha malformada nao vira suporte. Indice negativo
+    # embrulharia para o ultimo vertice e inventaria triangulo de chao;
+    # bool/float/truncado idem. Sem suporte, o gate reprova nomeado.
+    if not isinstance(mesh, dict):
+        return []
+    p, idx = mesh.get("positions"), mesh.get("indices")
+    if not isinstance(p, (list, tuple)) or not isinstance(idx, (list, tuple)):
+        return []
+    if len(p) % 3 or len(idx) % 3:
+        return []
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(v) for v in p):
+        return []
+    nv = len(p) // 3
+    if any(isinstance(j, bool) or not isinstance(j, int)
+           or not 0 <= j < nv for j in idx):
+        return []
     out = []
     for i in range(0, len(idx), 3):
         tri = tuple((p[3 * j], p[3 * j + 1], -p[3 * j + 2]) for j in idx[i:i + 3])
@@ -192,7 +226,7 @@ def glb_triangles_near(path, cx, cz, radius):
     length, kind = struct.unpack_from("<II", data, 12)
     if kind != 0x4E4F534A:
         raise ValueError("JSON GLB ausente")
-    doc = json.loads(data[20:20 + length])
+    doc = _doc_objeto_estrito(data[20:20 + length], f"GLB {path}")
     offset = 20 + length
     blen, bkind = struct.unpack_from("<II", data, offset)
     if bkind != 0x004E4942:
@@ -243,7 +277,7 @@ def ground_sector_triangles(root, cx, cz, radius):
     if not os.path.exists(manifest_path):
         return {}, {"manifest": None}
     with open(manifest_path, encoding="utf-8") as f:
-        manifest = json.load(f)
+        manifest = _doc_objeto_estrito(f.read(), manifest_path)
     out, used = {}, []
     for sector in manifest.get("sectors", []):
         role = sector.get("role") or ""
@@ -433,7 +467,7 @@ def route_proof(before, after):
 def analyse(root):
     def load(rel):
         with open(os.path.join(root, rel), encoding="utf-8") as f:
-            return json.load(f)
+            return _doc_objeto_estrito(f.read(), rel)
     graph = load("prototypes/threejs-water-lab/public/world/pedestrian-runtime.json")
     contract = load("world/areas/mvp-centro-lacerda/production.json")
     official = load(contract["staging"]["surfaces"])
@@ -540,22 +574,44 @@ def main():
     ap.add_argument("--root", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
-    result, patched = analyse(args.root)
+    try:
+        result, patched = analyse(args.root)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        # Entrada quebrada reprova nomeada no resultado.json, sem
+        # traceback e sem grafo costurado.
+        result = {"schema": "boas/pedestrian-stitch-14-5-v1", "approved": False,
+                  "ok": False, "errors": [f"{type(exc).__name__}: {exc}"],
+                  "verdict": "blocked_sem_costura_ficticia"}
+        patched = None
+    try:
+        resultado_texto = json.dumps(result, ensure_ascii=False, indent=1,
+                                     allow_nan=False)
+        patched_texto = (json.dumps(patched, ensure_ascii=False,
+                                    separators=(",", ":"), allow_nan=False)
+                         if patched is not None else None)
+    except ValueError as exc:
+        result = {"schema": "boas/pedestrian-stitch-14-5-v1", "approved": False,
+                  "ok": False,
+                  "errors": [f"resultado nao serializavel: {exc}"],
+                  "verdict": "blocked_sem_costura_ficticia"}
+        patched = patched_texto = None
+        resultado_texto = json.dumps(result, ensure_ascii=False, indent=1,
+                                     allow_nan=False)
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "resultado.json"), "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=1)
-    if patched is not None:
+        f.write(resultado_texto)
+    if patched_texto is not None:
         out_graph = os.path.join(args.out, "pedestrian-runtime-costura-14-5.json")
         with open(out_graph, "w", encoding="utf-8") as f:
-            json.dump(patched, f, ensure_ascii=False, separators=(",", ":"))
+            f.write(patched_texto)
         result["patched_file"] = out_graph
         result["patched_sha256"] = hashlib.sha256(
-            open(out_graph, "rb").read()).hexdigest()
+            patched_texto.encode("utf-8")).hexdigest()
     # resumo compacto para o recibo (amostras ficam no resultado.json)
     resumo = copy.deepcopy(result)
     if "audit" in resumo:
         resumo["audit"] = {k: v for k, v in resumo["audit"].items() if k != "samples"}
-    print(json.dumps(resumo, ensure_ascii=False, indent=1))
+    print(json.dumps(resumo, ensure_ascii=False, indent=1, allow_nan=False))
     sys.exit(0 if result["ok"] else 1)
 
 

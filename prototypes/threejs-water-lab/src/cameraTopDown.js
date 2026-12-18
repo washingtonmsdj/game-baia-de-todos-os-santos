@@ -1,11 +1,24 @@
 import * as THREE from 'three';
+import { createAvatarArticulado } from './avatarJogador.js';
+import { deltaRodaPixels } from './cameraVocabulario.js';
 
 // Câmera top-down/isométrica alternável (tecla C no main): é o padrão ao abrir
 // (decisão do dono; tecla C alterna os modos); no modo elevado a câmera segue o jogador/veículo
 // com transição suave, zoom na roda do mouse e rotação arrastando ou Q/E.
 // O avatar do jogador só aparece no modo elevado (na primeira pessoa ele
 // taparia a vista).
-export function createPlayerAvatar(scene) {
+// Avatar do jogador: articulado procedural (prep-19 19B) por padrão;
+// { tipo: 'capsula' } mantém a cápsula histórica para A/B em playtest
+// (o integrador liga ?avatar=capsula no main). Mesma API nos dois.
+export function createPlayerAvatar(scene, opcoes = {}) {
+  // Opcoes null = padrao declarado (articulado), nao TypeError na
+  // desestruturacao — mesma regua das demais fronteiras de opcoes.
+  const { tipo = 'articulado' } = opcoes ?? {};
+  if (tipo !== 'capsula') return createAvatarArticulado(scene);
+  return createAvatarCapsula(scene);
+}
+
+function createAvatarCapsula(scene) {
   const group = new THREE.Group();
   group.name = 'jogador-avatar-topdown';
   const body = new THREE.Mesh(
@@ -33,13 +46,23 @@ export function createPlayerAvatar(scene) {
   group.add(body, head, cap, nose, ring);
   group.visible = false;
   scene.add(group);
-  let anchor = null, heading = null, headingAlvo = null;
+  let anchor = null, heading = null, headingAlvo = null, disposed = false;
   return {
     object: group,
     update(position, visible, dt = 1 / 60) {
-      group.visible = Boolean(visible);
+      // dispose terminal: update tardio nao ressuscita grupo removido
+      // com geometria/material ja descartados.
+      if (disposed) return;
+      group.visible = visible === true; // 'false' coagido mostrava o avatar
       if (!position) return;
       const [x, y, z] = Array.isArray(position) ? position : [position.x, position.y, position.z];
+      // Posicao invalida nao amostra (igual ao articulado): um quadro
+      // NaN envenenava ancora/heading p/ sempre e a capsula nunca
+      // voltava a girar, mesmo com posicao valida depois. Finito
+      // absurdo idem (tetos da camera: 50 km/5 km).
+      if (![x, y, z].every(Number.isFinite)
+        || Math.abs(x) > 50000 || Math.abs(y) > 5000
+        || Math.abs(z) > 50000) return;
       if (!anchor) anchor = [x, z];
       // so redefine o rumo apos andar 8 cm desde a ancora: passo lento/curto
       // nao faz o avatar tremer, e a virada e suave (exponencial no dt)
@@ -50,28 +73,62 @@ export function createPlayerAvatar(scene) {
       }
       if (heading != null && headingAlvo != null) {
         const diff = Math.atan2(Math.sin(headingAlvo - heading), Math.cos(headingAlvo - heading));
-        heading += diff * (1 - Math.exp(-Math.max(dt, 0.001) * 10));
+        heading += diff * (1 - Math.exp(-Math.min(0.25, Math.max(Number.isFinite(dt) ? dt : 0.001, 0.001)) * 10));
         group.rotation.y = heading;
       }
       group.position.set(x, y, z);
     },
+    dispose() {
+      if (disposed) return; disposed = true;
+      group.visible = false;
+      scene.remove(group);
+      group.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+    },
+    snapshot: () => ({ fonte: 'capsula', meshes: 5,
+      rumoGraus: Math.round((heading ?? 0) * 1800 / Math.PI) / 10 }),
   };
 }
+
+const finitoTopDown = (v, padrao) => (Number.isFinite(v) ? v : padrao);
+// Yaw sempre em [-pi, pi): rotate/arrasto/Q-E acumulando sem wrap (ou
+// delta absurdo do restore) punha yaw em 1e308 e o snapshot/save
+// carregava o absurdo; NaN vira 0 declarado, nunca estado envenenado.
+const normalizarYawTopDown = (yaw) => {
+  if (!Number.isFinite(yaw)) return 0;
+  const volta = Math.PI * 2;
+  return ((yaw + Math.PI) % volta + volta) % volta - Math.PI;
+};
 
 // Antecipacao do alvo do top-down (look-ahead): desloca o centro da vista na
 // direcao do movimento para ver mais rua a frente e compensar o atraso do
 // lerp em velocidade. Limitada (teto proporcional a altura, max 11 m) e com
 // zona morta em velocidade baixa, para nao enjoar nem derivar parado.
 export function antecipacaoTopDown(velocidade, altura, tempo = 0.4) {
-  const vx = Array.isArray(velocidade) ? velocidade[0] : velocidade.x;
-  const vz = Array.isArray(velocidade) ? velocidade[2] : velocidade.z;
-  const v = new THREE.Vector3(vx, 0, vz);
-  const velocidadeXZ = v.length();
+  const vx = Array.isArray(velocidade) ? velocidade[0] : velocidade?.x;
+  const vz = Array.isArray(velocidade) ? velocidade[2] : velocidade?.z;
+  // Velocidade/tempo/altura invalidos nao amostram: NaN aqui envenenava
+  // state.antecipacao e o centro da vista p/ sempre. Direcao escalada
+  // pelo maior componente: velocidade extrema transbordava o length
+  // p/ Infinity e o setLength devolvia vetor NaN/zero sem antecipacao.
+  if (!Number.isFinite(vx) || !Number.isFinite(vz)) return new THREE.Vector3();
+  const tempoSeguro = Math.min(2, Math.max(0, finitoTopDown(tempo, 0)));
+  const teto = Math.min(11,
+    Math.max(0, finitoTopDown(altura, 0)) * 0.26);
+  const escala = Math.max(Math.abs(vx), Math.abs(vz));
+  if (!(escala > 0) || !(tempoSeguro > 0) || !(teto > 0)) {
+    return new THREE.Vector3();
+  }
+  const normaEscalada = Math.hypot(vx / escala, vz / escala);
+  // Fator satura em 1,5 m/s: acima disso nao precisa da velocidade crua
+  // (que pode transbordar) p/ saber que o fator e 1.
+  const velocidadeXZ = escala >= 1.5 ? 1.5 : escala * normaEscalada;
   const fator = Math.min(1, Math.max(0, (velocidadeXZ - 0.3) / 1.2));
-  v.multiplyScalar(tempo * fator);
-  const teto = Math.min(11, Math.max(0, altura) * 0.26);
-  if (v.length() > teto) v.setLength(teto);
-  return v;
+  if (!(fator > 0)) return new THREE.Vector3();
+  const comprimento = escala > teto / (normaEscalada * tempoSeguro * fator)
+    ? teto : escala * normaEscalada * tempoSeguro * fator;
+  return new THREE.Vector3(
+    (vx / escala / normaEscalada) * comprimento, 0,
+    (vz / escala / normaEscalada) * comprimento);
 }
 
 // Zoom automatico do top-down por velocidade: dirigindo rapido a vista afasta
@@ -81,77 +138,212 @@ export function antecipacaoTopDown(velocidade, altura, tempo = 0.4) {
 // morta ate 6 m/s (a pe/correndo nao mexe), rampa suave ate 20 m/s, teto de
 // +55% e nunca acima do maximo manual (150 m).
 export function zoomAutoTopDown(velocidade, alturaManual, ganho = 0.55) {
-  const v = Math.abs(Number(velocidade) || 0);
-  const base = Math.min(150, Math.max(24, Number(alturaManual) || 44));
+  // Ganho NaN/Infinity devolvia altura NaN (Infinity x suave 0) e
+  // envenenava heightEfetiva p/ sempre: faixa generosa + padrao.
+  const v = Math.abs(finitoTopDown(velocidade, 0));
+  const base = Math.min(150, Math.max(24, finitoTopDown(alturaManual, 44)));
+  const ganhoSeguro = Math.min(2, Math.max(0, finitoTopDown(ganho, 0.55)));
   const t = Math.min(1, Math.max(0, (v - 6) / 14));
   const suave = t * t * (3 - 2 * t);
-  return Math.min(150, base * (1 + Math.max(0, ganho) * suave));
+  return Math.min(150, base * (1 + ganhoSeguro * suave));
 }
 
 export function createTopDownCamera({ camera, domElement, canUseE = () => true, alturaInicial = null, onZoom = null, antecipacaoTempo = 0.4, zoomAuto = true } = {}) {
+  // Fronteira de opcoes: zoomAuto 'false'/1 (settings/URL) ligava o
+  // afastamento por truthiness e callback nao-funcao lancava no
+  // wheel/update (onZoom?.() so protege null/undefined). So boolean
+  // de verdade liga (omitido segue o padrao true); canUseE invalido
+  // bloqueia o E (fail-closed, e a guarda de veiculo ocupado) e
+  // onZoom invalido vale ausente.
+  const zoomAutoAtivo = zoomAuto === true;
+  const canUseESeguro = typeof canUseE === 'function' ? canUseE : () => false;
+  const onZoomSeguro = typeof onZoom === 'function' ? onZoom : null;
   const state = {
     mode: 'primeira-pessoa', yaw: 0, height: Number.isFinite(alturaInicial) ? alturaInicial : 44, target: new THREE.Vector3(),
-    transition: 0, dragging: false, lastX: 0, keys: new Set(),
+    transition: 0, dragging: false, dragPointerId: null, lastX: 0, keys: new Set(),
     velSuave: new THREE.Vector3(), ultimoAlvo: null, antecipacao: new THREE.Vector3(),
     heightEfetiva: Number.isFinite(alturaInicial) ? alturaInicial : 44,
     savedQuaternion: new THREE.Quaternion(),
   };
-  const clampHeight = () => { state.height = Math.min(150, Math.max(24, state.height)); };
+  // dispose terminal: handler ja enfileirado (wheel/arrasto/Q-E) e
+  // update/toggle tardios nao movem a camera nem chamam onZoom pela
+  // instancia morta (HMR recria; a velha nao pode disputar a camera).
+  let disposed = false;
+  // Altura/yaw envenenados (setHeight/rotate/wheel/arrasto com NaN)
+  // nao se recuperavam: clamp com NaN e NaN, lerp com NaN e NaN, e a
+  // camera ia p/ NaN p/ sempre mesmo com entrada valida depois.
+  // Entrada invalida nao amostra (preserva o estado valido); estado
+  // ja quebrado volta ao padrao declarado no clamp/update.
+  const clampHeight = () => {
+    state.height = Number.isFinite(state.height)
+      ? Math.min(150, Math.max(24, state.height)) : 44;
+  };
   clampHeight();
   state.heightEfetiva = state.height;
   const onWheel = (event) => {
-    if (state.mode !== 'top-down') return;
+    // deltaMode normalizado (SSOT cameraVocabulario): Firefox manda
+    // linhas, nao pixels — cru, o zoom morria fora do Chrome.
+    const delta = deltaRodaPixels(event.deltaY, event.deltaMode);
+    if (disposed || state.mode !== 'top-down' || delta == null) return;
     event.preventDefault();
-    state.height *= Math.exp(event.deltaY * 0.0011);
     clampHeight();
-    onZoom?.(state.height);
+    state.height *= Math.exp(delta * 0.0011);
+    clampHeight();
+    onZoomSeguro?.(state.height);
+  };
+  // Arrasto tem dono (pointerId): sem isso, pointercancel (gesto do
+  // SO/scroll assume o toque) ou soltar fora da janela deixava o
+  // dragging preso e o proximo pointermove SEM botao girava a vista;
+  // e um segundo dedo sobrescrevia o lastX, fazendo o move do
+  // primeiro saltar o yaw. Move so do dono e com o botao primario
+  // ainda apertado (buttons bit 0; ausente nao bloqueia).
+  const encerrarArrasto = () => {
+    state.dragging = false; state.dragPointerId = null;
   };
   const onPointerDown = (event) => {
-    if (state.mode !== 'top-down') return;
-    state.dragging = true; state.lastX = event.clientX;
-  };
-  const onPointerMove = (event) => {
-    if (!state.dragging || state.mode !== 'top-down') return;
-    state.yaw -= (event.clientX - state.lastX) * 0.006;
+    if (disposed || state.dragging || state.mode !== 'top-down'
+      || (event.button ?? 0) !== 0
+      || !Number.isFinite(event.clientX)) return;
+    state.dragging = true;
+    state.dragPointerId = event.pointerId ?? null;
     state.lastX = event.clientX;
   };
-  const onPointerUp = () => { state.dragging = false; };
-  const onKeyDown = (event) => { state.keys.add(event.code); };
+  const onPointerMove = (event) => {
+    if (disposed || !state.dragging || state.mode !== 'top-down') return;
+    if (state.dragPointerId != null && event.pointerId != null
+      && event.pointerId !== state.dragPointerId) return;
+    if (Number.isFinite(event.buttons) && (event.buttons & 1) === 0) {
+      encerrarArrasto(); return;
+    }
+    if (!Number.isFinite(event.clientX) || !Number.isFinite(state.lastX)) {
+      encerrarArrasto(); return;
+    }
+    state.yaw = normalizarYawTopDown(
+      state.yaw - (event.clientX - state.lastX) * 0.006);
+    state.lastX = event.clientX;
+  };
+  const onPointerUp = (event) => {
+    if (state.dragPointerId != null && event?.pointerId != null
+      && event.pointerId !== state.dragPointerId) return;
+    encerrarArrasto();
+  };
+  const onKeyDown = (event) => {
+    if (disposed) return;
+    // Mesma fronteira de teclado do jogador/veiculo: atalho com
+    // Ctrl/Meta/Alt e do navegador/SO, nao comando — Ctrl+E girava
+    // a vista; e Q/E digitados em campo do menu sao do campo, nao
+    // rotacao atras da UI. Shift segue valendo.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const alvo = event.target;
+    if (alvo && (alvo.isContentEditable
+      || ['INPUT', 'SELECT', 'TEXTAREA'].includes(alvo.tagName))) return;
+    state.keys.add(event.code);
+  };
   const onKeyUp = (event) => { state.keys.delete(event.code); };
+  // Alt-tab com Q/E segurado: keyup nunca chega e a vista giraria
+  // para sempre ao voltar. Blur limpa teclas e arrasto; trocar de
+  // aba nao dispara blur da janela (mesma regra do jogador/veiculo/
+  // mira), entao visibilitychange limpa igual. Documento capturado
+  // p/ remover do mesmo alvo no dispose.
+  const onBlur = () => { state.keys.clear(); encerrarArrasto(); };
+  const documento = domElement?.ownerDocument ?? globalThis.document;
   domElement?.addEventListener('wheel', onWheel, { passive: false });
   domElement?.addEventListener('pointerdown', onPointerDown);
   globalThis.addEventListener?.('pointermove', onPointerMove);
   globalThis.addEventListener?.('pointerup', onPointerUp);
+  globalThis.addEventListener?.('pointercancel', onPointerUp);
   globalThis.addEventListener?.('keydown', onKeyDown);
   globalThis.addEventListener?.('keyup', onKeyUp);
+  globalThis.addEventListener?.('blur', onBlur);
+  documento?.addEventListener?.('visibilitychange', onBlur);
 
+  // Alvo finito ou nada: alvo NaN/Infinity envenenava target/velSuave/
+  // antecipacao e a camera top-down nunca se recuperava (lerp com NaN
+  // e NaN p/ sempre), mesmo com alvo valido nos quadros seguintes —
+  // mesma regra dos nucleos de camera (bob/chase/lean nao amostram
+  // alvo invalido). Finito nao basta: alvo 1e308 (dado/streaming
+  // corrompido) passava, a camera lerpeava p/ ~1e306 num quadro e a
+  // volta ao alvo sao levava centenas de quadros de vista quebrada.
+  // Mesmos tetos do cameraModos (coord 50 km, altura 5 km).
+  const alvoFinito = (target) => {
+    if (!target) return null;
+    const a = Array.isArray(target) ? target : [target.x, target.y, target.z];
+    return Number.isFinite(a[0]) && Math.abs(a[0]) <= 50000
+      && Number.isFinite(a[1]) && Math.abs(a[1]) <= 5000
+      && Number.isFinite(a[2]) && Math.abs(a[2]) <= 50000
+      ? new THREE.Vector3(a[0], a[1], a[2]) : null;
+  };
   function toggle(target) {
+    if (disposed) return state.mode;
     if (state.mode === 'primeira-pessoa') {
       state.savedQuaternion.copy(camera.quaternion);
       const direction = camera.getWorldDirection(new THREE.Vector3());
-      state.yaw = Math.atan2(-direction.x, -direction.z);
-      if (target) state.target.fromArray(Array.isArray(target) ? target : [target.x, target.y, target.z]);
+      // Quaternion/direcao quebrados nao gravam yaw NaN: mantem o yaw
+      // valido anterior (0 na primeira entrada).
+      if ([direction.x, direction.z].every(Number.isFinite)) {
+        state.yaw = normalizarYawTopDown(
+          Math.atan2(-direction.x, -direction.z));
+      } else {
+        state.yaw = normalizarYawTopDown(state.yaw);
+      }
+      const alvo = alvoFinito(target);
+      if (alvo) state.target.copy(alvo);
       state.mode = 'top-down';
     } else {
       state.mode = 'primeira-pessoa';
       camera.quaternion.copy(state.savedQuaternion);
     }
     state.transition = 0;
+    encerrarArrasto(); // trocar de modo no meio do arrasto nao o retoma depois
     state.velSuave.set(0, 0, 0); state.ultimoAlvo = null; state.antecipacao.set(0, 0, 0);
     state.heightEfetiva = state.height;
     return state.mode;
   }
 
   function update(dt, target) {
-    if (state.mode !== 'top-down' || !target) return false;
-    const targetVector = Array.isArray(target)
-      ? new THREE.Vector3(target[0], target[1], target[2])
-      : new THREE.Vector3(target.x, target.y, target.z);
-    if (state.keys.has('KeyQ')) state.yaw += dt * 1.5;
-    if (state.keys.has('KeyE') && canUseE()) state.yaw -= dt * 1.5;
+    if (disposed || state.mode !== 'top-down') return false;
+    const targetVector = alvoFinito(target);
+    // Quadro com alvo invalido: nao amostra nem move a camera (fica
+    // no ultimo enquadramento valido); o proximo alvo valido retoma.
+    if (!targetVector) return false;
+    // Estado ja envenenado (quadro invalido anterior a esta guarda)
+    // se recupera no alvo atual em vez de lerp NaN p/ sempre. Finito
+    // absurdo idem: target/ultimoAlvo fora dos tetos do alvo e
+    // velSuave/antecipacao fora do que o proprio update produz
+    // (velocidade capada em 30 m/s, antecipacao em 11 m) nao sao
+    // estado legitimo — lerp deles arrastava a vista p/ longe.
+    const vetorValido = (v, tetoXZ, tetoY) => v
+      && Number.isFinite(v.x) && Math.abs(v.x) <= tetoXZ
+      && Number.isFinite(v.y) && Math.abs(v.y) <= tetoY
+      && Number.isFinite(v.z) && Math.abs(v.z) <= tetoXZ;
+    if (!vetorValido(state.target, 50000, 5000)
+      || !vetorValido(state.velSuave, 30, 30)
+      || !vetorValido(state.antecipacao, 11, 11)
+      || (state.ultimoAlvo && !vetorValido(state.ultimoAlvo, 50000, 5000))) {
+      state.target.copy(targetVector);
+      state.velSuave.set(0, 0, 0); state.antecipacao.set(0, 0, 0);
+      state.ultimoAlvo = null;
+    }
+    const dtSeguro = Math.min(0.25, Math.max(Number.isFinite(dt) ? dt : 0.001, 0.001));
+    // Estado escalar ja envenenado se recupera no padrao/base em vez
+    // de desejar posicao NaN p/ sempre.
+    clampHeight();
+    state.yaw = normalizarYawTopDown(state.yaw);
+    if (!Number.isFinite(state.heightEfetiva)
+      || state.heightEfetiva < 24 || state.heightEfetiva > 150) {
+      state.heightEfetiva = state.height;
+    }
+    state.transition = Math.min(1,
+      Math.max(0, finitoTopDown(state.transition, 0)));
+    if (state.keys.has('KeyQ')) {
+      state.yaw = normalizarYawTopDown(state.yaw + dtSeguro * 1.5);
+    }
+    // Retorno coagido ('false' truthy) nao libera: so true de verdade.
+    if (state.keys.has('KeyE') && canUseESeguro() === true) {
+      state.yaw = normalizarYawTopDown(state.yaw - dtSeguro * 1.5);
+    }
     // velocidade do alvo suavizada (EMA tau 0,35 s): alimenta a antecipacao;
     // salto grande (teleporte/reset) zera a velocidade e cola no alvo
-    const dtSeguro = Math.max(dt, 0.001);
     if (state.ultimoAlvo) {
       const salto = targetVector.distanceTo(state.ultimoAlvo);
       if (salto > 40) { state.velSuave.set(0, 0, 0); state.target.copy(targetVector); }
@@ -165,7 +357,7 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
     state.ultimoAlvo = targetVector.clone();
     // zoom automatico: afasta com tau 0,8 s e volta mais devagar (tau 1,2 s)
     // para nao bombear em para-e-anda; desligado, a efetiva e a manual
-    const alturaAlvo = zoomAuto ? zoomAutoTopDown(state.velSuave.length(), state.height) : state.height;
+    const alturaAlvo = zoomAutoAtivo ? zoomAutoTopDown(state.velSuave.length(), state.height) : state.height;
     const tauZoom = alturaAlvo > state.heightEfetiva ? 0.8 : 1.2;
     state.heightEfetiva += (alturaAlvo - state.heightEfetiva) * (1 - Math.exp(-dtSeguro / tauZoom));
     state.antecipacao.copy(antecipacaoTopDown(state.velSuave, state.heightEfetiva, antecipacaoTempo));
@@ -173,21 +365,49 @@ export function createTopDownCamera({ camera, domElement, canUseE = () => true, 
     const distAlvo = state.target.distanceTo(centro);
     const alpha = 1 - Math.exp(-dtSeguro * (distAlvo > 12 ? 8 : 3.2));
     state.target.lerp(centro, state.transition < 1 ? Math.min(1, alpha * 1.6) : alpha);
-    state.transition = Math.min(1, state.transition + dt / 0.85);
+    state.transition = Math.min(1, state.transition + dtSeguro / 0.85);
     const distance = state.heightEfetiva * 0.58;
     const desired = state.target.clone().add(new THREE.Vector3(
       Math.sin(state.yaw) * distance, state.heightEfetiva, Math.cos(state.yaw) * distance));
-    camera.position.lerp(desired, alpha);
+    // Posicao ja envenenada nao se recupera por lerp: cola no desejado.
+    // Finito absurdo idem (quadro de alvo absurdo anterior a guarda):
+    // lerp de 1e306 levaria centenas de quadros. Teto com folga sobre
+    // o desejado maximo (alvo no teto + distancia/altura do top-down).
+    const pos = camera.position;
+    if (Number.isFinite(pos.x) && Math.abs(pos.x) <= 51000
+      && Number.isFinite(pos.y) && Math.abs(pos.y) <= 6000
+      && Number.isFinite(pos.z) && Math.abs(pos.z) <= 51000) {
+      camera.position.lerp(desired, alpha);
+    } else camera.position.copy(desired);
     camera.lookAt(state.target.x, state.target.y + 1, state.target.z);
     return true;
   }
 
   return {
     toggle, update,
+    dispose() {
+      if (disposed) return; disposed = true;
+      domElement?.removeEventListener?.('wheel', onWheel);
+      domElement?.removeEventListener?.('pointerdown', onPointerDown);
+      globalThis.removeEventListener?.('pointermove', onPointerMove);
+      globalThis.removeEventListener?.('pointerup', onPointerUp);
+      globalThis.removeEventListener?.('pointercancel', onPointerUp);
+      globalThis.removeEventListener?.('keydown', onKeyDown);
+      globalThis.removeEventListener?.('keyup', onKeyUp);
+      globalThis.removeEventListener?.('blur', onBlur);
+      documento?.removeEventListener?.('visibilitychange', onBlur);
+      onBlur();
+    },
     get mode() { return state.mode; },
     get active() { return state.mode === 'top-down'; },
-    setHeight(value) { state.height = value; clampHeight(); state.heightEfetiva = state.height; },
-    rotate(delta) { state.yaw += delta; },
+    setHeight(value) {
+      if (disposed || !Number.isFinite(value)) return;
+      state.height = value; clampHeight(); state.heightEfetiva = state.height;
+    },
+    rotate(delta) {
+      if (disposed || !Number.isFinite(delta)) return;
+      state.yaw = normalizarYawTopDown(state.yaw + delta);
+    },
     snapshot: () => ({ mode: state.mode, active: state.mode === 'top-down',
       // height = altura MANUAL (a salva); heightEfetiva inclui o zoom auto
       height: Math.round(state.height * 10) / 10,

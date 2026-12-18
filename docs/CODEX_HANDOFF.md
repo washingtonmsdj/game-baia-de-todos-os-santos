@@ -1,3 +1,7 @@
+# Handoff geral — Bay of All Saints (histórico)
+
+> **Histórico:** handoff do projeto (nome "CODEX_" é legado, ver `README.md` deste diretório). Não é estado atual — estado vivo em [`PROJECT_STATUS.md`](PROJECT_STATUS.md) (consolidação) e [`BUILD_CANONICO.md`](BUILD_CANONICO.md). Não seguir instruções daqui sem conferir nas fontes vivas.
+
 ## 30/11/2026 — Continuidade B56: píeres e conectividade pedonal
 
 Estado verificado no checkout local main (fcc3636): B56 está aberta no Blender 5.2.2 e seu SHA-256 confere com o ponteiro de revisão. B56 é candidata de validação derivada de B55, não produção. Preservar B97 no dispositivo separado; não selecionar revisões pelo nome, número, data ou janela aberta. production.json continua apontando para B30 e blender-revisions.json mantém B41 como autoria e B56 como validation_candidate.

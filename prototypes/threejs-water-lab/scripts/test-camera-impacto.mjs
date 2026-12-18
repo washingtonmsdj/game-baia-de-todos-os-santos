@@ -133,6 +133,61 @@ reiniciarImpacto(e);
 r = passoImpacto(e, { alvo: [x, 0, 0], dt, contexto: 'veiculo' });
 check('reiniciar zera', r.impactos === 0 && r.trauma === 0, `impactos=${r.impactos}`);
 
+// 6c) fronteira malformada: um alvo NaN não mata velSuave/
+//     desaceleração (FOV de freio) p/ sempre; estado envenenado e
+//     parâmetros absurdos não geram shake NaN nem trauma/impulso
+//     sem teto; evento recebido com idade NaN é descartado e
+//     direção absurda normaliza sem colapsar p/ [0,0]
+{
+  e = criarEstadoImpacto();
+  dirigir(e, constante(20), 1);
+  r = passoImpacto(e, { alvo: [NaN, 0, 0], dt, contexto: 'veiculo' });
+  check('alvo NaN não envenena snapshot', Number.isFinite(r.velocidade)
+    && Number.isFinite(r.desaceleracao) && Number.isFinite(r.roll),
+    `vel=${r.velocidade} desacel=${r.desaceleracao}`);
+  s = dirigir(e, (t) => Math.max(0, 20 - 12.7 * t), 1.2);
+  check('FOV de freio vivo após alvo NaN', s.fovFreioMin < -3,
+    `fovFreioMin=${s.fovFreioMin.toFixed(2)}°`);
+  e = criarEstadoImpacto(); e.trauma = NaN; e.impulso = Infinity;
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'veiculo' });
+  check('estado envenenado volta neutro', r.trauma === 0 && r.roll === 0
+    && r.impulso === 0, `trauma=${r.trauma} roll=${r.roll}`);
+  e = criarEstadoImpacto();
+  const absurdo = { parametros: { decaimentoTrauma: -1, tauImpulso: -0.2 } };
+  dirigir(e, constante(10), 1, absurdo);
+  s = dirigir(e, bate(10, 0), 3, absurdo);
+  check('parâmetro absurdo sem trauma/impulso sem teto',
+    s.traumaMax <= 1 && s.r.trauma === 0 && s.r.impulso === 0
+    && s.rollMax <= 1.51,
+    `traumaMax=${s.traumaMax} trauma=${s.r.trauma} roll=${s.rollMax.toFixed(2)}°`);
+  // Amplitudes customizadas valem no snapshot (antes eram validadas
+  // e ignoradas: o snapshot lia as constantes e shake com amplitude
+  // declarada zero sacudia cheio). Trauma nasce igual; saída é zero.
+  e = criarEstadoImpacto();
+  const semAmplitude = { parametros: { rollMax: 0, pitchMax: 0,
+    mergulhoMax: 0, deslocYMax: 0, deslocLateralMax: 0,
+    deslocDirecionalMax: 0 } };
+  dirigir(e, constante(10), 1, semAmplitude);
+  s = dirigir(e, bate(10, 0), 0.6, semAmplitude);
+  check('amplitude customizada zero não sacode',
+    s.r.impactos === 1 && s.traumaMax > 0.7 && s.rollMax === 0
+    && s.pitchMin === 0 && s.yMax === 0 && s.r.deslocLateral === 0
+    && s.r.deslocDirecional === 0,
+    `traumaMax=${s.traumaMax} roll=${s.rollMax} pitchMin=${s.pitchMin} y=${s.yMax}`);
+  e = criarEstadoImpacto();
+  passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape' });
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: Infinity, direcao: [1, 0], idadeMs: NaN } });
+  check('recebida idade NaN descartada', r.impactos === 0 && r.trauma === 0,
+    `impactos=${r.impactos}`);
+  r = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: { velocidade: 8, direcao: [1.5e308, 1.5e308], idadeMs: 0 } });
+  check('recebida direção absurda normaliza', r.impactos === 1
+    && Math.abs(Math.hypot(...r.direcaoImpacto) - 1) < 1e-9
+    && Number.isFinite(r.ultimoImpactoVel),
+    `direcao=${r.direcaoImpacto} vel=${r.ultimoImpactoVel}`);
+}
+
 // 6b) direcional (r14): direção = deslocamento pré-impacto; tranco
 //     ao longo dela oscila e decai; ré inverte a direção; segundo
 //     impacto oposto atualiza; sem movimento prévio não inventa direção
@@ -650,8 +705,23 @@ try {
   console.log(`integração: impacto=${JSON.stringify(snap.impacto)} fov=${JSON.stringify(snap.fov)}`);
 } catch (err) {
   if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
-  console.log('integração pulada (sem three)');
+  console.log('BOAS-PULADO: integração pulada (sem three)');
 }
+
+// 'false' (URL/save) nao liga shake/freio declarados desligados.
+{
+  const e = criarEstadoImpacto(); let r;
+  for (let i = 0; i < 10; i++) r = passoImpacto(e,
+    { alvo: [i * 0.2, 0, 0], dt, contexto: 'veiculo',
+      shakeAtivo: 'false', freioAtivo: 'false' });
+  r = passoImpacto(e, { alvo: [1.8, 0, 0], dt, contexto: 'veiculo',
+    shakeAtivo: 'false', freioAtivo: 'false' });
+  check("'false' nao liga shake/freio", r.trauma === 0 && r.fovFreio === 0,
+    `trauma=${r.trauma} fovFreio=${r.fovFreio}`);
+}
+
+check('opções null = padrão', JSON.stringify(passoImpacto(criarEstadoImpacto(), null))
+  === JSON.stringify(passoImpacto(criarEstadoImpacto(), {})));
 
 console.log(`test-camera-impacto ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

@@ -232,7 +232,7 @@ async function main() {
     por('[data-menu-opcao-qualidade]').value='baixa'; disparar(por('[data-menu-opcao-qualidade]'),'change');
     por('[data-menu-opcao-bobCorrida]').checked=false; disparar(por('[data-menu-opcao-bobCorrida]'),'change');
     por('[data-menu-opcao-shakeColisao]').checked=false; disparar(por('[data-menu-opcao-shakeColisao]'),'change');
-    por('[data-menu-opcao-camera]').value='terceira'; disparar(por('[data-menu-opcao-camera]'),'change');
+    por('[data-menu-opcao-camera]').value='terceira-pessoa'; disparar(por('[data-menu-opcao-camera]'),'change');
     por('[data-menu-opcao-fov]').value='75'; disparar(por('[data-menu-opcao-fov]'),'input');
     const a=window.__ALL_SAINTS__; const snap=a?.snapshot?.();
     return {painelAberto:painel&&!painel.hidden,
@@ -357,7 +357,7 @@ async function main() {
     && resultado.opcoes?.menu?.settings?.qualidade === 'baixa'
     && resultado.opcoes?.menu?.settings?.bobCorrida === false
     && resultado.opcoes?.menu?.settings?.shakeColisao === false
-    && resultado.opcoes?.menu?.cameraModo === 'terceira'
+    && resultado.opcoes?.menu?.cameraModo === 'terceira-pessoa'
     && resultado.opcoes?.settingsSalvas?.qualidade === 'baixa'
     && resultado.opcoes?.cameraSalva?.modo === 'terceira-pessoa'
     && resultado.opcoes?.pauseSettings?.qualidade === 'baixa'

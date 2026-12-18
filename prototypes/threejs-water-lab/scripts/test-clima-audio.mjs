@@ -3,6 +3,10 @@
 // Uso: node scripts/test-clima-audio.mjs
 import assert from 'node:assert/strict';
 import { createClimaAudio } from '../src/climaAudio.js';
+import { createAudioBus, instalarUnlockPorGesto, MAX_FALHAS_AUDIO } from '../src/audioBus.js';
+import { createWaterAmbientAudio } from '../src/som-agua-webaudio.mjs';
+import { CLIMAS, resolverClima, climaDaUrl, escalaLuzVida } from '../src/clima.js';
+import { htmlPausa, defaultSettings } from '../src/pauseMenu.js';
 
 let n = 0;
 const ok = (nome, fn) => { fn(); n++; console.log('ok', nome); };
@@ -13,12 +17,14 @@ function contextoFalso() {
     sampleRate: 8000, currentTime: 10, state: 'running', destination: {},
     createBuffer: (canais, len) => ({ getChannelData: () => new Float32Array(len) }),
     createBufferSource: () => ({ buffer: null, loop: false, connect() {}, start() { this.iniciou = true; }, stop() {} }),
-    createBiquadFilter: () => ({ type: '', frequency: { value: 0 }, connect() {} }),
+    createBiquadFilter: () => ({ type: '', frequency: { value: 0 }, Q: { value: 0 }, connect() {}, disconnect() {} }),
     createGain: () => {
       const g = { gain: { value: 0, setTargetAtTime(alvo) { ganhos.push(alvo); this.value = alvo; } }, connect() {} };
       return g;
     },
-    resume() { this.state = 'running'; },
+    suspends: 0, resumes: 0,
+    resume() { this.resumes++; this.state = 'running'; return Promise.resolve(); },
+    suspend() { this.suspends++; this.state = 'suspended'; return Promise.resolve(); },
     close() { this.state = 'closed'; },
   };
   return { ctx, ganhos };
@@ -71,5 +77,525 @@ ok('erro ao criar contexto vira estado declarado, sem quebrar', () => {
   assert.equal(s.estado, 'erro');
   assert.match(s.erro, /sem audio/);
 });
+
+ok('suspenso antes do gesto: unlock cria mas nao toca; retomar restaura', () => {
+  const { ctx, ganhos } = contextoFalso();
+  const a = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => ctx });
+  assert.equal(a.suspender().suspenso, true);
+  const s = a.unlock();
+  assert.equal(s.estado, 'suspenso'); assert.equal(s.ganhoAlvo, 0);
+  assert.equal(ctx.state, 'suspended');
+  a.unlock(); // clique na pausa/menu nao retoma
+  assert.equal(ctx.state, 'suspended');
+  const r = a.retomar();
+  assert.equal(r.estado, 'tocando'); assert.ok(r.ganhoAlvo > 0);
+  assert.equal(ganhos.at(-1), r.ganhoAlvo);
+});
+
+ok('suspender/retomar idempotentes; retomar nao cria contexto', () => {
+  const { ctx } = contextoFalso();
+  const a = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => ctx });
+  a.unlock();
+  a.suspender(); a.suspender();
+  assert.equal(ctx.suspends, 1); assert.equal(a.snapshot().estado, 'suspenso');
+  a.retomar(); a.retomar();
+  assert.equal(ctx.resumes, 1); // so a retomada: unlock com ctx running nao chama resume (bus, #3)
+  assert.equal(a.snapshot().estado, 'tocando');
+  const semGesto = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => { throw new Error('nao devia criar'); } });
+  semGesto.suspender();
+  assert.equal(semGesto.retomar().estado, 'aguardando-gesto');
+});
+
+
+// --- Onda 5: barramento único + SSOT de clima (#3/#4/#5/#6) ---
+function contextoCompleto() {
+  const { ctx } = contextoFalso();
+  ctx.createDynamicsCompressor = () => ({ connect() {}, disconnect() {} });
+  ctx.createStereoPanner = () => ({ pan: { value: 0, setTargetAtTime(v) { this.value = v; } }, connect() {}, disconnect() {} });
+  ctx.createOscillator = () => ({ type: '', frequency: { value: 0 }, connect() {}, start() {}, stop() {}, disconnect() {} });
+  return ctx;
+}
+
+ok('bus compartilhado: chuva+agua = 1 contexto, master com compressor', () => {
+  let criados = 0;
+  const bus = createAudioBus({ createContext: () => { criados++; return contextoCompleto(); } });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  const agua = createWaterAmbientAudio({ bus });
+  chuva.unlock(); agua.unlock();
+  assert.equal(criados, 1);
+  assert.equal(bus.snapshot().compressor, true);
+  assert.equal(chuva.snapshot().estado, 'tocando');
+  assert.equal(agua.snapshot.state, 'running');
+  assert.equal(agua.snapshot.erro, null);
+  // Suspensão por origem: chuva retomar não acorda água pausada.
+  chuva.suspender(); agua.suspender();
+  assert.equal(bus.snapshot().suspenso, true);
+  chuva.retomar();
+  assert.equal(bus.snapshot().suspenso, true);
+  agua.retomar();
+  assert.equal(bus.snapshot().suspenso, false);
+  // Mudo único zera o master do bus.
+  chuva.setMuted(true);
+  assert.equal(bus.snapshot().muted, true);
+});
+
+ok('falha fecha parcial, sucesso limpa erro, desiste apos teto', () => {
+  let tentativas = 0; let fechados = 0;
+  const bus = createAudioBus({ createContext: () => {
+    tentativas++;
+    if (tentativas === 1) {
+      const parcial = contextoCompleto();
+      parcial.close = () => { fechados++; };
+      parcial.createGain = () => { throw new Error('sem ganho'); };
+      return parcial;
+    }
+    return contextoCompleto();
+  } });
+  assert.equal(bus.garantir(), false);
+  assert.equal(fechados, 1); // parcial fechado, sem vazamento
+  assert.equal(bus.snapshot().estado, 'erro');
+  assert.equal(bus.garantir(), true);
+  assert.equal(bus.snapshot().erro, null);
+  const morto = createAudioBus({ createContext: () => { throw new Error('nunca'); } });
+  for (let i = 0; i < MAX_FALHAS_AUDIO + 2; i++) morto.garantir();
+  assert.equal(morto.snapshot().falhas, MAX_FALHAS_AUDIO);
+  assert.equal(morto.snapshot().desistiu, true);
+});
+
+ok('listener de gesto removido apos unlock (sem resume por tecla)', () => {
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: (t) => ouvintes.delete(t),
+  };
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  instalarUnlockPorGesto(bus, { alvo });
+  assert.equal(ouvintes.size, 2);
+  ouvintes.get('keydown')();
+  assert.equal(ouvintes.size, 0);
+});
+
+ok('SSOT clima: resolver declara fallback, URL trava, luzvida tem teto', () => {
+  assert.deepEqual([...CLIMAS], ['dia', 'crepusculo', 'nevoa', 'chuva']);
+  assert.deepEqual(resolverClima('nevasca'), { clima: 'dia', pedido: 'nevasca', fallback: true });
+  assert.equal(climaDaUrl(new URLSearchParams('clima=chuva')), 'chuva');
+  assert.equal(climaDaUrl(new URLSearchParams('crepusculo=1')), 'crepusculo');
+  assert.equal(climaDaUrl(new URLSearchParams('clima=x')), null);
+  assert.equal(escalaLuzVida(1000), 2);
+  assert.equal(escalaLuzVida(-1), 0);
+  assert.equal(escalaLuzVida('abc'), 0);
+  assert.equal(escalaLuzVida(0.5), 0.5); // válido segue exato
+  // Coagido não é escala declarada: true/[1.5]/'1.5'/'0x2' ligavam
+  // luz duplicada sem ?luzvida numérico, e Symbol/sem-protótipo/
+  // valueOf que lança derrubavam a criação da vida visual.
+  for (const coagido of [true, [1.5], '1.5', '0x2', Symbol('x'),
+    Object.create(null), { valueOf() { throw new Error('boom'); } }]) {
+    assert.equal(escalaLuzVida(coagido), 0);
+  }
+  const a = createClimaAudio({ enabled: true, clima: 'nevasca' });
+  assert.equal(a.snapshot().clima, 'dia');
+  assert.equal(a.snapshot().climaFallback, 'nevasca');
+});
+
+ok('pausa declara clima travado pela URL e sem vida visual (#5)', () => {
+  const html = htmlPausa(defaultSettings(), { climaTravado: 'dia', vidaLigada: false });
+  assert.match(html, /data-setting="clima"[^>]*disabled/);
+  assert.match(html, /clima fixado pela URL nesta sessão — \?clima=dia/);
+  assert.match(html, /sem vida visual nesta sessão/);
+  assert.doesNotMatch(htmlPausa(defaultSettings()), /disabled/);
+});
+
+// --- Onda 12: críticos novos áudio ---
+ok('dispose suspenso libera o bus compartilhado (sem refém)', () => {
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  const agua = createWaterAmbientAudio({ bus });
+  chuva.unlock(); agua.unlock();
+  chuva.suspender();
+  assert.equal(bus.snapshot().suspenso, true);
+  chuva.dispose();
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.equal(agua.snapshot.state, 'running');
+  agua.suspender(); agua.dispose();
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.deepEqual(bus.snapshot().suspensoes, []);
+});
+
+ok('dispose da chuva e terminal: gesto tardio nao recria contexto', () => {
+  let criados = 0;
+  const bus = createAudioBus({ createContext: () => { criados++; return contextoCompleto(); } });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  assert.equal(chuva.unlock().estado, 'tocando');
+  chuva.dispose(); bus.dispose(); chuva.dispose(); // idempotente
+  const s = chuva.unlock();
+  assert.equal(s.estado, 'descartado');
+  assert.equal(s.ganhoAlvo, 0);
+  assert.equal(criados, 1); // sem contexto novo vazado no HMR
+  assert.equal(chuva.setClima('dia').estado, 'descartado');
+  assert.equal(chuva.suspender().estado, 'descartado');
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.equal(chuva.setMuted(true).estado, 'descartado');
+  assert.equal(bus.snapshot().muted, false);
+});
+
+ok('fonte desligada nao suspende nem muta o bus alheio', () => {
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  const chuva = createClimaAudio({ enabled: false, clima: 'chuva', bus });
+  const agua = createWaterAmbientAudio({ bus });
+  agua.unlock();
+  chuva.suspender(); chuva.setMuted(true);
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.equal(bus.snapshot().muted, false);
+  const aguaOff = createWaterAmbientAudio({ bus, quality: 'off' });
+  aguaOff.suspender(); aguaOff.setMuted(true);
+  assert.equal(bus.snapshot().suspenso, false);
+  assert.equal(bus.snapshot().muted, false);
+});
+
+ok('contexto fechado por fora: bus recria e fontes religam', () => {
+  let criados = 0;
+  const bus = createAudioBus({ createContext: () => { criados++; return contextoCompleto(); } });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  const agua = createWaterAmbientAudio({ bus });
+  chuva.unlock(); agua.unlock();
+  assert.equal(criados, 1);
+  bus.contexto.state = 'closed'; // SO/navegador fechou
+  chuva.unlock(); // gesto seguinte recria + religa a chuva
+  assert.equal(criados, 2);
+  assert.equal(chuva.snapshot().estado, 'tocando');
+  agua.unlock(); // água detecta contexto novo e religa as camadas
+  assert.equal(agua.snapshot.state, 'running');
+  assert.ok(agua.snapshot.layers.length > 0);
+});
+
+ok('contexto fechado/interrompido nao declara tocando', () => {
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  assert.equal(chuva.unlock().estado, 'tocando');
+  bus.contexto.state = 'interrupted'; // ligacao/troca de dispositivo
+  assert.equal(chuva.snapshot().estado, 'suspenso');
+  bus.contexto.state = 'closed'; // SO/navegador fechou, sem gesto ainda
+  const s = chuva.snapshot();
+  assert.equal(s.estado, 'contexto-fechado');
+  assert.equal(s.contexto, 'closed');
+  assert.equal(chuva.unlock().estado, 'tocando'); // gesto recria via bus
+});
+
+ok('bus dispose limpa suspensao/erro/falhas p/ reuso', () => {
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  bus.suspender('x'); bus.garantir(); bus.dispose();
+  const s = bus.snapshot();
+  assert.equal(s.suspenso, false); assert.equal(s.erro, null); assert.equal(s.falhas, 0);
+  assert.equal(bus.garantir(), true);
+  assert.equal(bus.snapshot().estado, 'running');
+});
+
+ok('gesto com aoDesbloquear lancando remove listeners mesmo assim', () => {
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: (t) => ouvintes.delete(t),
+  };
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  instalarUnlockPorGesto(bus, { alvo, aoDesbloquear: () => { throw new Error('fonte quebrou'); } });
+  assert.throws(() => ouvintes.get('keydown')(), /fonte quebrou/);
+  assert.equal(ouvintes.size, 0);
+});
+
+ok('gesto com callback/remover malformados nao lanca nem prende listener', () => {
+  // aoDesbloquear/removeEventListener 'false' (família save/config):
+  // o ?. só protegia null/undefined — o gesto lançava, os listeners
+  // ficavam presos lançando a cada tecla e o removedor manual
+  // (dispose do HMR) lançava junto. Malformado vale ausente.
+  for (const aoDesbloquear of ['false', 1, {}]) {
+    const ouvintes = new Map();
+    const alvo = {
+      addEventListener: (t, fn) => ouvintes.set(t, fn),
+      removeEventListener: (t) => ouvintes.delete(t),
+    };
+    const bus = createAudioBus({ createContext: () => contextoCompleto() });
+    instalarUnlockPorGesto(bus, { alvo, aoDesbloquear });
+    ouvintes.get('keydown')(); // não lança
+    assert.equal(bus.snapshot().estado, 'running');
+    assert.equal(ouvintes.size, 0, 'listeners removidos apos o gesto');
+  }
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: 'false',
+  };
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  const remover = instalarUnlockPorGesto(bus, { alvo });
+  ouvintes.get('pointerdown')(); // gesto destrava sem lançar no finally
+  assert.equal(bus.snapshot().estado, 'running');
+  remover(); // removedor manual idem (dispose do HMR não quebra)
+  // Callback válido segue rodando e removendo (caminho são exato).
+  let desbloqueios = 0;
+  const ouvintes2 = new Map();
+  const alvo2 = {
+    addEventListener: (t, fn) => ouvintes2.set(t, fn),
+    removeEventListener: (t) => ouvintes2.delete(t),
+  };
+  const bus2 = createAudioBus({ createContext: () => contextoCompleto() });
+  instalarUnlockPorGesto(bus2, { alvo: alvo2, aoDesbloquear: () => { desbloqueios++; } });
+  ouvintes2.get('keydown')();
+  assert.equal(desbloqueios, 1);
+  assert.equal(ouvintes2.size, 0);
+});
+
+ok('gesto com bus/alvo que lancam nao prende listener', () => {
+  // Bus com a forma válida mas garantir/snapshot que lançam e alvo
+  // cujo add/remove lança: o gesto lançava a cada tecla com os
+  // listeners presos, o remove do pointerdown barrando o keydown
+  // e o add do keydown deixando o pointerdown órfão. Erro do bus
+  // propaga uma vez, já sem listener p/ repetir.
+  const busQuebrado = (metodo) => ({
+    garantir: () => true, suspender() {}, retomar() {}, setMuted() {},
+    snapshot: () => ({ enabled: true, desistiu: false }), dispose() {},
+    contexto: null, entrada: null,
+    [metodo]() { throw new Error(`${metodo} quebrou`); },
+  });
+  for (const metodo of ['garantir', 'snapshot']) {
+    const ouvintes = new Map();
+    const alvo = {
+      addEventListener: (t, fn) => ouvintes.set(t, fn),
+      removeEventListener: (t) => ouvintes.delete(t),
+    };
+    let desbloqueios = 0;
+    instalarUnlockPorGesto(busQuebrado(metodo),
+      { alvo, aoDesbloquear: () => { desbloqueios++; } });
+    const gesto = ouvintes.get('keydown');
+    assert.throws(() => gesto(), new RegExp(`${metodo} quebrou`));
+    assert.equal(ouvintes.size, 0, `${metodo}: listeners removidos`);
+    gesto(); // handler capturado não re-dispara
+    assert.equal(desbloqueios, metodo === 'snapshot' ? 1 : 0);
+  }
+  // remove que lança num tipo não barra o outro nem o manual, e o
+  // gesto encerrado não re-dispara pelo listener que ficou.
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: (t) => {
+      if (t === 'pointerdown') throw new Error('remove quebrou');
+      ouvintes.delete(t);
+    },
+  };
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  let desbloqueios = 0;
+  const remover = instalarUnlockPorGesto(bus,
+    { alvo, aoDesbloquear: () => { desbloqueios++; } });
+  ouvintes.get('keydown')(); // destrava sem lançar no finally
+  assert.equal(desbloqueios, 1);
+  assert.deepEqual([...ouvintes.keys()], ['pointerdown']);
+  ouvintes.get('pointerdown')(); // encerrado: não desbloqueia de novo
+  assert.equal(desbloqueios, 1);
+  remover(); // manual idem, sem lançar
+  // add que lança no 2º tipo desfaz o 1º (sem órfão).
+  const ouvintes2 = new Map();
+  const alvo2 = {
+    addEventListener: (t, fn) => {
+      if (t === 'keydown') throw new Error('add quebrou');
+      ouvintes2.set(t, fn);
+    },
+    removeEventListener: (t) => ouvintes2.delete(t),
+  };
+  instalarUnlockPorGesto(bus, { alvo: alvo2 });
+  assert.equal(ouvintes2.size, 0);
+});
+
+ok('enabled/muted coagidos nao ligam nem silenciam', () => {
+  let criados = 0;
+  const bus = createAudioBus({
+    enabled: 'false', muted: 'false',
+    createContext: () => { criados++; return contextoCompleto(); },
+  });
+  assert.equal(bus.snapshot().enabled, false);
+  assert.equal(bus.snapshot().muted, false);
+  assert.equal(bus.garantir(), false); // desligado nao cria contexto
+  assert.equal(criados, 0);
+  assert.equal(bus.setMuted('false').muted, false);
+  assert.equal(bus.setMuted(true).muted, true); // booleano segue valendo
+  const chuva = createClimaAudio({ enabled: 'false', muted: 'false', clima: 'chuva', bus });
+  assert.equal(chuva.snapshot().enabled, false);
+  assert.equal(chuva.snapshot().muted, false);
+  assert.equal(chuva.snapshot().estado, 'desligado-sem-audio-1');
+  assert.equal(chuva.setMuted('false').muted, false);
+  const padrao = createAudioBus({ createContext: () => contextoCompleto() });
+  assert.equal(padrao.snapshot().enabled, true); // padrao intacto
+  assert.equal(padrao.garantir(), true);
+});
+
+{
+  // Guarda de fiacao (integracao): main cria o bus, injeta nas duas
+  // fontes, instala o gesto uma vez e descarta tudo no HMR; runtime
+  // da agua expoe unlockAudio p/ o gesto unico construir os nos.
+  const { readFileSync } = await import('node:fs');
+  const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const runtime = readFileSync(new URL('../src/agua-nado-barco-runtime.js', import.meta.url), 'utf8');
+  assert.match(main, /createAudioBus\(\{enabled:audioEnabled/);
+  assert.match(main, /createClimaAudio\(\{[^}]*bus:audioBus\}\)/);
+  assert.match(main, /audioEnabled,audioBus,boatSpawn:costa\.doc\?\.boat\?\.spawn\?\?null,boatCollision:costa\.boat/);
+  assert.match(main, /instalarUnlockPorGesto\(audioBus,\{aoDesbloquear:\(\)=>\{climaAudio\.unlock\(\);waterRuntime\?\.\unlockAudio\?\.\(\);\}\}\)/);
+  assert.match(main, /if\(audioBus\.contexto\)waterRuntime\.unlockAudio\?\.\(\);/);
+  assert.doesNotMatch(main, /addEventListener\('pointerdown',\(\)=>climaAudio\.unlock\(\)/);
+  assert.match(main, /import\.meta\.hot\?\.dispose\(\(\)=>\{helpScreen\.dispose\(\);menu\.dispose\(\);boot\.dispose\(\);pauseMenu\.dispose\(\);removerUnlockAudio\(\);climaAudio\.dispose\(\);waterRuntime\?\.dispose\(\);visualLife\?\.dispose\(\);audioBus\.dispose\(\);\}\);/);
+  assert.match(runtime, /unlockAudio:\(\)=>audio\.unlock\(\)/);
+  n++; console.log('ok guarda de fiacao main bus unico + dispose');
+}
+
+ok('opções null caem no padrão declarado (bus/chuva/climaDaUrl)', () => {
+  assert.equal(createAudioBus(null).snapshot().enabled, true);
+  assert.equal(createClimaAudio(null).snapshot().enabled, false);
+  assert.equal(typeof instalarUnlockPorGesto(createAudioBus(), null), 'function');
+  assert.equal(typeof instalarUnlockPorGesto(createAudioBus(),
+    { alvo: { addEventListener: 'false' } }), 'function');
+  assert.equal(climaDaUrl({ get: 'false' }), null);
+  assert.equal(climaDaUrl(null), null);
+  // Params fingido não trava clima que a URL não declarou, e get
+  // que lança não derruba a criação do menu.
+  assert.equal(climaDaUrl({ get: () => 'chuva' }), null);
+  assert.equal(climaDaUrl({ get() { throw new Error('x'); } }), null);
+  assert.equal(climaDaUrl(new URLSearchParams('clima=chuva')), 'chuva');
+});
+
+ok('getter hostil nas opções vale o padrão do campo (bus/chuva/gesto)', () => {
+  // Getter que lança derrubava a criação na desestruturação; campo
+  // ilegível vale o padrão declarado dele, sem apagar os demais.
+  const bus = createAudioBus({
+    get enabled() { throw new Error('boom'); },
+    muted: true,
+    createContext: () => contextoCompleto(),
+  });
+  assert.equal(bus.snapshot().enabled, true); // padrão do bus
+  assert.equal(bus.snapshot().muted, true); // campo são ao lado fica
+  assert.equal(bus.garantir(), true);
+  bus.dispose();
+
+  const chuva = createClimaAudio({
+    enabled: true,
+    get clima() { throw new Error('boom'); },
+    createContext: () => contextoCompleto(),
+  });
+  assert.equal(chuva.snapshot().enabled, true);
+  assert.equal(chuva.snapshot().clima, 'dia'); // padrão declarado
+  chuva.dispose();
+  const chuvaSemEnabled = createClimaAudio({
+    get enabled() { throw new Error('boom'); },
+    clima: 'chuva',
+  });
+  assert.equal(chuvaSemEnabled.snapshot().enabled, false);
+  assert.equal(chuvaSemEnabled.snapshot().clima, 'chuva');
+  chuvaSemEnabled.dispose();
+
+  // Getter mutante é lido uma vez só: o valor capturado manda.
+  let leituras = 0;
+  const mutante = createClimaAudio({
+    get enabled() { leituras++; return leituras === 1; },
+    clima: 'chuva',
+  });
+  assert.equal(mutante.snapshot().enabled, true);
+  assert.equal(leituras, 1);
+  mutante.dispose();
+
+  // Gesto: callback ilegível vale ausente e o gesto segue
+  // destravando/removendo; alvo ilegível vale o padrão (globalThis).
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: (t) => ouvintes.delete(t),
+  };
+  const busGesto = createAudioBus({ createContext: () => contextoCompleto() });
+  instalarUnlockPorGesto(busGesto, {
+    alvo,
+    get aoDesbloquear() { throw new Error('boom'); },
+  });
+  assert.equal(ouvintes.size, 2);
+  ouvintes.get('pointerdown')();
+  assert.equal(busGesto.snapshot().estado, 'running');
+  assert.equal(ouvintes.size, 0);
+  busGesto.dispose();
+  const remover = instalarUnlockPorGesto(createAudioBus(), {
+    get alvo() { throw new Error('boom'); },
+  });
+  assert.equal(typeof remover, 'function');
+  remover();
+});
+
+ok('bus injetado malformado vale ausente nas duas fontes e no gesto', () => {
+  // {} / 'false' / sem snapshot passavam no `bus ??` e o snapshot()
+  // da fonte lançava TypeError; agora cai no bus próprio declarado.
+  for (const bus of [{}, 'false', { garantir() {}, snapshot: 'false' }]) {
+    const chuva = createClimaAudio({
+      enabled: true, clima: 'chuva', bus,
+      createContext: () => contextoCompleto(),
+    });
+    assert.equal(chuva.snapshot().estado, 'aguardando-gesto');
+    assert.equal(chuva.unlock().estado, 'tocando');
+    chuva.dispose();
+    const agua = createWaterAmbientAudio({ bus, AudioContextCtor: null });
+    assert.equal(agua.snapshot.state, 'unavailable');
+    agua.dispose();
+  }
+  // Gesto com bus malformado nem registra listener (não lança por tecla).
+  const ouvintes = new Map();
+  const alvo = {
+    addEventListener: (t, fn) => ouvintes.set(t, fn),
+    removeEventListener: (t) => ouvintes.delete(t),
+  };
+  instalarUnlockPorGesto(null, { alvo });
+  instalarUnlockPorGesto({}, { alvo });
+  assert.equal(ouvintes.size, 0);
+  // Bus válido segue compartilhado (caminho são inalterado).
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus });
+  assert.equal(chuva.bus, bus);
+  assert.equal(chuva.unlock().estado, 'tocando');
+  chuva.dispose();
+  assert.equal(bus.snapshot().estado, 'running'); // dispose não fecha o alheio
+});
+
+ok('valor lançado ilegível vira erro declarado (bus e chuva)', () => {
+  // Object.create(null) / getter de message que lança: o
+  // String(e?.message ?? e) cru lançava dentro do catch de
+  // recuperação (garantir/unlock), quebrando o gesto.
+  const ilegivel = () => Object.create(null);
+  const comGetter = () => {
+    const o = {};
+    Object.defineProperty(o, 'message', { get() { throw new Error('getter'); } });
+    return o;
+  };
+  for (const lancar of [ilegivel, comGetter]) {
+    const bus = createAudioBus({ createContext: () => { throw lancar(); } });
+    assert.equal(bus.garantir(), false);
+    assert.match(bus.snapshot().erro, /erro sem mensagem/);
+    const { ctx } = contextoFalso();
+    ctx.createBuffer = () => { throw lancar(); };
+    const chuva = createClimaAudio({
+      enabled: true, clima: 'chuva', createContext: () => ctx,
+    });
+    assert.equal(chuva.unlock().estado, 'erro');
+    assert.match(chuva.snapshot().erro, /erro sem mensagem/);
+    chuva.dispose();
+  }
+  // Erro real segue com a mensagem exata (caminho são inalterado).
+  const bus = createAudioBus({
+    createContext: () => { throw new Error('sem audio'); },
+  });
+  assert.equal(bus.garantir(), false);
+  assert.match(bus.snapshot().erro, /sem audio/);
+});
+
+// Rejeição do resume com valor ilegível virava unhandled rejection
+// no catch do tentar(); agora só declara o erro no snapshot.
+{
+  const { ctx } = contextoFalso();
+  ctx.state = 'suspended';
+  ctx.resume = () => Promise.reject(Object.create(null));
+  const bus = createAudioBus({ createContext: () => ctx });
+  assert.equal(bus.garantir(), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(bus.snapshot().erro, /erro sem mensagem/);
+  n++; console.log('ok resume rejeitado ilegível declara erro sem unhandled');
+}
 
 console.log(`test-clima-audio ${n}/${n}`);

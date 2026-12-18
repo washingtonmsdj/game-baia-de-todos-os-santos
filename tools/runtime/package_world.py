@@ -23,12 +23,25 @@ from tools.runtime.glb_resources import prune_render_resources
 from tools.runtime.vehicle_staging import validate_vehicle_staging
 from tools.runtime.core_nodes import CORE_ROLES, GROUND_CELL, GROUND_CORE, ROLE_BUDGET, VISUAL_CELL, classify_big_node, core_inventory
 from tools.runtime.ground_slice import ground_cell_sector, slice_ground_node
+from tools.runtime.ground_decimate import coordenada_valida, validar_cell_m
 from tools.runtime.merge_sector import merge_sector_primitives
 from tools.runtime.validate_release_assets import require_valid_release
+from tools.runtime.lfs_pointer import read_lfs_pointer
+from tools.runtime.json_estrito import carregar_json_estrito
 
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+
+def _doc_objeto(texto, rotulo):
+    # Parser estrito SSOT: chave duplicada fazia a última vencer em
+    # silêncio (approved/gates/skins trocados) e NaN atravessava o
+    # empacotador; raiz não-objeto lançava AttributeError opaco.
+    doc = carregar_json_estrito(texto)
+    if not isinstance(doc, dict):
+        raise ValueError(f'{rotulo}: raiz não-objeto')
+    return doc
 
 
 def atomic(path, payload):
@@ -46,7 +59,7 @@ def read_glb(path):
     length, kind = struct.unpack_from('<II', data, 12)
     if kind != 0x4E4F534A:
         raise ValueError('JSON GLB ausente')
-    doc = json.loads(data[20:20 + length])
+    doc = _doc_objeto(data[20:20 + length], 'GLB')
     offset = 20 + length
     binary_length, binary_kind = struct.unpack_from('<II', data, offset)
     if binary_kind != 0x004E4942:
@@ -66,7 +79,7 @@ def sector_stats(payload, role=VISUAL_CELL):
     length, kind = struct.unpack_from('<II', payload, 12)
     if kind != 0x4E4F534A:
         raise ValueError('JSON GLB ausente no setor')
-    doc = json.loads(payload[20:20 + length])
+    doc = _doc_objeto(payload[20:20 + length], 'GLB do setor')
     triangles = draw_calls = 0
     for mesh in doc.get('meshes', []):
         for primitive in mesh['primitives']:
@@ -138,7 +151,7 @@ def load_authored_streets():
     reprova o pacote inteiro em vez de publicar dado sem proveniencia."""
     path = resolve(AUTHORED_STREETS_SOURCE)
     payload = path.read_bytes()
-    doc = json.loads(payload.decode('utf-8'))
+    doc = _doc_objeto(payload, 'authored_streets')
     if doc.get('schema') != AUTHORED_STREETS_SCHEMA:
         raise ValueError('authored_streets: schema inesperado '
                          f"{doc.get('schema')!r}")
@@ -148,7 +161,10 @@ def load_authored_streets():
     if doc.get('slice_status') != 'terrain_review':
         raise ValueError('authored_streets: slice_status deve seguir '
                          f"terrain_review, veio {doc.get('slice_status')!r}")
-    if not (doc.get('gates') or {}).get('passed'):
+    gates = doc.get('gates')
+    # Só true booleano aprova (régua do runtime JS): "false"/1 são
+    # truthy e gates não-objeto lançaria AttributeError opaco.
+    if not isinstance(gates, dict) or gates.get('passed') is not True:
         raise ValueError('authored_streets: gates do gerador reprovados')
     meshes = doc.get('meshes') or []
     if not meshes:
@@ -156,10 +172,18 @@ def load_authored_streets():
     visual = collision = 0
     for mesh in meshes:
         positions, indices = mesh.get('positions') or [], mesh.get('indices') or []
-        if len(positions) % 3 or len(indices) % 3:
+        # Coordenada NaN/inf/absurda passava e só quebrava opaca no
+        # fatiamento (floor de NaN/inf); bool virava 1 m, str TypeError.
+        if (not isinstance(positions, list)
+                or not isinstance(indices, list)
+                or len(positions) % 3 or len(indices) % 3
+                or any(not coordenada_valida(c) for c in positions)):
             raise ValueError(f"authored_streets: malha {mesh.get('role')} "
                              'com positions/indices invalidos')
-        if indices and max(indices) >= len(positions) // 3:
+        # Negativo embrulharia p/ o último vértice no fatiamento do setor;
+        # bool/float não são índice de malha indexada.
+        if any(type(i) is not int or i < 0 or i >= len(positions) // 3
+               for i in indices):
             raise ValueError(f"authored_streets: malha {mesh.get('role')} "
                              'com indice fora dos vertices')
         if mesh.get('layer') == 'visual':
@@ -509,25 +533,6 @@ def subset(doc, binary, selected, parents):
     return struct.pack('<III',0x46546C67,2,28+len(raw)+len(packed)) + struct.pack('<II',len(raw),0x4E4F534A) + raw + struct.pack('<II',len(packed),0x004E4942) + packed
 
 
-LFS_POINTER_PREFIX = b'version https://git-lfs.github.com/spec/'
-
-
-def _lfs_pointer(path):
-    """Ponteiro Git LFS nao materializado -> {'oid', 'size'}; senao None."""
-    if not path.is_file() or path.stat().st_size > 1024:
-        return None
-    head = path.read_bytes()
-    if not head.startswith(LFS_POINTER_PREFIX):
-        return None
-    pointer = {}
-    for line in head.decode('utf-8', 'replace').splitlines():
-        if line.startswith('oid sha256:'):
-            pointer['oid'] = line.split(':', 1)[1].strip()
-        elif line.startswith('size '):
-            pointer['size'] = line.split(None, 1)[1].strip()
-    return pointer
-
-
 def preflight_inputs(contract, sem_onibus=False):
     """Diagnostico fail-closed das entradas do pacote, antes de qualquer
     gravacao: clone limpo sem LFS/staging reprova com a lista exata do
@@ -565,11 +570,16 @@ def preflight_inputs(contract, sem_onibus=False):
             problems.append(f'ausente: {relative} ({label})'
                             + (f' — {hint}' if hint else ''))
             continue
-        pointer = _lfs_pointer(path)
+        try:
+            pointer = read_lfs_pointer(path)
+        except ValueError:
+            problems.append(
+                f'ponteiro Git LFS malformado: {relative} ({label})')
+            continue
         if pointer is not None:
             lfs_missing.append(relative)
-            detail = f"oid {pointer.get('oid', '?')}, {pointer.get('size', '?')} bytes declarados"
-            if expected_sha and pointer.get('oid') == expected_sha:
+            detail = f"oid {pointer['oid']}, {pointer['size']} bytes declarados"
+            if expected_sha and pointer['oid'] == expected_sha:
                 detail += '; oid confere com o sha256 do contrato, falta so materializar'
             problems.append(
                 f'ponteiro Git LFS nao materializado: {relative} '
@@ -591,8 +601,12 @@ def main(argv=None):
     parser.add_argument('--ground-decimate-m', type=float, default=0.0,
         help='decima a geometria VISUAL do ground-cell por cluster de vértices desta célula em metros (0 = desligado, geometria exata); colisão/suporte seguem integrais em surfaces.json e o erro máximo medido vai ao manifesto')
     args = parser.parse_args(argv)
-    if args.ground_decimate_m < 0:
-        parser.error('--ground-decimate-m não pode ser negativo')
+    try:
+        # Mesma régua do decimador: nan/inf/1e308 passavam no antigo
+        # gate ``< 0`` e colapsavam o chão visual ou morriam opacos.
+        args.ground_decimate_m = validar_cell_m(args.ground_decimate_m)
+    except ValueError as exc:
+        parser.error(f'--ground-decimate-m inválido: {exc}')
     sem_onibus = args.sem_onibus
     contract = load_contract()
     problems = preflight_inputs(contract, sem_onibus)
@@ -608,12 +622,12 @@ def main(argv=None):
         require_source(contract['vehicle']['source'])
     inputs = contract['staging']
     city_path = resolve(inputs['city'])
-    provenance = json.loads(city_path.with_suffix('.json').read_text(encoding='utf-8'))
+    provenance = _doc_objeto(city_path.with_suffix('.json').read_text(encoding='utf-8'), 'proveniência da cidade')
     if provenance['source_file'] != contract['world_source']['file'] or provenance['source_sha256'] != contract['world_source']['sha256']:
         raise ValueError('Exportação de cidade pertence a outra revisão')
     if provenance['export_sha256'] != sha256(city_path):
         raise ValueError('GLB alterado depois da exportação')
-    surfaces = json.loads(resolve(inputs['surfaces']).read_text(encoding='utf-8'))
+    surfaces = _doc_objeto(resolve(inputs['surfaces']).read_text(encoding='utf-8'), 'surfaces')
     if surfaces.get('source_sha256') != contract['world_source']['sha256']:
         raise ValueError('Reexporte superfícies da fonte ativa antes de empacotar')
     authored_doc, authored_payload, authored_sha, authored_stats = load_authored_streets()
@@ -712,7 +726,7 @@ def main(argv=None):
         vehicle_check = validate_vehicle_staging(resolve(inputs['vehicle']), contract['vehicle'])
         assets['vehicle'] = emit(contract['vehicle']['id'],'vehicle.glb',resolve(inputs['vehicle']).read_bytes(),source=contract['vehicle']['source'],dimensions=contract['vehicle']['dimensions'],provenance=vehicle_check)
     if 'urban_slice' in inputs:
-        urban_slice = json.loads(resolve(inputs['urban_slice']).read_text(encoding='utf-8'))
+        urban_slice = _doc_objeto(resolve(inputs['urban_slice']).read_text(encoding='utf-8'), 'urban_slice')
         if urban_slice.get('source', {}).get('sha256') != contract['world_source']['sha256']:
             raise ValueError('Superfícies da slice pertencem a outra revisão')
         assets['urban_slice'] = emit('urban-slice', 'urban_slice.json', encode(urban_slice))

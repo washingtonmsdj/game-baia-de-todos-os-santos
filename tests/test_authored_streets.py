@@ -105,6 +105,25 @@ class AuthoredStreetsTest(unittest.TestCase):
             self.assertIsNone(ch["real_width_verified_m"])
             self.assertEqual(ch["width_status"], "scene_width_candidate")
 
+    def test_entrada_json_estrita_fail_closed(self):
+        # duplicada fazia a última vencer, NaN/overflow atravessava e
+        # raiz lista lançava opaco rio abaixo (sonda 18/12)
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "x.json")
+            for raw in ('{"approved":true,"approved":false}',
+                        '{"x":NaN}', '{"x":1e999}', '[]'):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(raw)
+                with self.assertRaises(st.StreetError):
+                    st.load_json(root, "x.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"approved":false}')
+            doc, sha = st.load_json(root, "x.json")
+            self.assertIs(doc["approved"], False)
+            self.assertEqual(sha, st.sha256_file(path))
+        with self.assertRaises(ValueError):
+            st.serialize({"x": float("nan")})
+
     def test_proveniencia_por_sha(self):
         ins = {i["key"]: i for i in self.doc["provenance"]["inputs"]}
         self.assertEqual(set(ins), set(st.INPUTS))

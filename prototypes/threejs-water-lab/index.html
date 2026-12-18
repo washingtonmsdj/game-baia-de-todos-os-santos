@@ -7,11 +7,6 @@
 #tela-inicio{position:fixed;inset:0;z-index:15;overflow:hidden;background:linear-gradient(180deg,#f6c177 0,#e88ca0 34%,#7fb3c8 55%,#2e6f8e 72%,#123a52 100%);color:#e8f2f5;font:14px system-ui,sans-serif}
 #tela-inicio.menu-oculto,#tela-inicio[hidden]{display:none}
 .menu-arte{position:absolute;inset:0;z-index:0}.menu-arte svg{width:100%;height:100%;display:block}
-/* Rodada 4: fundo com captura real aprovado (FUNDO_CAPTURA_MENU) */
-#tela-inicio.menu-com-captura .menu-arte{background-size:cover;background-position:center}
-#tela-inicio.menu-com-captura .menu-arte svg{opacity:.18}
-#tela-inicio.menu-com-captura::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#0d2735b8,#0d273533 55%,transparent);pointer-events:none}
-#tela-inicio.menu-com-captura .menu-painel{z-index:1}
 .menu-painel{position:absolute;z-index:1;left:clamp(16px,6vw,84px);top:50%;transform:translateY(-50%);width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:26px 28px;background:#0d2735e8;border:1px solid #d1e5e355;border-radius:14px;box-shadow:0 24px 70px #000a}
 .menu-kicker{margin:0 0 8px;color:#e5be57;font-size:11px;font-weight:750;letter-spacing:.14em;text-transform:uppercase}
 .menu-titulo{margin:0;font-size:clamp(40px,7vw,64px);line-height:.98;letter-spacing:.01em}
@@ -19,7 +14,7 @@
 .menu-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
 .menu-acoes button{border:1px solid #d1e5e377;background:#133641df;color:#fff;padding:11px 16px;border-radius:7px;cursor:pointer;font:inherit}
 .menu-acoes button:disabled{opacity:.45;cursor:default}
-.menu-acoes button:focus-visible,.menu-erro button:focus-visible,.menu-controles:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
+.menu-acoes button:focus-visible,.menu-erro button:focus-visible,.menu-controles:focus-visible,.menu-creditos:focus-visible{outline:3px solid #e5be57;outline-offset:2px}
 .menu-jogar{background:#e5be57!important;color:#172f36!important;font-weight:800;font-size:17px;padding:12px 30px!important}
 .menu-missao{margin-top:18px;border:1px solid #e5be5755;border-radius:10px;padding:12px 14px;background:#0a1f2a99}
 .menu-missao p{margin:0;line-height:1.5;font-size:13px;color:#dae8ed}
@@ -33,6 +28,9 @@
 .menu-dica{margin:12px 0 0;color:#f2e3c9;font-size:13px;line-height:1.5;min-height:40px}
 .menu-erro{margin-top:18px;border:1px solid #e4572eaa;border-radius:8px;padding:12px 14px;background:#3a1710cc}
 .menu-erro p{line-height:1.5;color:#ffd9cf}
+.menu-erro-etapa{font-weight:700}
+.menu-erro-mensagem{margin:0 0 12px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#00000055;border-radius:6px;padding:10px;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#ffd9cf}
+.menu-erro-mensagem[hidden],.menu-erro-etapa[hidden]{display:none}
 .menu-erro button{background:#e5be57;color:#172f36;font-weight:700;border:0;padding:9px 14px;border-radius:6px;cursor:pointer}
 .menu-controles{margin-top:18px;border-top:1px solid #ffffff22;padding-top:12px}
 .menu-opcoes{margin-top:18px;border-top:1px solid #ffffff22;padding-top:12px}
@@ -48,11 +46,16 @@
 .menu-controles ul{margin:0;padding-left:18px;line-height:1.9;font-size:13px}
 .menu-controles kbd{font:12px ui-monospace,Consolas,monospace;color:#172f36;background:#dae8ed;border-radius:4px;padding:1px 6px}
 .menu-controles p{line-height:1.5;color:#dae8ed;font-size:13px}
+.menu-creditos{margin-top:18px;border-top:1px solid #ffffff22;padding-top:12px}
+.menu-creditos h2{margin:0 0 8px;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:#e5be57}
+.menu-creditos h3{margin:12px 0 4px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#f2e3c9}
+.menu-creditos ul{margin:0;padding-left:18px;line-height:1.6;font-size:12.5px;color:#dae8ed}
+.menu-creditos a{color:#e5be57;word-break:break-all}
 .menu-rodape{margin:18px 0 0;color:#9db8c2;font-size:11px}
 @media(max-width:700px){.menu-painel{left:16px;right:16px;width:auto;padding:20px}.menu-dica{min-height:0}}
 </style></head>
 <body>
-  <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-labelledby="menu-titulo" aria-describedby="menu-tagline menu-meta">
+  <div id="tela-inicio" data-testid="tela-inicio" role="dialog" aria-modal="true" aria-labelledby="menu-titulo" aria-describedby="menu-tagline menu-meta">
   <div class="menu-painel">
     <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
     <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
@@ -62,6 +65,7 @@
       <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
       <button type="button" data-menu-controles aria-expanded="false" aria-controls="menu-controles">Controles</button>
       <button type="button" data-menu-opcoes aria-expanded="false" aria-controls="menu-opcoes" title="Qualidade, câmera e movimento da câmera">Qualidade e opções</button>
+      <button type="button" data-menu-creditos aria-expanded="false" aria-controls="menu-creditos" title="Créditos e licenças de dados e software de terceiros">Créditos</button>
     </div>
     <div class="menu-missao" data-menu-missao>
       <p class="menu-missao-objetivo" data-menu-missao-objetivo>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.</p>
@@ -78,6 +82,8 @@
     <div class="menu-erro" data-menu-erro role="alert" hidden>
       <strong data-menu-erro-titulo>Falha ao carregar</strong>
       <p data-menu-erro-dica></p>
+      <p class="menu-erro-etapa" data-menu-erro-etapa hidden></p>
+      <pre class="menu-erro-mensagem" data-menu-erro-mensagem hidden></pre>
       <button type="button" data-menu-retry>Tentar de novo</button>
     </div>
 <script>
@@ -89,37 +95,92 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
   var p=new URLSearchParams(location.search);
   var auto=p.get('menu')!=='1'&&(p.get('autostart')==='1'||p.get('menu')==='0'||navigator.webdriver);
   var m=document.querySelector('#tela-inicio');
-  if(auto){m.classList.add('menu-oculto');m.hidden=true;return;}
-  var pre={emMs:performance.now(),fila:[],opcoes:{},painelAberto:null};
-  window.__ALL_SAINTS_MENU_PRE__=pre;
   var q=function(s){return m.querySelector(s);};
+  /* Watchdog (C3): se o grafo de modulos nunca adotar o menu
+     (__ALL_SAINTS_MENU_INTERATIVO__), o shim mostra o mesmo bloco
+     de erro do boot em vez de esperar para sempre. Fonte unica do
+     erro pre-modulo: o watchdog e o catch do inicio do main.js
+     chamam esta funcao; a adocao cancela o timer e apaga o global. */
+  var pre=null,erroPreMostrado=false;
+  window.__ALL_SAINTS_MENU_ERRO_PRE__=function(motivo){
+    if(window.__ALL_SAINTS_MENU_INTERATIVO__||erroPreMostrado)return;
+    erroPreMostrado=true;
+    if(pre)pre.watchdogDisparouEmMs=performance.now();
+    m.classList.remove('menu-oculto');m.hidden=false;
+    var erro=q('[data-menu-erro]');if(erro)erro.hidden=false;
+    var titulo=q('[data-menu-erro-titulo]');
+    if(titulo)titulo.textContent='O código do jogo não carregou';
+    var dica=q('[data-menu-erro-dica]');
+    if(dica)dica.textContent=motivo==='inicio'
+      ?'O código do jogo falhou ao iniciar. Confira o console do navegador e tente de novo; se persistir, o deploy pode estar quebrado.'
+      :'O menu abriu, mas o código do jogo não chegou no prazo — confira a conexão/servidor e tente de novo. Se persistir, o deploy pode estar quebrado.';
+    var progresso=q('[data-menu-progresso]');if(progresso)progresso.hidden=true;
+    var jogar=q('[data-menu-jogar]');
+    /* Desabilitar o Jogar focado derruba o foco p/ o body e o retry,
+       unica acao do erro, ficava sem foco (mesma regra do render de
+       erro do telaInicio.js). Captura antes de desabilitar e so move
+       se o foco estava no body/Jogar, sem roubar de quem esta num
+       painel de opcoes/controles. */
+    var ativo=document.activeElement;
+    if(jogar){jogar.disabled=true;jogar.textContent='Não foi possível carregar';}
+    var anuncio=q('[data-menu-anuncio]');
+    if(anuncio)anuncio.textContent='Falha ao carregar o código do jogo. Use Tentar de novo.';
+    var retry=q('[data-menu-retry]');
+    if(retry&&!retry.__retryPre){retry.__retryPre=1;
+      retry.addEventListener('click',function(){
+        if(!window.__ALL_SAINTS_MENU_INTERATIVO__)location.reload();});}
+    /* Painel aberto so cede se o foco estava no Jogar: body tambem e
+       clique no fundo do painel, e roubar p/ o retry fazia o Espaco
+       seguinte recarregar a pagina (mesma regra do modulo). */
+    if(retry&&(!ativo||ativo===document.body||ativo===jogar)
+      &&!(pre&&pre.painelAberto&&ativo!==jogar))retry.focus();
+  };
+  /* Prazo absurdo (>=2^31/Infinity) transborda o setTimeout p/ ~1ms:
+     o watchdog disparava na hora e mostrava erro com o modulo ainda
+     carregando (mesma regua do bootTimeoutMs). Invalido = padrao.
+     O watchdog arma tambem no autostart: o retorno antecipado dele
+     deixava o grafo quebrado em tela preta sem erro nenhum (menu
+     oculto, timer nenhum, adocao nunca marcava interativo). A
+     adocao do modulo limpa timer/registro nos dois caminhos
+     (telaInicio.js consome o pre mesmo em autostart, sem aplicar
+     fila/opcoes); so os listeners do shim seguem fora do autostart. */
+  var prazoPedido=Number(p.get('menuWatchdogMs'));
+  var prazoWatchdog=prazoPedido>0&&prazoPedido<2147483648?prazoPedido:20000;
+  pre={emMs:performance.now(),fila:[],opcoes:{},painelAberto:null,
+    watchdogPrazoMs:prazoWatchdog,watchdogDisparouEmMs:null,watchdogTimer:null};
+  window.__ALL_SAINTS_MENU_PRE__=pre;
+  pre.watchdogTimer=setTimeout(function(){
+    window.__ALL_SAINTS_MENU_ERRO_PRE__('watchdog');},prazoWatchdog);
+  if(auto){m.classList.add('menu-oculto');m.hidden=true;return;}
   function fechar(){pre.painelAberto=null;
-    var pc=q('[data-menu-controles-painel]'),po=q('[data-menu-opcoes-painel]');
-    if(pc)pc.hidden=true; if(po)po.hidden=true;
-    var bc=q('[data-menu-controles]'),bo=q('[data-menu-opcoes]');
+    var pc=q('[data-menu-controles-painel]'),po=q('[data-menu-opcoes-painel]'),pr=q('[data-menu-creditos-painel]');
+    if(pc)pc.hidden=true; if(po)po.hidden=true; if(pr)pr.hidden=true;
+    var bc=q('[data-menu-controles]'),bo=q('[data-menu-opcoes]'),br=q('[data-menu-creditos]');
     if(bc)bc.setAttribute('aria-expanded','false');
-    if(bo)bo.setAttribute('aria-expanded','false');}
+    if(bo)bo.setAttribute('aria-expanded','false');
+    if(br)br.setAttribute('aria-expanded','false');}
   function abrir(qual){var estava=pre.painelAberto;fechar();
     if(estava===qual)return qual;
     pre.painelAberto=qual;
-    var painel=q(qual==='controles'?'[data-menu-controles-painel]':'[data-menu-opcoes-painel]');
+    var painel=q('[data-menu-'+qual+'-painel]');
     if(!painel){/* clique durante o parse: painel ainda nao existe;
        abre assim que parsear, se o modulo nao tiver ligado antes */
       var espera=setInterval(function(){
         if(window.__ALL_SAINTS_MENU_INTERATIVO__||pre.painelAberto!==qual){clearInterval(espera);return;}
-        if(q(qual==='controles'?'[data-menu-controles-painel]':'[data-menu-opcoes-painel]')){
+        if(q('[data-menu-'+qual+'-painel]')){
           clearInterval(espera);pre.painelAberto=null;abrir(qual);}},50);
       return null;}
     painel.hidden=false;
-    q(qual==='controles'?'[data-menu-controles]':'[data-menu-opcoes]').setAttribute('aria-expanded','true');
-    var f=qual==='controles'?painel:q('[data-menu-opcao-qualidade]');
-    if(f)f.focus({preventScroll:true});
+    q('[data-menu-'+qual+']').setAttribute('aria-expanded','true');
+    var f=qual==='opcoes'?q('[data-menu-opcao-qualidade]'):painel;
+    if(f)f.focus();
     return null;}
   m.addEventListener('click',function(e){
     if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
     var t=e.target;
-    if(t.closest('[data-menu-controles]')){var f=abrir('controles');if(f)q('[data-menu-controles]').focus({preventScroll:true});}
-    else if(t.closest('[data-menu-opcoes]')){var f2=abrir('opcoes');if(f2)q('[data-menu-opcoes]').focus({preventScroll:true});}
+    if(t.closest('[data-menu-controles]')){var f=abrir('controles');if(f)q('[data-menu-controles]').focus();}
+    else if(t.closest('[data-menu-opcoes]')){var f2=abrir('opcoes');if(f2)q('[data-menu-opcoes]').focus();}
+    else if(t.closest('[data-menu-creditos]')){var f3=abrir('creditos');if(f3)q('[data-menu-creditos]').focus();}
     else if(t.closest('[data-menu-jogar]')){
       if(pre.fila.indexOf('jogar')<0)pre.fila.push('jogar');
       var b=q('[data-menu-jogar]'); b.textContent='Preparando a cidade…';
@@ -134,30 +195,43 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
     var t=e.target,map={'data-menu-opcao-qualidade':'qualidade','data-menu-opcao-camera':'cameraModo',
       'data-menu-opcao-clima':'clima','data-menu-opcao-bobCorrida':'bobCorrida',
       'data-menu-opcao-leanStrafe':'leanStrafe','data-menu-opcao-shakeColisao':'shakeColisao',
-      'data-menu-opcao-fovDinamico':'fovDinamico'};
+      'data-menu-opcao-fovDinamico':'fovDinamico','data-menu-opcao-mira':'mira',
+      'data-menu-opcao-trocaOmbro':'trocaOmbro','data-menu-opcao-avatarSegueCameraParado':'avatarSegueCameraParado'};
     for(var k in map){if(t.hasAttribute&&t.hasAttribute(k)){
       pre.opcoes[map[k]]=t.type==='checkbox'?Boolean(t.checked):t.value;return;}}
   });
   m.addEventListener('input',function(e){
     if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
-    if(e.target.hasAttribute&&e.target.hasAttribute('data-menu-opcao-fov'))
+    if(e.target.hasAttribute&&e.target.hasAttribute('data-menu-opcao-fov')){
       pre.opcoes.fov=e.target.value;
+      /* Rotulo acompanha o arrastar ja no shim: sem isto o output
+         ficava no 68° do markup ate o modulo adotar, mentindo o
+         FOV escolhido (mesma regra do renderOpcoes/aoInput). */
+      var saida=q('[data-menu-opcao-fov-saida]');
+      if(saida)saida.textContent=e.target.value+'°';}
   });
   m.addEventListener('keydown',function(e){
     if(window.__ALL_SAINTS_MENU_INTERATIVO__)return;
+    /* Atalho com modificador e do navegador/SO (Alt+seta, Ctrl+End):
+       mesma guarda do modulo; o shim nao consome nem move o foco. */
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.key==='Escape'&&pre.painelAberto){e.preventDefault();
       var volta=pre.painelAberto;fechar();
-      q(volta==='opcoes'?'[data-menu-opcoes]':'[data-menu-controles]').focus({preventScroll:true});return;}
-    var nav={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key];
+      q('[data-menu-'+volta+']').focus();return;}
+    /* Comparacao explicita: mapa indexado pela tecla devolvia o
+       herdado do prototipo ('constructor') como passo, indice NaN
+       e acoes[NaN].focus() lancava (mesma regra do modulo). */
+    var nav=(e.key==='ArrowDown'||e.key==='ArrowRight')?1
+      :(e.key==='ArrowUp'||e.key==='ArrowLeft')?-1:0;
     var home=e.key==='Home',end=e.key==='End';
     if(!nav&&!home&&!end)return;
-    var acoes=['[data-menu-jogar]','[data-menu-recomecar]','[data-menu-controles]','[data-menu-opcoes]']
+    var acoes=['[data-menu-jogar]','[data-menu-recomecar]','[data-menu-controles]','[data-menu-opcoes]','[data-menu-creditos]']
       .map(q).filter(function(b){return b&&!b.hidden&&!b.disabled;});
     var i=acoes.indexOf(document.activeElement);
     if(i<0)return; /* seta fora das acoes e do controle focado */
     e.preventDefault();
     var n=home?0:end?acoes.length-1:(i+nav+acoes.length)%acoes.length;
-    acoes[n].focus({preventScroll:true});
+    acoes[n].focus();
   });
 })();
 </script>
@@ -179,6 +253,9 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
       </ul>
       <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
     </div>
+    <!-- checked = defaultSettings (pauseMenu.js, fonte unica): o painel
+         pre-interativo nao pode mostrar desligado o que nasce ligado;
+         ao adotar, o modulo aplica o salvo por cima (renderOpcoes). -->
     <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
       <h2>Qualidade e opções</h2>
       <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
@@ -191,8 +268,8 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
       <label class="menu-opcao-linha"><span>Câmera ao entrar</span>
         <select data-menu-opcao-camera aria-label="Câmera ao entrar">
           <option value="top-down">De cima (top-down)</option>
-          <option value="terceira">Terceira pessoa</option>
-          <option value="primeira">Primeira pessoa</option>
+          <option value="terceira-pessoa">Terceira pessoa</option>
+          <option value="primeira-pessoa">Primeira pessoa</option>
         </select></label>
       <label class="menu-opcao-linha"><span>Clima (visual)</span>
         <select data-menu-opcao-clima aria-label="Clima visual">
@@ -204,19 +281,29 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
       <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
         <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
       <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
-        <span><input type="checkbox" data-menu-opcao-bobCorrida aria-label="Bob ao correr e pousar"> Ligado</span></label>
+        <span><input type="checkbox" data-menu-opcao-bobCorrida checked aria-label="Bob ao correr e pousar"> Ligado</span></label>
       <label class="menu-opcao-linha"><span>Inclinação lateral da câmera</span>
-        <span><input type="checkbox" data-menu-opcao-leanStrafe aria-label="Inclinação lateral da câmera"> Ligado</span></label>
+        <span><input type="checkbox" data-menu-opcao-leanStrafe checked aria-label="Inclinação lateral da câmera"> Ligado</span></label>
       <label class="menu-opcao-linha"><span>Shake ao bater o carro</span>
-        <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
+        <span><input type="checkbox" data-menu-opcao-shakeColisao checked aria-label="Shake ao bater o carro"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Mira (segurar botão direito, 3ª pessoa)</span>
+        <span><input type="checkbox" data-menu-opcao-mira checked aria-label="Mira com botão direito"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Troca de ombro (tecla V, 3ª pessoa)</span>
+        <span><input type="checkbox" data-menu-opcao-trocaOmbro checked aria-label="Troca de ombro com tecla V"> Ligado</span></label>
+      <label class="menu-opcao-linha"><span>Avatar segue a câmera parado</span>
+        <span><input type="checkbox" data-menu-opcao-avatarSegueCameraParado aria-label="Avatar segue a câmera parado"> Ligado</span></label>
       <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
-        <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
+        <span><input type="checkbox" data-menu-opcao-fovDinamico checked aria-label="FOV dinâmico"> Ligado</span></label>
       <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
+    </div>
+    <div class="menu-creditos" id="menu-creditos" data-menu-creditos-painel role="region" aria-label="Créditos e licenças" tabindex="-1" hidden>
+      <h2>Créditos e licenças</h2>
+      <div data-menu-creditos-conteudo><p>Carregando créditos…</p></div>
     </div>
     <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
   </div>
   <div class="menu-arte" aria-hidden="true">
-    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false" aria-hidden="true">
       <defs>
         <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
@@ -245,17 +332,17 @@ window.__ALL_SAINTS_MENU_T0__ = performance.now();
     </svg>
   </div>
   </div>
-  <div id="app"></div><div id="loading" role="status" aria-live="polite">Carregando a cidade oficial…</div>
+  <div id="app"></div><div id="loading">Carregando a cidade oficial…</div>
   <div class="hud">
     <div class="brand">BAY OF ALL SAINTS <span>Rua Chile · teste urbano</span></div>
     <div id="status">Inicializando</div>
     <div class="actions"><button id="play">Jogar</button><button id="reset">Reiniciar · R</button><button id="overview">Ver circuito</button><button id="help-btn" aria-expanded="false" aria-controls="help-screen">Ajuda · H</button><button id="pause-btn" aria-expanded="false" aria-controls="pause-menu">Pausa · Esc</button></div>
-    <details id="details"><summary>Controles e objetivo · H</summary><p>Caminhe pelo passeio, espere o sinal de pedestres e atravesse a faixa. Observe os carros formando fila e saindo no verde.</p><p>C: câmera top-down/terceira/primeira pessoa · WASD: caminhar · mouse: olhar · setas: olhar sem mouse · Shift: correr · Espaço: pular · R: voltar ao início · Esc: soltar mouse.</p><p>O teste abrange Rua Chile, Ladeira da Praça, Rua da Ajuda e Rua das Vassouras. Sinais e travessia são adaptações provisórias de gameplay. Os limites da circulação acompanham as superfícies implementadas.</p><div id="world-stats"></div><div id="fps"></div></details>
-    <div id="runtime-hud" data-testid="runtime-hud" data-nivel="atencao" aria-live="polite">Estado do runtime
+    <div id="world-stats" hidden></div><div id="fps" hidden></div>
+    <div id="runtime-hud" data-testid="runtime-hud" data-nivel="atencao" role="region" aria-label="Estado do runtime (diagnóstico)">Estado do runtime
 carregando…</div>
-    <div id="objetivo-tutorial" data-testid="objetivo-tutorial" role="region" aria-label="Objetivo do corredor"><div data-objetivo-titulo>Objetivo · O liga/desliga</div><div data-objetivo-texto>carregando…</div><div class="objetivo-trilho"><span data-objetivo-barra></span></div><div data-objetivo-dica></div></div>
-    <div id="bussola-marcos" data-testid="bussola-marcos" role="img" aria-label="Bússola de marcos do corredor"><canvas width="360" height="48"></canvas><div data-bussola-rotulo>carregando…</div></div>
-    <div id="minimapa-corredor" data-testid="minimapa-corredor" role="img" aria-label="Minimapa da área do jogo"><div class="minimapa-titulo">Mapa · área do jogo <span>M liga/desliga</span></div><canvas width="180" height="180"></canvas><div data-minimapa-rotulo>carregando…</div></div>
+    <div id="objetivo-tutorial" data-testid="objetivo-tutorial" role="region" aria-label="Objetivo do corredor"><div data-objetivo-titulo>Objetivo · O liga/desliga</div><div data-objetivo-texto>carregando…</div><div class="objetivo-trilho" data-objetivo-trilho role="progressbar" aria-label="Progresso da missão" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-objetivo-barra></span></div><div data-objetivo-dica></div></div>
+    <div id="bussola-marcos" data-testid="bussola-marcos" role="img" aria-label="Bússola de marcos do corredor"><canvas width="360" height="48" aria-hidden="true"></canvas><div data-bussola-rotulo>carregando…</div></div>
+    <div id="minimapa-corredor" data-testid="minimapa-corredor" role="img" aria-label="Minimapa da área do jogo"><div class="minimapa-titulo">Mapa · área do jogo <span>M liga/desliga</span></div><canvas width="180" height="180" aria-hidden="true"></canvas><div data-minimapa-rotulo>carregando…</div></div>
     <div id="help-screen" data-testid="help-screen" data-open="false" hidden></div>
     <div id="pause-menu" data-testid="pause-menu" data-open="false" hidden></div>
     <div class="help">C câmera top-down/3ª/1ª pessoa · WASD mover · roda zoom · arrastar gira · R reiniciar · H ajuda · Esc pausa</div>

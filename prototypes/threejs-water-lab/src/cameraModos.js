@@ -4,6 +4,10 @@ import { criarEstadoFovPitch, passoFovPitch } from './cameraFovPitchCore.js';
 import { criarEstadoBob, passoBob, reiniciarBob } from './cameraBobCore.js';
 import { criarEstadoLean, passoLean, reiniciarLean } from './cameraLeanCore.js';
 import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from './cameraImpactoCore.js';
+import { MODOS, modoPorNome, deltaRodaPixels } from './cameraVocabulario.js';
+import { PARAMETROS_MIRA, criarEstadoOmbroMira, passoOmbroMira,
+  trocarOmbro as trocarOmbroCore, setLadoOmbro as setLadoOmbroCore,
+  pontoDeMira, snapshotOmbroMira, consultarRaycast } from './cameraMiraCore.js';
 
 // Modos de câmera do jogo: top-down (padrão atual), terceira pessoa (estilo
 // GTA, o modo final) e primeira pessoa. Este módulo não substitui o
@@ -19,12 +23,6 @@ import { criarEstadoImpacto, passoImpacto, reiniciarImpacto } from './cameraImpa
 // câmera atrás do jogador. Assim o "para frente" do UrbanPlayer (direção da
 // câmera projetada no plano) continua certo sem mexer nele.
 
-export const MODOS = Object.freeze(['top-down', 'terceira-pessoa', 'primeira-pessoa']);
-export const ALIASES = Object.freeze({
-  td: 'top-down', 'top-down': 'top-down', topdown: 'top-down',
-  tp: 'terceira-pessoa', '3p': 'terceira-pessoa', 'terceira-pessoa': 'terceira-pessoa',
-  fp: 'primeira-pessoa', '1p': 'primeira-pessoa', 'primeira-pessoa': 'primeira-pessoa',
-});
 export const PARAMETROS_TP = Object.freeze({
   distancia: 3.4,        // m atrás do ombro (a pé)
   distanciaMin: 1.8,
@@ -47,30 +45,128 @@ export const PARAMETROS_TP = Object.freeze({
   shakeColisao: true,    // shake proporcional ao impacto do veículo (cameraImpactoCore)
   fovFreio: true,        // FOV fecha leve ao frear forte dirigindo
   fovMaxTotal: 92,       // teto do FOV base do usuário + kick
+  // Ombro/mira (prep-19 19A): valores do núcleo puro, fonte única lá.
+  ombroMira: PARAMETROS_MIRA.ombroMira,
+  distanciaMira: PARAMETROS_MIRA.distanciaMira,
+  alturaPivoMira: PARAMETROS_MIRA.alturaPivoMira,
+  fovMiraDelta: PARAMETROS_MIRA.fovMiraDelta,
+  sensibilidadeMira: PARAMETROS_MIRA.sensibilidadeMira,
+  taxaTrocaOmbro: PARAMETROS_MIRA.taxaTrocaOmbro,
+  taxaMiraEntrada: PARAMETROS_MIRA.taxaMiraEntrada,
+  taxaMiraSaida: PARAMETROS_MIRA.taxaMiraSaida,
+  miraAtiva: PARAMETROS_MIRA.miraAtiva,
+  trocaOmbroAtiva: PARAMETROS_MIRA.trocaOmbroAtiva,
+  avatarSegueCameraParado: PARAMETROS_MIRA.avatarSegueCameraParado,
+  // Entrada própria (V + botão direito) ligada aqui dentro: sem ela a
+  // mira/ombro existiam só como API e nunca disparavam no jogo. Quem
+  // integrar entrada pelo main deve desligar isto (parametros) para
+  // não duplicar a troca de ombro.
+  entradaOmbroMira: true,
 });
-
-export function modoPorNome(nome, padrao = 'top-down') {
-  return ALIASES[String(nome ?? '').toLowerCase()] ?? padrao;
-}
 
 const suave = (t) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x); };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// Saneamento dos resolvers de colisão: finito não basta. Hit fora do
+// alcance pedido (raycast que devolve a parede de trás do mundo, ou
+// negativo) não é obstrução provada — antes o ombro/distância viravam
+// hit−margem e a câmera teleportava ~100 m (ou colapsava na âncora com
+// hit negativo); margem/parâmetro NaN punha NaN na posição. Coordenada
+// segue o teto de 50 km das redes/costa, altura 5 km (veiculoCore).
+const faixa = (v, padrao, lo, hi) => clamp(Number.isFinite(v) ? v : padrao, lo, hi);
+const coordCamera = (v, teto = 50000) =>
+  (Number.isFinite(v) && Math.abs(v) <= teto ? v : 0);
+const pontoCamera = (p) => [coordCamera(p?.[0]), coordCamera(p?.[1], 5000),
+  coordCamera(p?.[2])];
+const hitNoAlcance = (h, alcance) =>
+  (Number.isFinite(h) && h >= 0 && h <= alcance ? h : null);
+
+// Parametros de criacao validados na fronteira, como nos nucleos
+// irmaos (chase/bob/lean/mira): o spread cru deixava booleano
+// coagido ('false' de settings/URL) ligar efeito declarado
+// desligado — inclusive entradaOmbroMira, que registrava os
+// ouvintes de V/botao direito — e numero quebrado envenenava o
+// estado p/ sempre (transicaoS NaN punha a camera em NaN no blend
+// e nunca terminava a transicao; distanciaMin/Max NaN matava o
+// zoom; pitchMin/Max NaN gravava rotacao NaN; fovMiraDelta absurdo
+// estourava o piso do FOV). Faixas generosas sobre os valores
+// vigentes (as do resolver/mira); nao-finito cai no padrao, fora
+// da faixa satura, booleano so vale de verdade e chave inventada
+// nao entra — mesma regua do setParametros ao vivo.
+function parametrosValidosTP(parametros) {
+  const bruto = parametros && typeof parametros === 'object'
+    ? parametros : {};
+  const numero = (chave, lo, hi) =>
+    faixa(bruto[chave], PARAMETROS_TP[chave], lo, hi);
+  const booleano = (chave) => (typeof bruto[chave] === 'boolean'
+    ? bruto[chave] : PARAMETROS_TP[chave]);
+  const P = {
+    distancia: numero('distancia', 0, 100),
+    distanciaMin: numero('distanciaMin', 0, 100),
+    distanciaMax: numero('distanciaMax', 0, 100),
+    ombro: numero('ombro', -5, 5),
+    alturaPivo: numero('alturaPivo', 0, 10),
+    margem: numero('margem', 0, 2),
+    distanciaMinColisao: numero('distanciaMinColisao', 0, 100),
+    distanciaAvatar: numero('distanciaAvatar', 0, 100),
+    pitchMin: numero('pitchMin', -Math.PI, Math.PI),
+    pitchMax: numero('pitchMax', -Math.PI, Math.PI),
+    pitchInicial: numero('pitchInicial', -Math.PI, Math.PI),
+    transicaoS: numero('transicaoS', 0.01, 10),
+    fovMaxTotal: numero('fovMaxTotal', 30, 179),
+    ombroMira: numero('ombroMira', 0, 2),
+    distanciaMira: numero('distanciaMira', 0.3, 10),
+    alturaPivoMira: numero('alturaPivoMira', 0, 3),
+    fovMiraDelta: numero('fovMiraDelta', -30, 30),
+    sensibilidadeMira: numero('sensibilidadeMira', 0, 2),
+    taxaTrocaOmbro: numero('taxaTrocaOmbro', 0, 60),
+    taxaMiraEntrada: numero('taxaMiraEntrada', 0, 60),
+    taxaMiraSaida: numero('taxaMiraSaida', 0, 60),
+    ladoOmbro: bruto.ladoOmbro,
+  };
+  for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida',
+    'dipPouso', 'leanStrafe', 'dipVeiculo', 'shakeColisao',
+    'fovFreio', 'miraAtiva', 'trocaOmbroAtiva',
+    'avatarSegueCameraParado', 'entradaOmbroMira'])
+    P[chave] = booleano(chave);
+  if (P.distanciaMax < P.distanciaMin) P.distanciaMax = P.distanciaMin;
+  P.distancia = clamp(P.distancia, P.distanciaMin, P.distanciaMax);
+  if (P.pitchMax < P.pitchMin) P.pitchMax = P.pitchMin;
+  return P;
+}
 
 // Resolve a posição da câmera de terceira pessoa. `raycast(origem, direcao,
 // alcance)` devolve a distância até a primeira geometria sólida ou null; sem
 // ele a câmera não colide (testes e modo de depuração).
-export function resolverTerceiraPessoa({ alvo, yaw, pitch, distancia, ombro = PARAMETROS_TP.ombro,
-  alturaPivo = PARAMETROS_TP.alturaPivo, margem = PARAMETROS_TP.margem,
-  distanciaMinColisao = PARAMETROS_TP.distanciaMinColisao, raycast = null }) {
+export function resolverTerceiraPessoa(opcoes = {}) {
+  // Opções null (config/save) valem o padrão declarado que {} já
+  // produzia, sem TypeError opaco na desestruturação — mesma régua
+  // dos núcleos irmãos (chase/bob/lean/mira).
+  let { alvo, yaw, pitch, distancia, ombro = PARAMETROS_TP.ombro,
+    alturaPivo = PARAMETROS_TP.alturaPivo, margem = PARAMETROS_TP.margem,
+    distanciaMinColisao = PARAMETROS_TP.distanciaMinColisao,
+    raycast = null } = opcoes ?? {};
+  // Entrada não-finita/absurda (raycast/settings) cai no padrão/faixa,
+  // nunca em NaN nem a 1e308 m: posição assim some com a câmera e não
+  // se recupera sozinha. Faixas generosas sobre os valores vigentes
+  // (distância ≤7,5, ombro ≤0,75+extras, margem 0,28).
+  yaw = faixa(yaw, 0, -1e6, 1e6);
+  pitch = faixa(pitch, 0, -Math.PI, Math.PI);
+  distancia = faixa(distancia, PARAMETROS_TP.distancia, 0, 100);
+  ombro = faixa(ombro, 0, -5, 5);
+  alturaPivo = faixa(alturaPivo, PARAMETROS_TP.alturaPivo, 0, 10);
+  margem = faixa(margem, PARAMETROS_TP.margem, 0, 2);
+  distanciaMinColisao = faixa(distanciaMinColisao, 0, 0, 100);
   const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
   const direita = [cy, 0, -sy];
   const frente = [-sy * cp, sp, -cy * cp];
-  const cabeca = [alvo[0], alvo[1] + alturaPivo, alvo[2]];
+  const alvoSaneado = pontoCamera(alvo);
+  const cabeca = [alvoSaneado[0], alvoSaneado[1] + alturaPivo, alvoSaneado[2]];
   // 1) ombro: a câmera só desloca para o lado até onde há espaço livre
   let lado = ombro;
   if (raycast && ombro !== 0) {
     const sinal = Math.sign(ombro);
-    const hit = raycast(cabeca, [direita[0] * sinal, 0, direita[2] * sinal], Math.abs(ombro) + margem);
+    const alcance = Math.abs(ombro) + margem;
+    const hit = hitNoAlcance(consultarRaycast(raycast, cabeca, [direita[0] * sinal, 0, direita[2] * sinal], alcance), alcance);
     if (hit != null) lado = sinal * Math.max(0, hit - margem);
   }
   const pivo = [cabeca[0] + direita[0] * lado, cabeca[1], cabeca[2] + direita[2] * lado];
@@ -78,8 +174,9 @@ export function resolverTerceiraPessoa({ alvo, yaw, pitch, distancia, ombro = PA
   const atras = [-frente[0], -frente[1], -frente[2]];
   let d = distancia, colidiu = false;
   if (raycast) {
-    const hit = raycast(pivo, atras, distancia + margem);
-    if (hit != null) { d = Math.max(distanciaMinColisao, hit - Math.min(margem, hit * 0.5)); colidiu = d < distancia - 1e-6; }
+    const alcance = distancia + margem;
+    const hit = hitNoAlcance(consultarRaycast(raycast, pivo, atras, alcance), alcance);
+    if (hit != null) { d = Math.min(distancia, Math.max(distanciaMinColisao, hit - Math.min(margem, hit * 0.5))); colidiu = d < distancia - 1e-6; }
   }
   let pos = [pivo[0] + atras[0] * d, pivo[1] + atras[1] * d, pivo[2] + atras[2] * d];
   // 3) segurança: o segmento cabeça → câmera também precisa estar livre (canto
@@ -87,7 +184,8 @@ export function resolverTerceiraPessoa({ alvo, yaw, pitch, distancia, ombro = PA
   if (raycast) {
     const v = [pos[0] - cabeca[0], pos[1] - cabeca[1], pos[2] - cabeca[2]], L = Math.hypot(v[0], v[1], v[2]);
     if (L > 1e-6) {
-      const u = [v[0] / L, v[1] / L, v[2] / L], hit = raycast(cabeca, u, L + margem);
+      const u = [v[0] / L, v[1] / L, v[2] / L], alcance = L + margem;
+      const hit = hitNoAlcance(consultarRaycast(raycast, cabeca, u, alcance), alcance);
       if (hit != null && hit < L + Math.min(margem, hit * 0.5)) {
         const nl = Math.max(0, hit - Math.min(margem, hit * 0.5));
         pos = [cabeca[0] + u[0] * nl, cabeca[1] + u[1] * nl, cabeca[2] + u[2] * nl];
@@ -108,9 +206,130 @@ export function criarRaycastRapier(world, RAPIER, { ignorarCorpo = null } = {}) 
   };
 }
 
-export function criarCameraModos({ camera, topDown, avatar = null, raycast = null, domElement = null, parametros = {} } = {}) {
+// --- Colisão da câmera chase do veículo (onda 2, nº 10) ---
+// A chase entrega posição absoluta (cameraChase em veiculoCore.js: distância
+// horizontal + altura, com ré/dolly), então o reuso da câmera a pé é do
+// mecanismo, não do resolverTerceiraPessoa: mesmo contrato de raycast, mesma
+// margem, aproximação instantânea e retorno suave. Carros de tráfego têm
+// cuboid Rapier e encurtam a câmera como obstrução legítima (igual a pé);
+// o pulso de carro passando atrás é fundido pela espera antes de afastar.
+export const PARAMETROS_CHASE = Object.freeze({
+  margem: PARAMETROS_TP.margem,   // 0,28 m — mesma folga da câmera a pé
+  alturaAncora: 1.7,              // m acima da base do carro (teto ≈1,51 m)
+  distanciaMinima: 2.2,           // m; referencia da rampa de elevacao (nao e piso: parede colada encurta abaixo, sem penetrar)
+  elevacaoMax: 1.5,               // m extras de subida quando o encurtamento é forte
+  taxaRetorno: 5,                 // /s — mesmo afastamento suave da câmera a pé
+  esperaRetornoS: 0.2,            // s de espera antes de afastar (anti-pulso do tráfego)
+});
+
+// Posição a `distancia` da âncora ao longo da direção, mais a elevação de
+// encurtamento forte: zero enquanto resta mais da metade do segmento livre,
+// subindo contínuo até elevacaoMax quando a distância bate no mínimo (beco/
+// ré contra fachada: sobe por cima do teto em vez de enfiar na carroceria).
+export function posicaoSegmentoChase(opcoes = {}) {
+  let { ancora, direcao, distancia, distanciaDesejada,
+    distanciaMinima = PARAMETROS_CHASE.distanciaMinima,
+    elevacaoMax = PARAMETROS_CHASE.elevacaoMax } = opcoes ?? {}; // null = padrão
+  // Parâmetro/direção inválidos não podem pôr NaN/Infinity na posição:
+  // direção renormalizada escalando pelo maior componente (1e308
+  // estourava o hypot), distâncias/elevacao nas faixas declaradas.
+  ancora = pontoCamera(ancora);
+  const maior = Math.max(Math.abs(direcao?.[0]) || 0,
+    Math.abs(direcao?.[1]) || 0, Math.abs(direcao?.[2]) || 0);
+  const bruto = maior > 0
+    ? [direcao[0] / maior, direcao[1] / maior, direcao[2] / maior] : [0, 0, 0];
+  const norma = Math.hypot(bruto[0], bruto[1], bruto[2]);
+  direcao = norma > 0 ? bruto.map((c) => c / norma) : [0, 0, 0];
+  distancia = faixa(distancia, 0, 0, 1000);
+  distanciaDesejada = faixa(distanciaDesejada, distancia, 0, 1000);
+  distanciaMinima = faixa(distanciaMinima,
+    PARAMETROS_CHASE.distanciaMinima, 0, 1000);
+  elevacaoMax = faixa(elevacaoMax, PARAMETROS_CHASE.elevacaoMax, 0, 5);
+  const metade = distanciaDesejada * 0.5;
+  const denominador = Math.max(metade - distanciaMinima, 1e-6);
+  const elevacao = elevacaoMax * clamp((metade - distancia) / denominador, 0, 1);
+  return { pos: [ancora[0] + direcao[0] * distancia,
+      ancora[1] + direcao[1] * distancia + elevacao,
+      ancora[2] + direcao[2] * distancia],
+    elevacao };
+}
+
+// Encurta o segmento ancora→destino até a primeira obstrução menos a margem.
+// Sem raycast (null) devolve o destino intacto — fail-open declarado, igual
+// à câmera a pé; quem chama declara a ausência no snapshot.
+export function resolverSegmentoCamera(opcoes = {}) {
+  let { ancora, destino,
+    margem = PARAMETROS_CHASE.margem,
+    distanciaMinima = PARAMETROS_CHASE.distanciaMinima,
+    elevacaoMax = PARAMETROS_CHASE.elevacaoMax,
+    raycast = null } = opcoes ?? {}; // null = padrão
+  ancora = pontoCamera(ancora); destino = pontoCamera(destino);
+  margem = faixa(margem, PARAMETROS_CHASE.margem, 0, 2);
+  distanciaMinima = faixa(distanciaMinima,
+    PARAMETROS_CHASE.distanciaMinima, 0, 1000);
+  elevacaoMax = faixa(elevacaoMax, PARAMETROS_CHASE.elevacaoMax, 0, 5);
+  const v = [destino[0] - ancora[0], destino[1] - ancora[1], destino[2] - ancora[2]];
+  const L = Math.hypot(v[0], v[1], v[2]);
+  if (L < 1e-6) return { pos: destino.slice(), ancora: ancora.slice(), direcao: [0, 0, 0],
+    distancia: 0, distanciaDesejada: 0, colidiu: false, hit: null, elevacao: 0 };
+  const direcao = [v[0] / L, v[1] / L, v[2] / L];
+  let d = L, hit = null;
+  if (raycast) {
+    // Hit negativo ou além do alcance não é obstrução provada: antes
+    // o negativo colapsava a câmera na âncora declarando colisão.
+    hit = hitNoAlcance(consultarRaycast(raycast, ancora, direcao, L + margem), L + margem);
+    if (hit != null) {
+      // Nao-penetracao manda: d nunca passa de hit - margem, nem com a
+      // parede colada (hit < distanciaMinima encurta abaixo do minimo e
+      // a elevacao de posicaoSegmentoChase sobe por cima do teto).
+      // min(margem, hit·0,5): parede colada na ancora nao gera margem
+      // negativa. distanciaMinima NAO e piso de distancia: e so a
+      // referencia da rampa de elevacao.
+      d = Math.min(L, Math.max(0, hit - Math.min(margem, hit * 0.5)));
+    }
+  }
+  const { pos, elevacao } = posicaoSegmentoChase({ ancora, direcao, distancia: d,
+    distanciaDesejada: L, distanciaMinima, elevacaoMax });
+  return { pos, ancora: ancora.slice(), direcao, distancia: d, distanciaDesejada: L,
+    colidiu: d < L - 1e-6, hit, elevacao };
+}
+
+// Suavização da distância da chase (estado no chamador, como re/headingCam):
+// aproxima instantâneo (nunca atravessar), afasta suave após espera curta
+// (anti-pulso: carro passando atrás não faz a câmera respirar). Primeiro
+// quadro sem estado (distancia null) adota o alvo sem suavizar.
+export function passoDistanciaChase(estado, distanciaAlvo, dt, parametros = PARAMETROS_CHASE) {
+  // Estado/parâmetros envenenados não podem furar o anti-pulso nem
+  // gerar NaN: espera NaN comparava falso e afastava no mesmo quadro;
+  // taxa NaN punha distancia NaN no estado p/ sempre.
+  const alvo = faixa(distanciaAlvo, 0, 0, 1000);
+  const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+  if (!Number.isFinite(estado?.distancia)) return { distancia: alvo, espera: 0 };
+  const atual = clamp(estado.distancia, 0, 1000);
+  // alvo <= atual: aproxima já (ou mantém) e zera a espera — ela só conta
+  // com o caminho livre, senão o tempo encostado na parede "pagaria" a
+  // espera e o anti-pulso não fundiria passagens de tráfego
+  if (alvo <= atual) return { distancia: alvo, espera: 0 };
+  const esperaAnterior = Number.isFinite(estado?.espera) && estado.espera > 0
+    ? Math.min(estado.espera, 60) : 0;
+  const espera = esperaAnterior + passo;
+  const esperaRetornoS = faixa(parametros?.esperaRetornoS,
+    PARAMETROS_CHASE.esperaRetornoS, 0, 5);
+  if (espera <= esperaRetornoS) return { distancia: atual, espera };
+  const taxaRetorno = faixa(parametros?.taxaRetorno,
+    PARAMETROS_CHASE.taxaRetorno, 0, 60);
+  const distancia = Math.min(alvo,
+    atual + (alvo - atual) * (1 - Math.exp(-passo * taxaRetorno)));
+  return { distancia, espera };
+}
+
+export function criarCameraModos(opcoes = {}) {
+  // Opcoes/parametros null = padrao declarado, sem TypeError na
+  // desestruturacao nem na leitura do ladoOmbro salvo.
+  const { camera, topDown, avatar = null, raycast = null,
+    domElement = null, parametros = {} } = opcoes ?? {};
   if (!camera || !topDown) throw new Error('criarCameraModos exige camera e topDown (cameraTopDown.js)');
-  const P = { ...PARAMETROS_TP, ...parametros };
+  const P = parametrosValidosTP(parametros);
   const st = {
     modo: topDown.active ? 'top-down' : 'primeira-pessoa', distancia: P.distancia, distSuave: P.distancia, alvoSuave: null,
     blend: null, yawAjustado: 0, colidiu: false, ultimoResolvido: null, trocas: 0, chaseAuto: criarEstadoChaseAuto(), chase: null,
@@ -118,16 +337,101 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     bob: criarEstadoBob(), bobSnap: null,
     lean: criarEstadoLean(), leanSnap: null, veiculoOcupado: false,
     impacto: criarEstadoImpacto(), impactoSnap: null,
+    ombroMira: criarEstadoOmbroMira({ ladoOmbro: P.ladoOmbro ?? 1,
+      parametros: { ombro: P.ombro } }),
+    ombroMiraSaida: null, miraPressionado: false, pausado: false, disposed: false,
   };
+  const parametrosMira = () => ({ ombro: P.ombro, ombroMira: P.ombroMira,
+    distanciaMira: P.distanciaMira, alturaPivo: P.alturaPivo,
+    alturaPivoMira: P.alturaPivoMira, fovMiraDelta: P.fovMiraDelta,
+    sensibilidadeMira: P.sensibilidadeMira,
+    taxaTrocaOmbro: P.taxaTrocaOmbro, taxaMiraEntrada: P.taxaMiraEntrada,
+    taxaMiraSaida: P.taxaMiraSaida, miraAtiva: P.miraAtiva,
+    trocaOmbroAtiva: P.trocaOmbroAtiva,
+    avatarSegueCameraParado: P.avatarSegueCameraParado });
+  // Passo ombro/mira fora da 3ª a pé: contexto inválido cancela a mira
+  // (fail-closed) e o ombro suave continua assentando no lado ativo.
+  function passoOmbroMiraFora(dt, modoAgua) {
+    st.ombroMiraSaida = passoOmbroMira(st.ombroMira, { dt,
+      pressionado: false, distanciaBase: st.distancia,
+      contexto: { modo: st.modo, veiculoOcupado: st.veiculoOcupado,
+        modoAgua, pausado: false, pointerLock: false },
+      parametros: parametrosMira() });
+    return st.ombroMiraSaida;
+  }
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
   const toArr = (t) => (Array.isArray(t) ? t : [t.x, t.y, t.z]);
 
-  // roda do mouse = zoom da 3ª pessoa (no top-down o cameraTopDown.js já trata)
-  domElement?.addEventListener('wheel', (e) => {
-    if (st.modo !== 'terceira-pessoa') return;
-    e.preventDefault(); st.distancia = clamp(st.distancia * Math.exp(e.deltaY * 0.0011), P.distanciaMin, P.distanciaMax);
+  const ouvintes = [];
+  const ouvir = (alvo, tipo, fn, opcoes) => {
+    alvo?.addEventListener?.(tipo, fn, opcoes);
+    if (alvo?.addEventListener) ouvintes.push([alvo, tipo, fn, opcoes]);
+  };
+  // UI modal aberta bloqueia a entrada da câmera. st.pausado sozinho
+  // não basta: no loop real o animate retorna com pausa/ajuda/menu
+  // abertos e o update nunca é chamado com pausado:true — o V (keydown
+  // global, atravessa o overlay) trocava o ombro atrás da pausa, sem
+  // salvar (desync). O `hidden` dos overlays é a SSOT da UI; sem
+  // overlay no documento (lab/teste) vale só o st.pausado declarado.
+  const uiAberta = () => {
+    if (st.pausado) return true;
+    const doc = domElement?.ownerDocument;
+    if (!doc?.querySelector) return false;
+    try {
+      return ['#pause-menu', '#help-screen', '#tela-inicio'].some((s) => {
+        const el = doc.querySelector(s);
+        return el != null && el.hidden !== true;
+      });
+    } catch { return false; }
+  };
+  // roda do mouse = zoom da 3ª pessoa (no top-down o cameraTopDown.js já trata);
+  // pausado/menu/ajuda não zoomam atrás da UI
+  // dispose terminal: handler ja enfileirado e update/set tardios nao
+  // zoomam, trocam ombro/modo nem movem a camera pela instancia morta.
+  ouvir(domElement, 'wheel', (e) => {
+    // deltaMode normalizado (SSOT cameraVocabulario): Firefox manda
+    // linhas, nao pixels — cru, o zoom morria fora do Chrome.
+    const delta = deltaRodaPixels(e.deltaY, e.deltaMode);
+    if (st.disposed || st.modo !== 'terceira-pessoa' || uiAberta()
+      || delta == null) return;
+    e.preventDefault(); st.distancia = clamp(st.distancia * Math.exp(delta * 0.0011), P.distanciaMin, P.distanciaMax);
   }, { passive: false });
+
+  // Entrada ombro/mira (19A): V troca o ombro, segurar o botão direito
+  // mira — só em terceira pessoa a pé (o núcleo valida o resto e
+  // cancela fail-closed sem pointer lock/pausa/água). Blur e soltar
+  // fora da janela limpam o botão: mira nunca fica presa. O menu de
+  // contexto só é suprimido na 3ª pessoa, onde o botão é da mira.
+  if (P.entradaOmbroMira && domElement?.addEventListener) {
+    ouvir(domElement, 'mousedown', (e) => {
+      if (!st.disposed && e.button === 2 && st.modo === 'terceira-pessoa' && !uiAberta()) st.miraPressionado = true;
+    });
+    ouvir(domElement, 'contextmenu', (e) => {
+      if (!st.disposed && st.modo === 'terceira-pessoa' && !uiAberta()) e.preventDefault();
+    });
+    ouvir(globalThis, 'mouseup', (e) => {
+      if (e.button === 2) st.miraPressionado = false;
+    });
+    ouvir(globalThis, 'blur', () => { st.miraPressionado = false; });
+    // Trocar de aba nao dispara blur e o mouseup de fora nunca chega:
+    // sem limpar na visibilidade, voltar p/ a aba encontrava a mira
+    // presa no botao ja solto (mesma regra do jogador/veiculo).
+    ouvir(domElement.ownerDocument ?? globalThis.document,
+      'visibilitychange', () => { st.miraPressionado = false; });
+    ouvir(globalThis, 'keydown', (e) => {
+      // Pausado/menu/ajuda: V não troca às escondidas (a persistência
+      // do main também está bloqueada aí — trocaria sem salvar).
+      if (st.disposed || e.code !== 'KeyV' || e.repeat || e.metaKey || e.ctrlKey || e.altKey
+        || uiAberta()) return;
+      trocarOmbroCore(st.ombroMira,
+        { modo: st.modo, veiculoOcupado: st.veiculoOcupado }, parametrosMira());
+    });
+  }
+  // Pointer lock real quando o chamador não declara: o elemento da
+  // cena é o mesmo que o PointerLockControls trava no main.
+  const pointerLockReal = () =>
+    domElement?.ownerDocument?.pointerLockElement === domElement;
 
   function orientacaoDaCamera() { euler.setFromQuaternion(camera.quaternion, 'YXZ'); return { yaw: euler.y, pitch: euler.x }; }
   function aplicarOrientacao(yaw, pitch, roll = 0) { camera.rotation.order = 'YXZ'; camera.rotation.set(pitch, yaw, roll); }
@@ -211,12 +515,15 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   }
 
   function atualizarFovPitch(dt, alvo, contexto) {
-    const snap = passoFovPitch(st.fovPitch, { alvo, dt, contexto });
+    const fatorMira = contexto === 'pe' ? (st.ombroMiraSaida?.fatorMira ?? 0) : 0;
+    const snap = passoFovPitch(st.fovPitch, { alvo, dt, contexto,
+      fatorMira, fovMiraDelta: P.fovMiraDelta });
     if (st.fovBase == null || Math.abs(camera.fov - st.fovAplicado) > 0.05) st.fovBase = camera.fov;
     const kick = P.fovKick ? Math.min(snap.fovExtra, Math.max(0, P.fovMaxTotal - st.fovBase)) : 0;
     // frear forte fecha o FOV sobre o kick (líquido), com piso base-4,5
     const freio = P.fovFreio && contexto === 'veiculo' ? (st.impactoSnap?.fovFreio ?? 0) : 0;
-    const extraEfetivo = Math.max(-4.5, kick + freio);
+    // Piso do freio (−4,5) não pode cortar o delta da mira (−12×blend).
+    const extraEfetivo = Math.max(-4.5 + P.fovMiraDelta * fatorMira, kick + freio);
     const fovAlvo = st.fovBase + extraEfetivo;
     if (Math.abs(fovAlvo - camera.fov) > 0.01) { camera.fov = fovAlvo; camera.updateProjectionMatrix(); }
     st.fovAplicado = camera.fov;
@@ -225,6 +532,7 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   }
 
   function ir(destino, alvo) {
+    if (st.disposed) return st.modo;
     const novo = modoPorNome(destino, null);
     if (!novo || !MODOS.includes(novo)) throw new Error(`modo de câmera desconhecido: ${destino}`);
     if (novo === st.modo) return st.modo;
@@ -264,12 +572,33 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   }
 
   function alvoSuavizado(alvo, dt) {
-    if (!st.alvoSuave || st.blend) { st.alvoSuave = alvo.slice(); return st.alvoSuave; }
+    // Quadro inválido não amostra: dt/alvo NaN ou Y absurdo (1e308)
+    // envenenava alvoSuave[1] p/ sempre (lerp com NaN é NaN) e a
+    // câmera da 3ª pessoa caía p/ o pivô no chão (y≈1,6) sem
+    // recuperar nos quadros válidos seguintes — mesma régua do
+    // alvoFinito do top-down (coord 50 km, altura 5 km).
+    const passo = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+    const alvoOk = Number.isFinite(alvo?.[0]) && Math.abs(alvo[0]) <= 50000
+      && Number.isFinite(alvo?.[1]) && Math.abs(alvo[1]) <= 5000
+      && Number.isFinite(alvo?.[2]) && Math.abs(alvo[2]) <= 50000;
+    const anteriorOk = Array.isArray(st.alvoSuave)
+      && Number.isFinite(st.alvoSuave[0]) && Math.abs(st.alvoSuave[0]) <= 50000
+      && Number.isFinite(st.alvoSuave[1]) && Math.abs(st.alvoSuave[1]) <= 5000
+      && Number.isFinite(st.alvoSuave[2]) && Math.abs(st.alvoSuave[2]) <= 50000;
+    if (!alvoOk) {
+      if (!anteriorOk) st.alvoSuave = pontoCamera(alvo);
+      return st.alvoSuave;
+    }
+    if (!anteriorOk || st.blend) {
+      st.alvoSuave = [alvo[0], alvo[1], alvo[2]];
+      return st.alvoSuave;
+    }
     // XZ cola no jogador (sem atraso: a câmera nunca fica atrás de uma quina que
     // o jogador já passou); só o Y é suavizado, para o autostep de 0,24 m e as
     // escadas não sacudirem a imagem
     st.alvoSuave[0] = alvo[0]; st.alvoSuave[2] = alvo[2];
-    st.alvoSuave[1] += (alvo[1] - st.alvoSuave[1]) * (1 - Math.exp(-dt * 9));
+    st.alvoSuave[1] += (alvo[1] - st.alvoSuave[1])
+      * (1 - Math.exp(-Math.max(passo, 0.001) * 9));
     return st.alvoSuave;
   }
 
@@ -277,7 +606,26 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
   // pessoa); false = primeira pessoa/veículo: quem chama sincroniza como antes.
   function update(dt, alvo, { veiculoOcupado = false, posAvatar = null,
     batidaRecebida = null, batidaRecebidaPedestre = null,
-    modoAgua = null } = {}) {
+    modoAgua = null, miraPressionado = null, pointerLock = null,
+    pausado = false, avatarOpcoes = null } = {}) {
+    if (st.disposed) return false;
+    // dt quebrado não amostra: NaN envenenava alvoSuave/distSuave/
+    // blend da 3ª pessoa p/ sempre (câmera no chão sem volta);
+    // negativo rebobinava a transição. Mesma faixa dos núcleos
+    // (0..0,25 s), que já clampam o dt que recebem daqui.
+    dt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.25);
+    // Booleano coagido ('false' de settings/URL) invertia o contexto:
+    // veiculoOcupado:'false' caia no ramo veiculo (avatar some, update
+    // devolve false) e miraPressionado:'false' mirava sozinho. So
+    // booleano de verdade liga, igual ao nucleo de mira.
+    veiculoOcupado = veiculoOcupado === true;
+    pausado = pausado === true;
+    st.pausado = pausado;
+    if (miraPressionado != null) st.miraPressionado = miraPressionado === true;
+    if (pointerLock != null) pointerLock = pointerLock === true;
+    // Sem declaração do chamador, vale o lock real do elemento (pausa/
+    // ajuda soltam o mouse no main ⇒ mira cancela sozinha).
+    if (pointerLock == null) pointerLock = pointerLockReal();
     const a = toArr(alvo), pa = posAvatar ? toArr(posAvatar) : a;
     // modo do runtime da água (main passa waterRuntime.mode):
     // BARCO/NADANDO/MERGULHO viram contexto do núcleo de impacto;
@@ -289,7 +637,11 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
       atualizarFovPitch(dt, a, 'neutro'); atualizarBob(dt, a, 'neutro');
       atualizarLean(dt, a, topDown.snapshot().yaw, 'neutro', veiculoOcupado);
       st.pitchExtraAplicado = 0;
-      topDown.update(dt, a); avatar?.update(pa, !veiculoOcupado, dt); return true;
+      passoOmbroMiraFora(dt, modoAgua);
+      topDown.update(dt, a);
+      avatar?.update(pa, !veiculoOcupado, dt,
+        { ...(avatarOpcoes ?? {}), modoAgua, miraBlend: 0 });
+      return true;
     }
     if (st.modo === 'primeira-pessoa' || veiculoOcupado) {
       atualizarImpacto(dt, a, veiculoOcupado ? 'veiculo' : contextoAgua,
@@ -318,7 +670,9 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
           snapBob.roll + snapLean.roll + shake.roll);
         st.pitchExtraAplicado = pitchEfetivo - pitchBase;
       }
-      avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt);
+      passoOmbroMiraFora(dt, modoAgua);
+      avatar?.update(pa, st.modo === 'terceira-pessoa' && !veiculoOcupado, dt,
+        { ...(avatarOpcoes ?? {}), modoAgua, miraBlend: 0 });
       if (st.blend && (st.modo === 'primeira-pessoa' || veiculoOcupado)) st.blend = null;
       return false;
     }
@@ -330,25 +684,48 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     const pitch = clamp(pitchBase, P.pitchMin, P.pitchMax);
     atualizarImpacto(dt, a, contextoAgua,
       contextoAgua === 'ape' ? batidaRecebidaPedestre : null);
-    const snapFov = atualizarFovPitch(dt, a, 'pe');
     atualizarBob(dt, a, 'neutro');
     const snapLean = atualizarLean(dt, a, ori.yaw, 'terceira', false);
+    // Ombro/mira (19A): extras espelham com o lado; distância manual e
+    // zoom salvo nunca são escritos pela mira (só o alvo composto muda).
+    const distManualBase = Math.min(P.distanciaMax,
+      st.distancia * (st.chase?.fatorZoom ?? 1));
+    st.ombroMiraSaida = passoOmbroMira(st.ombroMira, { dt,
+      pressionado: st.miraPressionado, distanciaBase: distManualBase,
+      extras: (st.chase?.ombroExtra ?? 0) + snapLean.ombroExtra,
+      contexto: { modo: st.modo, veiculoOcupado: false, modoAgua,
+        pausado, pointerLock },
+      parametros: parametrosMira() });
+    const snapFov = atualizarFovPitch(dt, a, 'pe');
     const pitchEfetivo = st.blend ? pitch
       : clamp(pitch + (P.pitchLadeira ? snapFov.pitchExtra : 0), P.pitchMin - 0.07, P.pitchMax + 0.07);
     const centro = alvoSuavizado(a, Math.max(dt, 0.001));
     // zoom auto correndo + antecipação lateral em curva (cameraChaseCore):
     // fator temporário sobre a distância manual, que nunca é escrita aqui
     st.chase = passoChaseAuto(st.chaseAuto, { alvo: a, yaw: ori.yaw, dt });
+    // Recompõe com o chase deste quadro (o passo acima usou o anterior
+    // só para o blend/FOV; ombro/distância finais são deste quadro).
     const distManual = Math.min(P.distanciaMax, st.distancia * st.chase.fatorZoom);
-    const ombroEfetivo = P.ombro + st.chase.ombroExtra + snapLean.ombroExtra;
+    const saidaMira = passoOmbroMira(st.ombroMira, { dt: 0,
+      pressionado: st.miraPressionado, distanciaBase: distManual,
+      extras: st.chase.ombroExtra + snapLean.ombroExtra,
+      contexto: { modo: st.modo, veiculoOcupado: false, modoAgua,
+        pausado, pointerLock },
+      parametros: parametrosMira() });
+    st.ombroMiraSaida = saidaMira;
+    const ombroEfetivo = saidaMira.ombroEfetivo;
+    const distAlvoComposta = saidaMira.distanciaAlvo;
     const r = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: st.distSuave, raycast,
-      ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
+      ombro: ombroEfetivo, alturaPivo: saidaMira.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
     // aproxima instantâneo (nunca atravessar), afasta suave
-    const alvoDist = Math.min(distManual, r.colidiu ? r.distancia : distManual);
+    if (!Number.isFinite(st.distSuave)) {
+      st.distSuave = faixa(st.distancia, PARAMETROS_TP.distancia, 0, 100);
+    }
+    const alvoDist = Math.min(distAlvoComposta, r.colidiu ? r.distancia : distAlvoComposta);
     if (alvoDist < st.distSuave) st.distSuave = alvoDist;
     else st.distSuave += (alvoDist - st.distSuave) * (1 - Math.exp(-dt * 5));
-    const final = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: Math.min(st.distSuave, distManual), raycast,
-      ombro: ombroEfetivo, alturaPivo: P.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
+    const final = resolverTerceiraPessoa({ alvo: centro, yaw: ori.yaw, pitch: pitchEfetivo, distancia: Math.min(st.distSuave, distAlvoComposta), raycast,
+      ombro: ombroEfetivo, alturaPivo: saidaMira.alturaPivo, margem: P.margem, distanciaMinColisao: P.distanciaMinColisao });
     st.colidiu = final.colidiu; st.ultimoResolvido = final;
     // shake de batida a pe (r16) na 3a: tranco na posicao (quem
     // posiciona e este modulo; o main nao soma deslocamento aqui)
@@ -375,12 +752,23 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         snapLean.roll + shake3.roll);
       st.pitchExtraAplicado = pitchEfetivo + shake3.pitch - pitch;
     }
-    avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt);
+    avatar?.update(pa, final.ate_cabeca > P.distanciaAvatar, dt,
+      { ...(avatarOpcoes ?? {}), modoAgua,
+        miraBlend: saidaMira.miraBlend, yawCamera: ori.yaw,
+        avatarSegueCameraParado: P.avatarSegueCameraParado });
     return true;
   }
 
   return {
     update,
+    dispose() {
+      if (st.disposed) return; st.disposed = true;
+      for (const [alvo, tipo, fn, opcoes] of ouvintes) {
+        alvo.removeEventListener?.(tipo, fn, opcoes);
+      }
+      ouvintes.length = 0;
+      st.miraPressionado = false;
+    },
     set: (modo, alvo) => ir(modo, alvo),
     cycle: (alvo) => ir(MODOS[(MODOS.indexOf(st.modo) + 1) % MODOS.length], alvo),
     get mode() { return st.modo; },
@@ -421,34 +809,79 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
     // chama logo após vehicle.syncCamera(dt). Sem trauma é no-op
     // exato; no top-down o contexto neutro nunca gera trauma.
     aplicarShakeVeiculo() {
+      if (st.disposed) return;
       const { yaw } = orientacaoDaCamera();
       const shake = decomposicaoShake(yaw);
       if (!shake.pitch && !shake.roll) return;
       camera.rotateX(shake.pitch);
       camera.rotateZ(shake.roll);
     },
-    zoom(delta) { st.distancia = clamp(st.distancia * Math.exp(delta), P.distanciaMin, P.distanciaMax); return st.distancia; },
-    setDistancia(v) { st.distancia = clamp(v, P.distanciaMin, P.distanciaMax); st.distSuave = Math.min(st.distSuave, st.distancia); },
+    // Ombro/mira (19A): entrada V/botão direito é deste módulo
+    // (entradaOmbroMira); o elemento do retículo tem dono único no
+    // main (gateia menu/pausa/overview) e lê reticuloVisivel daqui —
+    // este módulo não escreve no DOM do retículo.
+    trocarOmbro() {
+      if (st.disposed) return st.ombroMira.ladoOmbro;
+      return trocarOmbroCore(st.ombroMira,
+        { modo: st.modo, veiculoOcupado: st.veiculoOcupado },
+        parametrosMira());
+    },
+    setLadoOmbro(lado) {
+      if (st.disposed) return st.ombroMira.ladoOmbro;
+      return setLadoOmbroCore(st.ombroMira, lado, parametrosMira());
+    },
+    setMiraPressionado(pressionado) {
+      if (st.disposed) return st.miraPressionado;
+      st.miraPressionado = pressionado === true;
+      return st.miraPressionado;
+    },
+    get ladoOmbro() { return st.ombroMira.ladoOmbro; },
+    get miraBlend() { return st.ombroMira.miraBlend; },
+    get reticuloVisivel() { return st.ombroMiraSaida?.reticuloVisivel ?? false; },
+    get fatorSensibilidadeMira() {
+      return st.ombroMiraSaida?.fatorSensibilidade ?? 1;
+    },
+    // Zoom/distância não-finitos não amostram: NaN gravado aqui
+    // matava o zoom p/ sempre (clamp/exp com NaN são NaN) e o
+    // snapshot declarava distancia NaN com a câmera no lugar.
+    zoom(delta) {
+      if (st.disposed || !Number.isFinite(delta)) return st.distancia;
+      st.distancia = clamp(faixa(st.distancia, PARAMETROS_TP.distancia, 0, 100)
+        * Math.exp(delta), P.distanciaMin, P.distanciaMax);
+      return st.distancia;
+    },
+    setDistancia(v) {
+      if (st.disposed || !Number.isFinite(v)) return;
+      st.distancia = clamp(v, P.distanciaMin, P.distanciaMax);
+      st.distSuave = Math.min(faixa(st.distSuave, st.distancia, 0, 100),
+        st.distancia);
+    },
     // Rodada 5 da tela de início: opções do menu inicial/pausa ligam e
     // desligam os efeitos de movimento ao vivo, sem recriar a câmera.
     // Só chaves booleanas conhecidas de PARAMETROS_TP entram; o resto é
     // ignorado (nunca inventa parâmetro). Desligar decai neutro pelos
     // próprios núcleos (bob/lean/shake), sem salto.
     setParametros(parcial = {}) {
-      for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida', 'dipPouso',
-        'leanStrafe', 'dipVeiculo', 'shakeColisao', 'fovFreio']) {
+      if (!st.disposed) for (const chave of ['fovKick', 'pitchLadeira', 'bobCorrida', 'dipPouso',
+        'leanStrafe', 'dipVeiculo', 'shakeColisao', 'fovFreio',
+        'miraAtiva', 'trocaOmbroAtiva', 'avatarSegueCameraParado']) {
         if (typeof parcial?.[chave] === 'boolean') P[chave] = parcial[chave];
       }
       return { fovKick: P.fovKick, pitchLadeira: P.pitchLadeira,
         bobCorrida: P.bobCorrida, dipPouso: P.dipPouso,
         leanStrafe: P.leanStrafe, dipVeiculo: P.dipVeiculo,
-        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio };
+        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio,
+        miraAtiva: P.miraAtiva, trocaOmbroAtiva: P.trocaOmbroAtiva,
+        avatarSegueCameraParado: P.avatarSegueCameraParado };
     },
     snapshot: () => ({ mode: st.modo, active: st.modo === 'top-down', trocas: st.trocas,
       parametros: { fovKick: P.fovKick, pitchLadeira: P.pitchLadeira,
         bobCorrida: P.bobCorrida, dipPouso: P.dipPouso,
         leanStrafe: P.leanStrafe, dipVeiculo: P.dipVeiculo,
-        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio }, distancia: Math.round(st.distancia * 100) / 100,
+        shakeColisao: P.shakeColisao, fovFreio: P.fovFreio,
+        miraAtiva: P.miraAtiva, trocaOmbroAtiva: P.trocaOmbroAtiva,
+        avatarSegueCameraParado: P.avatarSegueCameraParado },
+      distancia: Math.round(st.distancia * 100) / 100,
       distanciaEfetiva: Math.round((st.ultimoResolvido?.ate_cabeca ?? st.distSuave) * 100) / 100, colidiu: st.colidiu, yawAjustadoGraus: Math.round(st.yawAjustado * 57.2958), emTransicao: Boolean(st.blend),
       chase: st.chase ? { fatorZoom: Math.round(st.chase.fatorZoom * 1000) / 1000,
         ombroExtra: Math.round(st.chase.ombroExtra * 1000) / 1000,
@@ -498,6 +931,16 @@ export function criarCameraModos({ camera, topDown, avatar = null, raycast = nul
         dipVeiculo: Math.round(st.leanSnap.dipVeiculo * 1000) / 1000,
         transicoes: st.leanSnap.transicoes,
         ultimoEvento: st.leanSnap.ultimoEvento } : null,
+      ...(() => {
+        const saida = st.ombroMiraSaida ?? passoOmbroMira(st.ombroMira,
+          { dt: 0, distanciaBase: st.distancia, parametros: parametrosMira() });
+        let ponto = null;
+        if (saida.miraAtiva && st.ultimoResolvido) {
+          ponto = pontoDeMira(camera.position.toArray(),
+            st.ultimoResolvido.frente, raycast);
+        }
+        return snapshotOmbroMira(st.ombroMira, saida, ponto);
+      })(),
       topDown: topDown.snapshot() }),
   };
 }

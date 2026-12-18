@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import {criarVeiculo,podeEntrar,entrar,sair,passoVeiculo,cameraChase,resetVeiculo} from './veiculoCore.js';
+import RAPIER from '../vendor/rapier3d-compat/rapier.es.js';
+import {criarVeiculo,podeEntrar,entrar as entrarCore,sair as sairCore,pontoSaidaVeiculo,segmentoCruzaObstaculo,DELTA_Y_ENTRADA_MAX_M,passoVeiculo,cameraChase,resetVeiculo,VEICULO_LIMITES} from './veiculoCore.js';
+import {PARAMETROS_COLISAO_VEICULO,indexarObstaculos,contatosEnvelope,resolverContatosEnvelope,subpassosColisao,identidadeCarroIA} from './veiculoColisaoCore.js';
 import {criarEstadoFovPitch,passoFovPitch,reiniciarFovPitch} from './cameraFovPitchCore.js';
+import {criarRaycastRapier,resolverSegmentoCamera,posicaoSegmentoChase,passoDistanciaChase,PARAMETROS_CHASE} from './cameraModos.js';
+import {criarDetectorAtropelamento,passoDetectorAtropelamento,snapshotDetectorAtropelamento,contatoCarroPedestre} from './batidaPedestreCore.js';
+import {apoiarVeiculo,suavizarGrounding} from './veiculoGroundingCore.js';
+import {normalizarRumo} from './avatarAnimCore.js';
 
 // Veículo dirigível mínimo do slice urbano (experimental, opt-in ?vehicle=1).
 // Spawn vindo do dado: road-network.json (spawns.vehicle, gerado pelo
@@ -14,19 +20,42 @@ import {criarEstadoFovPitch,passoFovPitch,reiniciarFovPitch} from './cameraFovPi
 // 5,2 m cobre o spawn sem inventar posição; entrar continua exigindo
 // carro parado e desocupado (podeEntrar).
 export const RAIO_ENTRAR_VEICULO=5.2;
-export function createDrivableVehicle(scene,{config,simulation,player,camera,controls,dimensions,sampleGround,trafficEnabled=false,roadNetwork=null}) {
+export function createDrivableVehicle(scene,{config,simulation,player,camera,controls,dimensions,sampleGround,trafficEnabled=false,roadNetwork=null,podeInteragir=null}) {
+  // Guarda de interacao (V3): dono do estado de UI e o main (menu/pausa/
+  // ajuda/overview/top-down/nadando) — o adaptador so consulta o callback
+  // injetado. Sem injecao = fail-closed: E nao entra/sai atras do menu
+  // nem nadando (E e 'subir' na agua). definirPodeInteragir permite ao
+  // main ligar depois que helpOpen/pauseOpen/overview existem.
+  let podeInteragirFn=typeof podeInteragir==='function'?podeInteragir:null;
+  // Dispose terminal (HMR/recriacao): sem ele os listeners anonimos e a
+  // mesh sobreviviam a instancia — cada hot-reload empilhava um carro
+  // fantasma ouvindo E/WASD e chamando placePlayer/controls.unlock da
+  // instancia velha. dispose() remove listeners/mesh e toda entrada
+  // publica vira no-op declarado depois dele.
+  let disposed=false;
+  const interacaoPermitida=()=>{if(disposed)return false;try{return podeInteragirFn?podeInteragirFn()===true:false;}catch{return false;}};
+  function definirPodeInteragir(fn){podeInteragirFn=typeof fn==='function'?fn:null;return interacaoPermitida();}
+  // Sampler que lanca (setor malformado) ou nao-funcao = sem chao
+  // provado (null), mesma semantica que passoVeiculo/apoiarVeiculo ja
+  // aplicam: spawn cai no Y do dado/rota, saida no Y do carro e
+  // restore no fallback declarado — antes os tres lancavam e
+  // derrubavam criacao/saida/restore com excecao opaca.
+  const amostrarChao=(x,z)=>{
+    try{return typeof sampleGround==='function'?sampleGround(x,z):null;}
+    catch{return null;}
+  };
   const route=simulation.routes.find(r=>r.id==='chile')||simulation.routes[0];
   const dado=roadNetwork?.resumo?.loaded?roadNetwork.resumo.vehicleSpawn:null;
   let spawn,spawnSource,spawnEdge=null,spawnLane=null;
   if(dado) {
-    const groundY=sampleGround(dado.position[0],dado.position[2]);
+    const groundY=amostrarChao(dado.position[0],dado.position[2]);
     spawn=[dado.position[0],groundY??dado.position[1],dado.position[2],dado.heading];
     spawnSource='road-network';spawnEdge=dado.edge_id;spawnLane=dado.lane_id;
   } else {
     const projection=route.project(config.spawn);
     const at=route.at(projection.s);
     const heading=Math.atan2(at.direction[0],at.direction[2]);
-    const groundY=sampleGround(at.p[0],at.p[2]);
+    const groundY=amostrarChao(at.p[0],at.p[2]);
     spawn=[at.p[0],groundY??at.p[1],at.p[2],heading];
     spawnSource='projecao-rota-chile';
   }
@@ -43,13 +72,27 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   cabin.position.set(0,altura*.82,-comprimento*.04);mesh.add(cabin);
   const wheelGeometry=new THREE.CylinderGeometry(.34,.34,.24,12);wheelGeometry.rotateZ(Math.PI/2);
   const wheelMaterial=new THREE.MeshStandardMaterial({color:0x17191c,roughness:.9});
-  const wheels=[];
+  const wheels=[],rodasDianteiras=[];
   for(const [x,z] of [[-1,1],[1,1],[-1,-1],[1,-1]]) {
     const wheel=new THREE.Mesh(wheelGeometry,wheelMaterial);
-    wheel.position.set(x*(largura/2-.05),.34,z*(comprimento/2-.85));mesh.add(wheel);wheels.push(wheel);
+    wheel.rotation.order='YXZ';
+    wheel.position.set(x*(largura/2-.05),.34,z*(state.config.distanciaEixos/2));
+    mesh.add(wheel);wheels.push(wheel);
+    if(z>0)rodasDianteiras.push(wheel);
   }
   scene.add(mesh);
 
+  // Colisão da câmera chase (onda 2, nº 10): mesmo raycast Rapier da câmera
+  // a pé, construído aqui a partir de player.physics para não exigir fiação
+  // nova no main.js. ignorarCorpo é obrigatório: a cápsula do jogador fica
+  // no centro do carro, onde nasce o raio. Sem física (teste isolado/lab),
+  // fail-open declarado no snapshot (chase.colisao.raycast='ausente') e a
+  // chase volta ao comportamento sem colisão — nunca silêncio.
+  const raycastChase=player?.physics?.world
+    ?criarRaycastRapier(player.physics.world,RAPIER,{ignorarCorpo:player.physics.body})
+    :null;
+  const colisaoChaseInicial=()=>({raycast:raycastChase?'rapier':'ausente',distanciaDesejada:null,distanciaEfetiva:null,colidiu:false,hit:null,elevacao:0});
+  let estadoDistanciaChase={distancia:null,espera:0},colisaoChase=colisaoChaseInicial();
   const keys=new Set();let lastBlock=null,collisions=0,distance=0;
   // Batida recebida (r15): overlap NOVO com carro IA enquanto o
   // jogador esta parado/devagar (<3 m/s, limiar do impacto proprio
@@ -58,9 +101,103 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
   // overlap persistente nao repete; saiu e voltou, repete. O nucleo
   // ainda tem cooldown/limiar proprios. Fila de 1 (o mais recente).
   let overlapIaAntes=new Set(),batidaPendente=null,batidasRecebidas=0,ultimaBatida=null;
+  // Contatos ja contados (id -> [x,z] do incremento): segurar W contra a
+  // parede oscila entre passo permitido (fora) e bloqueado (dentro) a
+  // centimetros do mesmo ponto — sem histerese espacial o contador
+  // recontaria a cada oscilacao. Recount so apos afastar >2 m do ponto.
+  let bloqueiosContados=new Map();
+  // Envelope de colisao (prep-14 fatia A): OBB real do carro contra
+  // AABBs de obstaculo e OBBs dos carros de IA, com deslizamento em
+  // raspagem e parada em impacto (veiculoColisaoCore). Substitui o
+  // ponto central c/ encolhimento de 0,3 m e o circulo de raio
+  // comprimento*0,82: fachadas ficam ~0,25 m "mais perto" em contato —
+  // e a correcao (a frente nao penetra mais), nao regressao.
+  let obstaculosCacheRef=null,obstaculosIndexados=[];
+  let colisaoUltimo={tipo:'livre',profundidade:0,normal:null,deslizando:false,subpassos:1};
+  function limparColisao(){colisaoUltimo={tipo:'livre',profundidade:0,normal:null,deslizando:false,subpassos:1};}
+  // Indice de obstaculos recacheado so quando a referencia da lista
+  // muda (streaming pode trocar config.obstacles; nunca presumir a
+  // lista completa do boot).
+  // Regua unica de obstaculo (SSOT): entrada/saida liam a lista crua
+  // e lancavam com item null/esparso ou lista nao-array, enquanto a
+  // colisao dirigindo ja ignorava bounds invalido pelo indice. Todos
+  // consomem o mesmo indice: obstaculo sem bounds valido nao e volume
+  // provado em nenhum caminho (nem prende o jogador dentro do carro).
+  function obstaculosAtuais(){
+    if(config.obstacles!==obstaculosCacheRef){
+      obstaculosCacheRef=config.obstacles;
+      obstaculosIndexados=indexarObstaculos(config.obstacles);
+    }
+    return obstaculosIndexados;
+  }
+  // Fronteira do trafego (mesma regua booleana estrita das demais):
+  // trafficEnabled 'false'/1/[] truthy ligava colisao/saida/batida
+  // com o trafego declarado desligado, e simulation.cars nao-array
+  // (troca de streaming/toggle) lancava no update/sair enquanto o
+  // nucleo de colisao ja tratava sem-lista como sem contato provado.
+  const trafegoAtivo=trafficEnabled===true;
+  const carrosIA=()=>trafegoAtivo&&Array.isArray(simulation.cars)
+    ?simulation.cars:[];
+  function contatosEm(x,y,z,heading){
+    return contatosEnvelope({x,y,z,heading,comprimento,largura,altura,
+      obstaculosIndexados:obstaculosAtuais(),
+      carrosIA:carrosIA()});
+  }
+  const detectorAtropelamento=criarDetectorAtropelamento({comprimento,largura});
+  let ultimoAtropelamento=null;
+  // Atropelamento na posicao final do passo: evento + shake pelo
+  // mesmo canal da batida recebida. Chamado tambem no caminho
+  // sem-chao/degrau: subpassos anteriores ja moveram o carro e a
+  // velocidade foi zerada pelo bloqueio — sem isto o contato
+  // daquela chegada nunca disparava (quadro seguinte ja nasce
+  // parado e o detector marca contato lento). Sem dano/empurrao.
+  function registrarAtropelamento(velocidade){
+    const atropelamento=passoDetectorAtropelamento(detectorAtropelamento,{
+      carro:{p:[state.pos.x,state.pos.y,state.pos.z],heading:state.heading,
+        velocidade},
+      pedestres:simulation.pedestrians??[]});
+    if(!atropelamento)return;
+    ultimoAtropelamento={...atropelamento,quandoMs:performance.now()};
+    if(!batidaPendente)batidaPendente={velocidade:atropelamento.velocidade,
+      direcao:atropelamento.direcao,carroId:'jogador',
+      quandoMs:ultimoAtropelamento.quandoMs};
+  }
   function consumirBatidaRecebida(){const b=batidaPendente;batidaPendente=null;
     return b?{...b,idadeMs:performance.now()-b.quandoMs}:null;}
-  const syncMesh=()=>{mesh.position.set(state.pos.x,state.pos.y,state.pos.z);mesh.rotation.set(0,state.heading,0);};
+  // Resumo p/ o NPC (gap acceptance): speed sem sinal e heading no sentido
+  // do movimento; carro parado = speed:0 = cedendo, igual a IA parada.
+  function resumoParaNPC(){
+    if(disposed||!state.ocupado)return null;
+    const sinal=state.velocidade<0?-1:1;
+    return{p:[state.pos.x,state.pos.y,state.pos.z],
+      speed:Math.abs(state.velocidade),
+      heading:[Math.sin(state.heading)*sinal,0,Math.cos(state.heading)*sinal]};
+  }
+  // Registro na simulacao (V1): o NPC enxerga o carro ocupado sem
+  // depender de o main passar o resumo a cada subpasso. Chamado em
+  // toda transicao de ocupacao/posicao e no fim do update; sair/
+  // restaurar desocupado limpa (resumo null).
+  function registrarNaSimulacao(){
+    simulation.definirVeiculoJogador?.(resumoParaNPC());
+  }
+  // Grounding pitch/roll (prep-14 fatia B): só a mesh inclina; pos.y do
+  // estado (save/cápsula/câmera) não muda. Sem dt = snap (spawn/restore/
+  // reset); dirigindo, suaviza a 8/s. Ordem YXZ: yaw ∘ pitch ∘ roll com
+  // sinais do núcleo (pitch>0 nariz p/ cima ⇒ rotation.x=−pitch;
+  // roll>0 esquerda alta ⇒ rotation.z=−roll).
+  let groundingAtual=null;
+  const syncMesh=(dt=0)=>{
+    const alvo=apoiarVeiculo({x:state.pos.x,z:state.pos.z,yCentro:state.pos.y,
+      heading:state.heading,distanciaEixos:state.config.distanciaEixos,
+      largura,sampleGround:amostrarChao});
+    groundingAtual=suavizarGrounding(groundingAtual,alvo,dt);
+    mesh.position.set(state.pos.x,groundingAtual.yVisual,state.pos.z);
+    mesh.rotation.order='YXZ';
+    mesh.rotation.set(-groundingAtual.pitch,state.heading,-groundingAtual.roll);
+    // Esterço visual: esterco>0 = esquerda (veiculoCore); frente local
+    // +Z, girar a roda p/ esquerda é rotation.y positivo.
+    for(const wheel of rodasDianteiras)wheel.rotation.y=state.esterco;
+  };
   syncMesh();
 
   function placePlayer(x,y,z) {
@@ -68,79 +205,294 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     player.physics.body.setNextKinematicTranslation({x,y:y+.82,z});
     player.velocityY=0;player.syncCamera();
   }
-  function toggle() {
-    if(!state.ocupado) {
-      if(!podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO)){lastBlock='longe-do-carro';return false;}
-      entrar(state);controls.unlock();keys.clear();overlapIaAntes=new Set();batidaPendente=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(state.pos.x,state.pos.y,state.pos.z);return true;
-    }
-    if(Math.abs(state.velocidade)>0.5)return false;
-    const exit=sair(state);if(!exit)return false;
-    // Só devolve o jogador em ponto suportado; senão tenta o outro lado,
-    // e se nenhum lado tiver chão, continua no carro.
-    const mirror=[2*state.pos.x-exit[0],exit[1],2*state.pos.z-exit[2]];
-    const spot=player.supported(exit[0],exit[2])?exit:player.supported(mirror[0],mirror[2])?mirror:null;
-    if(!spot){state.ocupado=true;lastBlock='saida-sem-chao';return false;}
-    keys.clear();headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;placePlayer(spot[0],spot[1],spot[2]);return true;
+  // Entrada/saida explicitas e idempotentes (V3): devolvem {ok,motivo};
+  // restore/enterOnFoot do main tratam a falha declarando o motivo, sem
+  // toggle simetrico. forcar=true e so para restore/restart declarados
+  // pelo main (nunca para a tecla E). So booleano de verdade forca:
+  // 'false'/1 truthy furavam a guarda de interacao (entrar/sair atras
+  // do menu/pausa/nadando), e opcoes null lancava TypeError em vez do
+  // contrato {ok,motivo} — mesma regua estrita do podeInteragirFn.
+  let ultimaRestauracao=null;
+  function limparTransicao(){keys.clear();passoDetectorAtropelamento(detectorAtropelamento,{ativo:false});limparColisao();zerarEstadoCamera();}
+  function entrarVeiculo(opcoes={}) {
+    const forcar=opcoes?.forcar===true;
+    if(disposed)return{ok:false,motivo:'descartado'};
+    if(state.ocupado)return{ok:true,motivo:'ja-ocupado'};
+    if(!forcar&&!interacaoPermitida()){lastBlock='interacao-bloqueada';return{ok:false,motivo:'interacao-bloqueada'};}
+    const pes=player.feet;
+    if(Math.abs(state.pos.y-pes[1])>DELTA_Y_ENTRADA_MAX_M){lastBlock='altura-diferente';return{ok:false,motivo:'altura-diferente'};}
+    if(!podeEntrar(state,pes,RAIO_ENTRAR_VEICULO)){lastBlock='longe-do-carro';return{ok:false,motivo:'longe-do-carro'};}
+    // Parede entre jogador e carro (V5): raio 2D+deltaY nao bastam.
+    const parede=obstaculosAtuais().some(o=>segmentoCruzaObstaculo(pes,[state.pos.x,state.pos.y,state.pos.z],o.bounds));
+    if(parede){lastBlock='parede-entre';return{ok:false,motivo:'parede-entre'};}
+    entrarCore(state);controls.unlock();limparTransicao();
+    bloqueiosContados=new Map();overlapIaAntes=new Set();batidaPendente=null;
+    lastBlock=null;placePlayer(state.pos.x,state.pos.y,state.pos.z);
+    registrarNaSimulacao();
+    return{ok:true,motivo:null};
   }
-  addEventListener('keydown',e=>{
-    if(e.code==='KeyE'&&!e.repeat)toggle();
+  // Saida validada nos dois lados (V5): chao suportado + Y amostrado do
+  // ponto (ladeira transversal nao enterra/flutua), fora de obstaculo
+  // (AABB expandido pelo raio da capsula) e fora da caixa de carro IA
+  // (mesma geometria OBB do detector, SSOT). So compromete sairCore
+  // depois de achar ponto valido; cercado = continua dentro, com motivo.
+  function validarPontoSaida(ponto) {
+    const [x,,z]=ponto;
+    if(!player.supported(x,z))return{ok:false,motivo:'saida-sem-chao'};
+    // Y amostrado do ponto; sampleGround da pista autoral nao cobre
+    // calcada suportada — ai vale o Y do carro (diferenca lateral
+    // pequena), nunca prender o jogador por falta de amostra.
+    const yAmostrado=amostrarChao(x,z);
+    const y=Number.isFinite(yAmostrado)?yAmostrado:state.pos.y;
+    if(Math.abs(y-state.pos.y)>DELTA_Y_ENTRADA_MAX_M)return{ok:false,motivo:'saida-altura-diferente'};
+    for(const o of obstaculosAtuais()) {
+      const {lo,hi}=o;
+      if(x>lo[0]-.32&&x<hi[0]+.32&&z>lo[2]-.32&&z<hi[2]+.32&&y<hi[1]&&y+1.7>lo[1])
+        return{ok:false,motivo:'saida-em-obstaculo'};
+    }
+    for(const car of carrosIA()) {
+      const direction=Array.isArray(car.direction)?car.direction
+        :[Math.sin(state.heading),0,Math.cos(state.heading)];
+      const contato=contatoCarroPedestre({p:car.p,direction,comprimento,largura},[x,y,z]);
+      if(contato?.dentro)return{ok:false,motivo:'saida-em-trafego'};
+    }
+    return{ok:true,posicao:[x,y,z]};
+  }
+  function sairVeiculo(opcoes={}) {
+    const forcar=opcoes?.forcar===true;
+    if(disposed)return{ok:false,motivo:'descartado'};
+    if(!state.ocupado)return{ok:true,motivo:'ja-fora'};
+    if(!forcar&&!interacaoPermitida()){lastBlock='interacao-bloqueada';return{ok:false,motivo:'interacao-bloqueada'};}
+    if(Math.abs(state.velocidade)>0.5){lastBlock='em-movimento';return{ok:false,motivo:'em-movimento'};}
+    const tentativas=[1,-1].map(lado=>({lado,...validarPontoSaida(pontoSaidaVeiculo(state,lado))}));
+    const valida=tentativas.find(t=>t.ok);
+    if(!valida){
+      const motivo=tentativas.every(t=>t.motivo==='saida-sem-chao')?'saida-sem-chao':'saida-bloqueada';
+      lastBlock=motivo;
+      return{ok:false,motivo,lados:tentativas.map(t=>({lado:t.lado,motivo:t.motivo}))};
+    }
+    const r=sairCore(state);if(!r.ok){lastBlock=r.motivo;return r;}
+    limparTransicao();lastBlock=null;
+    placePlayer(valida.posicao[0],valida.posicao[1],valida.posicao[2]);
+    registrarNaSimulacao();
+    return{ok:true,motivo:null,posicao:valida.posicao,lado:valida.lado};
+  }
+  // Restore de save validado (V4): posicao salva nunca entra direto no
+  // estado. Chao amostrado manda no Y; centro+canto dentro de obstaculo
+  // ou overlap com trafego = fallback declarado para o spawn, com mesh
+  // sincronizado na hora (nunca carro logico num lugar e mesh noutro).
+  // Nao entra no carro: quem chama decide entrarVeiculo({forcar:true}).
+  function restaurar(posicao,headingSalvo) {
+    if(disposed)return{ok:false,motivo:'descartado',fallback:null,
+      posicao:[state.pos.x,state.pos.y,state.pos.z]};
+    const falhar=motivo=>{
+      resetVeiculo(state,spawn);state.ocupado=false;limparTransicao();
+      overlapIaAntes=new Set();batidaPendente=null;bloqueiosContados=new Map();
+      lastBlock=motivo;syncMesh();registrarNaSimulacao();
+      ultimaRestauracao={ok:false,motivo,fallback:'spawn',posicao:spawn.slice(0,3)};
+      return{...ultimaRestauracao};
+    };
+    // slice(0,3).every pula buraco: posicao esparsa/incompleta
+    // ([5], new Array(3)) passava, x/z viravam undefined e, com
+    // sampler devolvendo chao, o estado nascia envenenado sem
+    // contato nenhum (contatosEnvelope devolve {}). Finito absurdo
+    // idem: x=1e308 entrava cru. Densa + tetos SSOT do veiculoCore.
+    const [x,ySalvo,z]=Array.isArray(posicao)?posicao:[];
+    if(![x,z].every(c=>Number.isFinite(c)&&Math.abs(c)<=VEICULO_LIMITES.coordMaxM)
+      ||!Number.isFinite(ySalvo)||Math.abs(ySalvo)>VEICULO_LIMITES.alturaMaxM)
+      return falhar('restore-posicao-invalida');
+    const y=amostrarChao(x,z);
+    // Chao amostrado absurdo (1e308 finito) envenenava state.pos.y:
+    // mesmo teto de altura, fallback declarado.
+    if(y==null||!Number.isFinite(y)||Math.abs(y)>VEICULO_LIMITES.alturaMaxM)
+      return falhar('restore-sem-chao');
+    // Heading salvo finito absurdo (1e308) entrava cru no estado e o
+    // carro nunca mais girava (soma em 1e308): normaliza na fronteira.
+    const heading=normalizarRumo(Number.isFinite(headingSalvo)?headingSalvo:spawn[3]);
+    // Envelope OBB na posicao/heading salvos (prep-14): substitui o
+    // teste centro+cantos contra o contato antigo.
+    const contatos=contatosEm(x,y,z,heading);
+    if(Object.values(contatos).some(c=>c.tipo==='obstaculo'))
+      return falhar('restore-em-obstaculo');
+    if(Object.values(contatos).some(c=>c.tipo==='carro-ia'))
+      return falhar('restore-em-trafego');
+    state.pos={x,y,z};state.heading=heading;state.velocidade=0;state.esterco=0;
+    state.ocupado=false;limparTransicao();
+    overlapIaAntes=new Set();batidaPendente=null;bloqueiosContados=new Map();
+    lastBlock=null;syncMesh();registrarNaSimulacao();
+    ultimaRestauracao={ok:true,motivo:null,fallback:null,posicao:[x,y,z]};
+    return{...ultimaRestauracao};
+  }
+  // Handlers nomeados + guarda disposed: evento ja enfileirado quando o
+  // dispose roda nao pode entrar/sair nem preventDefault pela instancia
+  // morta (mesma regra dos dialogos).
+  const aoKeyDown=e=>{
+    if(disposed)return;
+    // Mesma fronteira de teclado do jogador (urbanPlayer): atalho com
+    // Ctrl/Meta/Alt e do navegador/SO, nao comando — Ctrl+E entrava/
+    // saia do carro e Ctrl+W acelerava. Campo editavel retem tudo e
+    // botao do HUD focado retem Space/Enter (ativacao nativa; o
+    // preventDefault daqui roubava o clique por teclado e ligava o
+    // freio de mao). WASD/setas com botao focado seguem dirigindo.
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    const alvo=e.target;
+    if(alvo&&(alvo.isContentEditable
+      ||['INPUT','SELECT','TEXTAREA'].includes(alvo.tagName)))return;
+    if(alvo?.tagName==='BUTTON'&&['Space','Enter'].includes(e.code))return;
+    if(e.code==='KeyE'&&!e.repeat&&interacaoPermitida()){
+      if(state.ocupado)sairVeiculo();else entrarVeiculo();
+    }
     if(state.ocupado&&['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
-    keys.add(e.code);
-  });
-  addEventListener('keyup',e=>keys.delete(e.code));
-  addEventListener('blur',()=>keys.clear());
+    if(interacaoPermitida())keys.add(e.code);
+  };
+  const aoKeyUp=e=>{if(!disposed)keys.delete(e.code);};
+  const aoBlur=()=>keys.clear();
+  addEventListener('keydown',aoKeyDown);
+  addEventListener('keyup',aoKeyUp);
+  addEventListener('blur',aoBlur);
+  // Trocar de aba nao dispara blur da janela e o keyup da tecla solta
+  // fora nunca chega: sem limpar na visibilidade (como o jogador ja
+  // faz), voltar p/ a aba encontrava o W preso e o carro acelerava
+  // sozinho. Documento capturado p/ remover do mesmo alvo no dispose.
+  const documento=globalThis.document;
+  documento?.addEventListener?.('visibilitychange',aoBlur);
 
-  function blockedByObstacle(x,y,z) {
-    for(const obstacle of config.obstacles||[]) {
-      if(!obstacle.bounds)continue;
-      const [lo,hi]=obstacle.bounds;
-      if(x>lo[0]+.3&&x<hi[0]-.3&&z>lo[2]+.3&&z<hi[2]-.3&&y<hi[1]&&y+altura>lo[1])return true;
-    }
-    return false;
-  }
   function update(dt) {
-    if(!state.ocupado)return;
-    const prev={...state.pos},prevHeading=state.heading,prevVel=state.velocidade;
-    const result=passoVeiculo(state,{
+    if(disposed||!state.ocupado)return;
+    // Contrato do passo (mesma regua do jogador): dt quebrado/negativo
+    // nao move — o nucleo ja saneava o proprio dt, mas a rotacao das
+    // rodas somava velocidade*dt cru e um quadro NaN/Infinity punha
+    // rotation.x NaN/Infinity p/ sempre (roda some, sem recuperacao);
+    // dt negativo girava a roda ao contrario com o carro parado.
+    // Teto 0,2 s = subpassosMax(4) x teto do passoVeiculo(1/20): alem
+    // disso o carro ja nao andava mais (subpasso capado), so a roda
+    // girava pelo dt inteiro — dt=10 girava 10 s de roda p/ 0,2 s de rua.
+    if(!Number.isFinite(dt)||dt<=0)return;
+    dt=Math.min(dt,0.2);
+    const prev={...state.pos},prevVel=state.velocidade;
+    const entrada={
       acelerar:keys.has('KeyW')||keys.has('ArrowUp'),
       frear:keys.has('KeyS')||keys.has('ArrowDown'),
       esquerda:keys.has('KeyA')||keys.has('ArrowLeft'),
       direita:keys.has('KeyD')||keys.has('ArrowRight'),
       freioMao:keys.has('Space'),
-    },dt,sampleGround);
-    if(!result.ok){lastBlock=result.motivo;syncMesh();return;}
-    const hitObstacle=blockedByObstacle(state.pos.x,state.pos.y,state.pos.z);
-    const carrosOverlap=trafficEnabled?simulation.cars.filter(car=>Math.hypot(car.p[0]-state.pos.x,car.p[2]-state.pos.z)<comprimento*.82&&Math.abs(car.p[1]-state.pos.y)<2):[];
-    const hitCar=carrosOverlap.length>0;
-    // batida recebida: so com velocidade propria abaixo do limiar do
-    // impacto proprio; acima disso quem sacode e o stop (nucleo)
-    if(Math.abs(prevVel)<3)for(const car of carrosOverlap){
-      if(overlapIaAntes.has(car.id))continue;
+    };
+    // Subpassos anti-tunel + envelope pos-passo (prep-14): cada
+    // subpasso roda passoVeiculo e resolve os contatos OBB; sem-chao/
+    // degrau para de subdividir e propaga o motivo como antes.
+    const subpassos=subpassosColisao(state.velocidade,dt),dtSub=dt/subpassos;
+    const prioridade={livre:0,escapando:1,deslizou:2,impacto:3};
+    let tipoFrame='livre',contatoFrame=null,profundidadeFrame=0,normalFrame=null,motivoPasso=null;
+    const overlapIaAgora=new Set();
+    for(let s=0;s<subpassos;s++){
+      const antes=contatosEm(state.pos.x,state.pos.y,state.pos.z,state.heading);
+      const result=passoVeiculo(state,entrada,dtSub,amostrarChao);
+      if(!result.ok){motivoPasso=result.motivo;break;}
+      const res=resolverContatosEnvelope({pos:{x:state.pos.x,z:state.pos.z},
+        heading:state.heading,velocidade:state.velocidade,dt:dtSub,
+        contatosAntes:antes,
+        contatosEm:p=>contatosEm(p.x,state.pos.y,p.z,state.heading)});
+      state.pos.x=res.pos.x;state.pos.z=res.pos.z;state.velocidade=res.velocidade;
+      for(const id of Object.keys(res.contatosIniciais))
+        if(id.startsWith('carro-ia:'))overlapIaAgora.add(id.slice('carro-ia:'.length));
+      if(res.profundidade>profundidadeFrame){profundidadeFrame=res.profundidade;normalFrame=res.normal;}
+      if(prioridade[res.tipo]>prioridade[tipoFrame]){tipoFrame=res.tipo;contatoFrame=res;}
+      // Impacto conta collisions com histerese espacial (segurar W
+      // contra a parede conta 1, nao 60/s); raspagem nao conta.
+      if(res.tipo==='impacto'&&res.contatoId){
+        const onde=bloqueiosContados.get(res.contatoId);
+        if(!onde||Math.hypot(state.pos.x-onde[0],state.pos.z-onde[1])>2){
+          collisions++;bloqueiosContados.set(res.contatoId,[state.pos.x,state.pos.z]);}
+      }
+    }
+    distance+=Math.hypot(state.pos.x-prev.x,state.pos.z-prev.z);
+    colisaoUltimo={tipo:tipoFrame,profundidade:profundidadeFrame,normal:normalFrame,
+      deslizando:tipoFrame==='deslizou',subpassos};
+    if(motivoPasso){
+      lastBlock=motivoPasso;
+      registrarAtropelamento(prevVel);
+      player.physics.body.setNextKinematicTranslation({x:state.pos.x,y:state.pos.y+.82,z:state.pos.z});
+      syncMesh();registrarNaSimulacao();return;
+    }
+    // Batida recebida: overlap OBB novo com carro IA enquanto o
+    // jogador esta parado/devagar (<3 m/s); sem o falso positivo lado
+    // a lado do circulo antigo. Carro de IA que entra no envelope nao
+    // empurra o jogador (resolverContatosEnvelope so resolve contato
+    // novo/aprofundando do proprio movimento).
+    // Identidade pela regua unica do nucleo de colisao: carro sem id
+    // gera contato 'carro-ia:sem-id:<indice>' e String(car.id) aqui
+    // ('undefined') nunca casava — batida recebida dele nao disparava.
+    // Id duplicado na lista e a mesma identidade declarada: um evento
+    // por quadro, nao um por copia.
+    const batidasNesteQuadro=new Set();
+    if(Math.abs(prevVel)<3)
+    for(const [indice,car] of carrosIA().entries()){
+      const identidade=identidadeCarroIA(car,indice);
+      const chave=String(identidade);
+      if(batidasNesteQuadro.has(chave))continue;
+      batidasNesteQuadro.add(chave);
+      if(!overlapIaAgora.has(chave)||overlapIaAntes.has(chave))continue;
       const dirBruta=Array.isArray(car.direction)?[car.direction[0],car.direction[2]]
         :[state.pos.x-car.p[0],state.pos.z-car.p[2]];
       const dl=Math.hypot(dirBruta[0],dirBruta[1]);
-      const evento={velocidade:Math.abs(car.speed??0),
+      // Speed coagida/absurda ('5', Infinity, 1e308) virava evento e
+      // snapshot com velocidade inventada/infinita: sem prova de
+      // velocidade real vale parado, mesmo teto SSOT do detector de
+      // batida a pe (velMax da config do veiculoCore).
+      const velocidade=Number.isFinite(car.speed)
+        &&Math.abs(car.speed)<=VEICULO_LIMITES.config.velMax[1]
+        ?Math.abs(car.speed):0;
+      const evento={velocidade,
         direcao:dl>0.001?[dirBruta[0]/dl,dirBruta[1]/dl]:null,
-        carroId:car.id,quandoMs:performance.now()};
+        carroId:identidade,quandoMs:performance.now()};
       batidaPendente=evento;ultimaBatida=evento;batidasRecebidas++;
     }
-    overlapIaAntes=new Set(carrosOverlap.map(car=>car.id));
-    if(hitObstacle||hitCar) {
-      state.pos=prev;state.heading=prevHeading;state.velocidade=0;collisions++;lastBlock=hitObstacle?'obstaculo':'carro-ia';
-    } else {
-      distance+=Math.hypot(state.pos.x-prev.x,state.pos.z-prev.z);lastBlock=null;
-    }
+    overlapIaAntes=overlapIaAgora;
+    if(tipoFrame==='impacto')lastBlock=contatoFrame.tipoContato==='carro-ia'?'carro-ia':'obstaculo';
+    else if(tipoFrame==='deslizou')lastBlock=contatoFrame.tipoContato==='carro-ia'?'raspagem-carro-ia':'raspagem-obstaculo';
+    else if(tipoFrame==='escapando')lastBlock='escapando-overlap';
+    else lastBlock=null;
+    // prevVel cobre parede/IA zerando a velocidade no mesmo quadro.
+    registrarAtropelamento(
+      Math.abs(state.velocidade)>0?state.velocidade:prevVel);
     for(const wheel of wheels)wheel.rotation.x+=state.velocidade*dt/.34;
+    // (esterço visual das dianteiras entra no syncMesh abaixo)
     // Cápsula do jogador acompanha o carro: tráfego enxerga o veículo e a
     // saída devolve o jogador no lugar certo, sem teleporte para o spawn.
     player.physics.body.setNextKinematicTranslation({x:state.pos.x,y:state.pos.y+.82,z:state.pos.z});
-    syncMesh();
+    syncMesh(dt);registrarNaSimulacao();
   }
   let headingCam=null,chaseDistancia=null,reCam=0,reLadoCam=0,cameraRe=false;const fovPitchVeiculo=criarEstadoFovPitch();let pitchExtraVeiculo=0,inclinacaoVeiculo=0;
+  // Entrada/saída/reset: câmera nasce do estado limpo — inclusive a
+  // distância da chase (null = primeiro quadro adota a resolvida, sem
+  // nascer curta/longa por estado velho).
+  function zerarEstadoCamera(){headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;estadoDistanciaChase={distancia:null,espera:0};colisaoChase=colisaoChaseInicial();}
   function syncCamera(dt=1/60) {
+    if(disposed)return;
     const chase=cameraChase(state,8.5,3.2,{headingCam,dt,re:reCam,ladoRe:reLadoCam});
     headingCam=chase.headingCam;reCam=chase.re;reLadoCam=chase.ladoRe;cameraRe=chase.cameraRe;chaseDistancia=Math.round(chase.distancia*100)/100;
-    camera.position.lerp(new THREE.Vector3(...chase.pos),1-Math.exp(-Math.max(dt,.001)*10));
+    // Colisão da chase: raio da âncora (acima do teto) ao destino encurta a
+    // distância sob obstrução — fachada, muro, terreno e carro de tráfego
+    // (obstrução legítima, anti-pulso na espera do retorno). Aproximação
+    // instantânea, retorno suave; encurtamento forte eleva por cima do
+    // teto. Sem o lerp posicional antigo (10/s): ele atrasava a
+    // aproximação e atravessava a parede no transitório; a suavidade fica
+    // no headingCam (9/s), na ré (smoothstep) e no retorno da distância.
+    // O shake continua aplicado pelo main depois daqui (tranco + roll/
+    // pitch); a margem de 0,28 m o absorve na prática — limitação
+    // conhecida: shake forte encostado em parede pode encostar na
+    // geometria por alguns quadros.
+    const ancora=[state.pos.x,state.pos.y+PARAMETROS_CHASE.alturaAncora,state.pos.z];
+    const resolvido=resolverSegmentoCamera({ancora,destino:chase.pos,raycast:raycastChase});
+    estadoDistanciaChase=passoDistanciaChase(estadoDistanciaChase,resolvido.distancia,dt);
+    const posChase=posicaoSegmentoChase({ancora,direcao:resolvido.direcao,distancia:estadoDistanciaChase.distancia,distanciaDesejada:resolvido.distanciaDesejada});
+    camera.position.set(posChase.pos[0],posChase.pos[1],posChase.pos[2]);
+    colisaoChase={raycast:raycastChase?'rapier':'ausente',
+      distanciaDesejada:Math.round(resolvido.distanciaDesejada*100)/100,
+      distanciaEfetiva:Math.round(estadoDistanciaChase.distancia*100)/100,
+      colidiu:resolvido.colidiu,
+      hit:resolvido.hit==null?null:Math.round(resolvido.hit*100)/100,
+      elevacao:Math.round(posChase.elevacao*100)/100};
     // Antecipação de pitch em ladeira: o alvo de olhar sobe/desce com a
     // inclinação derivada do movimento (cameraFovPitchCore); o FOV kick
     // dirigindo é do cameraModos (escritor único do camera.fov).
@@ -150,9 +502,38 @@ export function createDrivableVehicle(scene,{config,simulation,player,camera,con
     alvoOlhar[1]+=Math.tan(pitchExtraVeiculo)*(chase.distancia+2);
     camera.lookAt(...alvoOlhar);
   }
-  function reset() {resetVeiculo(state,spawn);lastBlock=null;headingCam=null;reCam=0;reLadoCam=0;cameraRe=false;reiniciarFovPitch(fovPitchVeiculo);pitchExtraVeiculo=0;inclinacaoVeiculo=0;syncMesh();if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);}
-  function snapshot() {
-    return {enabled:true,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,batidasRecebidas,ultimaBatidaRecebida:ultimaBatida?{velocidade:Math.round(ultimaBatida.velocidade*100)/100,direcao:ultimaBatida.direcao?ultimaBatida.direcao.map(v=>Math.round(v*1000)/1000):null,carroId:ultimaBatida.carroId}:null,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000}};
+  function reset() {
+    if(disposed)return;
+    // V7: W segurado durante o R nao acelera do spawn e batida pendente
+    // pre-reset nao dispara shake pos-reset. Contadores (collisions,
+    // distance, batidasRecebidas, atropelamentos) sao metricas de
+    // sessao declaradas: nao zeram no reset.
+    resetVeiculo(state,spawn);lastBlock=null;keys.clear();
+    bloqueiosContados=new Map();overlapIaAntes=new Set();batidaPendente=null;
+    passoDetectorAtropelamento(detectorAtropelamento,{ativo:false});
+    ultimoAtropelamento=null;limparColisao();zerarEstadoCamera();syncMesh();
+    if(state.ocupado)placePlayer(state.pos.x,state.pos.y,state.pos.z);
+    registrarNaSimulacao();
   }
-  return {mesh,state,spawn,toggle,update,syncCamera,reset,snapshot,consumirBatidaRecebida,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
+  function dispose() {
+    if(disposed)return;disposed=true;
+    removeEventListener('keydown',aoKeyDown);
+    removeEventListener('keyup',aoKeyUp);
+    removeEventListener('blur',aoBlur);
+    documento?.removeEventListener?.('visibilitychange',aoBlur);
+    keys.clear();batidaPendente=null;
+    // NPC nao pode seguir cedendo p/ um carro que nao existe mais.
+    if(state.ocupado)simulation.definirVeiculoJogador?.(null);
+    scene.remove(mesh);
+    const descartados=new Set();
+    mesh.traverse(o=>{
+      for(const recurso of [o.geometry,o.material])
+        if(recurso&&!descartados.has(recurso)){
+          descartados.add(recurso);recurso.dispose?.();}
+    });
+  }
+  function snapshot() {
+    return {enabled:true,disposed,occupied:state.ocupado,speed:state.velocidade,speedKmh:Math.abs(state.velocidade)*3.6,heading:state.heading,position:[state.pos.x,state.pos.y,state.pos.z],spawn:spawn.slice(),spawnSource,spawnEdge,spawnLane,route:route.id,distance,collisions,lastBlock,batidasRecebidas,atropelamentos:detectorAtropelamento.eventos,ultimoAtropelamento:snapshotDetectorAtropelamento(detectorAtropelamento).ultimoEvento,ultimaBatidaRecebida:ultimaBatida?{velocidade:Math.round(ultimaBatida.velocidade*100)/100,direcao:ultimaBatida.direcao?ultimaBatida.direcao.map(v=>Math.round(v*1000)/1000):null,carroId:ultimaBatida.carroId}:null,nearPlayer:podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO),interacaoPermitida:interacaoPermitida(),ultimaRestauracao,dimensoesM:[largura,altura,comprimento],distanciaJogadorM:Math.round(Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])*10)/10,dicaEntrada:!state.ocupado&&Math.hypot(state.pos.x-player.feet[0],state.pos.z-player.feet[2])<=9,grounding:groundingAtual?{pitchGraus:Math.round(groundingAtual.pitch*57.2958*100)/100,rollGraus:Math.round(groundingAtual.roll*57.2958*100)/100,apoiosValidos:groundingAtual.apoiosValidos,fonteApoios:'sintetico',yVisual:Math.round(groundingAtual.yVisual*1000)/1000}:null,mesh:{fonte:'placeholder',fallback:true,motivo:'mesh-oficial-nao-ligada-prep14-fatia-c',estercoVisual:true},colisao:{envelopeM:[largura,comprimento],insetM:PARAMETROS_COLISAO_VEICULO.insetM,ultimoTipo:colisaoUltimo.tipo,profundidadeM:Math.round(colisaoUltimo.profundidade*1000)/1000,normal:colisaoUltimo.normal?colisaoUltimo.normal.map(v=>Math.round(v*1000)/1000):null,deslizando:colisaoUltimo.deslizando,subpassos:colisaoUltimo.subpassos},chase:{headingCam:headingCam==null?null:Math.round(headingCam*1000)/1000,distancia:chaseDistancia,re:Math.round(reCam*1000)/1000,cameraRe,ladoRe:reLadoCam,pitchExtraGraus:Math.round(pitchExtraVeiculo*57.2958*100)/100,inclinacao:Math.round(inclinacaoVeiculo*1000)/1000,colisao:{...colisaoChase}}};
+  }
+  return {mesh,state,spawn,entrar:entrarVeiculo,sair:sairVeiculo,restaurar,definirPodeInteragir,update,syncCamera,reset,dispose,snapshot,consumirBatidaRecebida,resumoParaNPC,get occupied(){return state.ocupado;},get nearPlayer(){return podeEntrar(state,player.feet,RAIO_ENTRAR_VEICULO);}};
 }

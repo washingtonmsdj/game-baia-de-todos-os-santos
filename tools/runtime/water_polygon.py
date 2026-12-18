@@ -10,23 +10,74 @@ e fica nomeada como tal. approved nasce False; fail-closed sem dado.
 """
 import argparse, hashlib, json, math, os, sys, tempfile
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/runtime
+    from json_estrito import carregar_json_estrito  # noqa: E402
+
 SCHEMA = "boas/water-polygon-v1"
 # Ancora medida nas frentes anteriores: pier do Cairu em runtime.
 PIER = (-267.43, -303.80)
 LEVEL_M = 0.35
 FLOOR_CONTRACT_M = -16.0  # volume [-16, 0.35] do contrato R30A.8
+# Mesmo teto de sanidade de coordenada do runtime (coastline/correntes/agua):
+# dado fora dele e corrupto, nao geometria -- fail-closed, sem clip silencioso
+# inventando poligono/spawn a partir de NaN/1e308/bool/string coagidos.
+COORD_MAX_M = 50000.0
 
 def sha256_bytes(b): return hashlib.sha256(b).hexdigest()
 
+def _coord(valor):
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        return None
+    valor = float(valor)
+    return valor if math.isfinite(valor) and abs(valor) <= COORD_MAX_M else None
+
+def _ponto(p):
+    if isinstance(p, (list, tuple)) and len(p) >= 2:
+        x, y = _coord(p[0]), _coord(p[1])
+    elif isinstance(p, dict):
+        x, y = _coord(p.get("x")), _coord(p.get("y"))
+    else:
+        return None
+    return None if x is None or y is None else [x, y]
+
+def _bounds_validos(raw, chaves):
+    """raw dict -> {canonica: float} ordenado, ou None se qualquer eixo
+    faltar/for nao-numerico/nao-finito/absurdo/invertido."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for canonica, aliases in chaves:
+        valor = next((_coord(raw[a]) for a in aliases if a in raw), None)
+        if valor is None:
+            return None
+        out[canonica] = valor
+    if not (out["minX"] < out["maxX"] and out["minZ"] < out["maxZ"]):
+        return None
+    return out
+
+_BOUNDS_RUNTIME = (("minX", ("minX",)), ("maxX", ("maxX",)),
+                   ("minZ", ("minZ",)), ("maxZ", ("maxZ",)))
+
 def coastline_runs(foundation):
+    city = foundation.get("city") if isinstance(foundation, dict) else None
+    coastline = city.get("coastline") if isinstance(city, dict) else None
+    if coastline is None:
+        return []
+    if not isinstance(coastline, list):
+        raise ValueError("city.coastline nao e lista: fail-closed")
     runs = []
-    for run in (foundation.get("city") or {}).get("coastline") or []:
+    for run in coastline:
+        points = run.get("points") if isinstance(run, dict) else None
+        if not isinstance(points, list):
+            raise ValueError("run de coastline sem points: fail-closed")
         pts = []
-        for p in run.get("points") or []:
-            if isinstance(p, (list, tuple)) and len(p) >= 2:
-                pts.append([float(p[0]), -float(p[1])])  # Blender X,Y -> runtime X,-Y
-            elif isinstance(p, dict) and "x" in p and "y" in p:
-                pts.append([float(p["x"]), -float(p["y"])])
+        for p in points:
+            ponto = _ponto(p)
+            if ponto is None:
+                raise ValueError(f"ponto de coastline invalido {p!r:.80}: fail-closed")
+            pts.append([ponto[0], -ponto[1]])  # Blender X,Y -> runtime X,-Y
         if len(pts) >= 2:
             runs.append(pts)
     return runs
@@ -123,29 +174,44 @@ def build(foundation, foundation_sha, shore_doc=None, anchor=PIER, runtime_doc=N
     chain, connectors = chain_runs(runs)
     if len(chain) < 3:
         raise ValueError("coastline encadeada curta demais")
-    # Bounds runtime da foundation: x direto, z = -Y blender.
-    b = foundation.get("bounds") or {}
-    def pick(*keys):
-        for k in keys:
-            if isinstance(b.get(k), (int, float)): return float(b[k])
-        return None
-    min_x = pick("min_x", "minX", "x_min")
-    max_x = pick("max_x", "maxX", "x_max")
-    min_y = pick("min_y", "minY", "y_min"); max_y = pick("max_y", "maxY", "y_max")
-    if None in (min_x, max_x, min_y, max_y):
+    ancora = _ponto(list(anchor)) if isinstance(anchor, (list, tuple)) else None
+    if ancora is None:
+        raise ValueError(f"anchor invalida {anchor!r:.80}: fail-closed")
+    anchor = (ancora[0], ancora[1])
+    # Bounds runtime da foundation: x direto, z = -Y blender. Bounds
+    # presentes mas invalidos nao caem no fallback: dado corrupto recusa.
+    b = foundation.get("bounds")
+    if b is None:
         xs = [p[0] for r in runs for p in r]; zs = [p[1] for r in runs for p in r]
         min_x, max_x, min_z, max_z = min(xs), max(xs), min(zs), max(zs)
-        bounds_source = "coastline-extent (foundation sem bounds legiveis)"
+        if not (min_x < max_x and min_z < max_z):
+            raise ValueError("coastline sem extensao p/ bounds: fail-closed")
+        bounds_source = "coastline-extent (foundation sem bounds)"
     else:
-        min_z, max_z = -max_y, -min_y
+        legado = _bounds_validos(b, (("minX", ("min_x", "minX", "x_min")),
+                                     ("maxX", ("max_x", "maxX", "x_max")),
+                                     ("minZ", ("min_y", "minY", "y_min")),
+                                     ("maxZ", ("max_y", "maxY", "y_max"))))
+        if legado is None:
+            raise ValueError("foundation.bounds invalido/invertido: fail-closed")
+        min_x, max_x = legado["minX"], legado["maxX"]
+        min_z, max_z = -legado["maxZ"], -legado["minZ"]
         bounds_source = "foundation.bounds (min_z/max_z legados = Y blender; runtime z=-Y)"
     bounds = {"minX": round(min_x, 3), "maxX": round(max_x, 3),
               "minZ": round(min_z, 3), "maxZ": round(max_z, 3)}
     foundation_bounds = dict(bounds)
     world = ((runtime_doc or {}).get("settings") or {}).get("world") or {}
+    if not isinstance(world, dict):
+        raise ValueError("runtime settings.world invalido: fail-closed")
     ocean_bounds = world.get("oceanBounds")
-    if world.get("cityBounds"):
-        bounds = {k: float(world["cityBounds"][k]) for k in ("minX", "maxX", "minZ", "maxZ")}
+    if ocean_bounds is not None:
+        ocean_bounds = _bounds_validos(ocean_bounds, _BOUNDS_RUNTIME)
+        if ocean_bounds is None:
+            raise ValueError("oceanBounds invalido/invertido: fail-closed")
+    if world.get("cityBounds") is not None:
+        bounds = _bounds_validos(world["cityBounds"], _BOUNDS_RUNTIME)
+        if bounds is None:
+            raise ValueError("cityBounds invalido/invertido: fail-closed")
         bounds_source = "runtime.json settings.world.cityBounds (foundation_bounds preservado)"
     # Agua a oeste: fecha a cadeia contra a borda oeste dos bounds.
     poly = [list(p) for p in chain]
@@ -164,15 +230,25 @@ def build(foundation, foundation_sha, shore_doc=None, anchor=PIER, runtime_doc=N
     if bad:
         raise ValueError(f"poligono de agua auto-intersecta {bad[:5]}: fail-closed")
     area = abs(signed_area(poly))
-    if area < 1000:
+    if not math.isfinite(area) or area < 1000:
         raise ValueError(f"area de agua implausivel: {area:.1f} m2")
     coast_segs = segments_of(runs)
     shore_lines = []
     if shore_doc:
-        for line in shore_doc.get("polylines") or shore_doc.get("lines") or []:
+        linhas = shore_doc.get("polylines") or shore_doc.get("lines") or []
+        if not isinstance(linhas, list):
+            raise ValueError("shore-edge polylines nao e lista: fail-closed")
+        for line in linhas:
             pts = line.get("points") if isinstance(line, dict) else line
-            if pts and len(pts) >= 2:
-                shore_lines.append([[float(p[0]), float(p[1])] for p in pts])
+            if not isinstance(pts, list) or len(pts) < 2:
+                raise ValueError("linha de shore-edge sem pontos: fail-closed")
+            linha = []
+            for p in pts:
+                ponto = _ponto(p)
+                if ponto is None:
+                    raise ValueError(f"ponto de shore-edge invalido {p!r:.80}: fail-closed")
+                linha.append(ponto)
+            shore_lines.append(linha)
     shore_segs = segments_of(shore_lines)
     ocean_spawn = find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds)
     channel, mooring = build_channel(poly, coast_segs, shore_segs, anchor, ocean_bounds)
@@ -183,6 +259,7 @@ def build(foundation, foundation_sha, shore_doc=None, anchor=PIER, runtime_doc=N
         "schema": SCHEMA, "approved": False,
         "status": "candidate",
         "source": "foundation_runtime.json city.coastline (agua a oeste) fechada nos bounds",
+        "source_file": "prototypes/threejs-water-lab/public/data/foundation_runtime.json",
         "source_sha256": foundation_sha,
         "coordinate_system": "runtime_meters_x_z_from_blender_x_neg_y",
         "level_m": LEVEL_M,
@@ -216,11 +293,14 @@ def build_channel(poly, coast_segs, shore_segs, anchor, ocean_bounds):
     contrato não medido). Sem ocean_bounds ou com qualquer check
     reprovando: (None, None), fail-closed, spawn segue o de oceano.
     """
-    if not ocean_bounds or not all(isinstance(ocean_bounds.get(k), (int, float))
-                                   for k in ("minX", "maxX", "minZ", "maxZ")):
+    ocean_bounds = _bounds_validos(ocean_bounds, _BOUNDS_RUNTIME)
+    if ocean_bounds is None:
         return None, None
-    ax, az = anchor
-    ocean_edge = float(ocean_bounds["maxX"])
+    ancora = _ponto(list(anchor)) if isinstance(anchor, (list, tuple)) else None
+    if ancora is None:
+        return None, None
+    ax, az = ancora
+    ocean_edge = ocean_bounds["maxX"]
     east = round(ax - 1.57, 3)          # logo a oeste da ponta do píer
     west = round(ocean_edge - 2.0, 3)   # sobreposição de 2 m c/ o oceano
     half = CHANNEL_WIDTH_M / 2.0
@@ -288,8 +368,15 @@ def build_channel(poly, coast_segs, shore_segs, anchor, ocean_bounds):
 def find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds=None):
     """Grade perto do pier: dentro do poligono, longe da costa/borda,
     saida de 30 m p/ oeste sempre em agua e afastada. Sem candidato: None."""
+    if ocean_bounds is not None:
+        ocean_bounds = _bounds_validos(ocean_bounds, _BOUNDS_RUNTIME)
+        if ocean_bounds is None:
+            return None
+    ancora = _ponto(list(anchor)) if isinstance(anchor, (list, tuple)) else None
+    if ancora is None:
+        return None
     best = None
-    ax, az = anchor
+    ax, az = ancora
     for dx in range(-170, -9, 2):
         for dz in range(-80, 81, 2):
             x, z = ax + dx, az + dz
@@ -340,6 +427,29 @@ def find_boat_spawn(poly, coast_segs, shore_segs, bounds, anchor, ocean_bounds=N
                    "footprint 6,4x2,8 em agua", "saida 30 m p/ oeste em agua"],
     }
 
+def _ler_doc(caminho, rotulo):
+    """Documento JSON da CLI pelo parser estrito SSOT, raiz objeto.
+
+    Caminho opcional declarado mas ausente reprova nomeado: antes o
+    --shore-edge/--runtime com typo era ignorado em silencio e o spawn
+    saia sem o afastamento da borda do cais / sem oceanBounds, como se
+    o dado nao tivesse sido pedido. Chave duplicada/NaN idem: a ultima
+    vencia no json.loads cru (sonda 18/12)."""
+    if caminho is None:
+        return None, None
+    try:
+        with open(caminho, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise SystemExit(f"{rotulo} ilegivel ({caminho}): {e.strerror or e}") from None
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as e:
+        raise SystemExit(f"{rotulo} invalido ({caminho}): {e}") from None
+    if not isinstance(doc, dict):
+        raise SystemExit(f"{rotulo} invalido ({caminho}): raiz nao e objeto")
+    return doc, raw
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--foundation", required=True)
@@ -348,12 +458,11 @@ def main(argv=None):
     ap.add_argument("--out")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
-    raw = open(a.foundation, "rb").read()
-    foundation = json.loads(raw)
-    shore = json.load(open(a.shore_edge, encoding='utf-8')) if a.shore_edge and os.path.exists(a.shore_edge) else None
-    runtime_doc = json.load(open(a.runtime, encoding='utf-8')) if a.runtime and os.path.exists(a.runtime) else None
+    foundation, raw = _ler_doc(a.foundation, "foundation")
+    shore, _ = _ler_doc(a.shore_edge, "shore-edge")
+    runtime_doc, _ = _ler_doc(a.runtime, "runtime")
     doc = build(foundation, sha256_bytes(raw), shore, runtime_doc=runtime_doc)
-    text = json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+    text = json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
     summary = {"ok": True, "area_m2": doc["polygons"][0]["area_m2"],
                "points": len(doc["polygons"][0]["outer"]),
                "coastline": doc["coastline"], "bounds": doc["bounds"],

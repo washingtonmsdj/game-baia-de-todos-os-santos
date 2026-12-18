@@ -635,6 +635,16 @@
       "evidence": "docs/reports/blender/pier_gameplay_r30b56_audit.json",
       "sha256": "456700b06ee738630f27a42e8245097347bf96da5ec2bc1953a66f3223d897fd",
       "notes": "Integra gameplay pedonal nos 2 píeres com footprint OSM e 4 footways reais; colisão idêntica à superfície walkable; píeres lineares seguem apenas referência por largura desconhecida."
+    },
+    {
+      "file": "blender/salvador_lacerda_r30b57_escadaria_misericordia_candidate.blend",
+      "revision": "R30B.57",
+      "status": "candidate",
+      "approved": false,
+      "parent_file": null,
+      "evidence": null,
+      "sha256": "47181125037052d159c45338919015a92cca3ab8e7d59f626e24f5e83d39db63",
+      "notes": "B57: candidata local de 14/12/2026 (escadaria da Misericórdia), registrada em 17/12/2026 sem promoção: approved=false. Hash é o oid do ponteiro Git LFS neste clone; conteúdo não materializado aqui — confirmação de conteúdo/parentesco pendente no PC (pending). Produção continua B30, autoria B41, validação B56."
     }
   ],
   "validation_source": {

@@ -98,6 +98,33 @@ ok('rua atual na bussola: nome do dado ou motivo, sem inventar',()=>{
   assert.equal(el.dataset.ruaAtual,'sem-nome');
   assert.equal(el.dataset.ruaMotivo,'via-sem-nome-no-dado');
   assert.match(el.attrs['aria-label'],/sem nome de rua/);
+  // Rua publicada malformada no corredor compartilhado nao vira
+  // "[object Object]"/"sem nome de rua (undefined)": recalcula e
+  // declara o motivo real (sem vias neste corredor).
+  for(const ruaRuim of [{nome:{x:1},motivo:{y:2}},'Rua Chile']){
+    const b3=criarBussolaMarcos(el,{corredor:{...corredor,ruaAtual:ruaRuim}});
+    const e3=b3.update({jogador:config.spawn,headingRad:0});
+    assert.equal(e3.ruaAtual.nome,null);
+    assert.equal(e3.ruaAtual.motivo,'sem-vias-no-dado');
+    assert.equal(el.dataset.ruaAtual,'sem-nome');
+    assert.doesNotMatch(el.attrs['aria-label'],/object Object|undefined/);
+  }
+});
+ok('marcador de objetivo (waypoint) na bussola',()=>{
+  const objetivo={id:'lacerda',x:config.spawn[0],z:config.spawn[2]-50,label:'Elevador Lacerda'};
+  const e=estadoBussola(corredor,{jogador:config.spawn,headingRad:0,objetivo});
+  assert.ok(e.objetivo);
+  assert.equal(Math.round(e.objetivo.distanciaM),50);
+  assert.equal(e.objetivo.naVista,true); // waypoint ao norte, a frente
+  assert.equal(e.objetivo.direcao,'à frente');
+  const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},moveTo(){},
+    lineTo(){},stroke(){},save(){},translate(){},rotate(){},closePath(){},
+    fill(){},restore(){},fillText:t=>textos.push(t)};
+  assert.equal(desenharBussola(ctx,e,360,48),true);
+  assert.ok(textos.some(t=>t.startsWith('Objetivo · 50 m')),
+    'rotulo do objetivo desenhado');
+  const sem=estadoBussola(corredor,{jogador:config.spawn,headingRad:0});
+  assert.equal(sem.objetivo,null);
 });
 ok('contrato main/index/css',()=>{
   const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8');
@@ -107,5 +134,252 @@ ok('contrato main/index/css',()=>{
   assert.match(css,/#bussola-marcos/);
   assert.match(main,/criarBussolaMarcos/);assert.match(main,/bussola\.update/);
   assert.match(main,/bussola:bussola\.snapshot\(\)/);assert.match(main,/KeyB/);
+});
+ok('C6 objetivo atras gera seta de borda; distante rebaixado',()=>{
+  const c={...corredor,marcosDistantes:[
+    {id:'mercado-modelo',label:'Mercado Modelo',
+     x:config.spawn[0],z:config.spawn[2]-200}]};
+  // Objetivo atras (sul) olhando norte: borda declarada com lado.
+  const objetivo={id:'lacerda',x:config.spawn[0]+30,z:config.spawn[2]+80};
+  const e=estadoBussola(c,{jogador:config.spawn,headingRad:0,objetivo});
+  assert.equal(e.objetivo.naVista,false);
+  assert.equal(e.objetivo.borda.lado,'direita');
+  const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},moveTo(){},
+    lineTo(){},stroke(){},save(){},translate(){},rotate(){},closePath(){},
+    fill(){},restore(){},fillText:t=>textos.push(t)};
+  assert.equal(desenharBussola(ctx,e,360,48),true);
+  assert.ok(textos.some(t=>/^Objetivo · \d+ m$/.test(t)),textos.join('|'));
+  // Com objetivo ativo, distante na vista nao mostra distancia reta.
+  assert.ok(textos.includes('Mercado Modelo · linha reta'),textos.join('|'));
+  assert.ok(!textos.some(t=>/^Mercado Modelo \d+m$/.test(t)));
+  const esquerda=estadoBussola(c,{jogador:config.spawn,headingRad:0,
+    objetivo:{id:'x',x:config.spawn[0]-30,z:config.spawn[2]+80}});
+  assert.equal(esquerda.objetivo.borda.lado,'esquerda');
+});
+ok('desenho deriva vista/borda do relativo, nao do flag/borda velhos',()=>{
+  // Estado montado fora de estadoBussola: objetivo dentro da
+  // janela com borda velha desenhava losango E seta duplicados;
+  // borda de lado trocado mandava girar p/ o lado errado; dentro
+  // com naVista:false sumia da faixa. Vista/lado derivam do
+  // relativo normalizado contra a janela (regua do minimapa).
+  const desenha=objetivo=>{
+    const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
+      moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
+      closePath(){},fill(){},restore(){},
+      fillText:(t,x)=>textos.push([t,Math.round(x)])};
+    assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+      meiaJanelaGraus:75,maisProximo:null,marcos:[],objetivo},360,48),true);
+    return textos.filter(([t])=>t.startsWith('Objetivo'));
+  };
+  const obj=(relativoGraus,extra={})=>({tipo:'objetivo',label:'Objetivo',
+    distanciaM:50,relativoGraus,...extra});
+  assert.deepEqual(
+    desenha(obj(0,{naVista:true,borda:{lado:'direita',xRelativo:1}})),
+    [['Objetivo · 50 m',180]],'dentro nao ganha seta de borda duplicada');
+  assert.deepEqual(
+    desenha(obj(-170,{naVista:false,borda:{lado:'direita',xRelativo:1}})),
+    [['Objetivo · 50 m',22]],'seta no lado do relativo, nao da borda trocada');
+  assert.equal(desenha(obj(10,{naVista:false})).length,1,
+    'dentro com naVista:false segue na faixa');
+  assert.equal(desenha(obj(350,{naVista:false})).length,1,
+    'relativo acumulado 350 normaliza p/ dentro da janela');
+  assert.deepEqual(
+    desenha(obj(170,{naVista:true,borda:null})),
+    [['Objetivo · 50 m',338]],'fora sem borda declarada ganha seta derivada');
+});
+ok('onda7 cardeais aparecem com rumo nao-exato',()=>{
+  for(const deg of [1,23,44,137]){
+    const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
+      moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
+      closePath(){},fill(){},restore(){},fillText:t=>textos.push(t)};
+    const e=estadoBussola(corredor,{jogador:config.spawn,
+      headingRad:deg*Math.PI/180});
+    assert.equal(desenharBussola(ctx,e,360,48),true);
+    assert.ok(textos.some(t=>['N','NE','L','SE','S','SO','O','NO'].includes(t)),
+      `rumo ${deg}: sem cardeal (${textos.join('|')})`);
+  }
+});
+ok('marco sem label nao vira undefined na faixa',()=>{
+  const c={marcos:[{id:'spawn',x:0,z:0},{id:'x',label:{},x:10,z:0}],
+    marcosDistantes:[]};
+  const e=estadoBussola(c,{jogador:[0,0,10],headingRad:0});
+  assert.ok(e.marcos.every(m=>typeof m.label==='string'&&m.label),
+    'labels sempre string nao-vazia');
+});
+ok('lista malformada/id duplicado nao derrubam nem duplicam marco',()=>{
+  for(const marcos of [123,'abc',null]){
+    const e=estadoBussola({marcos,marcosDistantes:marcos},
+      {jogador:[0,0,0],headingRad:0});
+    assert.equal(e.enabled,false);assert.equal(e.motivo,'sem marcos no dado');
+  }
+  const dup=estadoBussola({marcos:[
+    {id:'a',label:'A',x:0,z:-10},{id:'a',label:'A2',x:0,z:-20}]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.deepEqual(dup.marcos.map(m=>m.label),['A'],'primeiro id vence');
+  // Primeiro VALIDO vence (regua do minimapa): marco sem
+  // coordenada nao ocupa o id do distante valido nem desabilita
+  // a bussola declarando "sem marcos no dado".
+  const invalidoAntes=estadoBussola({
+    marcos:[{id:'mercado',label:'Mercado sem coord'},
+      {id:'a',label:'A sem coord',x:NaN,z:0}],
+    marcosDistantes:[{id:'mercado',label:'Mercado Modelo',x:0,z:-100},
+      {id:'a',label:'A',x:10,z:0}]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.equal(invalidoAntes.enabled,true);
+  assert.deepEqual(invalidoAntes.marcos.map(m=>[m.id,m.label,m.tipo]).sort(),
+    [['a','A','distante'],['mercado','Mercado Modelo','distante']].sort(),
+    'invalido nao bloqueia o valido de mesmo id');
+  // Identidade na regua de validarMarcos (texto aparado): ' y '/'y'
+  // sao o mesmo marco, id objeto/numerico nao vira
+  // "[object Object]"/"123" em naVista/maisProximo e label com
+  // espacos sai aparado; etapaId do objetivo idem.
+  const ident=estadoBussola({marcos:[
+    {id:' y ',label:'  Y  ',x:0,z:-10},{id:'y',label:'Y2',x:0,z:-20},
+    {id:{a:1},label:'Obj',x:5,z:-10},{id:123,x:-5,z:-10},
+    {id:'   ',label:'   ',x:2,z:-10}]},
+    {jogador:[0,0,0],headingRad:0,objetivo:{id:{y:2},x:0,z:-30}});
+  assert.deepEqual(ident.marcos.map(m=>[m.id,m.label]).sort(),
+    [['marco','Obj'],['y','Y']].sort(),
+    'id/label saneados e duplicado aparado nao duplica');
+  const semIdent=estadoBussola({marcos:[{id:'   ',label:'   ',x:0,z:-10}]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.deepEqual(semIdent.marcos.map(m=>[m.id,m.label]),[['marco','Marco']],
+    'sem identidade vira marco generico declarado');
+  assert.ok(!ident.naVista.some(id=>/object Object|^\s|\s$/.test(id)),
+    ident.naVista.join(','));
+  assert.equal(ident.objetivo.etapaId,null,'etapaId objeto nao entra');
+  // Lista esparsa: buraco nao e marco nem derruba a bussola
+  // (map pula, spread materializa undefined no filtro de ids).
+  const esparsa=estadoBussola({marcos:[,{id:'a',label:'A',x:0,z:-10},],
+    marcosDistantes:[,,{id:'b',label:'B',x:10,z:0}]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.equal(esparsa.enabled,true);
+  assert.deepEqual(esparsa.marcos.map(m=>m.id).sort(),['a','b']);
+  assert.equal(desenharBussola({},dup,NaN,48),false);
+  assert.equal(desenharBussola({},{enabled:true,rumoGraus:null,
+    meiaJanelaGraus:75,marcos:[]},360,48),false);
+});
+ok('update(null)/sem dataset e marco malformado nao derrubam a faixa',()=>{
+  const b=criarBussolaMarcos(
+    {hidden:false,querySelector:()=>null,setAttribute(){}},{corredor});
+  assert.equal(b.update(null).enabled,false,'update(null) degrada declarado');
+  assert.equal(estadoBussola(corredor,null).enabled,false);
+  // Dataset primitivo truthy lancava na atribuicao: sem dataset.
+  const b2=criarBussolaMarcos({hidden:false,dataset:'false',
+    querySelector:()=>null,setAttribute(){}},{corredor});
+  assert.equal(b2.update({jogador:[0,0,0],headingRad:0}).enabled,true);
+  // Elemento/sub-elemento primitivo truthy idem: hidden/textContent/
+  // width lancavam no update e 'style' in 'false' ja na criacao;
+  // vale sem DOM, snapshot segue.
+  assert.equal(criarBussolaMarcos('false',{corredor})
+    .update({jogador:[0,0,0],headingRad:0}).enabled,true);
+  assert.equal(criarBussolaMarcos({hidden:false,dataset:{},
+    querySelector:()=>'false',setAttribute(){}},{corredor})
+    .update({jogador:[0,0,0],headingRad:0}).enabled,true);
+  const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
+    moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
+    closePath(){},fill(){},restore(){},fillText:t=>textos.push(t)};
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+    meiaJanelaGraus:75,maisProximo:'a',marcos:[null,
+      {id:'a',label:{},tipo:'circuito',distanciaM:NaN,relativoGraus:0,naVista:true},
+      {id:'b',label:'B',tipo:'circuito',distanciaM:12,relativoGraus:0,naVista:true}],
+    objetivo:{tipo:'objetivo',distanciaM:NaN,naVista:false,
+      borda:{lado:'direita',xRelativo:1}}},360,48),true);
+  assert.ok(textos.includes('B 12m'),textos.join('|'));
+  assert.ok(!textos.some(t=>/object Object|NaN/.test(t)),textos.join('|'));
+});
+ok('marco/objetivo com coordenada absurda nao entram na faixa',()=>{
+  const e=estadoBussola({marcos:[{id:'a',label:'A',x:0,z:-10},
+    {id:'x',label:'X',x:1e308,z:0}]},
+    {jogador:[0,0,0],headingRad:0,objetivo:{x:1e308,z:0}});
+  assert.deepEqual(e.marcos.map(m=>m.id),['a']);
+  assert.equal(e.objetivo,null);
+  assert.ok(e.marcos.every(m=>Number.isFinite(m.distanciaM)));
+});
+ok('rumo absurdo e sem-rumo declarado, nao NaN com tudo a frente',()=>{
+  assert.equal(rumoGraus(1e308),null);
+  assert.equal(normalizarAngulo(1e308),null);
+  const e=estadoBussola(corredor,{jogador:config.spawn,headingRad:1e308});
+  assert.equal(e.enabled,false);assert.equal(e.rumoGraus,null);
+  assert.match(e.motivo,/sem rumo/);
+  assert.ok(e.marcos.every(m=>m.direcao===null&&!m.naVista));
+  // Yaw acumulado legitimo segue valendo.
+  assert.ok(Number.isFinite(rumoGraus(1000)));
+});
+ok('desenho com janela/rumo absurdos nao trava a faixa',()=>{
+  const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
+    moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
+    closePath(){},fill(){},restore(){},fillText:t=>textos.push(t)};
+  // Janela fora da regua do estadoBussola: recusa, sem laco infinito.
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+    meiaJanelaGraus:1e308,marcos:[]},360,48),false);
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+    meiaJanelaGraus:181,marcos:[]},360,48),false);
+  // Rumo absurdo normaliza e desenha; marco com relativo fora da
+  // janela nao entra mesmo declarando naVista.
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:1e308,
+    meiaJanelaGraus:75,maisProximo:'a',marcos:[
+      {id:'a',label:'A',tipo:'circuito',distanciaM:12,
+        relativoGraus:1e308,naVista:true},
+      {id:'b',label:'B',tipo:'circuito',distanciaM:12,
+        relativoGraus:0,naVista:true}]},360,48),true);
+  assert.ok(textos.includes('B 12m'),textos.join('|'));
+  assert.ok(!textos.some(t=>t.startsWith('A ')),textos.join('|'));
+  // Janela no teto exato segue desenhando.
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+    meiaJanelaGraus:180,marcos:[]},360,48),true);
+});
+ok('visivel coagido nao declara painel visivel',()=>{
+  // 'false' em string e truthy: Boolean() declarava visible:true
+  // com o painel declarado oculto (familia URL/save).
+  assert.equal(estadoBussola(corredor,{jogador:config.spawn,headingRad:0,visivel:'false'}).visible,false);
+  assert.equal(estadoBussola(corredor,{jogador:config.spawn,headingRad:0,visivel:1}).visible,false);
+  assert.equal(estadoBussola(corredor,{jogador:config.spawn,headingRad:0}).visible,true,'omitido segue o padrao visivel');
+  assert.equal(estadoBussola(corredor,{jogador:config.spawn,headingRad:0,visivel:true}).visible,true);
+});
+ok('opcoes null nao derrubam a criacao da bussola',()=>{
+  // Desestruturar null lancava TypeError; o padrao declarado e
+  // sem marcos = bussola desabilitada, como opcoes omitidas.
+  // Opcoes validas seguem montando o corredor real.
+  const sem=criarBussolaMarcos(null,null);
+  assert.equal(sem.snapshot().enabled,false);
+  assert.equal(sem.update(null).enabled,false);
+  const com=criarBussolaMarcos(null,{config,rede});
+  assert.equal(com.update({jogador:config.spawn,headingRad:0}).enabled,true);
+});
+ok('desenho nao aceita booleano coagido nem distancia impossivel',()=>{
+  // Estado montado fora de estadoBussola: enabled/naVista 'false'
+  // (truthy) desenhavam a faixa/marco declarados desligados, e
+  // distancia negativa/absurda virava "-5m"/"1e+308 m" no rotulo.
+  const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
+    moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
+    closePath(){},fill(){},restore(){},fillText:t=>textos.push(t)};
+  assert.equal(desenharBussola(ctx,{enabled:'false',rumoGraus:0,
+    meiaJanelaGraus:75,marcos:[]},360,48),false);
+  assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+    meiaJanelaGraus:75,maisProximo:'d',marcos:[
+      {id:'a',label:'A',tipo:'circuito',distanciaM:5,relativoGraus:0,naVista:'false'},
+      {id:'b',label:'B',tipo:'distante',distanciaM:1e308,relativoGraus:10,naVista:true},
+      {id:'d',label:' D ',tipo:'distante',distanciaM:42,relativoGraus:-10,naVista:true}],
+    objetivo:'false'},360,48),true);
+  assert.ok(textos.includes('D 42m'),textos.join('|'));
+  assert.ok(!textos.some(t=>/^-?A |B |1e\+308|linha reta/.test(t)),textos.join('|'));
+});
+ok('metadado do corredor so vale texto, escopo e vocabulario fechado',()=>{
+  // Mesma regua do minimapa: fonte/status objeto ou Symbol iam
+  // crus p/ o snapshot da bussola; escopo fora do vocabulario
+  // fechado vale o padrao declarado.
+  const cru={fonte:Object.create(null),status:{x:1},escopo:Symbol('e'),
+    marcos:[{id:'spawn',label:'Inicio',x:0,z:-10}],marcosDistantes:[]};
+  const e=estadoBussola(cru,{jogador:[0,0,0],headingRad:0});
+  assert.equal(e.enabled,true);
+  assert.equal(e.fonte,null);assert.equal(e.status,null);
+  assert.equal(e.escopo,'corredor');
+  const valido=estadoBussola({...cru,fonte:' rede-autoral ',
+    status:' candidate ',escopo:' rede-inteira '},
+    {jogador:[0,0,0],headingRad:0});
+  assert.equal(valido.fonte,'rede-autoral');
+  assert.equal(valido.status,'candidate');
+  assert.equal(valido.escopo,'rede-inteira');
 });
 console.log(`${n}/${n} testes da bussola verdes`);

@@ -13,12 +13,17 @@
 // navigator.webdriver (smokes headless existentes) tambem, com o
 // motivo declarado no snapshot. ?menu=1 forca o menu mesmo em
 // automacao (smoke/screenshot desta tela).
-import { lerSaveMissao, limparSaveMissao, resumoSaveMissao } from './saveMissao.js';
-import { loadSettings, saveSettings, normalizeSettings } from './pauseMenu.js';
+import { lerSaveMissaoDetalhado, limparSaveMissao, resumoSaveMissao } from './saveMissao.js';
+import { loadSettings, normalizeSettings, numeroValido, paramsDaBuscaUrl, QUALIDADES, travaClimaVidaDaUrl, SETTINGS_KEY, storagePodeGravar } from './pauseMenu.js';
+import { climaValido } from './clima.js';
+import { CAMERA_KEY, MODOS, ROTULOS_MODO_CAMERA, modoPorNome } from './cameraVocabulario.js';
+import { creditosHtml } from './creditosCore.mjs';
+import { prenderTabDialogo, ligarOuvinte, desligarOuvinte, definirAtributo, mexerClasse } from './dialogoFoco.js';
+import { criarRelogioSeguro, mensagemDeErro } from './bootScreen.js';
 
 export const DICAS_MENU = [
   'A camera comeca de cima (top-down): a roda do mouse da zoom e a tecla C alterna para terceira e primeira pessoa.',
-  'Desca da Cidade Alta pelo Elevador Lacerda ate a Praca Cairu e o Mercado Modelo — e volte a pe.',
+  'Pegue o pacote, desca a pe ate o Elevador Lacerda, entregue no Mercado Modelo e volte ao Inicio — o relogio conta.',
   'Atravesse na faixa e espere o sinal de pedestres; os carros cedem a quem ja esta atravessando.',
   'Com ?vehicle=1, chegue perto do carro e aperte E parado para dirigir; E de novo para sair.',
   'M abre o minimapa da rede inteira, B a bussola de marcos e O o objetivo.',
@@ -26,21 +31,84 @@ export const DICAS_MENU = [
   'A rede de ruas segue o tracado real da area do jogo (candidata, em prova) — chao sem queda e o gate.',
 ];
 
-export function decidirAutostart({ search = '', webdriver = false } = {}) {
-  const params = new URLSearchParams(search || '');
+export function decidirAutostart(entradaBruta = {}) {
+  const { search = '', webdriver = false } =
+    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
+      ? entradaBruta : {};
+  const params = paramsDaBuscaUrl(search);
   if (params.get('menu') === '1') return { autostart: false, motivo: 'menu-forcado' };
   if (params.get('autostart') === '1' || params.get('menu') === '0') {
     return { autostart: true, motivo: 'parametro-autostart' };
   }
-  if (webdriver) return { autostart: true, motivo: 'automacao-webdriver' };
+  // So booleano de verdade e automacao: 'false'/1 coagidos pulavam
+  // o menu e tornavam a sessao somente-leitura (familia URL/save).
+  if (webdriver === true) return { autostart: true, motivo: 'automacao-webdriver' };
   return { autostart: false, motivo: 'menu' };
 }
 
+// Autostart (automacao) e somente-leitura: le o perfil, nunca grava.
+// Sem setItem/removeItem, toda escrita vira false declarado e os
+// defaults de hoje nao congelam no perfil limpo do canonico.
+export function storageDaSessao(storage, autostart) {
+  if (!storage || autostart !== true) return storage ?? null;
+  return { getItem: (chave) => storage.getItem(chave) };
+}
+
+// Trava de camera da URL, mesma semantica do main: ?camera= (mesmo
+// invalido, que cai no modo salvo) e ?topdown=0 vencem o seletor do
+// menu nesta sessao — o ligarOpcoes do main ignora cameraModo com
+// qualquer um dos dois. Sem declarar a trava aqui, o seletor ficava
+// habilitado mostrando/salvando um modo que nao e o de entrada
+// (canonico ?camera=tp entra em terceira pessoa; mesma familia da
+// trava de clima #5). Devolve o modo efetivo da sessao ou null.
+export function travaCameraDaUrl(search, modoSalvo = 'top-down') {
+  const params = paramsDaBuscaUrl(search);
+  if (!params.has('camera') && params.get('topdown') !== '0') return null;
+  return modoPorNome(params.get('camera'),
+    params.get('topdown') === '0' ? 'primeira-pessoa' : modoPorNome(modoSalvo, 'top-down'));
+}
+
 export function estadoMenu(bootStatus, clicouJogar, autostart) {
-  if (autostart) return 'jogando';
+  if (autostart === true) return 'jogando';
   if (bootStatus === 'erro') return 'erro';
-  if (bootStatus === 'pronto') return clicouJogar ? 'jogando' : 'menu-pronto';
-  return clicouJogar ? 'aguardando' : 'menu-carregando';
+  if (bootStatus === 'pronto') return clicouJogar === true ? 'jogando' : 'menu-pronto';
+  return clicouJogar === true ? 'aguardando' : 'menu-carregando';
+}
+
+// Snapshot do boot e a fronteira que o menu espelha (assinar/polling/
+// atualizar direto): campo fora do contrato nao pode derrubar a tela
+// de recuperacao nem imprimir "[object Object]". Rotulo/detalhe sem
+// prototipo (Object.create(null)) lancava TypeError no template do
+// render e o menu nem nascia; titulo/dica objeto idem no textContent.
+// Regua unica: status so do vocabulario, texto so string nao vazia,
+// progresso so finito e erro so objeto com textos — resto vale
+// ausente e o render cai nos fallbacks declarados. Getter que lanca
+// num campo nao apaga os demais.
+function normalizarBootSnap(bruto) {
+  if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return null;
+  const campo = (objeto, chave) => {
+    try { return objeto[chave]; } catch { return undefined; }
+  };
+  const texto = (valor) => (typeof valor === 'string' && valor ? valor : null);
+  const status = campo(bruto, 'status');
+  const progresso = campo(bruto, 'progresso');
+  const erroBruto = campo(bruto, 'erro');
+  const erro = erroBruto && typeof erroBruto === 'object' && !Array.isArray(erroBruto)
+    ? {
+      titulo: texto(campo(erroBruto, 'titulo')),
+      dica: texto(campo(erroBruto, 'dica')),
+      mensagem: texto(campo(erroBruto, 'mensagem')),
+    }
+    : null;
+  return {
+    status: ['carregando', 'pronto', 'erro'].includes(status) ? status : null,
+    etapa: texto(campo(bruto, 'etapa')),
+    rotulo: texto(campo(bruto, 'rotulo')),
+    detalhe: texto(campo(bruto, 'detalhe')),
+    progresso: Number.isFinite(progresso) ? progresso : null,
+    atrasado: campo(bruto, 'atrasado') === true,
+    erro,
+  };
 }
 
 // Rodada 4: tempo restante HONESTO. O progresso do boot nao e
@@ -49,17 +117,36 @@ export function estadoMenu(bootStatus, clicouJogar, autostart) {
 // com base minima (progresso>=15% e >=3 s), e some quando o avanco
 // para (>10 s sem progresso) — ai o menu declara a parada em vez
 // de chutar numero.
-export function estimarRestanteBoot({ progresso = 0, decorridoMs = 0,
-  semAvancoMs = 0, atrasado = false } = {}) {
+export function estimarRestanteBoot(entradaBruta = {}) {
+  const { progresso = 0, decorridoMs = 0, semAvancoMs = 0, atrasado = false } =
+    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
+      ? entradaBruta : {};
+  // NaN nao e progresso: sem guarda virava "faltam ~NaN-NaNs" no menu.
+  if (!Number.isFinite(progresso) || !Number.isFinite(decorridoMs)
+    || !Number.isFinite(semAvancoMs)) {
+    return { restanteMs: null, motivo: 'cedo', texto: 'estimativa ainda sem base' };
+  }
   if (progresso >= 1) return { restanteMs: 0, minMs: 0, maxMs: 0, texto: 'pronto' };
+  // Teto de sanidade da estimativa: boot legitimo fecha em minutos
+  // (etapas com timeout de ate 120 s sem progresso); decorrido ou
+  // extrapolacao acima de 30 min e relogio que saltou/boot quebrado,
+  // nao base p/ prometer "faltam ~7e+304s" no menu.
+  const TETO_ETA_MS = 30 * 60 * 1000;
   if (semAvancoMs > 10000) {
     return { restanteMs: null, motivo: 'sem-avanco',
-      texto: `sem avanço há ${Math.round(semAvancoMs / 1000)}s — sem estimativa confiável` };
+      texto: semAvancoMs > TETO_ETA_MS
+        ? 'sem avanço há muito tempo — sem estimativa confiável'
+        : `sem avanço há ${Math.round(semAvancoMs / 1000)}s — sem estimativa confiável` };
   }
   if (progresso < 0.15 || decorridoMs < 3000) {
     return { restanteMs: null, motivo: 'cedo', texto: 'estimativa ainda sem base' };
   }
-  const base = decorridoMs * (1 - progresso) / progresso * (atrasado ? 1.5 : 1);
+  // Atrasado so booleano de verdade: 'false' coagido inflava a
+  // estimativa em 1,5x declarando atraso que o boot nao declarou.
+  const base = decorridoMs * (1 - progresso) / progresso * (atrasado === true ? 1.5 : 1);
+  if (decorridoMs > TETO_ETA_MS || !(base <= TETO_ETA_MS)) {
+    return { restanteMs: null, motivo: 'sem-base', texto: 'sem estimativa confiável' };
+  }
   const redondo5 = (ms) => Math.max(5000, Math.round(ms / 5000) * 5000);
   const minMs = redondo5(base * 0.7);
   const maxMs = Math.max(minMs, redondo5(base * 1.6));
@@ -72,8 +159,9 @@ export function estimarRestanteBoot({ progresso = 0, decorridoMs = 0,
 }
 
 export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
-  if (!dicas.length) return '';
-  const indice = Math.floor(Math.max(0, segundosDecorridos) / 7) % dicas.length;
+  if (!Array.isArray(dicas) || !dicas.length) return '';
+  const segundos = Number.isFinite(segundosDecorridos) ? Math.max(0, segundosDecorridos) : 0;
+  const indice = Math.floor(segundos / 7) % dicas.length;
   return dicas[indice];
 }
 
@@ -87,9 +175,21 @@ export function dicaPara(segundosDecorridos, dicas = DICAS_MENU) {
 // anuncia so o marco mais alto cruzado, nunca os tres de uma vez.
 // Funcao pura: recebe o que ja foi anunciado e devolve o que falar.
 export const MARCOS_ANUNCIO_BOOT = [0.25, 0.5, 0.75];
-export function decidirAnunciosBoot({ estado = '', progresso = 0, atrasado = false,
-  semAvancoMs = 0, verbo = 'Jogar', jaAnunciados = [] } = {}) {
-  const ja = new Set(jaAnunciados);
+export function decidirAnunciosBoot(entradaBruta = {}) {
+  const { estado = '', progresso: progressoBruto = 0, atrasado = false,
+    semAvancoMs = 0, verbo: verboBruto = 'Jogar', jaAnunciados = [] } =
+    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
+      ? entradaBruta : {};
+  // Fronteira do anunciador (chamado a cada render do menu):
+  // jaAnunciados nao-lista lancava no Set (numero) ou iterava os
+  // caracteres da string ('erro' nao dedupava e o erro repetia a
+  // cada render p/ o leitor de tela); atrasado/progresso coagidos
+  // ('false'/'0.8') anunciavam demorando/marco sem o boot declarar;
+  // verbo fora do vocabulario imprimia "[object Object]" no anuncio.
+  const ja = new Set(Array.isArray(jaAnunciados)
+    ? jaAnunciados.filter((id) => typeof id === 'string') : []);
+  const progresso = Number.isFinite(progressoBruto) ? progressoBruto : 0;
+  const verbo = verboBruto === 'Continuar' ? 'Continuar' : 'Jogar';
   const falar = [];
   const pedir = (id, texto) => { if (!ja.has(id)) falar.push({ id, texto }); };
   if (estado === 'erro') {
@@ -111,7 +211,7 @@ export function decidirAnunciosBoot({ estado = '', progresso = 0, atrasado = fal
       for (const m of cruzados.slice(0, -1)) falar.push({ id: `marco-${Math.round(m * 100)}`, texto: null });
       pedir(`marco-${Math.round(maior * 100)}`, `Carregando a cidade: ${Math.round(maior * 100)}%.`);
     }
-    if (atrasado || semAvancoMs > 10000) {
+    if (atrasado === true || (Number.isFinite(semAvancoMs) && semAvancoMs > 10000)) {
       pedir('demorando', 'O carregamento está demorando, mas continua tentando.');
     }
   }
@@ -128,43 +228,80 @@ export function decidirAnunciosBoot({ estado = '', progresso = 0, atrasado = fal
 // Rodada 3: o save de verdade existe (saveMissao.js, gravado pelo
 // main ao jogar): com save valido, Continuar retoma etapa/pontos/
 // posicao e "Recomecar" apaga o save; sem save, vale o texto acima.
-export const RECORDE_KEY_MENU = 'boas-missao-corredor-recorde-v1';
-export const CAMERA_KEY_MENU = 'bay-camera-v1';
-// Fundo com captura real: so entra com captura aprovada pelo dono e
-// leve (webp/jpg em public/). Sem aprovacao, null = ilustracao SVG.
-// Rodada 4: caminho pronto e testado (aplicarFundoCapturaMenu +
-// classe menu-com-captura no CSS critico do index); trocar esta
-// constante pela URL aprovada e o unico passo. Candidatas atuais
-// (artifacts/tela-inicio/ no PC, nenhuma aprovada): menu-pronto-
-// continuar-1280x720.png (~326 KB) e menu-save-continuar-1280x720.png
-// (~317 KB) — pesadas para o boot; converter p/ webp <=120 KB antes.
-export const FUNDO_CAPTURA_MENU = null;
-
-export function aplicarFundoCapturaMenu(elemento, url = FUNDO_CAPTURA_MENU) {
-  if (!elemento || !url) return false;
-  const arte = elemento.querySelector?.('.menu-arte');
-  if (!arte) return false;
-  arte.style.backgroundImage = `url("${url}")`;
-  elemento.classList?.add?.('menu-com-captura');
-  return true;
+// Recorde v2 da missao completa (escala de pontos nova); o recorde v1
+// do tutorial curto fica intocado no storage, sem conversao fingida.
+export const RECORDE_KEY_MENU = 'boas-missao-corredor-recorde-v2';
+export const RESUMO_KEY_MENU = 'boas-missao-ultimo-resumo-v2';
+// Tetos de sanidade do cartao (mesma regra do save, C5): recorde/
+// resumo absurdos sao corrupcao, nao progresso — o menu nao exibe
+// numero impossivel nem promete Continuar a partir dele.
+const TETO_PONTOS_MENU = 100000;
+const TETO_DURACAO_MENU_MS = 24 * 60 * 60 * 1000;
+// Pontos sao inteiros por construcao (etapas/bonus/penalidades
+// inteiros em objetivoTutorial.js): fracionario nao arredonda —
+// 0.6 virava recorde de 1 pt ligando o Continuar e 935.6 anunciava
+// 936, numero que o escritor nunca gravou (mesma regua do
+// resumoSaveMissao/pontosSave). Duracao segue arredondando: o tempo
+// ativo acumula float de verdade.
+const pontosValidosMenu = (v) => Number.isInteger(v) && v > 0 && v <= TETO_PONTOS_MENU;
+const duracaoValidaMenu = (v) => Number.isFinite(v) && v > 0 && v <= TETO_DURACAO_MENU_MS;
+// Normalizadores unicos do cartao: leitor de storage E
+// resumoMissaoMenu direto passam pela mesma regua (recorde/resumo
+// malformados nao imprimem NaN/absurdo nem ligam Continuar).
+// Pontos fracionarios que arredondam p/ 0 nao sao recorde. A chave
+// do recorde e so da missao completa (gravarRecorde em
+// objetivoTutorial.js grava a curta em chave propria e lerRecorde
+// rejeita completa presente nao-true): completa:false/'sim'/null
+// nesta chave e recorde curto/corrompido, nao recorde completo —
+// aceito, anunciava "Recorde da missão completa" e ligava o
+// Continuar a partir da missao que nem entregou. Ausente segue o
+// formato antigo, que so existia na completa.
+function normalizarRecordeMenu(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r) || !pontosValidosMenu(r.pontos)
+    || (r.completa !== undefined && r.completa !== true)) return null;
+  const pontos = Math.round(r.pontos);
+  if (pontos < 1) return null;
+  return {
+    pontos,
+    duracaoMs: duracaoValidaMenu(r.duracaoMs) ? Math.round(r.duracaoMs) : null,
+  };
 }
-
+function normalizarResumoMenu(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)
+    || !pontosValidosMenu(r.pontos) || !duracaoValidaMenu(r.duracaoMs)) return null;
+  const pontos = Math.round(r.pontos);
+  if (pontos < 1) return null;
+  // Flags so booleanas de verdade, sem campo extra vazando p/ o cartao.
+  // entregaAtrasada segue a forma do escritor (montarResumo em
+  // objetivoTutorial.js): booleano so na missao completa, null na
+  // curta/sem avaliacao. Converter null/ausente p/ false fazia o
+  // cartao anunciar "entrega no prazo" de resumo completo sem
+  // avaliacao nenhuma, e true na curta anunciava entrega atrasada
+  // de missao que nem entregou (mesma regua de textoResumoMissao).
+  const completa = r.completa === true;
+  return {
+    pontos,
+    duracaoMs: Math.round(r.duracaoMs),
+    completa,
+    entregaAtrasada: completa && typeof r.entregaAtrasada === 'boolean'
+      ? r.entregaAtrasada : null,
+    novoRecorde: r.novoRecorde === true,
+  };
+}
 export function lerRecordeMenu(storage) {
   try {
-    const r = JSON.parse(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null');
-    if (!r || !Number.isFinite(r.pontos) || r.pontos <= 0) return null;
-    return {
-      pontos: Math.round(r.pontos),
-      duracaoMs: Number.isFinite(r.duracaoMs) && r.duracaoMs > 0 ? Math.round(r.duracaoMs) : null,
-    };
+    return normalizarRecordeMenu(JSON.parse(storage?.getItem?.(RECORDE_KEY_MENU) ?? 'null'));
   } catch { return null; }
 }
 
 export function lerCameraSalvaMenu(storage) {
   try {
-    const c = JSON.parse(storage?.getItem?.(CAMERA_KEY_MENU) ?? 'null');
-    if (!c || !['top-down', 'terceira', 'primeira'].includes(c.modo)) return null;
-    return { modo: c.modo, alturaTopDown: Number.isFinite(c.alturaTopDown) ? Math.round(c.alturaTopDown) : null };
+    const c = JSON.parse(storage?.getItem?.(CAMERA_KEY) ?? 'null');
+    if (!c || typeof c !== 'object' || Array.isArray(c) || !MODOS.includes(c.modo)) return null;
+    const altura = Number.isFinite(c.alturaTopDown)
+      && c.alturaTopDown > 0 && c.alturaTopDown <= 500
+      ? Math.round(c.alturaTopDown) : null;
+    return { modo: c.modo, alturaTopDown: altura };
   } catch { return null; }
 }
 
@@ -173,14 +310,54 @@ export function lerCameraSalvaMenu(storage) {
 // pausa (boas-settings-v1, pauseMenu.js) — uma fonte só, sem divergir
 // entre menu inicial e Esc. O modo de câmera vive em bay-camera-v1
 // (lane 1), preservando altura/distância salvas ao trocar o modo.
-export const MODOS_CAMERA_MENU = ['top-down', 'terceira', 'primeira'];
-export const OPCOES_CAMERA_MENU = ['bobCorrida', 'leanStrafe', 'shakeColisao', 'fovDinamico'];
+export const OPCOES_CAMERA_MENU = ['bobCorrida', 'leanStrafe', 'shakeColisao', 'fovDinamico',
+  'mira', 'trocaOmbro', 'avatarSegueCameraParado'];
+
+// O menu so e dono destes campos do schema da pausa. Gravar/avisar o
+// schema inteiro congelava os defaults DELE nos campos que so a
+// pausa edita (maxFps/sensibilidade/mudo/mostrarHud): sem save, mexer
+// na qualidade gravava maxFps=30 e a pausa, cujos defaults vem do
+// manifesto, passava a ler 30 como preferencia salva — e o aviso ao
+// ligar sobrescrevia o maxFps do manifesto via setSettings. Campo
+// fora do menu so entra no disco se ja estava salvo (preservado);
+// ausente continua ausente p/ o default de quem le valer.
+const CAMPOS_OPCOES_MENU = ['qualidade', 'clima', 'fov', ...OPCOES_CAMERA_MENU];
+const camposOpcoesMenu = (settings) => Object.fromEntries(
+  CAMPOS_OPCOES_MENU.map((chave) => [chave, settings[chave]]));
+function salvarOpcoesMenu(storage, settings) {
+  if (!storagePodeGravar(storage)) return false;
+  let texto;
+  try { texto = storage.getItem?.(SETTINGS_KEY) ?? 'null'; }
+  catch { return false; } // ilegivel: nao sobrescreve o que nao leu
+  let bruto = null;
+  try { bruto = JSON.parse(texto); } catch { bruto = null; }
+  const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
+  const preservados = {};
+  for (const chave of ['maxFps', 'sensibilidade', 'mudo', 'mostrarHud']) {
+    if (Object.hasOwn(atual, chave)) preservados[chave] = atual[chave];
+  }
+  try {
+    storage.setItem(SETTINGS_KEY,
+      JSON.stringify({ ...preservados, ...camposOpcoesMenu(settings) }));
+    return true;
+  } catch { return false; }
+}
 
 export function salvarCameraModoMenu(storage, modo) {
-  if (!MODOS_CAMERA_MENU.includes(modo)) return false;
+  if (!MODOS.includes(modo) || !storagePodeGravar(storage)) return false;
+  let texto;
+  try { texto = storage.getItem?.(CAMERA_KEY) ?? 'null'; }
+  catch { return false; } // ilegivel: nao sobrescreve o que nao leu
+  let bruto = null;
+  // JSON corrompido na chave nao pode travar o salvar p/ sempre: o
+  // leitor ja o trata como ausente, entao a base e vazia e o modo
+  // novo sobrescreve a corrupcao (como array/primitivo abaixo).
+  try { bruto = JSON.parse(texto); } catch { bruto = null; }
+  // So objeto plano preserva altura/distancia/lado; primitivo ou
+  // array corrompido nao vira spread de indices na chave nova.
+  const atual = bruto && typeof bruto === 'object' && !Array.isArray(bruto) ? bruto : {};
   try {
-    const atual = JSON.parse(storage?.getItem?.(CAMERA_KEY_MENU) ?? 'null') ?? {};
-    storage?.setItem?.(CAMERA_KEY_MENU, JSON.stringify({ ...atual, modo }));
+    storage.setItem(CAMERA_KEY, JSON.stringify({ ...atual, modo }));
     return true;
   } catch { return false; }
 }
@@ -191,144 +368,127 @@ export function formatarTempoMs(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export function resumoMissaoMenu({ recorde = null, camera = null, save = null } = {}) {
+export function lerResumoMenu(storage) {
+  try {
+    return normalizarResumoMenu(JSON.parse(storage?.getItem?.(RESUMO_KEY_MENU) ?? 'null'));
+  } catch { return null; }
+}
+
+// Contrato menu<->missao: o texto do objetivo vem do estado REAL da
+// missao (main liga via ligarMissao apos carregar rota/marcos).
+// missaoCompleta=true: entrega Lacerda->Mercado; false: tutorial
+// curto (rota/marcos omitidos); null (ainda carregando): texto neutro
+// sem prometer elevador-transporte nem Cairu como destino.
+export function textoObjetivoMenu(missaoCompleta) {
+  if (missaoCompleta === true)
+    return 'Objetivo: pegue o pacote, desça a pé até o Elevador Lacerda, entregue no Mercado Modelo e volte ao Início. O relógio conta — atrasar paga menos.';
+  if (missaoCompleta === false)
+    return 'Objetivo: caminhe até a Junção, vá até o sinal atravessando no verde e volte ao Início.';
+  return 'Objetivo: siga as etapas do painel do objetivo — o relógio conta e atrasar paga menos.';
+}
+
+export function resumoMissaoMenu(entradaBruta = {}) {
+  // Entrada null lancava TypeError na desestruturacao em vez do
+  // cartao sem recorde de entrada vazia (mesma regua das demais
+  // entradas puras do menu).
+  const { recorde: recordeBruto = null, camera = null, save = null,
+    missaoCompleta = null, resumo: resumoBruto = null, pontosSave = null,
+    saveDescartado = null, cameraTravada = null } =
+    entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
+      ? entradaBruta : {};
+  // Entrada direta malformada (sem passar pelos leitores) nao vira
+  // cartao: mesma regua de tetos dos leitores, sem NaN/absurdo.
+  const recorde = normalizarRecordeMenu(recordeBruto);
+  const resumo = normalizarResumoMenu(resumoBruto);
   const tempo = recorde ? formatarTempoMs(recorde.duracaoMs) : null;
-  const saveResumo = resumoSaveMissao(save);
+  // Restante da entrada direta na mesma regua: missaoCompleta so
+  // booleano (o retorno cru 'false' divergia do objetivo neutro),
+  // descarte so o objeto que lerSaveMissaoDetalhado produz (truthy
+  // coagido 'false'/1 anunciava save descartado que nao houve) e
+  // pontos recalculados so inteiro no teto (fracionario imprimia
+  // "10.5 pts salvos", numero que o recalculo nunca produz).
+  const missaoCompletaNorm = missaoCompleta === true ? true
+    : missaoCompleta === false ? false : null;
+  // Objeto qualquer nao e descarte: {} e {descartado:false}
+  // anunciavam "save ilegivel" sem descarte nenhum, e campo extra
+  // vazava cru p/ o snapshot. So a forma que o menu produz a partir
+  // de lerSaveMissaoDetalhado vale — motivo do vocabulario dele e
+  // chaveLimpa booleano — lida uma vez e sem getter derrubar o cartao.
+  const descarte = (() => {
+    if (!saveDescartado || typeof saveDescartado !== 'object'
+      || Array.isArray(saveDescartado)) return null;
+    let motivo; let chaveLimpa;
+    try {
+      motivo = saveDescartado.motivo;
+      chaveLimpa = saveDescartado.chaveLimpa;
+    } catch { return null; }
+    return ['json-invalido', 'schema-invalido'].includes(motivo)
+      ? { motivo, chaveLimpa: chaveLimpa === true } : null;
+  })();
+  const pontosSaveNorm = Number.isInteger(pontosSave)
+    && pontosSave >= 0 && pontosSave <= TETO_PONTOS_MENU ? pontosSave : null;
+  // Pontos do cartao so recalculados (main liga via ligarMissao apos
+  // conhecer as etapas); antes disso, etapa sem numero prometido (C5).
+  const saveResumo = resumoSaveMissao(save, pontosSaveNorm);
+  const resumoTxt = resumo
+    ? `Última missão: ${Math.round(resumo.pontos)} pts em ${formatarTempoMs(resumo.duracaoMs) ?? '—'}`
+      + `${resumo.completa && typeof resumo.entregaAtrasada === 'boolean'
+        ? (resumo.entregaAtrasada ? ' (entrega atrasada)' : ' (entrega no prazo)') : ''}`
+      + `${resumo.novoRecorde ? ' · novo recorde' : ''}. `
+    : '';
   return {
     continuar: Boolean(saveResumo || recorde),
     save: saveResumo,
-    objetivo: 'Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.',
-    recordeTexto: saveResumo
-      ? saveResumo.texto + (recorde ? ` Recorde: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''}.` : '')
+    missaoCompleta: missaoCompletaNorm,
+    objetivo: textoObjetivoMenu(missaoCompletaNorm),
+    recordeTexto: resumoTxt + (saveResumo
+      ? saveResumo.texto + (recorde ? ` Recorde da missão completa: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''}.` : '')
       : recorde
-        ? `Recorde da missão: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''} (salvo neste navegador).`
-        : 'Sem recorde ainda neste navegador — complete a ida e volta para gravar o primeiro.',
-    nota: saveResumo
+        ? `Recorde da missão completa: ${recorde.pontos} pts${tempo ? ` em ${tempo}` : ''} (salvo neste navegador).`
+        : 'Sem recorde da missão completa ainda neste navegador — entregue o pacote e volte para gravar o primeiro.'),
+    // Save presente mas ilegivel: descarte declarado na nota, sem
+    // esconder recorde/nota vigente (concatena, nao substitui) (C5).
+    nota: (descarte
+      ? 'Um save anterior estava ilegível e foi descartado — a missão recomeça do início do corredor. '
+      : '') + (saveResumo
       ? 'Continuar retoma a missão na etapa e na posição salvas. Recomeçar apaga o save e entra pelo início do corredor.'
       : recorde
         ? 'Sem missão em andamento salva: Continuar entra pelo início do corredor; recorde e câmera ficam salvos, e a missão passa a salvar sozinha ao jogar.'
-        : 'A missão salva sozinha neste navegador (etapa, pontos e posição); recorde e câmera também ficam salvos.',
-    cameraTexto: camera
-      ? `Câmera salva: ${camera.modo}${camera.modo === 'top-down' && camera.alturaTopDown ? ` a ${camera.alturaTopDown} m` : ''} (tecla C alterna).`
-      : null,
+        : 'A missão salva sozinha neste navegador (etapa e posição; pontos recalculados ao retomar); recorde e câmera também ficam salvos.'),
+    saveDescartado: descarte,
+    // Modo so do vocabulario (MODOS, mesma regua do leitor): string
+    // fora dele ('lixo', 'constructor') nao e camera salva e o
+    // cartao prometia um modo que nao existe; altura segue a regua
+    // do leitor (finita, 0-500 m), sem Infinity/negativo no cartao.
+    // Camera travada pela URL e o modo de entrada desta sessao, nao
+    // o salvo: o cartao declara a trava em vez de prometer o salvo.
+    cameraTexto: MODOS.includes(cameraTravada)
+      ? `Câmera fixada pela URL nesta sessão: ${ROTULOS_MODO_CAMERA[cameraTravada]} (tecla C alterna ao jogar).`
+      : MODOS.includes(camera?.modo)
+        ? `Câmera salva: ${ROTULOS_MODO_CAMERA[camera.modo]}${camera.modo === 'top-down' && Number.isFinite(camera.alturaTopDown) && camera.alturaTopDown > 0 && camera.alturaTopDown <= 500 && Math.round(camera.alturaTopDown) >= 1 ? ` a ${Math.round(camera.alturaTopDown)} m` : ''} (tecla C alterna).`
+        : null,
   };
 }
 
-// Rodada 9: painel antes da arte (igual ao index) — o nucleo visivel
-// parseia/pinta sem esperar o SVG decorativo; z-index mantem a ordem visual.
-export function markupMenu() {
-  return `
-  <div class="menu-painel">
-    <p class="menu-kicker">Salvador · Cidade Alta → Cidade Baixa</p>
-    <h1 class="menu-titulo" id="menu-titulo">Bay of<br>All Saints</h1>
-    <p class="menu-tagline" id="menu-tagline">Todos têm um preço. Ninguém é santo.</p>
-    <div class="menu-acoes">
-      <button type="button" class="menu-jogar" data-menu-jogar>Carregando…</button>
-      <button type="button" data-menu-recomecar hidden title="Apaga o save da missão e entra pelo início do corredor">Recomeçar missão</button>
-      <button type="button" data-menu-controles aria-expanded="false" aria-controls="menu-controles">Controles</button>
-      <button type="button" data-menu-opcoes aria-expanded="false" aria-controls="menu-opcoes" title="Qualidade, câmera e movimento da câmera">Qualidade e opções</button>
-    </div>
-    <div class="menu-missao" data-menu-missao>
-      <p class="menu-missao-objetivo" data-menu-missao-objetivo>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar a pé.</p>
-      <p class="menu-missao-recorde" data-menu-missao-recorde>Recorde da missão: conferindo neste navegador…</p>
-      <p class="menu-missao-nota" data-menu-missao-nota></p>
-    </div>
-    <div class="menu-progresso" data-menu-progresso>
-      <div class="menu-etapa" data-menu-etapa>Preparando o menu…</div>
-      <div class="menu-anuncio-sr" data-menu-anuncio role="status" aria-live="polite" aria-atomic="true"></div>
-      <div class="menu-barra" role="progressbar" aria-label="Progresso do carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-menu-barra><span data-menu-barra-fill style="width:0%"></span></div>
-      <div class="menu-meta" id="menu-meta" data-menu-meta>O mundo carrega em segundo plano enquanto você está no menu.</div>
-      <p class="menu-dica" data-menu-dica></p>
-    </div>
-    <div class="menu-erro" data-menu-erro role="alert" hidden>
-      <strong data-menu-erro-titulo>Falha ao carregar</strong>
-      <p data-menu-erro-dica></p>
-      <button type="button" data-menu-retry>Tentar de novo</button>
-    </div>
-    <div class="menu-controles" id="menu-controles" data-menu-controles-painel role="region" aria-label="Como jogar" tabindex="-1" hidden>
-      <h2>Como jogar</h2>
-      <ul>
-        <li><kbd>WASD</kbd> andar · <kbd>Shift</kbd> correr · <kbd>Espaço</kbd> pular</li>
-        <li><kbd>C</kbd> câmera top-down / terceira / primeira pessoa · roda do mouse: zoom</li>
-        <li><kbd>E</kbd> entrar e sair do carro (parado) · <kbd>R</kbd> voltar ao início</li>
-        <li><kbd>M</kbd> minimapa · <kbd>B</kbd> bússola · <kbd>O</kbd> objetivo · <kbd>H</kbd> ajuda</li>
-        <li><kbd>Esc</kbd>/<kbd>P</kbd> pausa, qualidade e opções</li>
-        <li>No menu: <kbd>↑</kbd><kbd>↓</kbd> navegam entre as ações · <kbd>Enter</kbd> confirma · <kbd>Esc</kbd> fecha o painel aberto</li>
-      </ul>
-      <p>Objetivo: descer da Cidade Alta pelo Elevador Lacerda até a Praça Cairu e o Mercado Modelo — e voltar.</p>
-    </div>
-    <div class="menu-opcoes" id="menu-opcoes" data-menu-opcoes-painel role="region" aria-label="Qualidade e opções" hidden>
-      <h2>Qualidade e opções</h2>
-      <label class="menu-opcao-linha"><span>Qualidade de renderização</span>
-        <select data-menu-opcao-qualidade aria-label="Qualidade de renderização">
-          <option value="automatica">Automática (ajusta pelo FPS)</option>
-          <option value="baixa">Baixa (mais FPS)</option>
-          <option value="media">Média</option>
-          <option value="alta">Alta</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Câmera ao entrar</span>
-        <select data-menu-opcao-camera aria-label="Câmera ao entrar">
-          <option value="top-down">De cima (top-down)</option>
-          <option value="terceira">Terceira pessoa</option>
-          <option value="primeira">Primeira pessoa</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Clima (visual)</span>
-        <select data-menu-opcao-clima aria-label="Clima visual">
-          <option value="dia">Dia</option>
-          <option value="crepusculo">Crepúsculo</option>
-          <option value="nevoa">Névoa da manhã</option>
-          <option value="chuva">Chuva leve</option>
-        </select></label>
-      <label class="menu-opcao-linha"><span>Campo de visão (FOV) <output data-menu-opcao-fov-saida>68°</output></span>
-        <input type="range" min="60" max="90" step="1" value="68" data-menu-opcao-fov aria-label="Campo de visão"></label>
-      <label class="menu-opcao-linha"><span>Bob ao correr e pousar</span>
-        <span><input type="checkbox" data-menu-opcao-bobCorrida aria-label="Bob ao correr e pousar"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>Inclinação lateral da câmera</span>
-        <span><input type="checkbox" data-menu-opcao-leanStrafe aria-label="Inclinação lateral da câmera"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>Shake ao bater o carro</span>
-        <span><input type="checkbox" data-menu-opcao-shakeColisao aria-label="Shake ao bater o carro"> Ligado</span></label>
-      <label class="menu-opcao-linha"><span>FOV dinâmico (velocidade/freio)</span>
-        <span><input type="checkbox" data-menu-opcao-fovDinamico aria-label="FOV dinâmico"> Ligado</span></label>
-      <p class="menu-opcoes-nota" data-menu-opcoes-nota role="status" aria-live="polite">Salvo neste navegador; aplica quando o mundo terminar de carregar. Esc fecha este painel.</p>
-    </div>
-    <p class="menu-rodape">Protótipo jogável · rede de ruas candidata em prova · <span data-menu-estado>menu</span></p>
-  </div>
-  <div class="menu-arte" aria-hidden="true">
-    <svg viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" focusable="false">
-      <defs>
-        <linearGradient id="menu-ceu" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#f6c177"/><stop offset=".45" stop-color="#e88ca0"/>
-          <stop offset=".72" stop-color="#7fb3c8"/><stop offset="1" stop-color="#2e6f8e"/>
-        </linearGradient>
-        <linearGradient id="menu-mar" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#3a7ca5"/><stop offset="1" stop-color="#123a52"/>
-        </linearGradient>
-      </defs>
-      <rect width="1280" height="720" fill="url(#menu-ceu)"/>
-      <circle cx="1010" cy="150" r="62" fill="#ffe9b8" opacity=".95"/>
-      <path d="M0 470 L300 380 L520 430 L760 360 L1280 450 L1280 720 L0 720 Z" fill="#274b5c" opacity=".85"/>
-      <path d="M0 540 L1280 500 L1280 720 L0 720 Z" fill="url(#menu-mar)"/>
-      <g fill="#18333e">
-        <rect x="852" y="238" width="26" height="252"/><rect x="838" y="222" width="54" height="20" rx="4"/>
-        <rect x="846" y="300" width="38" height="10"/><rect x="846" y="360" width="38" height="10"/>
-        <rect x="60" y="430" width="70" height="80"/><rect x="145" y="405" width="54" height="105"/>
-        <rect x="215" y="445" width="86" height="65"/><rect x="560" y="420" width="64" height="90"/>
-        <rect x="640" y="395" width="48" height="115"/><rect x="960" y="440" width="92" height="70"/>
-        <rect x="1070" y="415" width="58" height="95"/><rect x="1145" y="450" width="80" height="60"/>
-      </g>
-      <g stroke="#e8f2f5" stroke-width="3" fill="none" opacity=".55" stroke-linecap="round">
-        <path d="M80 590 q40 -14 80 0 t80 0 t80 0"/><path d="M620 630 q40 -14 80 0 t80 0 t80 0"/>
-        <path d="M240 660 q40 -14 80 0 t80 0"/><path d="M900 575 q40 -14 80 0 t80 0"/>
-      </g>
-    </svg>
-  </div>`;
-}
-
-export function createStartScreen(elemento, opcoes = {}) {
-  const agora = opcoes.agora ?? (() => Date.now());
+export function createStartScreen(elemento, opcoesBrutas = {}) {
+  // Fronteira de opcoes (mesma regua do bootScreen): null/primitivo
+  // nao derruba a criacao; timer ligado por padrao so liga omitido
+  // ou true de verdade ('false'/1 ligavam o intervalo invertendo o
+  // declarado) e periodo fora da regua (NaN/<=0/string/acima do
+  // teto do setTimeout, que transborda p/ ~1 ms) cai no padrao —
+  // relogioMs NaN/0 ia cru ao setInterval e virava loop ocupado de
+  // render no menu, saturando justamente o PC fraco do boot.
+  const opcoes = opcoesBrutas && typeof opcoesBrutas === 'object'
+    && !Array.isArray(opcoesBrutas) ? opcoesBrutas : {};
+  const timerLigado = opcoes.timer === undefined || opcoes.timer === true;
+  const periodoValido = (valor, padrao) => (typeof valor === 'number'
+    && Number.isFinite(valor) && valor > 0 && valor <= 2 ** 31 - 1 ? valor : padrao);
+  const relogio = criarRelogioSeguro(opcoes.agora, () => Date.now());
+  const agora = () => relogio() ?? 0;
   const boot = opcoes.boot ?? null;
+  const searchSessao = opcoes.search ?? globalThis.location?.search ?? '';
   const decisao = decidirAutostart({
-    search: opcoes.search ?? globalThis.location?.search ?? '',
+    search: searchSessao,
     webdriver: opcoes.webdriver ?? Boolean(globalThis.navigator?.webdriver),
   });
   const estado = {
@@ -336,6 +496,7 @@ export function createStartScreen(elemento, opcoes = {}) {
     autostart: decisao.autostart,
     motivoAutostart: decisao.motivo,
     clicouJogar: false,
+    erroEntrada: null,
     bootStatus: null,
     etapa: null,
     progresso: 0,
@@ -352,7 +513,10 @@ export function createStartScreen(elemento, opcoes = {}) {
     // a fila e adotada abaixo, nada se perde nem se duplica.
     menuPreInterativoEmMs: null,
     filaPreMenuAplicada: [],
-    painelAberto: null, // 'opcoes' | 'controles' | null
+    // C3: watchdog do shim inline (prazo ate a adocao; disparou =
+    // carregamento lento demais ou grafo quebrado que se recuperou).
+    watchdogMenu: { prazoMs: null, disparouEmMs: null },
+    painelAberto: null, // 'opcoes' | 'controles' | 'creditos' | null
     focoAtual: null,
     // Rodada 3: progresso via boot.assinar (lane 2) quando existe;
     // polling de 200 ms so como fallback de boot antigo/sem assinar.
@@ -362,38 +526,96 @@ export function createStartScreen(elemento, opcoes = {}) {
     // Rodada 8: marcos ja falados ao leitor de tela (dedupe).
     anuncios: { ids: [], ultimo: null, total: 0 },
   };
-  const storage = opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
-  let saveMissao = lerSaveMissao(storage);
-  let missao = resumoMissaoMenu({
-    recorde: lerRecordeMenu(storage),
-    camera: lerCameraSalvaMenu(storage),
-    save: saveMissao,
-  });
-  estado.modoEntrada = saveMissao ? 'continuar' : 'novo';
+  const storage = storageDaSessao(
+    opcoes.storage ?? (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })(),
+    decisao.autostart);
+  const leituraSave = lerSaveMissaoDetalhado(storage);
+  let saveMissao = leituraSave.save;
+  // Save presente mas ilegivel: declara no cartao e limpa a chave
+  // (nunca em autostart: automacao nao muta o perfil) (C5).
+  const saveDescartado = leituraSave.descartado
+    ? { motivo: leituraSave.motivo,
+        chaveLimpa: !decisao.autostart && limparSaveMissao(storage) }
+    : null;
+  let missaoCompleta = null;
+  let pontosSaveMenu = null;
+  let recomecarFalhou = false;
   // Rodada 5: opções vigentes lidas do mesmo storage da pausa/câmera.
   let opcoesMenu = loadSettings(storage);
   let cameraModoMenu = lerCameraSalvaMenu(storage)?.modo ?? 'top-down';
+  // Travas da URL (#5 clima/vida; camera idem): seletor desabilita
+  // com motivo na nota e mudarOpcao nao salva divergencia em
+  // silencio. Sem trava explicita, deriva da URL da sessao: quem
+  // cria sem passar nada (main) nao reabre o seletor numa sessao
+  // ?clima=/?vida=0/?camera=/?topdown=0.
+  const travaUrl = travaClimaVidaDaUrl(searchSessao);
+  const climaTravado = opcoes.climaTravado === undefined
+    ? travaUrl.climaTravado
+    : (climaValido(opcoes.climaTravado) ? opcoes.climaTravado : null);
+  // Explicita so liga se for true de verdade (mesma regua da pausa):
+  // 'false'/0/null coagidos ligavam a vida no snapshot e sumiam com
+  // o aviso "sem vida visual" da nota, divergindo do Esc.
+  const vidaLigada = opcoes.vidaLigada === undefined
+    ? travaUrl.vidaLigada : opcoes.vidaLigada === true;
+  const cameraTravada = opcoes.cameraTravada === undefined
+    ? travaCameraDaUrl(searchSessao, cameraModoMenu)
+    : (MODOS.includes(opcoes.cameraTravada) ? opcoes.cameraTravada : null);
+  const montarResumoMenu = () => resumoMissaoMenu({
+    recorde: lerRecordeMenu(storage),
+    camera: lerCameraSalvaMenu(storage),
+    save: saveMissao,
+    missaoCompleta,
+    resumo: lerResumoMenu(storage),
+    pontosSave: pontosSaveMenu,
+    saveDescartado,
+    cameraTravada,
+  });
+  let missao = montarResumoMenu();
+  estado.modoEntrada = saveMissao ? 'continuar' : 'novo';
   let opcoesAbertas = false;
   let controlesAbertos = false;
-  let opcoesPersistidas = true;
+  let creditosAbertos = false;
+  let opcoesPersistidas = storagePodeGravar(storage);
   let timer = null;
+  let disposed = false;
+  const ouvintes = [];
+  // Dispose terminal tambem p/ handler ja enfileirado/capturado:
+  // removeEventListener nao cancela evento em voo, e clique velho
+  // ainda apagava o save (recomecar), salvava opcao e entrava no jogo.
+  const ouvir = (alvo, evento, fn) => {
+    const guardado = (e) => { if (!disposed) fn(e); };
+    ligarOuvinte(alvo, evento, guardado);
+    if (alvo) ouvintes.push([alvo, evento, guardado]);
+  };
   let cancelarAssinatura = null;
   let ultimoBootSnap = null;
   let focouJogar = false;
+  let focouRetryErro = false;
   let ultimoPctBarra = null;
   let aoEntrar = typeof opcoes.onJogar === 'function' ? opcoes.onJogar : null;
   let aplicarOpcoes = typeof opcoes.onOpcoes === 'function' ? opcoes.onOpcoes : null;
-  let abrirAjuda = null;
+  // Retry so vale funcao de verdade: onRetry 'false'/1 (truthy) era
+  // chamado cru no clique e lancava TypeError, matando o "Tentar
+  // de novo" do painel de erro. Malformado cai no reload padrao,
+  // como omitido (mesma regua do bootScreen).
+  const aoRetry = typeof opcoes.onRetry === 'function'
+    ? opcoes.onRetry : () => globalThis.location?.reload?.();
 
   const q = (sel) => elemento?.querySelector?.(sel) ?? null;
-  if (elemento && !q('[data-menu-jogar]')) elemento.innerHTML = markupMenu();
-  aplicarFundoCapturaMenu(elemento);
+  // Markup do menu mora so no index.html (pinta antes dos modulos);
+  // sem ele nao ha menu para adotar — falhar alto em vez de fingir.
+  if (elemento && !q('[data-menu-jogar]')) {
+    throw new Error('telaInicio: markup do menu ausente no index.html ([data-menu-jogar])');
+  }
   const el = {
     jogar: q('[data-menu-jogar]'),
     recomecar: q('[data-menu-recomecar]'),
     controles: q('[data-menu-controles]'),
     controlesPainel: q('[data-menu-controles-painel]'),
     opcoes: q('[data-menu-opcoes]'),
+    creditos: q('[data-menu-creditos]'),
+    creditosPainel: q('[data-menu-creditos-painel]'),
+    creditosConteudo: q('[data-menu-creditos-conteudo]'),
     etapa: q('[data-menu-etapa]'),
     anuncio: q('[data-menu-anuncio]'),
     barra: q('[data-menu-barra]'),
@@ -403,6 +625,8 @@ export function createStartScreen(elemento, opcoes = {}) {
     erro: q('[data-menu-erro]'),
     erroTitulo: q('[data-menu-erro-titulo]'),
     erroDica: q('[data-menu-erro-dica]'),
+    erroEtapa: q('[data-menu-erro-etapa]'),
+    erroMensagem: q('[data-menu-erro-mensagem]'),
     retry: q('[data-menu-retry]'),
     estadoRotulo: q('[data-menu-estado]'),
     progressoBox: q('[data-menu-progresso]'),
@@ -422,34 +646,76 @@ export function createStartScreen(elemento, opcoes = {}) {
     if (el.missaoObjetivo) el.missaoObjetivo.textContent = missao.objetivo;
     if (el.missaoRecorde) el.missaoRecorde.textContent = missao.recordeTexto;
     if (el.missaoNota) {
-      el.missaoNota.textContent = [missao.nota, missao.cameraTexto].filter(Boolean).join(' ');
+      el.missaoNota.textContent = [
+        estado.erroEntrada
+          ? `Não foi possível entrar: ${estado.erroEntrada} Tente de novo.`
+          : null,
+        recomecarFalhou
+          ? 'Não foi possível apagar o save neste navegador — Continuar ainda retoma a missão salva.'
+          : null,
+        missao.nota, missao.cameraTexto].filter(Boolean).join(' ');
     }
     if (el.recomecar) el.recomecar.hidden = !saveMissao;
   }
   renderCartaoMissao();
+  // Créditos: conteúdo vem da fonte única (creditosCore.mjs, a mesma
+  // da ajuda e do CREDITS.txt) — nenhum texto duplicado no markup;
+  // o index só traz o esqueleto do painel p/ pintar cedo.
+  if (el.creditosConteudo) el.creditosConteudo.innerHTML = creditosHtml();
 
   // Rodada 7: adota o estado do shim pre-interativo (se houve). Painel
   // que o jogador abriu antes do modulo continua aberto (renderOpcoes
   // nao fecha na cara dele); fila/opcoes sao aplicadas mais abaixo,
   // depois de mudarOpcao existir.
-  const preMenu = opcoes.preMenu ?? globalThis.__ALL_SAINTS_MENU_PRE__ ?? null;
+  // O global do shim e entrada nao confiavel p/ a adocao: primitivo/
+  // array nao e o registro do pre-interativo e nao pode derrubar a
+  // criacao do menu (fila/opcoes malformadas sao tratadas abaixo).
+  const preMenuBruto = opcoes.preMenu ?? globalThis.__ALL_SAINTS_MENU_PRE__ ?? null;
+  const preMenu = preMenuBruto && typeof preMenuBruto === 'object'
+    && !Array.isArray(preMenuBruto) ? preMenuBruto : null;
+  if (preMenu) {
+    estado.watchdogMenu = {
+      prazoMs: Number.isFinite(preMenu.watchdogPrazoMs) ? preMenu.watchdogPrazoMs : null,
+      disparouEmMs: Number.isFinite(preMenu.watchdogDisparouEmMs) ? preMenu.watchdogDisparouEmMs : null,
+    };
+  }
   if (preMenu && !decisao.autostart) {
     estado.menuPreInterativoEmMs = Number.isFinite(preMenu.emMs) ? preMenu.emMs : null;
-    if (preMenu.painelAberto === 'opcoes' || preMenu.painelAberto === 'controles') {
+    if (['opcoes', 'controles', 'creditos'].includes(preMenu.painelAberto)) {
       opcoesAbertas = preMenu.painelAberto === 'opcoes';
       controlesAbertos = preMenu.painelAberto === 'controles';
+      creditosAbertos = preMenu.painelAberto === 'creditos';
       estado.painelAberto = preMenu.painelAberto;
       if (el.controlesPainel) el.controlesPainel.hidden = !controlesAbertos;
-      el.controles?.setAttribute?.('aria-expanded', String(controlesAbertos));
+      definirAtributo(el.controles, 'aria-expanded', String(controlesAbertos));
+      if (el.creditosPainel) el.creditosPainel.hidden = !creditosAbertos;
+      definirAtributo(el.creditos, 'aria-expanded', String(creditosAbertos));
     }
   }
 
+  // Recriar a tela (HMR/dispose) reaproveita o DOM: painel de
+  // controles/creditos aberto pela instancia anterior seguia
+  // visivel com aria-expanded=true, mas o estado novo nascia
+  // painelAberto=null — snapshot mentindo, dois paineis abertos e
+  // Esc sem fechar o velho. Sincroniza com o estado adotado (o de
+  // opcoes ja sincroniza no renderOpcoes abaixo).
+  if (el.controlesPainel) el.controlesPainel.hidden = !controlesAbertos;
+  definirAtributo(el.controles, 'aria-expanded', String(controlesAbertos));
+  if (el.creditosPainel) el.creditosPainel.hidden = !creditosAbertos;
+  definirAtributo(el.creditos, 'aria-expanded', String(creditosAbertos));
+
   function renderOpcoes() {
     if (el.opcoesPainel) el.opcoesPainel.hidden = !opcoesAbertas;
-    el.opcoes?.setAttribute?.('aria-expanded', String(opcoesAbertas));
+    definirAtributo(el.opcoes, 'aria-expanded', String(opcoesAbertas));
     if (el.opcaoQualidade) el.opcaoQualidade.value = opcoesMenu.qualidade;
-    if (el.opcaoCamera) el.opcaoCamera.value = cameraModoMenu;
-    if (el.opcaoClima) el.opcaoClima.value = opcoesMenu.clima;
+    if (el.opcaoCamera) {
+      el.opcaoCamera.value = cameraTravada ?? cameraModoMenu;
+      el.opcaoCamera.disabled = Boolean(cameraTravada);
+    }
+    if (el.opcaoClima) {
+      el.opcaoClima.value = climaTravado ?? opcoesMenu.clima;
+      el.opcaoClima.disabled = Boolean(climaTravado);
+    }
     if (el.opcaoFov) el.opcaoFov.value = String(opcoesMenu.fov);
     if (el.opcaoFovSaida) el.opcaoFovSaida.textContent = `${opcoesMenu.fov}°`;
     for (const chave of OPCOES_CAMERA_MENU) {
@@ -457,40 +723,82 @@ export function createStartScreen(elemento, opcoes = {}) {
       if (caixa) caixa.checked = Boolean(opcoesMenu[chave]);
     }
     if (el.opcoesNota) {
-      el.opcoesNota.textContent = !opcoesPersistidas
+      // A nota e aria-live: montar o texto inteiro e so escrever
+      // quando muda. Atribuir base + sufixos a cada render (ex.:
+      // arrastar o FOV) mutava a regiao live 3x por input com o
+      // mesmo texto final, anunciando a nota em loop p/ leitor de
+      // tela — mesma regra do setTexto do render principal.
+      let nota = estado.autostart
+        ? 'Automação (autostart): vale nesta sessão, nada é salvo.'
+        : !opcoesPersistidas
         ? 'Sem storage neste navegador: vale nesta sessão, não fica salvo.'
         : aplicarOpcoes
           ? 'Vale na hora e fica salvo neste navegador (mesmas opções do Esc).'
           : 'Salvo neste navegador; aplica quando o mundo terminar de carregar.';
+      if (climaTravado) nota +=
+        ` Clima fixado pela URL nesta sessão (?clima=${climaTravado}).`;
+      if (cameraTravada) nota +=
+        ' Câmera fixada pela URL nesta sessão (?camera=/?topdown=0).';
+      if (!vidaLigada) nota +=
+        ' Sem vida visual nesta sessão (?vida=0): clima só afeta o áudio.';
+      if (el.opcoesNota.textContent !== nota) el.opcoesNota.textContent = nota;
     }
   }
   function avisarOpcoes() {
-    aplicarOpcoes?.({ settings: { ...opcoesMenu }, cameraModo: cameraModoMenu });
+    aplicarOpcoes?.({ settings: camposOpcoesMenu(opcoesMenu), cameraModo: cameraTravada ?? cameraModoMenu });
   }
   function mudarOpcao(chave, valor) {
+    if (chave === 'clima' && climaTravado) { renderOpcoes(); return false; }
+    if (chave === 'cameraModo' && cameraTravada) { renderOpcoes(); return false; }
     if (chave === 'cameraModo') {
-      if (!MODOS_CAMERA_MENU.includes(valor)) return;
+      if (!MODOS.includes(valor)) return false;
       cameraModoMenu = valor;
-      opcoesPersistidas = salvarCameraModoMenu(storage, valor) && opcoesPersistidas;
-      missao = resumoMissaoMenu({ recorde: lerRecordeMenu(storage), camera: lerCameraSalvaMenu(storage), save: saveMissao });
+      opcoesPersistidas = salvarCameraModoMenu(storage, valor);
+      missao = montarResumoMenu();
       renderCartaoMissao();
     } else {
       opcoesMenu = normalizeSettings({ ...opcoesMenu, [chave]: valor });
-      opcoesPersistidas = saveSettings(storage, opcoesMenu);
+      opcoesPersistidas = salvarOpcoesMenu(storage, opcoesMenu);
     }
     renderOpcoes();
     avisarOpcoes();
+    return true;
   }
   renderOpcoes();
   // Rodada 7: aplica a fila do pre-interativo na ordem em que o
   // jogador agiu: opcoes mexidas persistem/valem, Jogar clicado vira
   // clicouJogar (aguardando -> entra sozinho ao ficar pronto).
   if (preMenu && !decisao.autostart) {
-    for (const [chave, valor] of Object.entries(preMenu.opcoes ?? {})) {
-      mudarOpcao(chave, valor);
-      estado.filaPreMenuAplicada.push(`opcao:${chave}`);
+    // So o formato que o shim grava e adotado: opcoes objeto plano
+    // com chaves conhecidas (string virava opcao:0/1/2 persistida) e
+    // fila array (objeto lancava TypeError e matava o menu; string
+    // 'jogar' casava no includes e entrava sem clique).
+    const opcoesPre = preMenu.opcoes && typeof preMenu.opcoes === 'object'
+      && !Array.isArray(preMenu.opcoes) ? preMenu.opcoes : {};
+    const chavesPre = ['qualidade', 'cameraModo', 'clima', 'fov', ...OPCOES_CAMERA_MENU];
+    // Valor fora do vocabulario que o shim grava nao e acao do
+    // jogador: adotado, caia no padrao do schema e resetava a
+    // preferencia salva (qualidade baixa -> automatica, fov 80 ->
+    // 68, bob desligado -> ligado), persistindo o reset. O change
+    // real do DOM segue o contrato do schema (invalido -> padrao);
+    // a fila pre-menu so adota valor que o shim poderia ter gravado.
+    const valorPreValido = (chave, valor) => chave === 'qualidade' ? QUALIDADES.includes(valor)
+      : chave === 'cameraModo' ? MODOS.includes(valor)
+      : chave === 'clima' ? climaValido(valor)
+      // FOV do shim e o value do range (min 60, max 90, step 1):
+      // numero fora da faixa/fracionario nao veio do arrastar e o
+      // clamp do schema o adotava resetando a preferencia salva
+      // (9999 -> 90, 0 -> 60, 80.5 -> 81, persistido).
+      : chave === 'fov' ? Number.isInteger(numeroValido(valor))
+        && numeroValido(valor) >= 60 && numeroValido(valor) <= 90
+      : typeof valor === 'boolean';
+    for (const [chave, valor] of Object.entries(opcoesPre)) {
+      if (!chavesPre.includes(chave) || !valorPreValido(chave, valor)) continue;
+      // So declara aplicada a opcao que entrou de verdade: opcao
+      // travada pela URL era ignorada mas constava como aplicada.
+      if (mudarOpcao(chave, valor)) estado.filaPreMenuAplicada.push(`opcao:${chave}`);
     }
-    if ((preMenu.fila ?? []).includes('jogar')) {
+    if (Array.isArray(preMenu.fila) && preMenu.fila.includes('jogar')) {
       estado.clicouJogar = true;
       estado.filaPreMenuAplicada.push('jogar');
       // Rodada 8: o shim ja anunciou o pedido; nao repetir ao adotar.
@@ -502,8 +810,10 @@ export function createStartScreen(elemento, opcoes = {}) {
     return {
       estado: estado.estado,
       autostart: estado.autostart,
+      somenteLeitura: estado.autostart,
       motivoAutostart: estado.motivoAutostart,
       clicouJogar: estado.clicouJogar,
+      erroEntrada: estado.erroEntrada,
       bootStatus: estado.bootStatus,
       etapa: estado.etapa,
       progresso: estado.progresso,
@@ -516,28 +826,32 @@ export function createStartScreen(elemento, opcoes = {}) {
       tempoVisivelAtePreInterativoMs: (estado.menuVisivelEmMs != null && estado.menuPreInterativoEmMs != null)
         ? Math.max(0, Math.round(estado.menuPreInterativoEmMs - estado.menuVisivelEmMs)) : null,
       filaPreMenuAplicada: [...estado.filaPreMenuAplicada],
+      watchdogMenu: { ...estado.watchdogMenu },
+      creditos: { painelAberto: creditosAbertos },
       acessibilidade: { painelAberto: estado.painelAberto, focoAtual: estado.focoAtual,
         anuncios: { total: estado.anuncios.total, ultimo: estado.anuncios.ultimo,
           marcos: [...estado.anuncios.ids] } },
       fonteProgresso: estado.fonteProgresso,
+      disposed,
       eta: estado.eta,
       tempoNoMenuMs: Math.max(0, (estado.entrouEm ?? agora()) - estado.iniciadoEm),
       opcoes: {
         painelAberto: opcoesAbertas,
         aplicadas: Boolean(aplicarOpcoes),
         persistidas: opcoesPersistidas,
-        cameraModo: cameraModoMenu,
-        settings: { qualidade: opcoesMenu.qualidade, clima: opcoesMenu.clima, fov: opcoesMenu.fov,
-          bobCorrida: opcoesMenu.bobCorrida, leanStrafe: opcoesMenu.leanStrafe,
-          shakeColisao: opcoesMenu.shakeColisao, fovDinamico: opcoesMenu.fovDinamico },
+        cameraModo: cameraTravada ?? cameraModoMenu, cameraTravada, climaTravado, vidaLigada,
+        settings: camposOpcoesMenu(opcoesMenu),
       },
       missao: {
+        objetivo: missao.objetivo,
+        missaoCompleta,
         continuar: missao.continuar,
         modoEntrada: estado.modoEntrada,
         save: missao.save,
+        saveDescartado,
+        recomecarFalhou,
         recordeTexto: missao.recordeTexto,
         cameraTexto: missao.cameraTexto,
-        fundoCaptura: FUNDO_CAPTURA_MENU,
       },
     };
   }
@@ -549,14 +863,97 @@ export function createStartScreen(elemento, opcoes = {}) {
     cancelarAssinatura = null;
   }
 
+  // Assinatura do boot + relogio do menu. Extraido p/ religar apos
+  // uma entrada que falhou: entrar() para timer/assinatura antes de
+  // chamar onJogar, e sem religar o menu revertido ficava surdo a
+  // erro/pronto do boot e com relogio/dica congelados.
+  function ligarProgresso() {
+    if (disposed || estado.autostart || estado.estado === 'jogando') return;
+    if (cancelarAssinatura || timer != null) return;
+    if (typeof boot?.assinar === 'function') {
+      try {
+        const cancelar = boot.assinar((snap) => atualizar(snap ?? undefined));
+        if (typeof cancelar === 'function') {
+          cancelarAssinatura = cancelar;
+          estado.fonteProgresso = 'assinar';
+        }
+      } catch { cancelarAssinatura = null; }
+    }
+    if (estado.estado !== 'jogando'
+      && timerLigado && typeof setInterval === 'function') {
+      timer = estado.fonteProgresso === 'assinar'
+        ? setInterval(() => { if (estado.estado !== 'jogando') render(ultimoBootSnap); }, periodoValido(opcoes.relogioMs, 1000))
+        : setInterval(() => atualizar(), periodoValido(opcoes.timerMs, 200));
+      timer?.unref?.();
+    }
+  }
+
+  function reverterEntrada(error) {
+    estado.erroEntrada = mensagemDeErro(error);
+    if (disposed) return;
+    // O clique que falhou nao vale p/ sempre: com clicouJogar ainda
+    // true, o proximo atualizar() (tick do polling fallback ou evento
+    // do boot) reentrava sozinho — rejeicao persistente virava loop
+    // de tentativas sem clique. Retry e clique novo, declarado.
+    estado.clicouJogar = false;
+    estado.estado = 'menu-pronto';
+    estado.entrouEm = null;
+    // Ocultar o menu no entrar() derrubou o foco do Jogar p/ o body;
+    // com o focouJogar ja gasto no pronto, o render da reversao nao
+    // devolvia foco nenhum (snapshot ainda dizia focoAtual 'jogar').
+    // Rearma: o render abaixo refoca o Jogar se o foco caiu no body,
+    // sem roubar de quem esta num painel/HUD (regra do render).
+    focouJogar = false;
+    mexerClasse(elemento, 'remove', 'menu-oculto');
+    if (elemento) elemento.hidden = false;
+    renderCartaoMissao();
+    ligarProgresso();
+    // O boot pode ter mudado DURANTE a entrada async (ex.: contexto
+    // WebGL perdido no restore -> boot 'erro', assinatura cancelada
+    // no entrar): renderizar o ultimoBootSnap velho anunciava
+    // "Cidade pronta" com Jogar habilitado sobre um boot em erro.
+    // Rele o snapshot fresco; sem boot legivel, vale o ultimo.
+    try { atualizar(); } catch { render(ultimoBootSnap); }
+    // O erro de entrada so existia no cartao visual: o anunciador
+    // seguia no "Cidade pronta" ja falado (marco 'pronto' dedupado
+    // nao repete) e o leitor de tela nao ouvia a falha nem o retry.
+    // Em erro do boot, o anuncio generico do render ja falou; aqui
+    // so o menu-pronto precisa ouvir o erro de entrada.
+    if (estado.estado === 'menu-pronto') {
+      const texto = `Não foi possível entrar: ${estado.erroEntrada} Tente de novo.`;
+      estado.anuncios.ultimo = texto;
+      estado.anuncios.total++;
+      if (el.anuncio) { el.anuncio.textContent = ''; el.anuncio.textContent = texto; }
+    }
+  }
+
   function entrar() {
     if (estado.estado === 'jogando' && estado.entrouEm != null) return snapshot();
     estado.estado = 'jogando';
     estado.entrouEm = agora();
+    estado.erroEntrada = null;
     pararTimer();
-    elemento?.classList?.add?.('menu-oculto');
+    mexerClasse(elemento, 'add', 'menu-oculto');
     if (elemento) elemento.hidden = true;
-    aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null, opcoes: { settings: { ...opcoesMenu }, cameraModo: cameraModoMenu } });
+    try {
+      const resultado = aoEntrar?.({ modo: estado.modoEntrada, save: estado.modoEntrada === 'continuar' ? saveMissao : null, opcoes: { settings: camposOpcoesMenu(opcoesMenu), cameraModo: cameraTravada ?? cameraModoMenu } });
+      // onJogar do main e async (preparo de streaming/restore): a
+      // rejeicao chegava depois do try, com menu oculto em 'jogando'
+      // e sem retry (soft-lock). Rejeitar reverte igual ao lancamento
+      // sincrono, declarando o erro no cartao e no snapshot.
+      if (resultado && typeof resultado.then === 'function') {
+        resultado.then(null, (error) => {
+          reverterEntrada(error);
+          globalThis.console?.error?.(error);
+        });
+      }
+    } catch (error) {
+      // Entrada que lanca nao pode deixar menu oculto + estado
+      // 'jogando' sem jogo (soft-lock): volta ao menu-pronto p/
+      // tentar de novo e relanca (erro continua visivel).
+      reverterEntrada(error);
+      throw error;
+    }
     return snapshot();
   }
 
@@ -568,10 +965,19 @@ export function createStartScreen(elemento, opcoes = {}) {
   }
   function anunciarMarcos(bootSnap) {
     if (estado.autostart) return;
+    // Erro/pronto nao sao uma-vez-na-sessao: contexto perdido apos
+    // pronto, restore e nova perda precisam anunciar de novo. Sair
+    // do estado rearma o marco.
+    if (estado.estado !== 'erro') {
+      estado.anuncios.ids = estado.anuncios.ids.filter((id) => id !== 'erro');
+    }
+    if (estado.estado !== 'menu-pronto') {
+      estado.anuncios.ids = estado.anuncios.ids.filter((id) => id !== 'pronto');
+    }
     const verbo = missao.continuar ? 'Continuar' : 'Jogar';
     for (const { id, texto } of decidirAnunciosBoot({
       estado: estado.estado, progresso: estado.progresso,
-      atrasado: Boolean(bootSnap?.atrasado),
+      atrasado: bootSnap?.atrasado === true,
       semAvancoMs: agora() - estado.ultimoAvancoEm,
       verbo, jaAnunciados: estado.anuncios.ids,
     })) {
@@ -584,21 +990,51 @@ export function createStartScreen(elemento, opcoes = {}) {
     }
   }
 
-  function render(bootSnap) {
+  function render(bootSnapBruto) {
+    const bootSnap = normalizarBootSnap(bootSnapBruto);
     const pct = Math.round((estado.progresso ?? 0) * 100);
     const segundos = Math.max(0, Math.round((agora() - estado.iniciadoEm) / 1000));
     if (el.barraFill) el.barraFill.style.width = `${pct}%`;
-    if (ultimoPctBarra !== pct) { ultimoPctBarra = pct; el.barra?.setAttribute?.('aria-valuenow', String(pct)); }
+    if (ultimoPctBarra !== pct) { ultimoPctBarra = pct; definirAtributo(el.barra, 'aria-valuenow', String(pct)); }
     setTexto(el.estadoRotulo, estado.estado);
     if (estado.estado === 'erro') {
       if (el.erro) el.erro.hidden = false;
       if (el.progressoBox) el.progressoBox.hidden = true;
       setTexto(el.erroTitulo, bootSnap?.erro?.titulo ?? 'Falha ao carregar');
       setTexto(el.erroDica, bootSnap?.erro?.dica ?? 'Veja o console do navegador e tente de novo.');
+      // O detalhe completo tambem vive no #loading do bootScreen, mas
+      // o menu (z15, arte opaca) cobre o #loading (z10): sem espelhar
+      // etapa/mensagem aqui, a dica "veja a etapa e a mensagem abaixo"
+      // apontava p/ nada visivel (teste real 17/12 23:46 no PC).
+      const rotuloEtapa = bootSnap?.rotulo ?? bootSnap?.etapa ?? null;
+      const textoEtapa = rotuloEtapa
+        ? `Parou em: ${rotuloEtapa}${bootSnap?.detalhe ? ` · ${bootSnap.detalhe}` : ''}` : '';
+      if (el.erroEtapa) { el.erroEtapa.hidden = !textoEtapa; setTexto(el.erroEtapa, textoEtapa); }
+      const textoMensagem = String(bootSnap?.erro?.mensagem ?? '');
+      if (el.erroMensagem) { el.erroMensagem.hidden = !textoMensagem; setTexto(el.erroMensagem, textoMensagem); }
+      // Captura antes de desabilitar: no DOM real, desabilitar o
+      // Jogar focado derruba o foco p/ o body na hora, e body tambem
+      // e onde o foco fica com painel aberto apos clique no fundo
+      // dele — sem distinguir, o erro roubava o foco p/ o retry de
+      // quem estava no painel (Espaco seguinte recarregava a pagina).
+      const ativoErro = elemento?.ownerDocument?.activeElement ?? null;
       if (el.jogar) { el.jogar.disabled = true; setTexto(el.jogar, 'Não foi possível carregar'); }
+      // Desabilitar o Jogar focado (pronto focou nele; contexto
+      // perdido vira erro) derruba o foco p/ o body e o retry, unica
+      // acao do painel, nao recebia foco nenhum. Move p/ o retry uma
+      // vez por episodio de erro, sem roubar de quem esta num painel:
+      // painel aberto so cede se o foco estava no proprio Jogar.
+      if (!focouRetryErro && (!ativoErro
+        || ativoErro === elemento?.ownerDocument?.body || ativoErro === el.jogar)
+        && !(estado.painelAberto && ativoErro !== el.jogar)) {
+        focouRetryErro = true;
+        estado.focoAtual = 'retry';
+        el.retry?.focus?.();
+      }
       anunciarMarcos(bootSnap);
       return;
     }
+    focouRetryErro = false;
     if (el.erro) el.erro.hidden = true;
     if (el.progressoBox) el.progressoBox.hidden = false;
     setTexto(el.etapa, estado.estado === 'menu-pronto'
@@ -609,12 +1045,12 @@ export function createStartScreen(elemento, opcoes = {}) {
       progresso: estado.progresso,
       decorridoMs: agora() - estado.iniciadoEm,
       semAvancoMs: agora() - estado.ultimoAvancoEm,
-      atrasado: Boolean(bootSnap?.atrasado),
+      atrasado: bootSnap?.atrasado === true,
     });
     if (el.meta) {
       const metaTexto = estado.estado === 'menu-pronto'
         ? `Carregado em ${segundos}s · o mundo já está de pé atrás do menu.`
-        : `${pct}% · ${segundos}s · ${estado.eta?.texto ?? 'carregando'}${bootSnap?.atrasado ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
+        : `${pct}% · ${segundos}s · ${estado.eta?.texto ?? 'carregando'}${bootSnap?.atrasado === true ? ' · demorando — servidor/PC lento, ainda tentando…' : ' · carregando em segundo plano'}`;
       setTexto(el.meta, metaTexto);
     }
     setTexto(el.dica, dicaPara(segundos));
@@ -632,6 +1068,15 @@ export function createStartScreen(elemento, opcoes = {}) {
           ? 'Entra pelo início do corredor; recorde e câmera salvos'
           : 'Entrar no jogo';
     }
+    // Recuperou (contexto restaurado) com o foco no retry: o painel
+    // some e o foco caia no body, e o focouJogar ja gasto nao
+    // devolvia. Foco no retry volta p/ o Jogar ja reabilitado acima.
+    if (!estado.autostart && estado.estado !== 'jogando'
+      && elemento?.ownerDocument?.activeElement === el.retry && el.jogar) {
+      focouJogar = true;
+      estado.focoAtual = 'jogar';
+      el.jogar.focus?.();
+    }
     if (el.opcoes) {
       // Rodada 5: painel próprio, disponível já durante o carregamento
       // (persiste na hora; o main aplica ao ligar, sem esperar o Jogar).
@@ -640,19 +1085,34 @@ export function createStartScreen(elemento, opcoes = {}) {
     }
     if (estado.estado === 'menu-pronto' && !focouJogar && !estado.clicouJogar) {
       // Rodada 6: nao roubar o foco de quem esta ajustando opcoes/
-      // controles pelo teclado quando o mundo fica pronto.
+      // controles pelo teclado quando o mundo fica pronto. Painel
+      // aberto conta como ocupado mesmo com o foco no body (clique
+      // no fundo do painel): sem isso o pronto focava o Jogar por
+      // cima do painel e o Espaco seguinte entrava no jogo.
       const ativo = elemento?.ownerDocument?.activeElement ?? null;
-      const ocupado = ativo && ativo !== elemento?.ownerDocument?.body && ativo !== el.jogar;
+      const ocupado = (estado.painelAberto && ativo !== el.jogar)
+        || (ativo && ativo !== elemento?.ownerDocument?.body && ativo !== el.jogar);
       if (!ocupado) {
         focouJogar = true;
         estado.focoAtual = 'jogar';
-        try { el.jogar?.focus?.({ preventScroll: true }); } catch { el.jogar?.focus?.(); }
+        el.jogar?.focus?.();
       }
     }
   }
 
-  function atualizar(bootSnap = boot?.snapshot?.() ?? null) {
-    if (estado.estado === 'jogando') return snapshot();
+  // Ler o snapshot tambem e fronteira: boot.snapshot() que lanca
+  // (boot antigo/quebrado) derrubava a criacao do menu no atualizar
+  // inicial e cada tick do polling. Sem snapshot legivel vale o
+  // ultimo conhecido, como boot ausente.
+  function lerBootSnap() {
+    try { return normalizarBootSnap(boot?.snapshot?.() ?? null); }
+    catch { return null; }
+  }
+
+  function atualizar(bootSnapBruto) {
+    if (disposed || estado.estado === 'jogando') return snapshot();
+    const bootSnap = bootSnapBruto === undefined
+      ? lerBootSnap() : normalizarBootSnap(bootSnapBruto);
     if (bootSnap) ultimoBootSnap = bootSnap;
     if (bootSnap) {
       estado.bootStatus = bootSnap.status ?? estado.bootStatus;
@@ -666,26 +1126,40 @@ export function createStartScreen(elemento, opcoes = {}) {
     }
     estado.estado = estadoMenu(estado.bootStatus, estado.clicouJogar, estado.autostart);
     if (estado.estado === 'jogando') return entrar();
-    if (estado.estado === 'erro') pararTimer();
-    render(bootSnap);
+    render(bootSnap ?? ultimoBootSnap);
     return snapshot();
   }
 
-  el.jogar?.addEventListener?.('click', () => {
+  ouvir(el.jogar, 'click', () => {
     estado.clicouJogar = true;
     atualizar();
   });
-  el.recomecar?.addEventListener?.('click', () => {
-    limparSaveMissao(storage);
+  ouvir(el.recomecar, 'click', () => {
+    const tinhaFoco = elemento?.ownerDocument?.activeElement === el.recomecar;
+    // Apagar falhou (storage quebrado/sem removeItem): nao fingir
+    // recomeco — o save continua no disco e voltaria no proximo boot
+    // como Continuar, contra o clique. Mantem save/modo e declara.
+    if (!limparSaveMissao(storage)) {
+      recomecarFalhou = true;
+      renderCartaoMissao();
+      render(ultimoBootSnap);
+      return;
+    }
+    recomecarFalhou = false;
     saveMissao = null;
     estado.modoEntrada = 'novo';
-    missao = resumoMissaoMenu({
-      recorde: lerRecordeMenu(storage),
-      camera: lerCameraSalvaMenu(storage),
-      save: null,
-    });
+    missao = montarResumoMenu();
     renderCartaoMissao();
     render(ultimoBootSnap);
+    // Sucesso esconde o Recomecar: com o foco nele (teclado), o
+    // navegador derruba o foco p/ o body e o focouJogar ja gasto
+    // nao devolve. Move p/ a acao primaria vigente (Jogar; em erro
+    // do boot, o retry, unica acao habilitada). Clique sem foco no
+    // botao (mouse/Safari) nao rouba foco de onde estava.
+    if (tinhaFoco) {
+      if (estado.estado === 'erro') focar(el.retry, 'retry');
+      else focar(el.jogar, 'jogar');
+    }
   });
   // Rodada 6: acessibilidade/teclado dos paineis. Abrir leva o foco
   // para dentro (primeiro controle das opcoes / painel de controles);
@@ -694,31 +1168,40 @@ export function createStartScreen(elemento, opcoes = {}) {
   // entre dois paineis abertos empilhados no painel rolavel).
   function focar(alvo, nome) {
     estado.focoAtual = nome;
-    try { alvo?.focus?.({ preventScroll: true }); } catch { alvo?.focus?.(); }
+    // Sem preventScroll: o .menu-painel e rolavel (max-height +
+    // overflow:auto) e o painel aberto nasce abaixo da dobra em
+    // janela baixa — focar com preventScroll deixava o foco fora
+    // da vista (mesma regra do dialogoFoco/pausa/ajuda). O foco
+    // nativo so rola o painel se o alvo estiver fora da vista.
+    alvo?.focus?.();
   }
   function fecharPaineis(devolverFoco = false) {
     const estava = estado.painelAberto;
     opcoesAbertas = false;
     controlesAbertos = false;
+    creditosAbertos = false;
     if (el.controlesPainel) el.controlesPainel.hidden = true;
-    el.controles?.setAttribute?.('aria-expanded', 'false');
+    definirAtributo(el.controles, 'aria-expanded', 'false');
+    if (el.creditosPainel) el.creditosPainel.hidden = true;
+    definirAtributo(el.creditos, 'aria-expanded', 'false');
     estado.painelAberto = null;
     renderOpcoes();
     if (devolverFoco && estava === 'opcoes') focar(el.opcoes, 'opcoes');
     if (devolverFoco && estava === 'controles') focar(el.controles, 'controles');
+    if (devolverFoco && estava === 'creditos') focar(el.creditos, 'creditos');
     return estava;
   }
-  el.controles?.addEventListener?.('click', () => {
+  ouvir(el.controles, 'click', () => {
     if (!el.controlesPainel) return;
     if (controlesAbertos) { fecharPaineis(true); return; }
     fecharPaineis();
     controlesAbertos = true;
     el.controlesPainel.hidden = false;
-    el.controles.setAttribute?.('aria-expanded', 'true');
+    definirAtributo(el.controles, 'aria-expanded', 'true');
     estado.painelAberto = 'controles';
     focar(el.controlesPainel, 'controles-painel');
   });
-  el.opcoes?.addEventListener?.('click', () => {
+  ouvir(el.opcoes, 'click', () => {
     if (opcoesAbertas) { fecharPaineis(true); return; }
     fecharPaineis();
     opcoesAbertas = true;
@@ -726,7 +1209,34 @@ export function createStartScreen(elemento, opcoes = {}) {
     renderOpcoes();
     focar(el.opcaoQualidade, 'opcao-qualidade');
   });
-  elemento?.addEventListener?.('keydown', (e) => {
+  // Ouve no documento, nao so no div do menu: com o foco no body
+  // (carregando, antes do focouJogar, ou apos clicar no fundo do
+  // menu) o keydown borbulha body->documento e nunca passa pelo
+  // div — o trap nao rodava e o Shift+Tab nativo caia no ultimo
+  // focavel atras do overlay (diagnostico/HUD). Mesma escuta global
+  // da pausa/ajuda; sem ownerDocument ouvinte (DOM falso), o div.
+  const alvoTecla = typeof elemento?.ownerDocument?.addEventListener === 'function'
+    ? elemento.ownerDocument : elemento;
+  ouvir(alvoTecla, 'keydown', (e) => {
+    // Jogando/autostart o menu esta oculto, mas o foco pode ter
+    // ficado num botao dele: sem esta guarda, seta (olhar no jogo)
+    // navegava entre acoes invisiveis e o Esc de um painel que
+    // ficou aberto ao entrar era consumido aqui, sem chegar a pausa.
+    if (estado.estado === 'jogando' || estado.autostart
+      || elemento?.hidden === true) return;
+    // Atalho com modificador e do navegador/SO (Alt+seta volta/
+    // avanca, Ctrl+Home/End, Ctrl+Tab): sem esta guarda o menu
+    // consumia o evento e movia o foco entre as acoes (mesma regra
+    // da pausa/ajuda). Shift segue valendo (Shift+Tab do trap).
+    if (e?.ctrlKey || e?.metaKey || e?.altKey) return;
+    // Menu inicial e dialogo modal sobre o HUD: sem prender o Tab,
+    // ele escapava do ultimo controle do menu p/ Jogar/Reiniciar/
+    // Ajuda/Pausa atras do overlay (ativaveis sem ver). Mesma regra
+    // unica da pausa/ajuda (dialogoFoco.js).
+    if (e?.key === 'Tab' || e?.code === 'Tab') {
+      prenderTabDialogo(elemento, e);
+      return;
+    }
     if (e?.key === 'Escape' || e?.code === 'Escape') {
       if (!estado.painelAberto) return; // sem painel, Esc e do jogo/pausa
       e.preventDefault?.();
@@ -738,11 +1248,17 @@ export function createStartScreen(elemento, opcoes = {}) {
     // de jogo; Enter/Espaco ja sao nativos do botao). So quando o
     // foco esta numa acao — seta dentro de select/range/checkbox
     // continua ajustando o controle, sem sequestro.
-    const passo = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e?.key];
+    // Comparacao explicita, nao mapa indexado pela tecla: chave
+    // herdada do prototipo ('constructor'/'toString'/'__proto__')
+    // devolvia a funcao/objeto herdado como passo truthy, o indice
+    // virava NaN e focar(acoes[NaN]) lancava em vez de ignorar a
+    // tecla que nao e seta. Shim do index.html idem.
+    const passo = e?.key === 'ArrowDown' || e?.key === 'ArrowRight' ? 1
+      : e?.key === 'ArrowUp' || e?.key === 'ArrowLeft' ? -1 : 0;
     const home = e?.key === 'Home'; const end = e?.key === 'End';
     if (!passo && !home && !end) return;
     const acoes = [[el.jogar, 'jogar'], [el.recomecar, 'recomecar'],
-      [el.controles, 'controles'], [el.opcoes, 'opcoes']]
+      [el.controles, 'controles'], [el.opcoes, 'opcoes'], [el.creditos, 'creditos']]
       .filter(([b]) => b && !b.hidden && !b.disabled);
     const atual = elemento?.ownerDocument?.activeElement ?? e?.target ?? null;
     const i = acoes.findIndex(([b]) => b === atual);
@@ -751,24 +1267,32 @@ export function createStartScreen(elemento, opcoes = {}) {
     const n = home ? 0 : end ? acoes.length - 1 : (i + passo + acoes.length) % acoes.length;
     focar(acoes[n][0], acoes[n][1]);
   });
-  el.opcaoQualidade?.addEventListener?.('change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
-  el.opcaoCamera?.addEventListener?.('change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
-  el.opcaoClima?.addEventListener?.('change', (e) => mudarOpcao('clima', e?.target?.value ?? el.opcaoClima.value));
-  el.opcaoFov?.addEventListener?.('input', (e) => mudarOpcao('fov', e?.target?.value ?? el.opcaoFov.value));
+  ouvir(el.creditos, 'click', () => {
+    if (!el.creditosPainel) return;
+    if (creditosAbertos) { fecharPaineis(true); return; }
+    fecharPaineis();
+    creditosAbertos = true;
+    el.creditosPainel.hidden = false;
+    definirAtributo(el.creditos, 'aria-expanded', 'true');
+    estado.painelAberto = 'creditos';
+    focar(el.creditosPainel, 'creditos-painel');
+  });
+  ouvir(el.opcaoQualidade, 'change', (e) => mudarOpcao('qualidade', e?.target?.value ?? el.opcaoQualidade.value));
+  ouvir(el.opcaoCamera, 'change', (e) => mudarOpcao('cameraModo', e?.target?.value ?? el.opcaoCamera.value));
+  ouvir(el.opcaoClima, 'change', (e) => mudarOpcao('clima', e?.target?.value ?? el.opcaoClima.value));
+  ouvir(el.opcaoFov, 'input', (e) => mudarOpcao('fov', e?.target?.value ?? el.opcaoFov.value));
   for (const chave of OPCOES_CAMERA_MENU) {
     const caixa = el.opcaoChecks?.[chave];
-    caixa?.addEventListener?.('change', (e) => mudarOpcao(chave, Boolean(e?.target?.checked ?? caixa.checked)));
+    ouvir(caixa, 'change', (e) => mudarOpcao(chave, Boolean(e?.target?.checked ?? caixa.checked)));
   }
-  el.retry?.addEventListener?.('click', () => {
-    (opcoes.onRetry ?? (() => globalThis.location?.reload?.()))();
-  });
+  ouvir(el.retry, 'click', () => { aoRetry(); });
 
   if (estado.autostart) {
     estado.entrouEm = agora();
-    elemento?.classList?.add?.('menu-oculto');
+    mexerClasse(elemento, 'add', 'menu-oculto');
     if (elemento) elemento.hidden = true;
   } else {
-    elemento?.classList?.remove?.('menu-oculto');
+    mexerClasse(elemento, 'remove', 'menu-oculto');
     if (elemento) elemento.hidden = false;
     atualizar();
     // Rodada 3: assina as mudancas reais do boot (etapa/progresso/
@@ -776,48 +1300,75 @@ export function createStartScreen(elemento, opcoes = {}) {
     // O timer que sobra e de 1 s e so redesenha relogio/dica a partir
     // do ultimo snapshot recebido — nao consulta o boot. Sem assinar
     // (boot antigo), mantem o polling de 200 ms declarado.
-    if (typeof boot?.assinar === 'function') {
-      try {
-        const cancelar = boot.assinar((snap) => atualizar(snap ?? boot.snapshot?.() ?? null));
-        if (typeof cancelar === 'function') {
-          cancelarAssinatura = cancelar;
-          estado.fonteProgresso = 'assinar';
-        }
-      } catch { cancelarAssinatura = null; }
-    }
-    if (estado.estado !== 'jogando' && estado.estado !== 'erro'
-      && opcoes.timer !== false && typeof setInterval === 'function') {
-      timer = estado.fonteProgresso === 'assinar'
-        ? setInterval(() => { if (estado.estado !== 'jogando') render(ultimoBootSnap); }, opcoes.relogioMs ?? 1000)
-        : setInterval(() => atualizar(), opcoes.timerMs ?? 200);
-      timer?.unref?.();
-    }
+    ligarProgresso();
   }
 
   // Listeners ligados: a partir daqui o menu responde de verdade.
-  estado.menuInterativoEmMs = (opcoes.agoraPerf ?? (() => globalThis.performance?.now?.() ?? null))();
+  estado.menuInterativoEmMs = criarRelogioSeguro(opcoes.agoraPerf,
+    () => globalThis.performance?.now?.() ?? null)();
   // Rodada 7: shim pre-interativo vira no-op a partir daqui.
-  if (preMenu) { try { globalThis.__ALL_SAINTS_MENU_INTERATIVO__ = true; } catch { /* sem global */ } }
+  // C3: adocao cancela o watchdog e apaga o erro pre-modulo.
+  if (preMenu) {
+    try {
+      globalThis.__ALL_SAINTS_MENU_INTERATIVO__ = true;
+      if (preMenu.watchdogTimer != null) clearTimeout(preMenu.watchdogTimer);
+      delete globalThis.__ALL_SAINTS_MENU_ERRO_PRE__;
+      // Adocao consome o registro global: ele descreve acoes de
+      // ANTES deste modulo, uma vez so. Sem apagar, recriar a tela
+      // (HMR/dispose) adotava a mesma fila de novo — reaplicava as
+      // opcoes do pre por cima das mexidas depois (ex.: qualidade
+      // alta da pausa voltava p/ a baixa do pre) e o 'jogar' velho
+      // entrava sozinho sem clique novo. Pre explicito via opcoes
+      // nao apaga um global que nao foi o adotado.
+      if (globalThis.__ALL_SAINTS_MENU_PRE__ === preMenuBruto) {
+        delete globalThis.__ALL_SAINTS_MENU_PRE__;
+      }
+    } catch { /* sem global */ }
+  }
   if (estado.autostart) estado.menuInterativoEmMs = estado.menuInterativoEmMs ?? null;
 
   return {
     elemento,
     atualizar,
-    marcarPronto() {
-      estado.bootStatus = 'pronto';
-      estado.progresso = 1;
-      return atualizar({ status: 'pronto', etapa: 'pronto', rotulo: 'Pronto', progresso: 1 });
-    },
     // Rodada 5: ligarOpcoes(fn) recebe {settings, cameraModo} a cada
     // mudança e uma vez ao ligar (aplica o que foi mexido durante o
     // carregamento, antes de câmera/pausa existirem).
     ligarOpcoes(fn) {
+      if (disposed) return;
       aplicarOpcoes = typeof fn === 'function' ? fn : null;
       renderOpcoes();
       avisarOpcoes();
-      render(ultimoBootSnap ?? boot?.snapshot?.() ?? null);
+      render(ultimoBootSnap ?? lerBootSnap());
     },
-    ligarAjuda(fn) { abrirAjuda = typeof fn === 'function' ? fn : null; },
+    // Main informa o estado real da missao (completa x tutorial) apos
+    // carregar rota/marcos; o cartao e os controles passam a prometer
+    // so o jogavel.
+    ligarMissao(entradaBruta = {}) {
+      if (disposed) return snapshot();
+      // Entrada null lancava TypeError na desestruturacao; vale o
+      // estado neutro de entrada vazia (carregando, sem pontos).
+      const { completa = null, pontosSave = null } =
+        entradaBruta && typeof entradaBruta === 'object' && !Array.isArray(entradaBruta)
+          ? entradaBruta : {};
+      missaoCompleta = completa === true ? true : completa === false ? false : null;
+      pontosSaveMenu = Number.isFinite(pontosSave) && pontosSave >= 0 ? pontosSave : null;
+      missao = montarResumoMenu();
+      renderCartaoMissao();
+      const controlesObjetivo = q('[data-menu-controles-objetivo]');
+      if (controlesObjetivo) controlesObjetivo.textContent = missao.objetivo;
+      return snapshot();
+    },
     snapshot,
+    // HMR/recriacao: sem dispose, timer/assinatura/listeners da
+    // instancia velha seguiam renderizando e entrando no jogo em
+    // dobro. Idempotente e terminal, como boot/pausa/ajuda.
+    dispose() {
+      if (disposed) return snapshot();
+      disposed = true;
+      pararTimer();
+      for (const [alvo, evento, fn] of ouvintes) desligarOuvinte(alvo, evento, fn);
+      ouvintes.length = 0;
+      return snapshot();
+    },
   };
 }

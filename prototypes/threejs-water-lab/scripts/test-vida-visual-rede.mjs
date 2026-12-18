@@ -30,6 +30,76 @@ for (const p of todos) {
   assert.ok(p.z - 8 >= 1.0, `perto da pista z=${p.z}`);
 }
 assert.equal(authoredSidewalkPlacements({ meshes: [] }), null, 'sem calcada = null');
+// Fronteira building_collision: bounds finito gigante indexava
+// bilhoes de celulas da grade e travava a criacao da vida visual
+// (sem excecao). A grade so indexa a area das calcadas, mas o
+// teste ponto-dentro segue nos bounds inteiros: pegada enorme
+// cobrindo tudo continua rejeitando prop e balizador.
+const rPredioGigante = authoredSidewalkPlacements({ ...doc,
+  building_collision: { obstacles: [
+    { bounds: [[-10000000, 0, -10000000], [10000000, 100, 10000000]] }] } });
+assert.equal(rPredioGigante.stats.aceitos, 0, 'predio gigante aceitou prop');
+assert.equal(rPredioGigante.placements.bollards.length, 0,
+  'predio gigante aceitou balizador');
+assert.ok(rPredioGigante.stats.emPredio > 0, 'rejeicao por predio nao declarada');
+// obstacles nao-lista lancava no forEach; bounds string/esparso/
+// invertido entrava cru. Tudo cai p/ sem obstaculo, placements sãos.
+for (const obstacles of [42, 'x', { a: 1 },
+  [{ bounds: [['30', 50, 9], [44, 62, 17]] }],
+  [{ bounds: [[44, 62, 17], [30, 50, 9]] }],
+  [{ bounds: [[, ,], [44, 62, 17]] }],
+  [null, { bounds: null }]]) {
+  const r = authoredSidewalkPlacements({ ...doc,
+    building_collision: { obstacles } });
+  assert.ok(r.stats.aceitos >= 3,
+    `obstacles quebrado derrubou placements: ${JSON.stringify(obstacles)}`);
+}
+// Streaming do doc só vale pela régua única (streamingAtivoDoc):
+// 'false' truthy e true declarado sem controlador/stats declaravam
+// parcial e stats() ausente lançava, derrubando a vida visual.
+for (const streaming of [{ ativo: 'false' }, { ativo: true },
+  { ativo: true, stats: () => ({ residentes: 99 }) }]) {
+  const r = authoredSidewalkPlacements({ ...doc, streaming });
+  assert.equal(r.stats.parcialStreaming, false, 'streaming sem API nao e parcial');
+  assert.equal(r.stats.setoresResidentes, null);
+  assert.ok(r.stats.aceitos >= 3, 'placements seguem sem streaming');
+}
+const streamingValido = (stats) => ({ ativo: true,
+  controlador: { registrarHooks() {} }, stats,
+  update() {}, ensureReadyAt() {}, prontoEm() {} });
+const rParcial = authoredSidewalkPlacements({ ...doc,
+  streaming: streamingValido(() => ({ residentes: 7 })) });
+assert.equal(rParcial.stats.parcialStreaming, true);
+assert.equal(rParcial.stats.setoresResidentes, 7);
+for (const stats of [() => { throw new Error('stats quebrou'); },
+  () => ({ residentes: -1 }), () => ({ residentes: '7' }), () => null]) {
+  const r = authoredSidewalkPlacements({ ...doc, streaming: streamingValido(stats) });
+  assert.equal(r.stats.parcialStreaming, true);
+  assert.equal(r.stats.setoresResidentes, null, 'residentes ilegivel nao inventa');
+}
+// Fronteira meshes/decals/navigation: item nulo, lista quebrada,
+// zebra sem quad válido e aresta sem kind texto lançavam TypeError
+// e derrubavam a vida visual; a fonte quebrada só não gera
+// prop/travessia, os placements sãos seguem exatos. spacing fora
+// do domínio volta ao padrão (NaN colapsava os candidatos).
+for (const docQuebrado of [
+  { ...doc, decals: { items: 'lixo' } },
+  { ...doc, decals: { items: [null, { kind: 'zebra', quad: [null, null] }] } },
+  { ...doc, navigation: { nodes: 'lixo', edges: [null, { kind: 123 },
+    { kind: 'crossing_unmarked', from: 'a', to: 'b' }] } },
+  { ...doc, meshes: [null, { layer: 'visual', role: 'sidewalk' }, ...doc.meshes] },
+]) {
+  const r = authoredSidewalkPlacements(docQuebrado);
+  assert.deepEqual(r.placements, r1.placements,
+    'doc quebrado mudou os placements sãos');
+}
+assert.equal(authoredSidewalkPlacements({ meshes: 'lixo' }), null,
+  'meshes não-lista = sem calcada declarada');
+for (const spacing of [0, -15, Number.NaN, '15']) {
+  assert.deepEqual(
+    authoredSidewalkPlacements(doc, { spacing }).placements, r1.placements,
+    `spacing ${spacing} não caiu no padrão`);
+}
 // Balizadores: borda calcada z=10 com pista z<=8 abaixo -> fileira em
 // z~10,45 com direcao da aresta (ao longo de x, rotacao ~0), fora de
 // rampa/predio; borda de fundo z=16 (sem pista) nao gera balizador.
@@ -371,8 +441,13 @@ assert.ok(pertoDoFoco(bocaFoco) > pertoDoFoco(bocaStride),
   `foco nao priorizou: ${pertoDoFoco(bocaFoco)} vs stride ${pertoDoFoco(bocaStride)}`);
 // Clima opt-in declarado (rodada 9): padrao dia, sem fingir hora/clima
 // real; crepusculo/nevoa/chuva so por opcao/URL, setClima ao vivo.
-assert.match(fonteVida, /CLIMAS_VIDA = \['dia', 'crepusculo', 'nevoa', 'chuva'\]/);
-assert.match(fonteVida, /climaAtual = CLIMAS_VIDA\.includes\(clima\)/);
+assert.match(fonteVida, /CLIMAS_VIDA = CLIMAS; \/\/ reexport do SSOT/);
+assert.match(fonteVida, /resolverClima\(clima\)/);
+assert.match(fonteVida, /escalaLuzVida\(lightScale\)/);
+assert.match(fonteVida, /pruneMolhaveis/);
+assert.match(fonteVida, /focoClima/);
+assert.match(fonteVida, /update\(dtBruto, foco = null\)/);
+assert.match(fonteVida, /focoClima\.x = foco\.x; focoClima\.z = foco\.z/);
 assert.match(fonteVida, /setClima\(novo\)/);
 assert.match(fonteVida, /chuva\.visible = climaAtual === 'chuva'/);
 assert.match(fonteVida, /clima: climaAtual/);
@@ -443,6 +518,13 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.equal(molhadoPorClima('dia').escurecer, 0);
   assert.deepEqual(molhadoPorClima('inventado'), molhadoPorClima('dia'),
     'clima invalido nao inventa molhado');
+  // Chave herdada do prototipo nao e clima: acesso cru a tabela
+  // devolvia a funcao Object e aplicarMolhadoMaterial gravava
+  // roughness/cor NaN no material.
+  for (const herdado of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.deepEqual(molhadoPorClima(herdado), molhadoPorClima('dia'),
+      `clima herdado ${herdado} vazou da tabela de molhado`);
+  }
   // So superficie de rua entra; fachada/terreno/agua ficam fora.
   const meshFalso = (name, role = null, matName = '') => ({ isMesh: true, name,
     userData: { role }, material: { name: matName } });
@@ -461,6 +543,41 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   aplicarMolhadoMaterial(mat, 'dia', original);
   assert.equal(mat.roughness, 0.92, 'dia nao restaurou roughness');
   assert.equal(mat.color.getHex(), corOriginal, 'dia nao restaurou cor');
+  // Original fora do domínio não envenena p/ sempre: roughness
+  // NaN/string era capturado cru (chuva e dia seguiam NaN) e cor
+  // original não-cor ia ao copy() virando cor NaN. Ilegível cai no
+  // padrão declarado/sem escurecer; finito absurdo satura em [0,1].
+  for (const roughnessQuebrada of [Number.NaN, '0.5', true, null]) {
+    const mQuebrado = new THREE.MeshStandardMaterial(
+      { color: 0x5b5752, roughness: roughnessQuebrada });
+    const origQuebrado = aplicarMolhadoMaterial(mQuebrado, 'chuva');
+    assert.equal(origQuebrado.roughness, 0.9,
+      `roughness ${roughnessQuebrada} nao caiu no padrao`);
+    assert.ok(Number.isFinite(mQuebrado.roughness), 'chuva gravou roughness NaN');
+    aplicarMolhadoMaterial(mQuebrado, 'dia', origQuebrado);
+    assert.equal(mQuebrado.roughness, 0.9, 'dia nao restaurou o padrao');
+    assert.equal(mQuebrado.color.getHex(), corOriginal,
+      'cor valida nao restaurou exata');
+  }
+  for (const [roughnessAbsurda, saturada] of [[2, 1], [-1, 0], [Infinity, 0.9]]) {
+    const mAbsurdo = new THREE.MeshStandardMaterial(
+      { color: 0x5b5752, roughness: roughnessAbsurda });
+    const origAbsurdo = aplicarMolhadoMaterial(mAbsurdo, 'dia');
+    assert.equal(origAbsurdo.roughness, saturada,
+      `roughness ${roughnessAbsurda} nao saturou`);
+    assert.equal(mAbsurdo.roughness, Math.max(0.16, saturada));
+  }
+  for (const corQuebrada of ['red', { r: Number.NaN, g: 0, b: 0 }, 42]) {
+    const mCor = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+    const origCor = aplicarMolhadoMaterial(mCor, 'chuva',
+      { roughness: 0.9, color: corQuebrada });
+    assert.equal(origCor.color, null, 'cor quebrada virou original');
+    assert.equal(mCor.color.getHex(), 0xffffff, 'cor quebrada envenenou o material');
+  }
+  // Material congelado não derruba o setClima dos demais registros.
+  const mCongelado = Object.freeze(
+    new THREE.MeshStandardMaterial({ color: 0x5b5752, roughness: 0.92 }));
+  assert.equal(aplicarMolhadoMaterial(mCongelado, 'chuva').roughness, 0.92);
   // Sombra de predio: pegada deslocada p/ +x/+z, deslocamento pela
   // altura com teto, pegada pequena/baixa fora, teto deterministico.
   const docPredios = { building_collision: { obstacles: [
@@ -481,10 +598,51 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.equal(sombrasPredioContato(docPredios, { teto: 1 }).lista.length, 1);
   assert.equal(sombrasPredioContato(null).total, 0);
   assert.equal(sombrasPredioContato({}).total, 0);
+  // Fronteira do dado candidato: obstacles não-lista lançava no
+  // for-of (vida visual inteira caía), bounds string coagido
+  // inventava pegada deslocada e pegada/altura absurdas ordenavam
+  // na frente das reais roubando o teto; teto Infinity furava o
+  // teto declarado. Tudo reprova/fallback nomeado, válido intacto.
+  const docObstaculos = (obstacles) => ({ building_collision: { obstacles } });
+  for (const quebrado of [42, { a: 1 }, 'x']) {
+    assert.equal(sombrasPredioContato(docObstaculos(quebrado)).total, 0,
+      `obstacles ${typeof quebrado} nao reprovou`);
+  }
+  for (const bounds of [
+    [['0', '50', '0'], ['20', '74', '14']], // string coagida
+    [[0, 50, 0], [40000, 74, 40000]], // pegada de 40 km
+    [[0, 50, 0], [20, 1e308, 14]], // altura absurda
+    [[0, -1e308, 0], [20, 10, 14]], // baseY absurdo
+    [[20, 50, 14], [0, 74, 0]], // bounds invertido
+    [[, ,], [20, 74, 14]], // bounds esparso
+  ]) {
+    assert.equal(sombrasPredioContato(docObstaculos([{ bounds }])).total, 0,
+      `bounds quebrado aprovou ${JSON.stringify(bounds)}`);
+  }
+  // Vértice fora dos bounds/esparso: pegada exata cai no retângulo
+  // dos bounds sãos (área 280), sem esticar a sombra p/ 40 km nem
+  // ligar vizinhos por cima do buraco.
+  for (const vertices of [
+    [0, 50, 0, 40000, 50, 0, 40000, 50, 40000, 0, 50, 40000],
+    [0, 50, 0, , 50, 0, 20, 50, 14],
+  ]) {
+    const r = sombrasPredioContato(docObstaculos([
+      { bounds: [[0, 50, 0], [20, 74, 14]], vertices }]));
+    assert.equal(r.total, 1, 'fallback retangulo sumiu');
+    assert.equal(r.lista[0].area, 280, `area inventada ${r.lista[0].area}`);
+    assert.deepEqual(r.lista[0].centro, [10, 7]);
+  }
+  for (const tetoQuebrado of [Infinity, Number.NaN, -1, '1', 2.5]) {
+    const r = sombrasPredioContato(docPredios, { teto: tetoQuebrado });
+    assert.equal(r.teto, 400, `teto ${tetoQuebrado} nao caiu no padrao`);
+    assert.equal(r.lista.length, 2);
+  }
+  assert.equal(sombrasPredioContato(docPredios, null).total, 2,
+    'opcoes null derrubou a sombra de predio');
   // Fonte: mesh mesclada fora do reflexo, molhado no setClima/snapshot.
   assert.match(fonteVida, /sombras-contato-predios/);
   assert.match(fonteVida, /building_collision-candidate/);
-  assert.match(fonteVida, /registrarMolhaveis\(scene\)/);
+  assert.match(fonteVida, /registrarMolhaveis\(scene, cityObject\)/);
   assert.match(fonteVida, /aplicarMolhadoMaterial\(registro\.material, climaAtual/);
   assert.match(fonteVida, /asfaltoRoughness/);
   console.log(`rodada12 OK molhadoChuva=${molhadoPorClima('chuva').roughness} sombrasPredio=${sombras.lista.length}/${sombras.total}`);
@@ -511,6 +669,28 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
   assert.deepEqual(reflexosMolhadosProps(pl), lista, 'reflexo nao deterministico');
   assert.equal(reflexosMolhadosProps(null).length, 0);
   assert.equal(reflexosMolhadosProps({}).length, 0);
+  // Placement malformado não lança nem vira matriz NaN: item nulo,
+  // lista não-array, coordenada/escala/rotação fora do domínio e
+  // braco/travessia coagidos saem; o são ao lado permanece.
+  const { sombrasContatoProps, pocasChuvaProps } = await import('../src/visualLife.js');
+  const sujo = {
+    trees: [null, { x: NaN, y: 50, z: 0 }, { x: 0, y: 50, z: 0, scale: 1e308 },
+      { x: 0, y: 50, z: 0, scale: 0 }, { x: 1, y: 50, z: 1, scale: 10 }],
+    lamps: { nao: 'lista' },
+    planters: [null, { x: 1e308, y: 50, z: 0 }],
+    bollards: [{ x: 5, y: 50, z: 5, travessia: 'false' }],
+  };
+  const sombrasSujas = sombrasContatoProps(sujo);
+  assert.equal(sombrasSujas.length, 2, `sombras sujas=${JSON.stringify(sombrasSujas)}`);
+  assert.ok(sombrasSujas.every((s) => [s.x, s.y, s.z, s.raio].every(Number.isFinite)));
+  assert.equal(pocasChuvaProps({ planters: sujo.planters,
+    bollards: [null, { x: 0, y: NaN, z: 0 }] }).length, 0,
+    'poca de placement invalido');
+  assert.equal(reflexosMolhadosProps({
+    lamps: [null, { x: 0, y: 50, z: 0, braco: 'false', rotation: 0 },
+      { x: 0, y: 50, z: 0, braco: true, rotation: NaN }],
+    bollards: [{ x: 0, y: 50, z: 0, travessia: true, rotation: Infinity }],
+  }).length, 0, 'reflexo de placement invalido');
   // Fonte: 1 InstancedMesh aditivo fora do reflexo planar, so chuva.
   assert.match(fonteVida, /reflexos-molhados-props/);
   assert.match(fonteVida, /AdditiveBlending/);
@@ -532,6 +712,10 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
     reflexoMolhadoOpacidade('chuva'), 'crepusculo nao e metade da chuva');
   assert.equal(reflexoMolhadoOpacidade('inventado'), 0);
   assert.equal(reflexoMolhadoOpacidade(null), 0);
+  for (const herdado of ['constructor', '__proto__', 'toString']) {
+    assert.equal(reflexoMolhadoOpacidade(herdado), 0,
+      `clima herdado ${herdado} vazou como opacidade`);
+  }
   assert.deepEqual(Object.keys(REFLEXO_MOLHADO_OPACIDADE).sort(),
     ['chuva', 'crepusculo', 'dia', 'nevoa']);
   // Fonte: setClima troca opacidade+visibilidade, snapshot declara.
@@ -554,4 +738,76 @@ console.log(`test-vida-visual-rede OK aceitos=${r1.stats.aceitos} candidatos=${r
     'nevoa fora da faixa fraca');
   assert.equal(reflexoMolhadoOpacidade('dia'), 0, 'dia ganhou faixa');
   console.log(`rodada15 OK opacidade nevoa=${reflexoMolhadoOpacidade('nevoa')} crepusculo=${reflexoMolhadoOpacidade('crepusculo')} chuva=${reflexoMolhadoOpacidade('chuva')}`);
+}
+
+// Onda 12: críticos novos vida visual — dt inválido não envenena,
+// domo do céu segue o foco, dispose restaura cena e é idempotente.
+{
+  const THREE = await import('three');
+  const { createVisualLife } = await import('../src/visualLife.js');
+  const scene = new THREE.Scene();
+  const fundoAntes = new THREE.Color(0x112233);
+  scene.background = fundoAntes;
+  const vl = createVisualLife(scene, { clima: 'chuva' });
+  assert.notEqual(scene.background, fundoAntes);
+  assert.ok(scene.children.includes(vl.object));
+  // dt NaN/negativo/enorme: sem NaN nas posições, chuva segue viva.
+  vl.update(NaN, { x: 1500, z: -1500 });
+  vl.update(-5);
+  vl.update(1e9);
+  vl.update(0.016, { x: 1500, z: -1500 });
+  const chuvaMesh = vl.object.children.find((c) => c.name === 'chuva-leve');
+  assert.ok([...chuvaMesh.geometry.attributes.position.array].every(Number.isFinite),
+    'dt invalido envenenou a chuva com NaN');
+  const ceu = vl.object.children.find((c) => c.name === 'ceu-gradiente');
+  assert.equal(ceu.position.x, 1500, 'domo do ceu nao seguiu o foco');
+  assert.equal(ceu.position.z, -1500);
+  // Foco finito absurdo nao e posicao valida: mantem o ultimo foco
+  // declarado em vez de por domo/chuva em Float32 Infinity.
+  vl.update(0.016, { x: 1e308, z: 60000 });
+  assert.deepEqual(vl.snapshot().focoClima, { x: 1500, z: -1500 },
+    'foco absurdo substituiu o ultimo foco valido');
+  assert.equal(ceu.position.x, 1500, 'foco absurdo moveu o domo do ceu');
+  assert.ok([...chuvaMesh.geometry.attributes.position.array].every(Number.isFinite),
+    'foco absurdo envenenou a chuva com Infinity');
+  assert.equal(vl.snapshot().enabled, true);
+  vl.dispose();
+  assert.equal(vl.snapshot().enabled, false);
+  assert.equal(vl.snapshot().disposed, true);
+  assert.equal(vl.snapshot().chuvaPontos, 0);
+  assert.ok(!scene.children.includes(vl.object), 'grupo ficou na cena apos dispose');
+  assert.equal(scene.background, fundoAntes, 'dispose nao restaurou o fundo anterior');
+  assert.equal(scene.fog, null, 'dispose nao restaurou o fog anterior');
+  vl.dispose(); // idempotente
+  vl.update(0.016, { x: 0, z: 0 }); // no-op declarado, sem lancar
+  assert.equal(vl.setClima('dia'), 'chuva');
+  // Fog/fundo assumidos por outro dono (ceu) nao sao atropelados.
+  const scene2 = new THREE.Scene();
+  const vl2 = createVisualLife(scene2, {});
+  const fogCeu = new THREE.Fog(0x000000, 1, 2);
+  scene2.fog = fogCeu;
+  vl2.dispose();
+  assert.equal(scene2.fog, fogCeu, 'dispose atropelou fog do ceu');
+  // setClima só muta fundo/fog próprios: substituídos por outro
+  // dono (céu), cor/near/far dele não são reescritos pela paleta.
+  const scene3 = new THREE.Scene();
+  const vl3 = createVisualLife(scene3, { clima: 'dia' });
+  const fundoProprio = scene3.background.getHex();
+  vl3.setClima('chuva');
+  assert.notEqual(scene3.background.getHex(), fundoProprio,
+    'setClima nao aplicou a paleta no fundo proprio');
+  assert.equal(scene3.fog.near, 90, 'setClima nao aplicou a paleta no fog proprio');
+  const fundoCeu = new THREE.Color(0x000000);
+  const fogCeu3 = new THREE.Fog(0x000000, 1, 2);
+  scene3.background = fundoCeu;
+  scene3.fog = fogCeu3;
+  assert.equal(vl3.setClima('nevoa'), 'nevoa');
+  assert.equal(fundoCeu.getHex(), 0x000000, 'setClima atropelou fundo de outro dono');
+  assert.equal(fogCeu3.color.getHex(), 0x000000, 'setClima atropelou cor do fog de outro dono');
+  assert.equal(fogCeu3.near, 1, 'setClima atropelou near do fog de outro dono');
+  assert.equal(fogCeu3.far, 2, 'setClima atropelou far do fog de outro dono');
+  vl3.dispose();
+  assert.equal(scene3.background, fundoCeu, 'dispose atropelou fundo de outro dono');
+  assert.equal(scene3.fog, fogCeu3, 'dispose atropelou fog de outro dono');
+  console.log('onda12 vida-visual OK dt/ceu-foco/dispose');
 }
