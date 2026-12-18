@@ -1,7 +1,9 @@
 """Fechamento de dependências glTF por setor, preservando índices e semântica.
 
 A otimização só é aplicada quando as relações de recursos são conhecidas.
-Materiais ou texturas com extensões desconhecidas mantêm as tabelas originais.
+Malha, primitiva ou recurso com extensões desconhecidas mantém as tabelas
+originais: a extensão pode referenciar material/textura/imagem por índice
+(ex. KHR_materials_variants na primitiva) e a poda deixaria o índice pendente.
 """
 from copy import deepcopy
 
@@ -42,9 +44,15 @@ def prune_render_resources(source, target):
     ordered_materials = sorted(material_ids)
     materials = [_at(source, "materials", i) for i in ordered_materials]
 
-    # Referências dentro de extensões podem usar índices de texturas diferentes.
+    # Referências dentro de extensões podem usar índices de recursos
+    # diferentes (material na primitiva/malha, textura no material etc.).
     # Preservar as tabelas completas é preferível a publicar GLB corrompido.
     if any(item.get("extensions") for item in materials):
+        return False
+    if any(mesh.get("extensions")
+           or any(primitive.get("extensions")
+                  for primitive in mesh["primitives"])
+           for mesh in target.get("meshes", [])):
         return False
 
     texture_ids = set()
@@ -71,8 +79,9 @@ def prune_render_resources(source, target):
     if any(item.get("extensions") for item in images):
         return False
     ordered_samplers = sorted(sampler_ids)
-    for i in ordered_samplers:
-        _at(source, "samplers", i)
+    samplers = [_at(source, "samplers", i) for i in ordered_samplers]
+    if any(item.get("extensions") for item in samplers):
+        return False
 
     maps = {
         "materials": {old: new for new, old in enumerate(ordered_materials)},
@@ -101,7 +110,7 @@ def prune_render_resources(source, target):
         "materials": new_materials,
         "textures": new_textures,
         "images": [deepcopy(item) for item in images],
-        "samplers": [deepcopy(_at(source, "samplers", i)) for i in ordered_samplers],
+        "samplers": [deepcopy(item) for item in samplers],
     }
     for kind in _RESOURCE_TABLES:
         if kind in source:

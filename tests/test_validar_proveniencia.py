@@ -145,6 +145,17 @@ class PrefixoShaTest(unittest.TestCase):
         self.assertEqual(list(vp.pares(doc, 'dono.json')),
                          [('/grafo_sha256', None, OID)])
 
+    def test_mapa_input_hashes_nao_some(self):
+        # Mapa nome->sha nu (forma do gerador da rede de transporte):
+        # sem irmão-caminho vira não verificável; com <nome>_file no
+        # pai, pareia e confere como os demais carimbos.
+        doc = {'input_hashes': {'graph': OID, 'contrato': OID},
+               'contrato_file': 'world/areas/x/production.json'}
+        self.assertEqual(list(vp.pares(doc, 'dono.json')),
+                         [('/input_hashes/graph', None, OID),
+                          ('/input_hashes/contrato',
+                           'world/areas/x/production.json', OID)])
+
     def test_irmao_nome_de_arquivo_solto_e_caminho(self):
         doc = {'sidecar': 'circuit_surfaces.json', 'sidecar_sha256': OID}
         self.assertEqual(list(vp.pares(doc, 'dono.json')),
@@ -172,6 +183,14 @@ class CarimbosMalformadosTest(unittest.TestCase):
                'e': {'SHA256': OID}, 'f': {'sha256 ': OID}}
         self.assertEqual([t for t, _ in vp.carimbos_malformados(doc)],
                          ['/a/sha256', '/b/doc_sha256', '/e/SHA256', '/f/sha256 '])
+
+    def test_mapa_input_hashes_malformado_reprova(self):
+        doc = {'input_hashes': {'graph': 'xyz', 'source': 123,
+                                'widths': None, 'turns': OID},
+               'INPUT_HASHES': {'graph': OID}}
+        self.assertEqual([t for t, _ in vp.carimbos_malformados(doc)],
+                         ['/input_hashes/graph', '/input_hashes/source',
+                          '/INPUT_HASHES'])
 
 
 class ResolverAmbiguoTest(unittest.TestCase):

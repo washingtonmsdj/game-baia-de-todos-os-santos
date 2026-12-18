@@ -131,6 +131,25 @@ class PackageWorldJsonEstritoTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "constante JSON inválida"):
             self._read_glb('{"extras": {"peso": NaN}}')
 
+    def test_glb_bin_truncado_ou_com_bytes_extras_reprova(self):
+        # BIN declarado além do arquivo era fatiado em silêncio e
+        # bytes depois do BIN eram ignorados: geometria truncada ou
+        # chunk desconhecido entravam no pacote sem nomear a perda.
+        valido = bytearray(self._glb('{"asset": {"version": "2.0"}}'))
+        json_len = struct.unpack_from("<I", valido, 12)[0]
+        bin_len_offset = 20 + json_len
+        truncado = bytearray(valido)
+        struct.pack_into("<I", truncado, bin_len_offset, 999)
+        com_extras = bytearray(valido)
+        com_extras.extend(b"EXTRA!")
+        struct.pack_into("<I", com_extras, 8, len(com_extras))
+        for payload in (bytes(truncado), bytes(com_extras), valido[:19]):
+            with tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "cena.glb"
+                path.write_bytes(payload)
+                with self.assertRaisesRegex(ValueError, "GLB inválido"):
+                    pw.read_glb(path)
+
     def test_authored_duplicado_reprova_antes_do_gate(self):
         texto = ('{"schema": "%s", "approved": true, "approved": false,'
                  ' "status": "candidate", "slice_status": "terrain_review",'

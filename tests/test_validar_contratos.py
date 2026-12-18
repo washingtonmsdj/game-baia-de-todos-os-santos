@@ -143,5 +143,61 @@ class TestValidarContratos(unittest.TestCase):
             erros = []
             validar(inst, {"type": "string", "pattern": padrao}, {}, "x", erros)
             self.assertEqual(erros, [], (inst, padrao))
+    def test_pattern_ecma_sem_divergencia_do_python(self):
+        # pattern é ECMA-262 sem flags: '.' exclui todo terminador de
+        # linha, \d/\w são ASCII e flag/grupo só do Python é sintaxe
+        # inválida — cada forma abaixo passava no gate (sonda 18/12).
+        for inst, padrao in (
+                ("blender/a\rb.blend", r"^blender/.+\.blend$"),
+                ("blender/a\u2028b.blend", r"^blender/.+\.blend$"),
+                ("blender/a\u2029b.blend", r"^blender/.+\.blend$"),
+                ("٢٠٢٦", r"^\d{4}$"),
+                ("café", r"^\w+$"),
+                ("a\x85b", r"^a\sb$"),
+                ("DEF\nabc", r"(?m)^[a-z]+$"),
+                ("ABC", r"(?i)^[a-z]+$"),
+                ("a\nb", r"(?s)^a.b$"),
+                ("x", r"(?x) ^ [a-z]+ $"),
+                ("abc", r"(?P<n>[a-z]+)")):
+            erros = []
+            validar(inst, {"type": "string", "pattern": padrao}, {}, "x", erros)
+            self.assertTrue(erros, (inst, padrao))
+        # Caminho são exato: '.' casa o resto, \d/\w/\s ECMA valem
+        # (NBSP é \s no ECMA) e grupo não-capturante/lookahead ficam.
+        for inst, padrao in (
+                ("blender/pasta/x.blend", r"^blender/.+\.blend$"),
+                ("2026", r"^\d{4}$"),
+                ("cafe_1", r"^\w+$"),
+                ("a\u00a0b", r"^a\sb$"),
+                ("abc", r"^(?:ab)c$"),
+                ("abc", r"^(?=ab)[a-z]+$"),
+                ("a.c", r"^a[.]c$")):
+            erros = []
+            validar(inst, {"type": "string", "pattern": padrao}, {}, "x", erros)
+            self.assertEqual(erros, [], (inst, padrao))
+        # format date: dígito arábico não é AAAA-MM-DD.
+        erros = []
+        validar("٢٠٢٦-١٢-١٨", {"type": "string", "format": "date"},
+                {}, "x", erros)
+        self.assertTrue(erros)
+        erros = []
+        validar("2026-12-18", {"type": "string", "format": "date"},
+                {}, "x", erros)
+        self.assertEqual(erros, [])
+    def test_min_max_items_do_schema_real(self):
+        # required_views usa minItems:1 no schema real; sem suporte o
+        # gate reprovava todo location válido (20 falhas permanentes).
+        for inst, schema in (([], {"type": "array", "minItems": 1}),
+                             ([1, 2], {"type": "array", "maxItems": 1}),
+                             ([1], {"type": "array", "minItems": True}),
+                             ([1], {"type": "array", "minItems": -1}),
+                             ([1], {"type": "array", "maxItems": 1.5})):
+            erros = []
+            validar(inst, schema, {}, "x", erros)
+            self.assertTrue(erros, (inst, schema))
+        erros = []
+        validar(["frente"], {"type": "array", "minItems": 1,
+                             "maxItems": 3}, {}, "x", erros)
+        self.assertEqual(erros, [])
 if __name__ == "__main__":
     unittest.main()

@@ -75,14 +75,441 @@ def numero_ok(valor) -> bool:
 # é texto não vazio e passava nos dois gates (Python e JS). Idem a
 # ausência de licença com outro nome — "Proprietary"/"UNLICENSED"/
 # "todos os direitos reservados"/"uso interno" aprovavam produção
-# (sonda 18/12): não é licença que autorize distribuir.
+# (sonda 18/12): não é licença que autorize distribuir. Idem a
+# licença ainda por confirmar/especificar — "a confirmar"/"to be
+# confirmed"/"not specified"/"não especificada"/"indefinida"/"TBA"/
+# "a verificar" aprovavam produção nos dois gates (sonda 18/12).
+# Idem a que proíbe redistribuir ou só autoriza avaliação/demo:
+# "Not for redistribution"/"Evaluation only"/"Trial version" não
+# autorizam distribuir no jogo nem de graça, e aprovavam produção
+# nos dois gates (sonda 18/12). Idem a licença ainda não concedida:
+# "Permission required"/"License to be negotiated"/"sob consulta"/
+# "permissão necessária" descrevem permissão a pedir, não licença
+# obtida, e aprovavam produção nos dois gates (sonda 18/12).
+# "no permission required" é o contrário e segue valendo.
+# Idem a que proíbe obra derivada/modificação ("CC BY-ND 4.0",
+# "Attribution-NoDerivatives", "modification prohibited", "sem
+# obras derivadas"): o pipeline adapta o ativo e distribui a
+# adaptação no jogo, exatamente o que ND veda — e aprovava
+# produção sem flag para declarar a restrição (sonda 18/12).
+# Idem o ativo só de prévia/comp/mockup ou proibido publicar/usar em
+# produção ("Watermarked comp — preview only", "FPO", "Not for
+# production use", "imagem com marca d'água, apenas prévia"): forma
+# de stock/referência da avaliação/demo já fechada, aprovava produção
+# e mídia utilizável nos dois gates (sonda 18/12). Negação explícita
+# ("no watermark", "sem marca d'água", "watermark removed") vale.
+# Idem a licença de assento/usuário único ou que veda transferir/
+# sublicenciar ("Single-user license", "Non-sublicensable, non-
+# transferable", "licença de usuário único, intransferível"): só
+# autoriza quem adquiriu a usar o ativo, não embutir e distribuir
+# a cada jogador (sonda 18/12). Permitido segue valendo.
+# Idem a licença com prazo/subscrição ("Subscription license",
+# "License expires 2027", "valid for one year", "licença por
+# assinatura anual"): aprovava produção e mídia utilizável sem
+# campo de vencimento para declarar quando a autorização acaba
+# (sonda 18/12). Perpétua/sem expiração segue valendo.
+# Idem a licença condicionada a território ou teto de faturamento
+# ("License valid only in Brazil", "Territory: Brazil only",
+# "valid while annual revenue is under USD 100,000", "licença
+# válida apenas no Brasil", "faturamento de até R$ 500 mil"):
+# aprovava produção e mídia utilizável sem campo de território/
+# teto para declarar a condição (sonda 18/12). Mundial/sem teto
+# segue valendo.
+# Idem a licença copyleft/share-alike ("GPL-3.0-only", "AGPL-3.0",
+# "CC BY-SA 4.0", "MPL-2.0", "obras derivadas sob a mesma
+# licença"): aprovava produção e mídia utilizável sem campo
+# nenhum para declarar o cumprimento (fonte oferecida, obra
+# derivada sob a mesma licença) — a obrigação sumia do gate
+# (sonda 18/12). Uso copyleft deliberado exige declarar o
+# cumprimento no contrato. ODbL fica fora: é a licença do OSM já
+# governada por atribuição/créditos, e obra produzida não herda
+# a licença da base. Sem copyleft segue valendo.
+# Idem a licença source-available restritiva pelo próprio nome
+# ("BUSL-1.1", "Elastic License 2.0", "SSPL-1.0", "Commons
+# Clause", "PolyForm Shield", "FSL-1.1"): não é open source —
+# veda ou condiciona uso em produção/comercial/distribuição —
+# e aprovava produção e mídia utilizável sem flag nenhuma para
+# declarar a restrição (sonda 18/12). Uso deliberado exige
+# declarar no contrato. Boost ("BSL-1.0"/"Boost Software
+# License", permissiva) não é BUSL e segue valendo.
+# Idem a licença limitada em escopo quantitativo ("Licensed for
+# one project only", "Single-project", "Up to 500,000 copies",
+# "Licença para até 500 mil cópias", "até 5 usuários"): aprovava
+# produção e mídia utilizável sem campo nenhum para declarar o
+# teto — o jogo é escalável para todos os jogadores e distribuir
+# além do teto (projeto/cópias/usuários) ultrapassaria a licença
+# em silêncio (sonda 18/12). Uso deliberado dentro do teto exige
+# declarar o limite no contrato. Ilimitado/sem limite segue
+# valendo.
+# Idem a licença travada em outra engine ou que veda uso em
+# jogo ("Unreal Engine only", "Only for use with RPG Maker",
+# "Unity Asset Store license", "Not for use in video games",
+# "uso em jogos proibido"): aprovava produção e mídia
+# utilizável sem campo nenhum para declarar a trava — o jogo
+# é Three.js para todos os jogadores, e ativo de outra
+# engine/jogo proibido entraria em silêncio (sonda 18/12).
+# Uso deliberado exige declarar a trava no contrato.
+# Qualquer engine/jogos permitidos segue valendo.
+# Idem a licença com royalties/participação na receita
+# ("Royalty-bearing", "5% royalty on gross revenue", "Revenue
+# share: 10%", "per-unit fee", "licença com royalties de 5%",
+# "participação na receita"): aprovava produção e mídia
+# utilizável sem campo nenhum para declarar o pagamento devido
+# a cada venda — a obrigação financeira sumia do gate (sonda
+# 18/12). Uso deliberado exige declarar o pagamento no
+# contrato. Royalty-free/sem royalties segue valendo.
+# Idem a licença revogável a qualquer tempo ou o uso sem
+# licença por fair use ("Revocable license", "may be revoked
+# at any time", "licença revogável", "Fair use"): aprovava
+# produção e mídia utilizável sem campo nenhum para declarar
+# que a autorização pode sumir depois de distribuído a todos
+# os jogadores — ou que nem licença há, só defesa jurídica a
+# provar caso a caso (sonda 18/12). Uso deliberado exige
+# declarar no contrato. Irrevogável segue valendo.
+# Idem a licença que veda streaming/transmissão ("Streaming
+# prohibited", "no broadcasting", "streaming rights not
+# included", "transmissão ao vivo proibida"): aprovava
+# produção e mídia utilizável sem campo nenhum para declarar
+# a trava — o jogo é para todos os jogadores, que transmitem
+# gameplay, e ativo (sobretudo música) sem direito de
+# transmissão entraria em silêncio (sonda 18/12). Uso
+# deliberado exige declarar a trava no contrato. Streaming
+# permitido/sem restrição segue valendo.
+# Idem a licença travada em outra plataforma ("Windows only",
+# "Licensed for mobile use only", "Console only", "somente
+# para celular", "uso exclusivo em PC"): aprovava produção e
+# mídia utilizável sem campo nenhum para declarar a trava —
+# o jogo é web (Three.js) para todos os jogadores, e ativo
+# de plataforma alheia entraria em silêncio (sonda 18/12). É
+# o elo da trava de engine já fechada. Uso deliberado exige
+# declarar a trava no contrato. Todas as plataformas/
+# cross-platform segue valendo; web segue valendo, como
+# Three.js na trava de engine.
+# Espelho de LICENCA_PLACEHOLDER em validar-licencas-build.mjs.
 LICENCA_PLACEHOLDER = re.compile(
-    r"pendente|desconhecid|unknown|tbd|a definir|sem licen[çc]a|"
-    r"n[ãa]o verificad|propriet|unlicensed|not licensed|"
+    r"pendente|pending|desconhecid|unknown|tbd|\btba\b|a definir|"
+    r"to be determined|a confirmar|to be confirmed|a verificar|"
+    r"em verifica|under verification|needs verification|"
+    r"verification needed|aguardando|awaiting|not specified|"
+    r"unspecified|n[ãa]o especificad|indefinid|undetermined|"
+    r"not determined|licen[cs]e missing|missing licen[cs]e|"
+    r"licen[çc]a ausente|sem informa[çc][ãa]o|"
+    r"sem licen[çc]a|n[ãa]o verificad|not verified|unverified|"
+    r"propriet|unlicensed|not licensed|"
     r"n[ãa]o licenciad|no licen[cs]e|see licen[cs]e in|"
     r"all rights reserved|direitos reservados|sem direitos|"
     r"uso proibido|uso interno|internal use only|"
+    r"not for redistribution|"
+    r"redistribution (?:is )?(?:prohibited|forbidden|not (?:allowed|permitted))|"
+    r"no redistribution|do not (?:re)?distribute|"
+    r"distribution (?:is )?(?:prohibited|forbidden)|"
+    r"proibida a redistribui[çc][ãa]o|redistribui[çc][ãa]o proibida|"
+    r"n[ãa]o redistribuir|sem (?:direito de )?redistribui[çc][ãa]o|"
+    r"evaluation (?:use |licen[cs]e )?only|evaluation licen[cs]e|"
+    r"for evaluation purposes only|trial (?:version|licen[cs]e|use)|"
+    r"demo (?:version|only)|for review (?:purposes )?only|"
+    r"somente (?:para )?avalia[çc][ãa]o|apenas (?:para )?avalia[çc][ãa]o|"
+    r"vers[ãa]o de (?:demonstra[çc][ãa]o|avalia[çc][ãa]o)|"
+    r"uso em demonstra[çc][ãa]o apenas|"
+    r"(?<!\bno )permission (?:is )?required"
+    r"(?!\s*:\s*(?:no|false)\b)|"
+    r"permission must be (?:obtained|requested|sought)|"
+    r"(?:ask|seek|request|obtain) (?:the )?(?:author|owner|permission)|"
+    r"contact (?:the )?(?:author|owner|rights holder) "
+    r"for (?:licensing|permission|use)|"
+    r"(?:licen[cs]e|licensing|terms) to be (?:negotiated|agreed)|"
+    r"permiss[ãa]o (?:necess[áa]ria|exigida)|"
+    r"autoriza[çc][ãa]o (?:necess[áa]ria|exigida)|sob consulta|"
+    r"\ba negociar\b|"
+    r"(?:pedir|solicitar) (?:autoriza[çc][ãa]o|permiss[ãa]o)|"
+    r"mediante (?:autoriza[çc][ãa]o|permiss[ãa]o) pr[ée]via|"
+    r"\bCC[-\s]BY(?:[-\s]NC)?[-\s]ND(?:[-\s]|\b)|"
+    r"Attribution(?:[-\s]NonCommercial)?[-\s]NoDerivatives|"
+    r"no derivatives?\b(?!\s+required)|"
+    r"derivative works? (?:are )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|no derivative works?|"
+    r"modifications? (?:are )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|do not modify|"
+    r"no modifications?\b(?!\s+required)|"
+    r"(?:use|distribute|redistribute) (?:only )?un(?:modified|altered)|"
+    r"unmodified (?:use )?only|sem obras derivadas|"
+    r"obras derivadas (?:proibidas|vedadas)|"
+    r"proibid[ao] a? ?(?:modifica[çc][ãa]o|altera[çc][ãa]o)|"
+    r"n[ãa]o modificar|sem (?:modifica[çc][ãa]o|altera[çc][ãa]o)|"
+    r"vedada a (?:modifica[çc][ãa]o|altera[çc][ãa]o)|"
+    r"(?<!\bno )(?<!without )(?<!sem )watermark(?:ed)?\b"
+    r"(?!\s+removed\b)(?![- ]free\b)|"
+    r"(?<!sem )marca d['’]? ?[áa]gua"
+    r"(?!\s+(?:removida|retirada)\b)|"
+    r"\bcomp (?:image|only|use|licen[cs]e)\b|imagem (?:de )?comp\b|"
+    r"for comp(?:ing)? (?:use |purposes )?only|"
+    r"comping (?:only|licen[cs]e)|\bFPO\b|"
+    r"for (?:position|placement) only|preview only|"
+    r"for preview (?:purposes )?only|mockup (?:only|purposes)|"
+    r"for mockup (?:purposes )?only|do not publish|"
+    r"not for publication|"
+    r"publication (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|not for production(?: use)?|"
+    r"production use (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|n[ãa]o publicar|"
+    r"proibida a publica[çc][ãa]o|publica[çc][ãa]o proibida|"
+    r"n[ãa]o (?:usar|utilizar) em produ[çc][ãa]o|"
+    r"proibid[ao] (?:o )?uso em produ[çc][ãa]o|"
+    r"uso em produ[çc][ãa]o proibido|"
+    r"(?:somente|apenas|s[óo]) (?:para )?"
+    r"(?:pr[ée]via|posicionamento|layout|mockup|maquete)|"
+    r"pr[ée]via (?:apenas|somente)|vers[ãa]o de pr[ée]via|"
+    r"single[-\s](?:user|seat)\b|one (?:named )?user only|"
+    r"named user only|non[-\s]?transferable|"
+    r"non[-\s]?sublicens\w*|no sublicens\w*|"
+    r"sublicens\w* (?:is )?(?:prohibited|forbidden|"
+    r"not (?:allowed|permitted))|"
+    r"(?:transfer|sublicens\w*) (?:is )?(?:prohibited|forbidden)|"
+    r"cannot be (?:transferred|sublicensed)|"
+    r"(?:usu[áa]rio|assento) [úu]nico|um [úu]nico usu[áa]rio|"
+    r"somente um usu[áa]rio|intransfer[íi]vel|"
+    r"n[ãa]o transfer[íi]vel|n[ãa]o sublicenci[áa]vel|"
+    r"sem sublicenciamento|"
+    r"(?:sublicenciamento|transfer[êe]ncia) proibid[ao]|"
+    r"proibid[ao] (?:sublicenciar|transferir)|"
+    r"(?<!perpetual )subscription"
+    r"(?![^.;]{0,40}\bperpetual\b)|"
+    r"(?:annual|monthly) licen[cs]e|term[-\s]limited|"
+    r"limited[-\s]term|licen[cs]e term\b|time[-\s]limited|"
+    r"temporary licen[cs]e|"
+    r"valid for (?:\d|one|two|three|six|twelve|"
+    r"a (?:year|month)|the (?:term|subscription))|"
+    r"valid (?:until|through)\b|"
+    r"(?<!not )(?<!never )(?<!no )expir(?:es|ed|ing|y|ation)\b|"
+    r"(?:renewal|renew) (?:is )?required|must renew|"
+    r"requires renewal|"
+    r"(?:licen[çc]a|plano) (?:por|de) assinatura|"
+    r"assinatura (?:anual|mensal|recorrente)|"
+    r"licen[çc]a (?:anual|mensal|tempor[áa]ria)|"
+    r"por tempo (?:limitado|determinado)|"
+    r"v[áa]lid[ao] por (?:\d|um|uma|dois|tr[êe]s|seis|doze)|"
+    r"v[áa]lid[ao] at[ée](?![a-zà-ÿ])|vig[êe]ncia de\b|prazo de validade|"
+    r"com prazo de\b|prazo determinado|data de vencimento|"
+    r"vencimento da licen[çc]a|"
+    r"(?<!não )(?<!nao )(?<!sem )(?<!nunca )"
+    r"expira(?:ção|r| em)?\b|"
+    r"renova[çc][ãa]o (?:necess[áa]ria|obrigat[óo]ria|exigida)|"
+    r"\bterritory\s*:(?!\s*(?:worldwide\b|global\b|all countries\b|"
+    r"unrestricted\b))|"
+    r"\bterritorial(?:ly)? (?:limited|restricted|restriction)\b|"
+    r"\blimited territory\b|"
+    r"\bgeographic(?:al)?(?:ly)? "
+    r"(?:limited|restricted|restriction)\b|"
+    r"\b(?:valid|licensed) only in\b|\bonly valid in\b|"
+    r"\bdistribution (?:is )?limited to\b|"
+    r"\bterrit[óo]rio\s*:(?!\s*(?:mundial\b|global\b|todos\b|"
+    r"irrestrito\b))|restri[çc][ãa]o territorial|"
+    r"uso restrito ao territ[óo]rio|"
+    r"limitad[ao] ao territ[óo]rio|"
+    r"distribui[çc][ãa]o limitada (?:a|ao|à)\b|"
+    r"v[áa]lid[ao] (?:apenas|somente|s[óo]) (?:no|na|em)\b|"
+    r"(?<!no )(?<!without )revenue (?:cap|limit|ceiling)\b|"
+    r"\brevenue (?:is )?"
+    r"(?:below|under|up to|less than|does not exceed)\b|"
+    r"\bwhile (?:your |annual )?revenue\b|"
+    r"\bincome (?:cap|limit)\b|"
+    r"faturamento (?:de )?at[ée](?![a-zà-ÿ])|"
+    r"faturamento (?:abaixo|inferior|m[áa]ximo)\b|"
+    r"(?<!sem )(?:teto|limite) de faturamento\b|"
+    r"receita (?:anual )?(?:de )?at[ée](?![a-zà-ÿ])|"
+    r"\b(?:AGPL|LGPL|GPL)(?:v\d|[-\s]|\b)|"
+    r"GNU (?:Affero |Lesser )?General Public License|"
+    r"\bGFDL\b|GNU Free Documentation License|"
+    r"\bCC[-\s]BY(?:[-\s]NC)?[-\s]SA(?:[-\s]|\b)|"
+    r"Attribution(?:[-\s]NonCommercial)?[-\s]ShareAlike|"
+    r"(?<!\bno )(?<!non[-\s])(?<!sem )(?<!without )copyleft\b|"
+    r"share[-\s]?alike\b|"
+    r"\b(?:MPL|EPL|EUPL|CDDL|OSL)(?:[-\s]|\b)|"
+    r"Mozilla Public License|Eclipse Public License|"
+    r"European Union Public Licen[cs]e|"
+    r"Common Development and Distribution License|"
+    r"Open Software License|"
+    r"derivative works? must be licen[cs]ed under the same "
+    r"licen[cs]e|licen[cs]ed under the same licen[cs]e|"
+    r"compartilha[-\s]igual|"
+    r"obras derivadas sob a mesma licen[çc]a|"
+    r"licenciar sob a mesma licen[çc]a|"
+    r"\bBUSL(?:[-\s]|\b)|Business Source License|"
+    r"Elastic License|\bSSPL(?:[-\s]|\b)|"
+    r"Server Side Public License|Commons Clause|"
+    r"\bPolyForm\b|Functional Source License|\bFSL-\d|"
+    r"Fair Source License|Confluent Community License|"
+    r"Redis Source Available License|\bRSAL(?:v\d|[-\s]|\b)|"
+    r"single[-\s](?:project|title)\b|"
+    r"one (?:single )?(?:project|title|game) only|"
+    r"per[-\s](?:project|title)\b|"
+    r"licensed for (?:a )?single (?:project|title|game)\b|"
+    r"(?:up to|maximum of|max\.?|limited to|limit of|capped at) "
+    r"(?:\d[\d.,]*\s*(?:k|m|million|thousand)?|one|two|three|"
+    r"four|five|ten|twenty|fifty|hundred) "
+    r"(?:copies|users|seats|installations|installs|devices|"
+    r"impressions|downloads)\b|"
+    r"(?<!no )(?<!without )"
+    r"(?:copy|user|seat|installation|download) limit\b|"
+    r"(?<!un)limited (?:number of )?"
+    r"(?:copies|users|seats|installations)\b|"
+    r"(?:projeto|t[íi]tulo) [úu]nico|"
+    r"um [úu]nico (?:projeto|t[íi]tulo)|"
+    r"(?:somente|apenas|s[óo]) (?:para )?um (?:projeto|t[íi]tulo)\b|"
+    r"por (?:projeto|t[íi]tulo)\b|"
+    r"(?:at[ée]|m[áa]ximo de|limitad[ao] a|limite de) "
+    r"(?:\d[\d.,]*\s*(?:milh[õo]es|mil)?|um|uma|dois|duas|"
+    r"tr[êe]s|cinco|dez|vinte|cinquenta|cem) "
+    r"(?:c[óo]pias|usu[áa]rios|assentos|instala[çc][õo]es|"
+    r"dispositivos|downloads|impress[õo]es)\b|"
+    r"(?<!sem )limite de "
+    r"(?:c[óo]pias|usu[áa]rios|assentos|instala[çc][õo]es)\b|"
+    r"\b(?:unity|unreal(?: engine)?|godot|rpg maker|gamemaker|"
+    r"cryengine|roblox)(?: engine)?[-\s]only\b|"
+    r"\bonly (?:for )?(?:use )?(?:in|with|on) (?:the )?"
+    r"(?:unity|unreal(?: engine)?|godot|rpg maker|gamemaker|"
+    r"cryengine|roblox)\b|"
+    r"\bfor (?:use )?(?:in|with) (?:the )?"
+    r"(?:unity|unreal(?: engine)?|godot|rpg maker|gamemaker|"
+    r"cryengine|roblox)(?: projects?)? only\b|"
+    r"(?:somente|apenas|s[óo]|exclusivamente) "
+    r"(?:para|no|na|com) (?:o |a )?"
+    r"(?:unity|unreal(?: engine)?|godot|rpg maker|gamemaker|"
+    r"cryengine|roblox)\b|"
+    r"\b(?:unity|unreal(?: engine)?|godot|rpg maker|gamemaker) "
+    r"(?:apenas|somente)\b|"
+    r"unity asset store (?:licen[cs]e|eula)|"
+    r"unreal(?: engine)? marketplace (?:licen[cs]e|eula)|"
+    r"rpg maker rtp\b|"
+    r"(?:not for|no) (?:use in )?"
+    r"(?:video ?games?|games?|gaming)\b"
+    r"(?!\s+restrictions?\b)|"
+    r"(?:video ?games?|games?|gaming|interactive (?:media|use)) "
+    r"(?:use )?(?:is )?"
+    r"(?:prohibited|forbidden|not (?:allowed|permitted))|"
+    r"prohibited (?:for|in) (?:video ?games?|games?)\b|"
+    r"do not use in (?:video ?games?|games?)\b|"
+    r"not (?:licensed|authorized|permitted) for "
+    r"(?:video ?games?|games?)\b|"
+    r"uso em jogos? (?:proibido|vedado|n[ãa]o permitido)|"
+    r"proibid[ao] (?:o )?uso em jogos?\b|"
+    r"n[ãa]o (?:usar|utilizar) em jogos?\b|"
+    r"vedado para jogos?\b|"
+    r"(?<!\bno )(?<!without )(?<!free of )(?<!sem )"
+    r"(?<!livre de )(?<!isento de )royalt(?:y|ies)\b"
+    r"(?![-\s]?free\b)|revenue[-\s]shar\w*|"
+    r"share of (?:the )?(?:revenue|profits?|gross)\b|"
+    r"profit[-\s]shar\w*|"
+    r"per[-\s](?:unit|copy|download|installation) "
+    r"(?:fee|charge|payment)\b|"
+    r"participa[çc][ãa]o (?:na|de|em) "
+    r"(?:receita|faturamento|lucros?)\b|"
+    r"repasse de (?:receita|faturamento)\b|"
+    r"(?:taxa|pagamento|valor) por "
+    r"(?:c[óo]pia|unidade|download|instala[çc][ãa]o)\b|"
+    r"(?<!ir)(?<!non-)(?<!non )(?<!não )(?<!nao )revocable\b|"
+    r"may be revoked|can be revoked|"
+    r"revocation at any time|"
+    r"(?<!ir)(?<!não )(?<!nao )revog[áa]vel\b|"
+    r"pode ser revogad|revoga[çc][ãa]o a qualquer|"
+    r"fair[-\s]use\b|fair dealing\b|uso justo\b|"
+    r"(?:streaming|broadcasting|broadcast|livestream\w*|"
+    r"live[-\s]streaming) (?:is )?(?:prohibited|forbidden|"
+    r"banned|not (?:allowed|permitted))|"
+    r"no (?:streaming|broadcasting|livestream\w*)\b"
+    r"(?!\s+restrictions?\b)|"
+    r"do not (?:stream|broadcast)\b|"
+    r"not for (?:streaming|broadcasting|livestream\w*)\b|"
+    r"(?:streaming|broadcast\w*) rights (?:are )?"
+    r"(?:not included|excluded|not granted)|"
+    r"(?:streaming|transmiss[ãa]o(?: ao vivo)?) "
+    r"(?:proibid[ao]|vedad[ao])|"
+    r"proibid[ao] (?:o |a )?(?:streaming|transmiss[ãa]o)|"
+    r"n[ãa]o transmitir\b|sem transmiss[ãa]o ao vivo\b|"
+    r"direitos de transmiss[ãa]o n[ãa]o inclu[íi]dos|"
+    r"\b(?:mobile|ios|android|windows|macos|mac|linux|pc|desktop|consoles?|playstation|xbox|nintendo(?: switch)?|steam|vr)"
+    r"(?:\s+(?:platform|devices?|apps?|games?|use))?[-\s]only\b|"
+    r"\bonly (?:for )?(?:use )?(?:in|with|on) (?:the )?"
+    r"(?:mobile|ios|android|windows|macos|mac|linux|pc|"
+    r"desktop|consoles?|playstation|xbox|nintendo|steam)\b|"
+    r"\bexclusive(?:ly)? (?:to|for) (?:the )?"
+    r"(?:mobile|ios|android|windows|macos|linux|pc|desktop|"
+    r"consoles?|playstation|xbox|nintendo)\b|"
+    r"\b(?:mobile|windows|android|ios|pc|desktop|consoles?) "
+    r"exclusive\b|"
+    r"(?:somente|apenas|s[óo]|exclusivamente) "
+    r"(?:para|no|na|em|com) (?:o |a |os |as )?"
+    r"(?:celular(?:es)?|smartphones?|windows|android|ios|pc|"
+    r"desktop|consoles?|playstation|xbox|nintendo)\b|"
+    r"uso exclusivo (?:em|no|na|para) (?:o |a )?"
+    r"(?:celular|windows|android|ios|pc|desktop|consoles?)\b|"
+    r"\b(?:celular|windows|android|ios|pc|consoles?) "
+    r"(?:apenas|somente)\b|"
     r"^\s*(?:none|n/?a)\s*$", re.IGNORECASE)
+
+
+# Licença que exige atribuição pelo próprio nome/texto não pode
+# depender só da flag attribution_required estar certa no registro:
+# "CC BY 4.0"/"ODbL" como PRODUCAO_APROVADA com a flag falsa
+# aprovavam os dois gates sem crédito nenhum (sonda 18/12). Idem o
+# aviso de copyright das permissivas: MIT/BSD/Apache/ISC/Zlib com a
+# flag falsa aprovavam sem crédito/aviso, embora exijam manter o
+# aviso na redistribuição (sonda 18/12); MIT-0/0BSD/Unlicense/CC0
+# não exigem e seguem livres. Dispensa explícita no texto
+# ("attribution waived") vale como declaração do autor. Espelho de
+# LICENCA_EXIGE_ATRIBUICAO em validar-licencas-build.mjs.
+LICENCA_EXIGE_ATRIBUICAO = re.compile(
+    r"(?:\bCC[-\s]BY(?:[-\s](?:NC|ND|SA))*(?:[-\s]|\b)|"
+    r"\bCreative Commons Attribution\b|"
+    r"\bAttribution(?:[-\s](?:ShareAlike|NonCommercial|NoDerivatives))+\b|"
+    r"\bAttribution \d|\bODbL\b|\bOpen Database License\b|"
+    r"\bODC[-\s]By\b|\bOpen Data Commons Attribution\b|"
+    r"attribution (?:is )?required|requires attribution|"
+    r"credit (?:is )?required|must (?:credit|attribute)|"
+    r"atribui[çc][ãa]o (?:obrigat[óo]ria|exigida)|"
+    r"exige (?:atribui[çc][ãa]o|cr[ée]dito)|cr[ée]dito obrigat[óo]rio|"
+    r"\bMIT(?![-\s]?0\b)(?!\s+No Attribution\b)|\bBSD\b|"
+    r"\bApache\b|\bISC\b|\bzlib\b)",
+    re.IGNORECASE)
+ATRIBUICAO_DISPENSADA = re.compile(
+    r"(?:no attribution required|"
+    r"attribution[^.;]{0,30}\b(?:waived|not required|dispensed)\b|"
+    r"attribution required\s*:\s*(?:no|false)\b|"
+    r"sem atribui[çc][ãa]o exigida|"
+    r"atribui[çc][ãa]o[^.;]{0,30}\b(?:dispensada|n[ãa]o exigida)\b)",
+    re.IGNORECASE)
+
+
+def licenca_exige_atribuicao(licenca) -> bool:
+    return (texto_ok(licenca)
+            and bool(LICENCA_EXIGE_ATRIBUICAO.search(licenca))
+            and not ATRIBUICAO_DISPENSADA.search(licenca))
+
+
+# Status pendente com outro nome não sustenta produção: só "pendente"
+# deixava "pending"/"aguardando verificação"/"unverified"/"em análise"
+# aprovarem os dois gates (sonda 18/12). Status terminal idem:
+# "revoked"/"expired"/"suspended"/"withdrawn" (e PT) aprovava fonte
+# de produção — licença que já não vale não sustenta nada (sonda
+# 18/12). Não aprovado/bloqueado/em espera idem: "unapproved"/
+# "não aprovado"/"blocked"/"on hold"/"incomplete"/"open" aprovavam
+# produção e interna nos dois gates (sonda 18/12). Espelho de
+# STATUS_PENDENTE em
+# prototypes/threejs-water-lab/scripts/validar-licencas-build.mjs.
+STATUS_PENDENTE = re.compile(
+    r"pendente|pending|aguardando|awaiting|a verificar|"
+    r"por verificar|em verifica|to be verified|unverified|"
+    r"n[ãa]o verificad|not verified|not yet verified|"
+    r"needs verification|verification needed|em an[áa]lise|"
+    r"under review|a confirmar|to be confirmed|em andamento|"
+    r"in progress|ongoing|a revisar|to be reviewed|"
+    r"revoked|revogad|expired|expirad|vencid|suspended|suspens|"
+    r"withdrawn|cancell?ed|cancelad|invalid|inv[áa]lid|denied|"
+    r"negad|rejected|rejeitad|unapproved|disapproved|"
+    r"not (?:yet )?approved|n[ãa]o aprovad|reprovad|blocked|"
+    r"bloquead|on hold|em espera|waiting|incomplete|incomplet|"
+    r"missing|faltando|\bopen\b|\baberto\b|\btodo\b|a fazer",
+    re.IGNORECASE)
 
 
 def midia_producao_licenciada(item) -> bool:
@@ -103,9 +530,14 @@ def midia_producao_licenciada(item) -> bool:
     if not isinstance(provenance, dict):
         return False
     license_text = provenance.get("license")
+    # Mídia CC BY/ODbL declarada PRODUCAO_APROVADA (sem atribuição)
+    # contava como vista utilizável: a obrigação some pela classe
+    # errada, igual à fonte do registro (sonda 18/12).
     return (provenance.get("license_status") == "verified"
             and texto_ok(license_text)
-            and not LICENCA_PLACEHOLDER.search(license_text))
+            and not LICENCA_PLACEHOLDER.search(license_text)
+            and not (licenca_exige_atribuicao(license_text)
+                     and usage != "PRODUCAO_COM_ATRIBUICAO"))
 
 
 def is_relative_safe(path: str) -> bool:
@@ -253,6 +685,7 @@ def validate_media(data, source, locations, errors, warnings):
         if isinstance(usage, str) and usage in PRODUCTION_MEDIA and license_status != "verified": errors.append(f"{prefix}: {usage} exige license_status=verified")
         if isinstance(usage, str) and usage in PRODUCTION_MEDIA and not texto_ok(provenance.get("license")): errors.append(f"{prefix}: {usage} exige provenance.license preenchida")
         if isinstance(usage, str) and usage in PRODUCTION_MEDIA and texto_ok(provenance.get("license")) and LICENCA_PLACEHOLDER.search(provenance["license"]): errors.append(f"{prefix}: {usage} com licença-placeholder: {provenance['license']}")
+        if isinstance(usage, str) and usage in PRODUCTION_MEDIA and usage != "PRODUCAO_COM_ATRIBUICAO" and licenca_exige_atribuicao(provenance.get("license")): errors.append(f"{prefix}: licença exige atribuição mas a classe não declara: {provenance['license']}")
         if "sha256" in storage and storage["sha256"] is not None and not (isinstance(storage["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", storage["sha256"])): errors.append(f"{prefix}: storage.sha256 malformado")
         if usage == "PROIBIDO_PRODUCAO": warnings.append(f"{prefix}: mídia proibida para produção está catalogada apenas como referência controlada")
     return by_location
@@ -378,10 +811,12 @@ def validate_source_registry(data, source, errors, warnings):
             if not texto_ok(item.get("license")): errors.append(f"{prefix}: {usage} exige license preenchida")
             elif LICENCA_PLACEHOLDER.search(item["license"]): errors.append(f"{prefix}: {usage} com licença-placeholder: {item['license']}")
             if not lista_textos_ok(item.get("purpose"), nao_vazia=True): errors.append(f"{prefix}: {usage} exige purpose não vazio")
-            if "pendente" in status.lower(): errors.append(f"{prefix}: fonte de produção com status pendente: {status}")
+            if STATUS_PENDENTE.search(status): errors.append(f"{prefix}: fonte de produção com status pendente: {status}")
             if item.get("commercial_use_prohibited"): errors.append(f"{prefix}: fonte de produção com commercial_use_prohibited=true")
             if usage == "PRODUCAO_COM_ATRIBUICAO" and item.get("attribution_required") is not True:
                 errors.append(f"{prefix}: PRODUCAO_COM_ATRIBUICAO exige attribution_required=true")
+            if licenca_exige_atribuicao(item.get("license")) and item.get("attribution_required") is not True:
+                errors.append(f"{prefix}: licença exige atribuição mas attribution_required não declara: {item['license']}")
             if item.get("attribution_required") is True and item.get("attribution_text_exact") is None and "attribution_text_exact" in item:
                 errors.append(f"{prefix}: atribuição exigida com attribution_text_exact nulo")
             elif item.get("attribution_required") and not item.get("attribution_text_exact"):
@@ -397,7 +832,7 @@ def validate_source_registry(data, source, errors, warnings):
         if usage == "PENDENTE_VERIFICACAO":
             if not lista_textos_ok(item.get("verification_required"), nao_vazia=True): errors.append(f"{prefix}: PENDENTE_VERIFICACAO exige verification_required não vazio")
             warnings.append(f"{prefix}: PENDENTE_VERIFICACAO bloqueia publicação até verificação (exceção declarada)")
-        if usage == "REFERENCIA_INTERNA" and "pendente" in status.lower():
+        if usage == "REFERENCIA_INTERNA" and STATUS_PENDENTE.search(status):
             if not lista_textos_ok(item.get("verification_required"), nao_vazia=True):
                 errors.append(f"{prefix}: REFERENCIA_INTERNA pendente exige verification_required não vazio")
             warnings.append(f"{prefix}: REFERENCIA_INTERNA pendente ({status}) bloqueia publicação comercial (exceção declarada)")

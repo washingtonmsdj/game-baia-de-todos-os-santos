@@ -20,6 +20,19 @@ def glb(payload=b'{}'):
     return struct.pack('<III', 0x46546C67, 2, 12 + len(body)) + body
 
 
+def glb_com_stats(triangles, draw_calls):
+    # GLB cujo medido (primitivas, count//3) é exatamente o declarado:
+    # stats do manifesto se conferem no arquivo, não se declaram.
+    primitives = [{'attributes': {'POSITION': 0}, 'indices': 1}]
+    primitives += [{'attributes': {'POSITION': 0}, 'indices': 2}] \
+        * (draw_calls - 1)
+    doc = {'asset': {'version': '2.0'},
+           'meshes': [{'primitives': primitives}],
+           'accessors': [{'count': 3}, {'count': triangles * 3},
+                         {'count': 0}]}
+    return glb(json.dumps(doc).encode())
+
+
 class ReleaseFixture:
     def __init__(self, root):
         self.public = Path(root) / 'public'
@@ -53,7 +66,8 @@ class ReleaseFixture:
         for key in ('foundation', 'roads'):
             m['assets'][key] = self.emit(key, key + '.json', b'{}')
         sector = self.emit(
-            'water-core', 'water-core.glb', glb(), role='water-core',
+            'water-core', 'water-core.glb', glb_com_stats(10, 1),
+            role='water-core',
             always_loaded=True,
             stats={'triangles': 10, 'draw_calls': 1,
                    'budget': {'limits': {'bytes': 8388608, 'triangles': 250000,
@@ -68,7 +82,8 @@ class ReleaseFixture:
                                     'triangles_collision_total': 0}}
         authored_payload = json.dumps(authored_doc).encode()
         authored_sector = self.emit(
-            'authored-cell-0-0', 'authored-cell-0-0.glb', glb(),
+            'authored-cell-0-0', 'authored-cell-0-0.glb',
+            glb_com_stats(12, 2),
             role='authored-streets-cell', always_loaded=False,
             stats={'triangles': 12, 'draw_calls': 2,
                    'budget': {'limits': {'bytes': 8388608,
@@ -208,6 +223,11 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
 
     def test_over_budget_avisa_e_strict_reprova(self):
         sector = self.manifest['sectors'][0]
+        payload = glb_com_stats(10, 301)
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['sector_bytes'] = len(payload)
         sector['stats']['draw_calls'] = 301
         sector['stats']['budget']['over'] = ['draw_calls']
         sector['stats']['budget']['ok'] = False
@@ -233,6 +253,11 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
 
     def test_require_valid_release_strict_budget_reprova(self):
         sector = self.manifest['sectors'][0]
+        payload = glb_com_stats(10, 301)
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['sector_bytes'] = len(payload)
         sector['stats']['draw_calls'] = 301
         sector['stats']['budget']['over'] = ['draw_calls']
         sector['stats']['budget']['ok'] = False
@@ -288,6 +313,12 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
 
     def test_authored_over_budget_strict_e_limite_inflado_reprovam(self):
         sector = self.manifest['assets']['authored_streets']['sectors'][0]
+        payload = glb_com_stats(12, 301)
+        (self.fx.dir / 'authored-cell-0-0.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['authored_streets']['sector_bytes'] = \
+            len(payload)
         sector['stats']['draw_calls'] = 301
         sector['stats']['budget']['over'] = ['draw_calls']
         sector['stats']['budget']['ok'] = False
@@ -346,6 +377,100 @@ class ValidateReleaseAssetsTest(unittest.TestCase):
             mutacao(manifest)
             report = validate_release(manifest, self.fx.public)
             self.assertFalse(report['ok'], report)
+
+    def test_stats_declarados_menores_que_o_glb_reprovam(self):
+        # Sonda 18/12: setor com 400 primitivas de 300 mil triângulos
+        # declarando triangles/draw_calls=0 (inventário idem) passava
+        # ok até no --strict-budget; o orçamento lia o declarado.
+        sector = self.manifest['sectors'][0]
+        payload = glb_com_stats(120_000_000, 400)
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        sector['stats'].update(triangles=0, draw_calls=0)
+        self.manifest['inventory'].update(
+            sector_bytes=len(payload), sector_triangles=0,
+            sector_draw_calls=0)
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        report = self.validate(strict_budget=True)
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('stats.triangles declarado=0 GLB=120000000'
+                            in e for e in report['errors']), report['errors'])
+        self.assertTrue(any('stats.draw_calls declarado=0 GLB=400'
+                            in e for e in report['errors']), report['errors'])
+
+    def test_glb_com_chunk_json_ilegivel_reprova(self):
+        # Cabeçalho são com JSON lixo passava: só magic/versão/length
+        # eram conferidos, o chunk nunca era lido.
+        sector = self.manifest['sectors'][0]
+        payload = glb(b'nao-e-json')
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['sector_bytes'] = len(payload)
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        report = self.validate()
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('GLB ilegivel' in e
+                            for e in report['errors']), report['errors'])
+
+    def test_glb_sem_bin_ou_bin_truncado_reprova(self):
+        # Sonda 18/12: _glb_stats só lia header+JSON — setor sem chunk
+        # BIN, com BIN truncado/declarado além do arquivo ou menor que
+        # buffers[0] media os triângulos no JSON e passava como são,
+        # sem geometria para o runtime ler.
+        doc = {'asset': {'version': '2.0'},
+               'meshes': [{'primitives': [{'attributes': {'POSITION': 0},
+                                           'indices': 1}]}],
+               'accessors': [{'count': 3}, {'count': 30}],
+               'buffers': [{'byteLength': 100}],
+               'bufferViews': [{'buffer': 0, 'byteLength': 100}]}
+        raw = json.dumps(doc).encode()
+        raw += b' ' * (-len(raw) % 4)
+
+        def montar(chunks):
+            body = b''.join(struct.pack('<II', len(c), k) + c
+                            for c, k in chunks)
+            return struct.pack('<III', 0x46546C67, 2, 12 + len(body)) + body
+
+        json_chunk = (raw, 0x4E4F534A)
+        truncado_body = struct.pack('<II', len(raw), 0x4E4F534A) + raw \
+            + struct.pack('<II', 100, 0x004E4942)
+        truncado = struct.pack('<III', 0x46546C67, 2,
+                               12 + len(truncado_body)) + truncado_body
+        variantes = {
+            'sem BIN': montar([json_chunk]),
+            'BIN vazio': montar([json_chunk, (b'', 0x004E4942)]),
+            'BIN truncado': truncado,
+            'extra apos BIN': montar([json_chunk,
+                                      (b'\0' * 100, 0x004E4942),
+                                      (b'lixo', 0x12345678)]),
+        }
+        sector = self.manifest['sectors'][0]
+        for nome, payload in variantes.items():
+            with self.subTest(nome=nome):
+                (self.fx.dir / 'water-core.glb').write_bytes(payload)
+                sector['sha256'] = hashlib.sha256(payload).hexdigest()
+                sector['bytes'] = len(payload)
+                self.manifest['inventory']['sector_bytes'] = len(payload)
+                (self.fx.dir / 'manifest.json').write_text(
+                    json.dumps(self.manifest), encoding='utf-8')
+                report = self.validate()
+                self.assertFalse(report['ok'], nome)
+                self.assertTrue(any('GLB ilegivel' in e
+                                    for e in report['errors']),
+                                (nome, report['errors']))
+        # Caminho são: BIN cobre buffers[0]/bufferView exatos.
+        payload = montar([json_chunk, (b'\0' * 100, 0x004E4942)])
+        (self.fx.dir / 'water-core.glb').write_bytes(payload)
+        sector['sha256'] = hashlib.sha256(payload).hexdigest()
+        sector['bytes'] = len(payload)
+        self.manifest['inventory']['sector_bytes'] = len(payload)
+        (self.fx.dir / 'manifest.json').write_text(
+            json.dumps(self.manifest), encoding='utf-8')
+        self.assertTrue(self.validate()['ok'], self.validate()['errors'])
 
     def test_staging_urban_slice_exige_asset(self):
         del self.manifest['assets']['urban_slice']

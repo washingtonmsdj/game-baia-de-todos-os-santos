@@ -190,6 +190,31 @@ class VehicleStagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Inventário"):
             validate_vehicle_staging(self.path, self.vehicle)
 
+    def test_rejects_scene_graph_indices_outside_node_table(self):
+        # Raiz/filho 999, texto, bool ou negativo aprovava no gate; o
+        # GLB empacotado só quebrava no loader do runtime.
+        for roots in ([999], ["0"], [True], [-1], [0.0]):
+            doc = scene_doc()
+            doc["scenes"][0]["nodes"] = roots
+            self.save(doc)
+            with self.assertRaisesRegex(ValueError, "raiz de cena",
+                                        msg=repr(roots)):
+                validate_vehicle_staging(self.path, self.vehicle)
+        for children in ([999], ["0"], [True], [-1], "0"):
+            doc = scene_doc()
+            doc["nodes"][0]["children"] = children
+            self.save(doc)
+            with self.assertRaisesRegex(ValueError, "filho fora",
+                                        msg=repr(children)):
+                validate_vehicle_staging(self.path, self.vehicle)
+        # Filho válido segue aprovando.
+        doc = scene_doc()
+        doc["nodes"].append({"name": "BUS02 | Roda"})
+        doc["nodes"][0]["children"] = [1]
+        self.save(doc)
+        self.assertEqual(2, validate_vehicle_staging(
+            self.path, self.vehicle)["node_count"])
+
     def test_invalid_glb_header(self):
         self.path.write_bytes(b"not a GLB")
         with self.assertRaises(ValueError):

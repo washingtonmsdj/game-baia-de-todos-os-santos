@@ -115,21 +115,347 @@ class TestSourceRegistry(unittest.TestCase):
     def test_licenca_placeholder_em_producao_reprova(self):
         # Inclui a ausência de licença com outro nome (sonda 18/12):
         # "Proprietary"/"UNLICENSED"/"direitos reservados" aprovavam.
-        for licenca in ("PENDENTE", "unknown", "TBD", "a definir",
+        for licenca in ("PENDENTE", "Pending verification",
+                        "License pending", "To be determined",
+                        "not verified", "unverified",
+                        "unknown", "TBD", "a definir",
                         "Proprietary", "UNLICENSED", "not licensed",
                         "não licenciado", "no license",
                         "SEE LICENSE IN LICENSE.txt",
                         "All rights reserved",
                         "Todos os direitos reservados", "sem direitos de uso",
                         "uso proibido", "uso interno", "internal use only",
-                        "none", "N/A"):
+                        "none", "N/A",
+                        # Licença ainda por confirmar/especificar
+                        # (sonda 18/12).
+                        "License to be confirmed", "licença a confirmar",
+                        "TBA", "not specified", "unspecified",
+                        "não especificada", "indefinida", "undetermined",
+                        "license missing", "licença ausente",
+                        "sem informação de licença", "a verificar",
+                        "em verificação", "aguardando aprovação",
+                        "awaiting approval",
+                        # Proíbe redistribuir ou só avaliação/demo
+                        # (sonda 18/12).
+                        "Not for redistribution",
+                        "Redistribution prohibited",
+                        "Do not distribute", "No redistribution",
+                        "Proibida a redistribuição", "Não redistribuir",
+                        "Free for commercial use, no redistribution",
+                        "Evaluation only", "Evaluation license",
+                        "Trial version", "Demo only",
+                        "For review purposes only",
+                        "Somente avaliação", "Versão de demonstração",
+                        # Licença ainda não concedida (sonda 18/12):
+                        # permissão a pedir não é licença obtida.
+                        "Permission required",
+                        "Written permission is required",
+                        "Permission must be obtained from the author",
+                        "Ask author for permission",
+                        "Contact owner for licensing",
+                        "License to be negotiated",
+                        "Terms to be agreed",
+                        "Permissão necessária", "Autorização exigida",
+                        "Sob consulta", "Licença a negociar",
+                        "Solicitar autorização ao autor",
+                        "Uso mediante autorização prévia",
+                        # Proíbe derivada/modificação (sonda 18/12):
+                        # o pipeline adapta e distribui a adaptação.
+                        "CC BY-ND 4.0", "CC-BY-ND-4.0",
+                        "CC BY-NC-ND 4.0",
+                        "Attribution-NoDerivatives 4.0 International",
+                        "Attribution-NonCommercial-NoDerivatives 4.0",
+                        "No derivatives allowed",
+                        "Derivative works prohibited",
+                        "Modification prohibited", "Do not modify",
+                        "Use unmodified only", "Sem obras derivadas",
+                        "Obras derivadas proibidas", "Não modificar",
+                        "Uso sem modificação",
+                        # Só prévia/comp/mockup ou proibido
+                        # publicar/produção (sonda 18/12).
+                        "Watermarked comp — preview only",
+                        "Comp image, do not publish",
+                        "FPO (for position only)", "Preview only",
+                        "For preview purposes only", "Mockup only",
+                        "Not for production use",
+                        "Production use prohibited",
+                        "Imagem com marca dágua, apenas prévia",
+                        "Somente prévia",
+                        "Versão de prévia com marca dágua",
+                        "Não publicar", "Proibida a publicação",
+                        "Não usar em produção",
+                        "Uso em produção proibido",
+                        "Apenas para posicionamento",
+                        # Assento/usuário único ou vedação de
+                        # transferir/sublicenciar (sonda 18/12):
+                        # não autoriza embutir e distribuir.
+                        "Single-user license", "Single seat license",
+                        "For one named user only", "Named user only",
+                        "Non-transferable license",
+                        "Non-sublicensable", "No sublicensing",
+                        "Sublicensing prohibited",
+                        "Cannot be transferred or sublicensed",
+                        "Licença de usuário único", "Assento único",
+                        "Somente um usuário",
+                        "Licença intransferível",
+                        "Não sublicenciável", "Sem sublicenciamento",
+                        "Sublicenciamento proibido",
+                        "Proibido transferir",
+                        # Licença com prazo/subscrição (sonda
+                        # 18/12): sem campo de vencimento, o gate
+                        # aprovava para sempre o que vence.
+                        "Subscription license",
+                        "Annual subscription",
+                        "License term: 12 months",
+                        "Term-limited license",
+                        "Valid for one year",
+                        "Valid until 2027-01-01",
+                        "License expires 2027-01-01",
+                        "Renewal required",
+                        "Licença por assinatura",
+                        "Assinatura anual", "Licença anual",
+                        "Válida por 1 ano", "Válida até 2027",
+                        "Licença com prazo de 12 meses",
+                        "Expira em 2027",
+                        "Renovação obrigatória",
+                        # Condicionada a território/teto de
+                        # faturamento (sonda 18/12): sem campo
+                        # para declarar a condição.
+                        "License valid only in Brazil",
+                        "Territory: Brazil only",
+                        "Distribution limited to Brazil",
+                        "Territorially restricted license",
+                        "Valid while annual revenue is under "
+                        "USD 100,000",
+                        "Indie license — revenue below $200k",
+                        "Revenue cap: USD 100,000",
+                        "Uso restrito ao território brasileiro",
+                        "Licença válida apenas no Brasil",
+                        "Território: Brasil",
+                        "Licença válida para faturamento de até "
+                        "R$ 500 mil",
+                        "Teto de faturamento de R$ 500 mil",
+                        # Copyleft/share-alike (sonda 18/12): sem
+                        # campo para declarar o cumprimento, a
+                        # obrigação sumia do gate.
+                        "GPL-3.0-only", "GPLv3", "AGPL-3.0-only",
+                        "LGPL-2.1-or-later",
+                        "GNU General Public License v3",
+                        "CC BY-SA 4.0", "CC BY-NC-SA 4.0",
+                        "Attribution-ShareAlike 4.0 "
+                        "International", "MPL-2.0", "EPL-2.0",
+                        "EUPL-1.2", "Copyleft",
+                        "Derivative works must be licensed "
+                        "under the same license",
+                        "Obras derivadas sob a mesma licença",
+                        # Source-available restritiva (sonda
+                        # 18/12): não é open source e aprovava
+                        # produção sem declarar a restrição.
+                        "BUSL-1.1", "Business Source License 1.1",
+                        "Elastic License 2.0", "SSPL-1.0",
+                        "Server Side Public License",
+                        "Commons Clause",
+                        "PolyForm Noncommercial 1.0.0",
+                        "PolyForm Shield 1.0.0",
+                        "PolyForm Strict 1.0.0",
+                        "Functional Source License", "FSL-1.1-MIT",
+                        "Fair Source License",
+                        "Confluent Community License",
+                        "Redis Source Available License", "RSALv2",
+                        # Limitada em escopo quantitativo (sonda
+                        # 18/12): sem campo para declarar o teto,
+                        # distribuir para todos ultrapassa.
+                        "Licensed for one project only",
+                        "Single-project license",
+                        "Per-project license", "One title only",
+                        "Up to 500,000 copies",
+                        "Limited to 1000 copies",
+                        "Copy limit: 10000",
+                        "Team license for up to 10 seats",
+                        "Maximum of five users",
+                        "Licença para um único projeto",
+                        "Projeto único", "Licença por projeto",
+                        "Licença para até 500 mil cópias",
+                        "Limitado a 1000 cópias",
+                        "Licença para até 5 usuários",
+                        "Limite de cópias: 10000",
+                        # Travada em outra engine ou veda uso
+                        # em jogo (sonda 18/12): sem campo para
+                        # declarar a trava, ativo de outra
+                        # engine entraria no Three.js em
+                        # silêncio.
+                        "Unreal Engine only",
+                        "Licensed for Unity only",
+                        "For use in Unreal Engine projects only",
+                        "Only for use with RPG Maker",
+                        "Unity Asset Store license",
+                        "Unreal Marketplace EULA",
+                        "RPG Maker RTP license",
+                        "Somente para Unity",
+                        "Apenas para Unreal Engine",
+                        "Not for use in video games",
+                        "Video game use prohibited",
+                        "Games prohibited",
+                        "Interactive use prohibited",
+                        "Uso em jogos proibido",
+                        "Não usar em jogos",
+                        # Royalties/participação na receita
+                        # (sonda 18/12): sem campo para
+                        # declarar o pagamento, a obrigação
+                        # sumia do gate.
+                        "Royalty-bearing license",
+                        "5% royalty on gross revenue",
+                        "Royalties required",
+                        "Subject to royalties",
+                        "Revenue share: 10%",
+                        "Revenue-sharing license",
+                        "Share of revenue",
+                        "Per-unit fee required",
+                        "Per-copy fee",
+                        "Licença com royalties de 5%",
+                        "Pagamento de royalties",
+                        "Participação na receita",
+                        "Repasse de receita de 10%",
+                        "Taxa por cópia vendida",
+"Pagamento por unidade",
+                        # Revogável/fair use (sonda 18/12):
+                        # autorização que pode sumir, ou nem
+                        # licença há — sumia do gate.
+                        "Revocable license",
+                        "License revocable at any time",
+                        "May be revoked at any time",
+                        "Can be revoked by licensor",
+                        "Licença revogável",
+                        "Revogável a qualquer tempo",
+                        "Pode ser revogada pelo autor",
+                        "Fair use", "Uso sob fair use",
+                        "Fair dealing", "Uso justo",
+                        # Streaming/transmissão vedados (sonda
+                        # 18/12): sem campo para declarar a
+                        # trava, ela sumia do gate.
+                        "Streaming prohibited", "No streaming",
+                        "Broadcasting not allowed",
+                        "Do not stream", "Not for streaming",
+                        "Streaming rights not included",
+                        "Broadcast rights excluded",
+                        "Streaming proibido",
+                        "Transmissão ao vivo proibida",
+                        "Proibida a transmissão",
+                        "Não transmitir",
+                        "Sem transmissão ao vivo",
+                        "Direitos de transmissão não "
+                        "incluídos",
+                        # Travada em outra plataforma (sonda
+                        # 18/12): sem campo para declarar a
+                        # trava, ativo de plataforma alheia
+                        # entraria no jogo web em silêncio.
+                        "Windows only",
+                        "Licensed for mobile use only",
+                        "iOS only", "Android only",
+                        "Console only", "PC only",
+                        "For desktop use only",
+                        "PlayStation only",
+                        "Only for use on Windows",
+                        "Exclusive to mobile",
+                        "Somente para celular",
+                        "Apenas para Windows",
+                        "Uso exclusivo em PC",
+                        "Somente para consoles",
+                        "Exclusivamente para Android"):
             data = registro_real()
             fonte(data, "osm-geofabrik")["license"] = licenca
             self.assertTrue(validar(data)[0], licenca)
         # Licença nomeada de verdade segue passando (registro real).
-        for licenca in ("MIT", "ODbL", "CC0-1.0", "Apache-2.0", "CC BY 4.0"):
+        for licenca in ("MIT", "ODbL", "CC0-1.0", "Apache-2.0", "CC BY 4.0",
+                        "MIT (redistribution permitted)",
+                        "MIT (no permission required)",
+                        "MIT (modification and derivative works "
+                        "permitted)", "MIT (no watermark)",
+                        "MIT (watermark removed)",
+                        "CC0-1.0 (sem marca dágua)",
+                        "MIT (preview and production use permitted)",
+                        "MIT (sublicensing and transfer permitted)",
+                        "CC0-1.0 (multi-user, transferable)",
+                        "MIT (perpetual, does not expire)",
+                        "MIT (valid for commercial use)",
+                        "CC0-1.0 (sem expiração, sem prazo)",
+                        "Subscription (perpetual use of "
+                        "downloaded assets)",
+                        "MIT (territory: worldwide, no revenue cap)",
+                        "CC0-1.0 (território: mundial, sem limite "
+                        "de faturamento)", "MIT (no copyleft)",
+                        "CC0-1.0 (sem copyleft)", "BSL-1.0",
+                        "Boost Software License 1.0",
+                        "MIT (unlimited copies, users and "
+                        "projects)",
+                        "MIT (multiple projects, no copy limit)",
+                        "CC0-1.0 (cópias e usuários ilimitados)",
+                        "CC0-1.0 (sem limite de cópias)",
+                        "MIT (for use in any game engine, "
+                        "including Unity and Unreal)",
+                        "CC0-1.0 (games permitted, "
+                        "engine-agnostic)",
+                        "MIT (Unity and Unreal supported)",
+                        "CC0-1.0 (uso em jogos permitido, "
+                        "qualquer engine)",
+                        "Royalty-free license",
+                        "MIT (no royalties)",
+                        "CC0-1.0 (sem royalties, livre de "
+                        "royalties)",
+                        "Irrevocable license",
+                        "MIT (irrevocable, non-revocable)",
+                        "CC0-1.0 (licença irrevogável, não "
+                        "revogável)",
+                        "MIT (streaming and broadcasting "
+                        "permitted)",
+                        "MIT (no streaming restrictions)",
+                        "CC0-1.0 (transmissão ao vivo "
+                        "permitida)",
+                        "MIT (all platforms)",
+                        "MIT (cross-platform)",
+                        "MIT (Windows, macOS, Linux, mobile "
+                        "and web supported)",
+                        "CC0-1.0 (todas as plataformas)",
+                        "CC0-1.0 (sem restrição de "
+                        "plataforma)"):
             data = registro_real()
             fonte(data, "osm-geofabrik")["license"] = licenca
+            self.assertEqual(validar(data)[0], [], licenca)
+
+    def test_licenca_exige_atribuicao_sem_flag_reprova(self):
+        # Sonda 18/12: "CC BY 4.0"/"ODbL" como PRODUCAO_APROVADA com
+        # attribution_required=false aprovava sem crédito nenhum.
+        for licenca in ("CC BY 4.0", "CC-BY-SA-4.0", "CC BY-NC-ND 4.0",
+                        "Creative Commons Attribution 4.0",
+                        "Attribution-ShareAlike 4.0 International",
+                        "ODbL", "Open Database License", "ODC-By 1.0",
+                        "Attribution required", "atribuição obrigatória"):
+            data = registro_real()
+            fonte(data, "glb-premium-saloon-cc0")["license"] = licenca
+            self.assertTrue(validar(data)[0], licenca)
+        # Declarada a atribuição, a mesma licença passa; dispensa
+        # explícita do autor também.
+        data = registro_real()
+        f = fonte(data, "glb-premium-saloon-cc0")
+        f["license"] = "CC BY 4.0"; f["attribution_required"] = True
+        self.assertEqual(validar(data)[0], [])
+        data = registro_real()
+        fonte(data, "glb-premium-saloon-cc0")["license"] = \
+            "CC BY 4.0 (attribution waived by the author)"
+        self.assertEqual(validar(data)[0], [])
+        # Sonda 18/12: aviso de copyright das permissivas — MIT/BSD/
+        # Apache/ISC/Zlib com a flag falsa aprovavam sem crédito/
+        # aviso. MIT-0/0BSD/Unlicense não exigem e seguem livres.
+        for licenca in ("MIT", "MIT License", "BSD-3-Clause",
+                        "BSD-2-Clause", "Apache-2.0",
+                        "Apache License 2.0", "ISC", "Zlib"):
+            data = registro_real()
+            fonte(data, "glb-premium-saloon-cc0")["license"] = licenca
+            self.assertTrue(validar(data)[0], licenca)
+        for licenca in ("MIT-0", "MIT No Attribution", "0BSD",
+                        "Unlicense", "CC0-1.0"):
+            data = registro_real()
+            fonte(data, "glb-premium-saloon-cc0")["license"] = licenca
             self.assertEqual(validar(data)[0], [], licenca)
 
     def test_interna_pendente_sem_verificacao_reprova(self):
@@ -140,6 +466,48 @@ class TestSourceRegistry(unittest.TestCase):
         errors, warnings = validar(data)
         self.assertTrue(errors)
         self.assertTrue(any("prefeitura" in w for w in warnings))
+
+    def test_status_pendente_com_outro_nome_reprova(self):
+        # Sonda 18/12: só "pendente" era lido — "pending"/"aguardando
+        # verificação"/"unverified" aprovavam produção e interna sem
+        # verification_required, divergindo do gate JS corrigido.
+        for status in ("pending", "pending_verification",
+                       "aguardando verificação", "em verificação",
+                       "a verificar", "to be verified", "unverified",
+                       "não verificado", "em análise", "under review",
+                       "a confirmar",
+                       # Irmãos (sonda 18/12): andamento/espera em EN.
+                       "em andamento", "in progress", "ongoing",
+                       "awaiting verification", "awaiting review",
+                       "a revisar", "to be reviewed",
+                       "needs verification", "not yet verified",
+                       "por verificar",
+                       # Terminal (sonda 18/12): revogada/expirada/
+                       # suspensa aprovava igual à pendente.
+                       "license revoked", "licença revogada", "expired",
+                       "expirado", "vencido", "suspended", "suspenso",
+                       "withdrawn", "cancelled", "canceled", "cancelado",
+                       "invalid", "inválido", "denied", "negado",
+                       "rejected", "rejeitado",
+                       # Não aprovado/bloqueado (sonda 18/12).
+                       "unapproved", "not approved",
+                       "not yet approved", "não aprovado",
+                       "disapproved", "reprovado", "blocked",
+                       "bloqueado", "on hold", "em espera", "waiting",
+                       "incomplete", "incompleto", "missing",
+                       "faltando", "open", "aberto", "todo",
+                       "a fazer"):
+            data = registro_real()
+            fonte(data, "osm-geofabrik")["status"] = status
+            self.assertTrue(validar(data)[0], status)
+            data = registro_real()
+            f = fonte(data, "prefeitura-salvador-ortoimagem")
+            f["status"] = status
+            f.pop("verification_required", None)
+            self.assertTrue(validar(data)[0], status)
+        data = registro_real()
+        fonte(data, "osm-geofabrik")["status"] = "PROVA_ARQUIVADA"
+        self.assertEqual(validar(data)[0], [])
 
     def test_formas_malformadas_reprovam_sem_quebrar(self):
         # Sondas 17/12: bounds string, item não-objeto, views/coverage
@@ -166,7 +534,8 @@ class TestSourceRegistry(unittest.TestCase):
         self.assertTrue(errors)
 
 
-def cross(usage_class, license_status, required_views=("front",)):
+def cross(usage_class, license_status, required_views=("front",),
+          license_text="CC BY 4.0"):
     area = {"area_id": "a"}
     location = {
         "location_id": "l1", "model_status": "approved", "reference_status": "verified",
@@ -177,7 +546,7 @@ def cross(usage_class, license_status, required_views=("front",)):
     media = {"schema_version": 1, "area_id": "a", "media": [{
         "media_id": "m1", "location_id": "l1", "view": "front", "usage_class": usage_class,
         "storage": {"logical_path": "x.jpg"},
-        "provenance": {"license_status": license_status, "license": "CC BY 4.0"}}]}
+        "provenance": {"license_status": license_status, "license": license_text}}]}
     errors, warnings = [], []
     vr.validate_cross(area, loc, media, None, Path("area"), errors, warnings)
     return errors
@@ -198,6 +567,14 @@ class TestMidiaProducao(unittest.TestCase):
 
     def test_producao_com_atribuicao_verificada_sustenta(self):
         self.assertEqual(cross("PRODUCAO_COM_ATRIBUICAO", "verified"), [])
+
+    def test_midia_cc_by_sem_classe_de_atribuicao_nao_sustenta(self):
+        # Sonda 18/12: mídia CC BY como PRODUCAO_APROVADA contava
+        # como vista utilizável de asset approved sem atribuição.
+        self.assertTrue(cross("PRODUCAO_APROVADA", "verified"))
+        self.assertEqual(
+            cross("PRODUCAO_APROVADA", "verified", license_text="CC0-1.0"),
+            [])
 
     def test_approved_sem_vistas_obrigatorias_nao_aprova_por_vacuidade(self):
         # Regressão 18/12: required_views vazia/ausente fazia approved

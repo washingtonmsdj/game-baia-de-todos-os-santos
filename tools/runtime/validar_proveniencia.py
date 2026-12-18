@@ -169,6 +169,24 @@ def _logical_seguro(logical):
             and '..' not in Path(logical).parts)
 
 
+def _eh_caminho_txt(v):
+    """Texto que denota caminho: sem espaço e com barra ou extensão.
+    Texto livre (descrição) não vira caminho."""
+    return isinstance(v, str) and bool(v.strip()) \
+        and not any(c.isspace() for c in v) \
+        and ('/' in v or '\\' in v or '.' in v)
+
+
+def _mapa_hashes(k, v):
+    """Mapa nome->sha256 nu (`input_hashes: {graph: <64hex>, ...}`),
+    forma que o gerador da rede de transporte emite. Sem esta régua os
+    carimbos do mapa sumiam de pares() e de carimbos_malformados():
+    o production_contract real defasou em silêncio (sonda 18/12)."""
+    chave = k.strip().lower()
+    return isinstance(v, dict) and (
+        chave == 'hashes' or chave.endswith('_hashes'))
+
+
 def pares(obj, dono_rel, trilha=''):
     """Gera (trilha, caminho|None, sha) de todo carimbo no JSON."""
     if isinstance(obj, dict):
@@ -193,11 +211,24 @@ def pares(obj, dono_rel, trilha=''):
                 # Nome de arquivo solto (sem barra) também é caminho:
                 # resolvia só como aviso não verificável. Texto livre
                 # tem espaço e segue None (aviso declarado).
-                eh_caminho = isinstance(irmao, str) and bool(irmao.strip()) \
-                    and not any(c.isspace() for c in irmao) \
-                    and ('/' in irmao or '\\' in irmao or '.' in irmao)
-                yield (f'{trilha}/{k}', irmao if eh_caminho else None,
+                yield (f'{trilha}/{k}',
+                       irmao if _eh_caminho_txt(irmao) else None,
                        v.lower())
+        # Mapa de hashes nus: cada entrada é carimbo como os demais —
+        # pareia com irmão-caminho do pai (<nome>, <nome>_file ou
+        # <nome>_path) quando existe; sem irmão, não verificável
+        # (aviso), nunca some. Chave fora da convenção (caixa/espaço)
+        # reprova em carimbos_malformados, como SHA256.
+        for k, v in obj.items():
+            if _mapa_hashes(k, v) and k == k.strip().lower():
+                for nome, carimbo in v.items():
+                    if isinstance(carimbo, str) and SHA.match(carimbo):
+                        irmao = next(
+                            (obj[c] for c in (nome, f'{nome}_file',
+                                              f'{nome}_path')
+                             if _eh_caminho_txt(obj.get(c))), None)
+                        yield (f'{trilha}/{k}/{nome}', irmao,
+                               carimbo.lower())
         for k, v in obj.items():
             yield from pares(v, dono_rel, f'{trilha}/{k}')
     elif isinstance(obj, list):
@@ -221,6 +252,17 @@ def carimbos_malformados(obj, trilha=''):
                     k != chave_carimbo or (v is not None and not (
                         isinstance(v, str) and SHA.match(v)))):
                 yield f'{trilha}/{k}', v
+            # Mapa de hashes nus: entrada truncada/numérica reprova
+            # nomeada e chave fora da convenção idem; null segue
+            # pendência declarada, como nos carimbos *_sha256.
+            if _mapa_hashes(k, v):
+                if k != chave_carimbo:
+                    yield f'{trilha}/{k}', v
+                for nome, carimbo in v.items():
+                    if carimbo is not None and not (
+                            isinstance(carimbo, str)
+                            and SHA.match(carimbo)):
+                        yield f'{trilha}/{k}/{nome}', carimbo
             yield from carimbos_malformados(v, f'{trilha}/{k}')
     elif isinstance(obj, list):
         for i, v in enumerate(obj):

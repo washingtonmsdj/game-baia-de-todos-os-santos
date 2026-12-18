@@ -49,6 +49,18 @@ def inspect_vehicle_glb(path, expected_scene):
                        and isinstance(node.get("name", ""), str)
                        for node in nodes)):
         raise ValueError("Cena exportada do veículo vazia")
+    # Índices do grafo de cena conferidos: raiz/filho fora do intervalo,
+    # texto, bool ou negativo aprovava no gate e o GLB empacotado só
+    # quebrava no loader do runtime (sonda 18/12).
+    def _indice_valido(indice):
+        return type(indice) is int and 0 <= indice < len(nodes)
+    if not all(_indice_valido(indice) for indice in scenes[0]["nodes"]):
+        raise ValueError("GLB veículo com raiz de cena fora da tabela de nós")
+    for node in nodes:
+        filhos = node.get("children", [])
+        if (not isinstance(filhos, list)
+                or not all(_indice_valido(indice) for indice in filhos)):
+            raise ValueError("GLB veículo com filho fora da tabela de nós")
     extensions = document.get("extensionsUsed", [])
     if (not isinstance(extensions, list)
             or not all(isinstance(name, str) for name in extensions)):

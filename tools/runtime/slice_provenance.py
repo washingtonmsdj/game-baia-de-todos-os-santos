@@ -1,6 +1,6 @@
 """Proveniência da urban slice: carimbo na geração, validação fail-closed.
 
-Regra: `source{file,revision,sha256}` só é gravado pelo exportador que
+Regra: `source{file,revision,sha256,scene}` só é gravado pelo exportador que
 gerou as superfícies a partir daquela fonte, no momento da geração.
 Nunca carimbar uma slice existente com a fonte de produção atual só
 para fechar o gate: a slice vigente nasceu da cadeia R30C (partição/
@@ -37,7 +37,11 @@ SLICES = (
     ROOT / 'prototypes/threejs-water-lab/public/data/urban_slice.json',
 )
 SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
-SOURCE_FIELDS = ('file', 'revision', 'sha256')
+# scene faz parte da fonte: o mesmo .blend guarda várias cenas e o
+# contrato de produção declara qual vale (production.load_contract exige
+# scene não-vazia). Sem ela na régua, slice gerada de outra cena do mesmo
+# arquivo — ou sem cena carimbada — fechava a proveniência (sonda 18/12).
+SOURCE_FIELDS = ('file', 'revision', 'sha256', 'scene')
 
 
 def _texto(valor):
@@ -80,17 +84,13 @@ def stamp_slice(config, source, exporter):
         raise ValueError('source.sha256 não é um sha256 hexadecimal de 64 chars')
     if not _texto(exporter):
         raise ValueError('exporter obrigatório: quem gerou faz parte da proveniência')
-    if 'scene' in source and source['scene'] is not None \
-            and not _texto(source['scene']):
-        raise ValueError('source.scene deve ser texto não-vazio')
     config['source'] = {
         'file': source['file'],
         'revision': source['revision'],
         'sha256': source['sha256'],
+        'scene': source['scene'],
         'exporter': exporter,
     }
-    if source.get('scene'):
-        config['source']['scene'] = source['scene']
     return config
 
 

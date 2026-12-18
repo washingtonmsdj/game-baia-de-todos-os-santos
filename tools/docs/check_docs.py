@@ -4,7 +4,7 @@ Uso: python3 tools/docs/check_docs.py [--root CAMINHO]
 Exit 0 = tudo verde; 1 = divergências itemizadas. Não é gate de CI ainda
 (decisão D-doc-3): comando recomendado antes de commit documental.
 """
-import argparse, glob, ipaddress, os, posixpath, re, sys
+import argparse, ipaddress, os, posixpath, re, sys, unicodedata
 from html import unescape as _unescape_html
 from html.entities import html5 as _ENTIDADES_HTML5
 from pathlib import Path
@@ -433,7 +433,19 @@ def extrair_parametros(texto):
     sem parênteses): só o nome pelado com `(` casava, e parâmetro
     lido assim ficava fora da tabela sem reprovar. Global sombreado
     por declaração local e objeto qualquer (`outro.URLSearchParams`)
-    não contam — não inventam leitura.
+    não contam — não inventam leitura. Objeto de parâmetros via
+    `Object.fromEntries(receptor)` idem: desestruturar
+    (`const {ruas} = Object.fromEntries(params)`) ou acessar a
+    propriedade (`const o = Object.fromEntries(params); o.ruas`)
+    lê o parâmetro sem `get`/`has` nenhum e escapava da tabela e
+    da régua de flag fantasma. Receptor desconhecido
+    (`Object.fromEntries(outro)`, `Object.fromEntries(chaves.map(...))`)
+    e membro do protótipo (`o.toString`) não inventam leitura.
+    Mapa de parâmetros via `new Map(receptor)` idem:
+    `new Map(params).get('x')` e variável
+    (`const o = new Map(params.entries()); o.has('x')`) leem o
+    parâmetro sem o receptor original e escapavam igual.
+    Receptor desconhecido e `Map` sombreado não inventam leitura.
     """
     # Comentário/string não é código: não inventa parâmetro nem
     # receptor, e comentário entre tokens não esconde o real.
@@ -1445,6 +1457,231 @@ def extrair_parametros(texto):
                 re.fullmatch(descolado, alvo)
                 for descolado in descolados):
             coletar_argumento(abre, indice=2, em_array=True)
+    # Objeto de parâmetros via `Object.fromEntries(receptor)`
+    # (ver docstring): a chave desestruturada/acessada é o nome do
+    # parâmetro lido. Só receptor conhecido (variável/membro/
+    # `searchParams`/`new URLSearchParams(...)`, com `.entries()`
+    # opcional); resto e chave computada dinâmica não inventam.
+    def receptor_from_entries(expr):
+        expr = sem_agrupamento(expr)
+        entradas = re.fullmatch(
+            r"(.+?)\s*(?:\?\.|\.)\s*entries\s*(?:\?\.)?\s*\(\s*\)",
+            expr, re.S)
+        if entradas:
+            expr = sem_agrupamento(entradas.group(1))
+        if this_conhecido(expr):
+            return True
+        if re.fullmatch(
+                r"(?:[A-Za-z_$][\w$]*\s*(?:\?\.|\.)\s*)*searchParams",
+                expr):
+            return True
+        novo = re.match(r"new\s+URLSearchParams\s*\(", expr)
+        return bool(novo) and _fecho_parentese(
+            expr, novo.end() - 1) == len(expr) - 1
+    prototipo_objeto = {
+        "constructor", "toString", "toLocaleString", "valueOf",
+        "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+        "__proto__", "__defineGetter__", "__defineSetter__",
+        "__lookupGetter__", "__lookupSetter__"}
+    def coletar_nome_objeto(nome):
+        if nome and re.fullmatch(r"[\w-]+", nome) \
+                and nome not in prototipo_objeto:
+            achados.add(nome)
+    def coletar_chaves_desestruturacao(conteudo):
+        for parte in _dividir_topo(conteudo, ","):
+            parte = parte.strip()
+            if not parte or parte.startswith("..."):
+                continue
+            if parte.startswith("["):
+                profundidade, fim = 0, None
+                for i, c in enumerate(parte):
+                    if c == "[":
+                        profundidade += 1
+                    elif c == "]":
+                        profundidade -= 1
+                        if not profundidade:
+                            fim = i
+                            break
+                if fim is not None:
+                    coletar_nome_objeto(_avaliar_nome_estatico(
+                        parte[1:fim], constantes))
+                continue
+            chave = re.match(
+                r"(?:'([^']*)'|\"([^\"]*)\"|`([^`]*)`"
+                r"|([A-Za-z_$][\w$]*))\s*(?::|=|$)", parte)
+            if chave:
+                coletar_nome_objeto(
+                    next(g for g in chave.groups() if g is not None))
+    def fecho_chave(abre):
+        profundidade = 0
+        for i in range(abre, len(texto)):
+            if _fora_de_codigo(i, nao_codigo):
+                continue
+            if texto[i] == "{":
+                profundidade += 1
+            elif texto[i] == "}":
+                profundidade -= 1
+                if not profundidade:
+                    return i
+        return None
+    object_sombra = any(
+        not _fora_de_codigo(m.start(), nao_codigo)
+        for m in re.finditer(
+            r"\b(?:const|let|var|function|class)\s+Object\b", texto))
+    chamadas_from_entries = []
+    if not object_sombra:
+        for m in re.finditer(
+                r"(?<![\w$.])(?:(globalThis|window|self)\s*"
+                r"(?:\?\.|\.)\s*)?Object\s*"
+                r"(?:(?:\?\.|\.)\s*fromEntries\b"
+                r"|(?:\?\.)?\s*\[\s*['\"`]fromEntries['\"`]\s*\])"
+                r"\s*(?:\?\.)?\s*\(", texto):
+            if _fora_de_codigo(m.start(), nao_codigo) or (
+                    m.group(1) and m.group(1) in globais_sombra):
+                continue
+            fecho = _fecho_parentese(texto, m.end() - 1)
+            if fecho is None:
+                continue
+            partes = _dividir_topo(texto[m.end():fecho], ",")
+            if len(partes) == 1 and receptor_from_entries(partes[0]):
+                chamadas_from_entries.append((m.start(), fecho))
+    objetos_params = set()
+    for inicio, fecho in chamadas_from_entries:
+        # Acesso direto: `Object.fromEntries(params).ruas` (um nível
+        # de agrupamento em volta da chamada idem). Escrita
+        # (`... .ruas = '1'`) não é leitura.
+        # Agrupamento de verdade, não chamada: em
+        # `foo(Object.fromEntries(params)).x` quem recebe `.x` é o
+        # retorno de `foo`, não o objeto de parâmetros.
+        antes_chamada = texto[:inicio].rstrip()
+        agrupado = antes_chamada.endswith("(") and (
+            not re.search(r"[\w$)\]]\s*\($", antes_chamada)
+            or re.search(r"\b(?:return|typeof|void|delete|case)\s*\($",
+                         antes_chamada))
+        acesso_direto = re.match(
+            r"\s*" + (r"\)?\s*" if agrupado else "")
+            + r"(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)"
+            r"|\s*" + (r"\)?\s*" if agrupado else "")
+            + r"(?:\?\.)?\s*\[\s*['\"`]([\w-]+)['\"`]\s*\]",
+            texto[fecho + 1:])
+        if acesso_direto and not re.match(
+                r"\s*=(?![=>])", texto[fecho + 1 + acesso_direto.end():]):
+            coletar_nome_objeto(next(
+                g for g in acesso_direto.groups() if g is not None))
+        # Atribuição/desestruturação que recebe a chamada:
+        # `const {ruas} = ...`, `const o = ...`, `o = ...`.
+        antes = texto[:inicio]
+        atribuicao = re.search(
+            r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*"
+            r"(?:\?\?|\|\||&&)?=(?![=>])\s*\(?\s*$", antes)
+        if atribuicao and not _fora_de_codigo(
+                atribuicao.start(), nao_codigo):
+            objetos_params.add(atribuicao.group(1))
+            continue
+        # Default aninhado (`{ruas = {}}`) tem `{` interno: quem
+        # recebe a chamada é o padrão cujo fecho é seguido do `=`.
+        for abre_chave in [m.start() for m in re.finditer(
+                r"\{", antes)][-10:]:
+            if not re.search(r"(?:\b(?:const|let|var)\s*|\(\s*)$",
+                             antes[:abre_chave]) \
+                    or _fora_de_codigo(abre_chave, nao_codigo):
+                continue
+            fim_chave = fecho_chave(abre_chave)
+            if fim_chave is not None and re.fullmatch(
+                    r"\s*=(?![=>])\s*\(?\s*",
+                    antes[fim_chave + 1:]):
+                coletar_chaves_desestruturacao(
+                    texto[abre_chave + 1:fim_chave])
+                break
+    # Variável de objeto reatribuída é ambígua e sai, como
+    # constante redeclarada: o segundo valor pode não ser
+    # parâmetros e inventaria leitura.
+    objetos_params = {
+        nome for nome in objetos_params
+        if len(re.findall(
+            rf"(?<![\w$.]){re.escape(nome)}\s*"
+            r"(?:\?\?|\|\||&&)?=(?![=>])", texto)) == 1}
+    for nome in objetos_params:
+        for m in re.finditer(
+                rf"(?<![\w$.]){re.escape(nome)}\s*"
+                r"(?:(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)"
+                r"|(?:\?\.)?\s*\[\s*['\"`]([\w-]+)['\"`]\s*\])",
+                texto):
+            if _fora_de_codigo(m.start(), nao_codigo) or re.match(
+                    r"\s*=(?![=>])", texto[m.end():]):
+                continue
+            coletar_nome_objeto(next(
+                g for g in m.groups() if g is not None))
+        # Desestruturação a partir da variável de objeto:
+        # `const {ruas} = o`.
+        for m in re.finditer(
+                r"\b(?:const|let|var)\s*\{", texto):
+            if _fora_de_codigo(m.start(), nao_codigo):
+                continue
+            abre_chave = m.end() - 1
+            fecho = fecho_chave(abre_chave)
+            if fecho is not None and re.match(
+                    rf"\s*=\s*\(?\s*{re.escape(nome)}\s*\)?"
+                    r"\s*(?=[,;)]|$)", texto[fecho + 1:]):
+                coletar_chaves_desestruturacao(
+                    texto[abre_chave + 1:fecho])
+    # Mapa de parâmetros via `new Map(receptor)` (ver
+    # docstring): mesma régua de receptor do fromEntries; só
+    # `get`/`has` leem (Map não tem `getAll`).
+    map_sombra = any(
+        not _fora_de_codigo(m.start(), nao_codigo)
+        for m in re.finditer(
+            r"\b(?:const|let|var|function|class)\s+Map\b", texto))
+    mapas_params = set()
+    for m in re.finditer(
+            r"\bnew\s+(?:(globalThis|window|self)\s*"
+            r"(?:\?\.|\.)\s*)?Map\s*\(", texto):
+        if _fora_de_codigo(m.start(), nao_codigo) or (
+                m.group(1) and m.group(1) in globais_sombra) or (
+                map_sombra and not m.group(1)):
+            continue
+        fecho = _fecho_parentese(texto, m.end() - 1)
+        if fecho is None:
+            continue
+        partes = _dividir_topo(texto[m.end():fecho], ",")
+        if len(partes) != 1 \
+                or not receptor_from_entries(partes[0]):
+            continue
+        # Acesso direto, com agrupamento de verdade idem
+        # fromEntries: retorno de chamada não é o mapa.
+        antes_chamada = texto[:m.start()].rstrip()
+        agrupado = antes_chamada.endswith("(") and (
+            not re.search(r"[\w$)\]]\s*\($", antes_chamada)
+            or re.search(
+                r"\b(?:return|typeof|void|delete|case)\s*\($",
+                antes_chamada))
+        direto = re.match(
+            r"\s*" + (r"\)?\s*" if agrupado else "")
+            + r"(?:\?\.|\.)\s*(?:get|has)\s*(?:\?\.)?\s*\(",
+            texto[fecho + 1:])
+        if direto:
+            coletar_argumento(fecho + direto.end())
+        atribuicao = re.search(
+            r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*"
+            r"(?:\?\?|\|\||&&)?=(?![=>])\s*\(?\s*$",
+            texto[:m.start()])
+        if atribuicao and not _fora_de_codigo(
+                atribuicao.start(), nao_codigo):
+            mapas_params.add(atribuicao.group(1))
+    # Variável de mapa reatribuída é ambígua e sai, como a de
+    # objeto: o segundo valor pode não ser parâmetros.
+    mapas_params = {
+        nome for nome in mapas_params
+        if len(re.findall(
+            rf"(?<![\w$.]){re.escape(nome)}\s*"
+            r"(?:\?\?|\|\||&&)?=(?![=>])", texto)) == 1}
+    for nome in mapas_params:
+        for m in re.finditer(
+                rf"(?<![\w$.]){re.escape(nome)}\s*"
+                r"(?:\?\.|\.)\s*(?:get|has)\s*(?:\?\.)?\s*\(",
+                texto):
+            if not _fora_de_codigo(m.start(), nao_codigo):
+                coletar_argumento(m.end() - 1)
     return achados
 
 def _sem_comentarios_html(texto):
@@ -1533,9 +1770,10 @@ def _entidade_em(texto, i):
 def _decodificar_entidades(texto, apenas=None):
     """Entidades HTML decodificadas, sem tocar `\\&` escapado.
 
-    Com `apenas`, só decodifica entidade cujo caractere está no
-    conjunto — na prosa, `&#96;` é crase literal renderizada, não
-    delimitador de código, e decodificá-la inventaria contexto.
+    Com `apenas` (conjunto ou predicado), só decodifica entidade
+    cujo caractere passa — na prosa, `&#96;` é crase literal
+    renderizada, não delimitador de código, e decodificá-la
+    inventaria contexto.
     """
     saida, i = [], 0
     while i < len(texto):
@@ -1544,11 +1782,29 @@ def _decodificar_entidades(texto, apenas=None):
                 r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""":
             saida.append(texto[i:i + 2]); i += 2; continue
         entidade = _entidade_em(texto, i) if texto[i] == "&" else None
-        if entidade and (apenas is None or entidade[0] in apenas):
+        if entidade and (apenas is None
+                         or (apenas(entidade[0]) if callable(apenas)
+                             else entidade[0] in apenas)):
             saida.append(entidade[0]); i = entidade[1]
         else:
             saida.append(texto[i]); i += 1
     return "".join(saida)
+
+def _sem_formatacao_invisivel(texto):
+    """Texto renderizado sem caractere de formatação invisível.
+
+    Zero-width space/joiner, BOM, hífen suave e marcas de direção
+    (categoria Unicode Cf) não aparecem para o leitor:
+    `R30B\\u200b99`, `?fant\\u200basma=1`, ``test-\\u200bnovo.mjs``
+    e a linha duplicada ``ru\\u200bas`` renderizam exatamente a
+    revisão/flag/script/parâmetro que as réguas conferem, mas
+    quebravam o token e escapavam de todas elas. Quem conta é o
+    texto que se lê; só as fronteiras de texto renderizado usam
+    esta régua — destino de link, id de âncora e código seguem
+    crus, onde o caractere é dado distinto.
+    """
+    return "".join(c for c in texto
+                   if unicodedata.category(c) != "Cf")
 
 def _ipv4_navegador(host):
     """IPv4 na gramática do navegador (WHATWG), ou None.
@@ -1631,7 +1887,109 @@ def _autoridade_local(autoridade):
     return ip.is_loopback or (
         mapeado is not None and mapeado.is_loopback)
 
-def extrair_flags_documentadas(texto):
+def _nome_flag_documentada(nome):
+    """Nome de flag da query como o URLSearchParams o lê.
+
+    Percent-encoding é decodificado antes da gramática única
+    (`[\\w-]+`): `fant%61sma` é a flag `fantasma` e
+    `se%C3%A7ao` é `seção`. Separador codificado (`%26`/`%3D`)
+    decodifica para `&`/`=`, fora da gramática — não separa nem
+    inventa flag. Percent inválido ou UTF-8 quebrado idem.
+    """
+    if "%" in nome:
+        try:
+            nome = unquote(nome, errors="strict")
+        except UnicodeDecodeError:
+            return None
+    # Percent-encoded invisível (`fant%E2%80%8Basma`) idem: o
+    # leitor vê `fantasma`, a régua confere o que se lê.
+    nome = _sem_formatacao_invisivel(nome)
+    return nome if re.fullmatch(r"[\w-]+", nome) else None
+
+def _inline_renderizado(texto):
+    """Texto inline como o leitor o lê, p/ flag partida por formatação.
+
+    `?fant**asma**=1`, ``?fant`asma`=1``, `?fant[asma](x)=1` e
+    `?fant<em>asma</em>=1` renderizam `?fantasma=1`, mas a
+    extração crua não via flag nenhuma e o fantasma escapava —
+    mesma régua já fechada para o nome partido na tabela de
+    parâmetros (`_nome_primeira_celula`). Código (cercado,
+    indentado ou inline) e escape são literais protegidos: o
+    marcador dentro deles não cola as metades. Destino de link,
+    definição de referência e atributo HTML não são texto
+    renderizado e saem (a query deles é da passagem de destinos,
+    onde `?fant**asma**` é nome literal, não `fantasma`);
+    autolink fica como a URL que se lê. Marcador sem par e
+    underscore intra-palavra são texto literal e ficam.
+    """
+    texto = _sem_definicoes_referencia(texto)
+    # Linha de código (cerca/indentado) fica literal: quem diz
+    # quais são é a régua única `_sem_codigo_markdown`, que as
+    # apaga preservando a contagem de linhas.
+    sem_codigo = _sem_codigo_markdown(texto, inline=False)
+    literais = []
+
+    def guardar(conteudo):
+        literais.append(conteudo)
+        return f"\ue000{len(literais) - 1}\ue001"
+
+    def guardar_codigo(m):
+        conteudo = m.group(2)
+        if conteudo[:1] == " " and conteudo[-1:] == " " \
+                and conteudo.strip():
+            conteudo = conteudo[1:-1]
+        # Pontuação escapada: o conteúdo é literal visível e não
+        # pode virar link/tag na passagem sobre o renderizado.
+        return guardar(re.sub(
+            r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""",
+            r"\\\1", conteudo))
+
+    def renderizar(trecho):
+        trecho = re.sub(r"(`+)(.+?)\1", guardar_codigo, trecho,
+                        flags=re.S)
+        trecho = re.sub(
+            r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])",
+            lambda m: guardar(m.group(1)), trecho)
+        trecho = re.sub(r"!?\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?",
+                        r"\1", trecho)
+        trecho = re.sub(r"<([A-Za-z][A-Za-z0-9+.-]*:[^<>\s]+)>",
+                        r"\1", trecho)
+        trecho = re.sub(r"<(?i:br|hr)\b[^>]*>", " ", trecho)
+        trecho = re.sub(r"<[^>]+>", "", trecho)
+        anterior = None
+        while anterior != trecho:
+            anterior = trecho
+            trecho = re.sub(r"\*\*(.+?)\*\*", r"\1", trecho)
+            trecho = re.sub(r"\*([^*]+?)\*", r"\1", trecho)
+            trecho = re.sub(r"~~(.+?)~~", r"\1", trecho)
+            trecho = re.sub(r"(?<!\w)___([^_]+?)___(?!\w)",
+                            r"\1", trecho)
+            trecho = re.sub(r"(?<!\w)__([^_]+?)__(?!\w)",
+                            r"\1", trecho)
+            trecho = re.sub(r"(?<!\w)_([^_]+?)_(?!\w)",
+                            r"\1", trecho)
+        return trecho
+
+    linhas, apagadas = texto.split("\n"), sem_codigo.split("\n")
+    saida, buffer = [], []
+
+    def descarregar():
+        if buffer:
+            saida.append(renderizar("\n".join(buffer)))
+            buffer.clear()
+
+    for linha, apagada in zip(linhas, apagadas):
+        if linha.strip() and not apagada.strip():
+            descarregar()
+            saida.append(linha)
+        else:
+            buffer.append(linha)
+    descarregar()
+    return re.sub(r"\ue000(\d+)\ue001",
+                  lambda m: literais[int(m.group(1))],
+                  "\n".join(saida))
+
+def extrair_flags_documentadas(texto, _renderizado=False):
     """Flags `?nome=`/`&nome=` citadas num .md.
 
     URLs externas (host que não é loopback) são removidas
@@ -1681,21 +2039,51 @@ def extrair_flags_documentadas(texto):
     flag segue a gramática única do código e da tabela (`[\\w-]+`):
     `_debug`, `2fa` e `-x` são parâmetros que `extrair_parametros`
     enxerga, mas documentá-los escapava do fantasma porque aqui o
-    nome exigia letra inicial.
+    nome exigia letra inicial. Letra do nome em entidade idem:
+    `?fant&#97;sma=1` renderiza `?fantasma=1`, mas só os
+    separadores `&=/:.` decodificavam e a flag escapava inteira
+    (na URL local sem `=`, capturava só `fant`); caractere de
+    palavra/hífen de entidade é o caractere renderizado igual ao
+    separador. `?`/`#` de entidade seguem literais (nome de
+    arquivo no caminho, ver abaixo). Nome percent-encoded idem:
+    `?fant%61sma=1` é a flag `fantasma` que o URLSearchParams lê,
+    mas escapava inteira (encadeada, capturava só `fant`);
+    separador codificado (`%26`/`%3D`) é dado, não separa.
+    Formatação invisível no nome/host (`?fant\\u200basma=1`,
+    entidade ou percent-encoded) renderiza a flag que se lê e
+    conta igual (régua `_sem_formatacao_invisivel`).
+    Formatação inline partida no meio do nome idem
+    (`?fant**asma**=1`, ``?fant`asma`=1``, `?fant<em>asma</em>=1`):
+    renderiza `?fantasma=1` e escapava inteira — a extração roda
+    também sobre o inline renderizado (`_inline_renderizado`),
+    sem inventar a partir de código, destino ou externa, onde o
+    marcador é literal.
     """
     texto = _sem_comentarios_html(texto)
     texto_links = texto.replace("&amp;", "&")
     # `?`/`#` de entidade ficam literais no texto: no caminho de um
     # destino (`docs/A&#63;fantasma=1`) são nome de arquivo, e
     # decodificá-los inventaria query/fragmento onde não há.
-    texto = _decodificar_entidades(texto, apenas=set("&=/:."))
+    texto = _sem_formatacao_invisivel(_decodificar_entidades(
+        texto, apenas=lambda c: c in "&=/:."
+        or re.fullmatch(r"[\w-]", c)
+        or unicodedata.category(c) == "Cf"))
+    # Antes da remoção de externa: host local partido por
+    # formatação (`http://local**host**:5173/`) só é local no
+    # renderizado, e removê-lo aqui o apagaria da segunda passagem.
+    texto_prosa = texto
     def _sem_externa(m):
         autoridade = re.split(r"[/?#]", m.group(0).split("//", 1)[1],
                               maxsplit=1)[0]
         return m.group(0) if _autoridade_local(autoridade) else ""
     texto = re.sub(r"(?:[A-Za-z][A-Za-z0-9+.-]*:)?//\S+",
                    _sem_externa, texto, flags=re.I)
-    flags = set(re.findall(r"[?&]([\w-]+)=", texto))
+    # Token do nome na query: caractere da gramática ou byte
+    # percent-encoded; quem decide é `_nome_flag_documentada`.
+    token = r"(?:[\w-]|%[0-9A-Fa-f]{2})+"
+    flags = {nome for nome in map(
+        _nome_flag_documentada,
+        re.findall(rf"[?&]({token})=", texto)) if nome}
     # Queries inteiras: código inline começando em ?/& e URL local.
     queries = re.findall(r"`([?&][^`\s]*)`", texto)
     for m in re.finditer(
@@ -1723,8 +2111,8 @@ def extrair_flags_documentadas(texto):
             queries.append(m.group(4).rstrip(",.;:!?"))
     for query in queries:
         for parte in query.lstrip("?&").split("&"):
-            nome = parte.split("=", 1)[0]
-            if re.fullmatch(r"[\w-]+", nome):
+            nome = _nome_flag_documentada(parte.split("=", 1)[0])
+            if nome:
                 flags.add(nome)
     # Query de destino de link relativo/local (ver docstring).
     for alvo in extrair_links(texto_links):
@@ -1768,13 +2156,21 @@ def extrair_flags_documentadas(texto):
         if query is None:
             continue
         for parte in query.split("&"):
-            nome = parte.split("=", 1)[0]
-            if re.fullmatch(r"[\w-]+", nome):
+            nome = _nome_flag_documentada(parte.split("=", 1)[0])
+            if nome:
                 flags.add(nome)
     # Encadeada em prosa com vizinha com valor, dos dois lados.
-    flags.update(re.findall(
-        r"[?&][\w-]+=[^&\s)\]`]*&([\w-]+)(?![\w=-])", texto))
-    flags.update(re.findall(r"[?&]([\w-]+)&[\w-]+=", texto))
+    for padrao in (
+            rf"[?&]{token}=[^&\s)\]`]*&({token})(?![\w=%-])",
+            rf"[?&]({token})&{token}="):
+        flags.update(nome for nome in map(
+            _nome_flag_documentada, re.findall(padrao, texto))
+            if nome)
+    if not _renderizado:
+        # Mesma extração sobre o inline renderizado: nome partido
+        # por formatação (`?fant**asma**=1`) é a flag que se lê.
+        flags.update(extrair_flags_documentadas(
+            _inline_renderizado(texto_prosa), _renderizado=True))
     return flags
 
 def _sem_codigo_indentado(texto):
@@ -1813,7 +2209,7 @@ def _sem_codigo_indentado(texto):
             anterior = linha
     return "\n".join(linhas)
 
-def _sem_codigo_markdown(texto):
+def _sem_codigo_markdown(texto, inline=True):
     """Apaga bloco cercado (```/~~~), indentado e código inline.
 
     Exemplo de link dentro de código não é link: documentar a sintaxe
@@ -1848,6 +2244,11 @@ def _sem_codigo_markdown(texto):
         else:
             linhas.append(linha)
     texto = "\n".join(linhas)
+    if not inline:
+        # Título com código inline (`## Uso de \`?ruas=1\``) gera
+        # âncora com o conteúdo do código; apagar o inline aqui
+        # inventaria slug curto e reprovaria link são.
+        return texto
     # Código inline: corrida de crases fecha com corrida do mesmo
     # tamanho, sem atravessar parágrafo (crace solta na prosa não pode
     # engolir link real até a próxima crace de outro parágrafo).
@@ -2666,11 +3067,22 @@ def caminho_local_link(alvo):
     reprovando o arquivo real; `&#35;`/`&#63;` decodificados são
     nome, não fragmento/query. Esquema/fragmento conferem no
     destino renderizado (`https&#58;//...`, `&#35;secao`).
+
+    `file:` e letra de drive (`C:/...`, `C:\\...`) não são externos:
+    são caminho absoluto da máquina de quem escreveu, e tratá-los
+    como esquema qualquer deixava path absoluto versionado passar
+    verde em qualquer outro clone. O caminho local deles entra na
+    mesma régua de confinamento (`file:docs/A.md` relativo resolve;
+    `file:///etc/passwd` e `C:/Users/...` viram caminho absoluto
+    conferido contra a raiz do repo e reprovam; autoridade de rede
+    `file://host/...` não é arquivo do repo).
     """
     decodificado = _decodificar_entidades(alvo)
     if decodificado.startswith(("#", "//")):
         return None
-    if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", decodificado):
+    esquema = re.match(r"([A-Za-z][A-Za-z0-9+.-]*):", decodificado)
+    if esquema and esquema.group(1).lower() != "file" \
+            and len(esquema.group(1)) > 1:
         return None
     caminho = []
     i = 0
@@ -2687,7 +3099,25 @@ def caminho_local_link(alvo):
             break
         else:
             caminho.append(c); i += 1
-    return "".join(caminho) or None
+    caminho = "".join(caminho)
+    if not caminho:
+        return None
+    if caminho[:5].lower() == "file:":
+        resto = caminho[5:].replace("\\", "/")
+        if resto.startswith("//"):
+            autoridade, _, resto = resto[2:].partition("/")
+            if autoridade.lower() not in ("", "localhost"):
+                # Compartilhamento de rede: não é arquivo do repo;
+                # o destino confinado não existe e o índice não
+                # casa com o nome pelado.
+                return caminho
+            return "/" + resto
+        return resto or None
+    if re.match(r"[A-Za-z]:", caminho):
+        # Drive do Windows: absoluto da máquina, conferido como
+        # caminho absoluto contra a raiz do repo (reprova).
+        return "/" + caminho.replace("\\", "/")
+    return caminho
 
 def destino_link_local(root, diretorio, alvo):
     """Destino no repo de um link local, None externo, False se escapa.
@@ -2729,6 +3159,297 @@ def destino_link_local(root, diretorio, alvo):
     destino = destino.resolve()
     return destino if destino.is_relative_to(root) else False
 
+def _slug_titulo(titulo):
+    """Âncora que o GitHub gera para um título Markdown.
+
+    O slug nasce do texto renderizado: link/imagem de referência
+    (`[Guia][g]`, `![Foto][]`) vale só o texto/alt — o rótulo da
+    referência entrava no slug (`guiag`) e a âncora real `#guia`
+    reprovava como quebrada. Imagem dentro de link
+    (`[![Foto](img.png)](guia.md)`, forma de badge) idem: uma
+    passagem só tirava a imagem e o destino do link de fora
+    entrava no slug (`fotoguiamd`), inventando âncora para link
+    quebrado passar e reprovando a real `#foto` — a redução
+    repete até o texto renderizado estabilizar. Autolink
+    (`<https://...>`) é texto,
+    não tag HTML, e sumia inteiro. Ênfase com `_` é delimitador
+    (`_Guia_` -> `guia`), mas `_` dentro de palavra fica
+    (`foo_bar`).
+    """
+    # Cada redução encurta o título (some destino/rótulo), então
+    # repetir até estabilizar termina e desaninha imagem-em-link.
+    anterior = None
+    while titulo != anterior:
+        anterior = titulo
+        titulo = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", titulo)
+        titulo = re.sub(r"!?\[([^\]]*)\]\[[^\]]*\]", r"\1", titulo)
+    titulo = re.sub(
+        r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+"
+        r"|[^<>\s]+@[^<>\s]+)>", r"\1", titulo)
+    titulo = re.sub(r"<[^>]+>", "", titulo)
+    titulo = re.sub(r"(?<![\w])__?([^_]+)__?(?![\w])", r"\1", titulo)
+    titulo = _decodificar_entidades(titulo).strip().lower()
+    titulo = "".join(c for c in titulo
+                     if c.isalnum() or c in "_- ")
+    return titulo.replace(" ", "-")
+
+def _sem_front_matter(texto):
+    """Apaga o front matter YAML inicial, preservando linhas.
+
+    Front matter (`---` na primeira linha, chaves YAML e fecho
+    `---`/`...`) renderiza como tabela de metadados no GitHub,
+    não como corpo Markdown: o fecho não é sublinhado setext das
+    chaves acima dele nem `id=` num valor é elemento da página.
+    Sem fecho, com linha em branco antes ou sem chave YAML no
+    conteúdo (`---\\nTitulo\\n---` é régua + título setext de
+    verdade), o texto fica como está.
+    """
+    linhas = texto.split("\n")
+    if not linhas or not re.fullmatch(
+            r"\ufeff?---[ \t]*\r?", linhas[0]):
+        return texto
+    fecho = next((i for i in range(2, len(linhas))
+                  if re.fullmatch(r"(?:---|\.\.\.)[ \t]*\r?",
+                                  linhas[i])), None)
+    if fecho is None:
+        return texto
+    conteudo = linhas[1:fecho]
+    chave = r"""[^\s:#][^:]*:(?:\s|$)"""
+    if not any(re.match(rf"{chave}", linha) for linha in conteudo) \
+            or not all(
+                not linha.strip()
+                or re.match(rf"(?:{chave}|\s|-\s|#)", linha)
+                for linha in conteudo):
+        return texto
+    return "\n".join([""] * (fecho + 1) + linhas[fecho + 1:])
+
+def ancoras_markdown(texto):
+    """Âncoras de um documento Markdown: títulos e id/name explícitos.
+
+    A conferência de links só exigia o arquivo existir: o fragmento
+    era cortado em `caminho_local_link` e `[x](GUIA.md#secao-que-
+    nao-existe)` (ou `#idem` no próprio doc) passava verde, embora
+    no GitHub o clique não pouse em seção nenhuma — link quebrado
+    da mesma classe que a regra 1 existe para pegar. Título vale
+    ATX e setext, inclusive em blockquote, com o slug do GitHub
+    (minúsculas, pontuação fora, espaço vira hífen, acento fica);
+    título dentro de código cercado/indentado ou comentário não é
+    título. Setext é o parágrafo inteiro acima do sublinhado:
+    só a última linha contava, então `Titulo\\ncontinua\\n===`
+    inventava `#continua` e reprovava o real `#titulo-continua`,
+    e sublinhado dentro de blockquote (`> ===`) nem era título.
+    Repetido ganha sufixo na régua do slugger do GitHub, com
+    colisão contra slug já sufixado: `Foo`, `Foo`, `Foo 1` são
+    `foo`, `foo-1`, `foo-1-1` (e `Foo 1`, `Foo`, `Foo` são
+    `foo-1`, `foo`, `foo-2`) — contar repetidos por slug base
+    perdia a terceira âncora dos dois casos. `id=`/`name=`
+    explícito em HTML também é âncora, mas exemplo dentro de
+    código inline não inventa uma. O atributo é o de verdade:
+    `data-id=`/`xml:id=` casavam pelo `\\b` e inventavam âncora
+    para link quebrado passar verde, valor sem aspas
+    (`<a id=secao>`, forma que o navegador lê igual e que
+    `extrair_links` já aceita em `href`) não contava e reprovava
+    link são, entidade no valor não decodificava
+    (`id="se&#231;ao"` é a âncora `seçao`) e atributo repetido
+    valia os dois, embora o navegador fique com o primeiro.
+    Atributo citado dentro do valor de outro (`title="id=fantasma"`)
+    também inventava âncora, e `>` entre aspas antes do `id`
+    (`title="antes > depois" id="secao"`) encerrava a tag no regex
+    e apagava a âncora real — a leitura é atributo a atributo, com
+    o valor entre aspas consumido inteiro, mesma régua de
+    `extrair_links`; tag escapada (`\\<a id=...>`) e fechamento
+    (`</a id=...>`) não são elemento e não ancoram. `name=` só
+    ancora em `<a>`: `<div name="secao">` (ou `img`/`form`, onde
+    `name` é outro atributo) inventava âncora para link quebrado
+    passar verde, porque o navegador só resolve fragmento por
+    `id=` de qualquer elemento ou `name=` de `<a>`. Front matter
+    YAML inicial idem: o fecho `---` virava sublinhado setext das
+    chaves (`title: Guia` inventava `#title-guia`) e `id=` num
+    valor virava elemento, embora o GitHub renderize metadado,
+    não título nem tag — link quebrado para a âncora inventada
+    passava verde. Título ATX dentro de item de lista idem ao de
+    citação (`- # Foo`, `1. ## Foo`, aninhado ou combinado com
+    `>`): o conteúdo do item é bloco e o GitHub ancora, mas só a
+    citação era despida — link são para a âncora reprovava como
+    quebrado e o repetido em lista perdia o sufixo do slugger.
+    Cinco espaços após o marcador é código indentado no item,
+    não título, e não inventa âncora. Setext dentro de item idem:
+    sublinhado alinhado à coluna de conteúdo do item fecha o
+    parágrafo dele (simples, numerado, aninhado, combinado com
+    citação, multilinha/lazy e tarefa), mas só a última linha
+    contava no multilinha e as demais nem ancoravam; sublinhado
+    fora do item é régua e além de 3 espaços da coluna não fecha.
+    """
+    texto = _sem_front_matter(texto)
+    ancoras = set()
+    vistos = {}
+    linhas = _sem_codigo_markdown(texto, inline=False).split("\n")
+    def _sem_container(linha):
+        # Despida de citação/lista, uma camada por vez: o marcador
+        # de lista só conta com 1–4 espaços até o conteúdo (5 é
+        # código indentado no item).
+        return re.sub(
+            r"^\s{0,3}(?:> ?|(?:[-*+]|\d{1,9}[.)]) {1,4}(?=\S))+",
+            "", linha)
+    def _prefixo_container(linha):
+        # Camadas explícitas no início e coluna onde o conteúdo
+        # começa: é essa coluna que o sublinhado setext precisa
+        # acompanhar dentro de lista/citação.
+        linha = linha.expandtabs(4)
+        pos = 0
+        camadas = []
+        while True:
+            m = re.match(
+                r" {0,3}(> ?|(?:[-*+]|\d{1,9}[.)]) {1,4}(?=\S))",
+                linha[pos:])
+            if not m:
+                break
+            pos += m.end()
+            camadas.append(
+                ">" if m.group(1).startswith(">") else "lista")
+        return camadas, pos, linha[pos:]
+    def _sublinhado_setext(linha):
+        camadas, pos, resto = _prefixo_container(linha)
+        if "lista" in camadas:
+            # `- ===`/`> - ===` abre item novo cujo conteúdo é o
+            # sinal; não fecha o parágrafo do item anterior.
+            return None
+        m = re.fullmatch(r"( *)(?:=+|-+)[ \t]*", resto)
+        if not m:
+            return None
+        return camadas, pos + len(m.group(1))
+    def _titulo_setext(i, sublinhado):
+        camadas_sub, coluna_sub = sublinhado
+        partes = []
+        viu_citacao = False
+        for j in range(i - 1, -1, -1):
+            anterior = linhas[j].expandtabs(4)
+            if not anterior.strip():
+                break
+            camadas, pos, resto = _prefixo_container(anterior)
+            conteudo = (resto if camadas else anterior).strip()
+            if not conteudo:
+                break
+            if viu_citacao and not camadas:
+                # Linha pelada acima da citação é o bloco anterior;
+                # lazy só vale abaixo da primeira linha citada.
+                break
+            if re.match(
+                    r"(?:#{1,6}\s|\||(?:=+|-+)\s*$|\[[^\]]+\]:)",
+                    conteudo):
+                break
+            partes.append((camadas, pos, resto if camadas else anterior))
+            if "lista" in camadas:
+                break
+            if ">" in camadas:
+                viu_citacao = True
+        if not partes:
+            return None
+        partes.reverse()
+        camadas_topo, pos_topo, _ = partes[0]
+        if camadas_topo.count(">") != camadas_sub.count(">"):
+            return None
+        base = pos_topo if camadas_topo else 0
+        if not base <= coluna_sub <= base + 3:
+            return None
+        textos = []
+        for indice, (camadas, _pos, resto) in enumerate(partes):
+            texto = resto.strip()
+            if indice == 0 and "lista" in camadas:
+                # Checkbox da tarefa renderiza como input, não texto.
+                texto = re.sub(r"^\[[ xX]\]\s+", "", texto)
+            textos.append(texto)
+        return " ".join(textos)
+    for i, linha in enumerate(linhas):
+        m = re.match(r"\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$",
+                     _sem_container(linha))
+        if m:
+            titulo = m.group(1)
+        else:
+            sublinhado = _sublinhado_setext(linha)
+            if sublinhado is None:
+                continue
+            titulo = _titulo_setext(i, sublinhado)
+            if titulo is None:
+                continue
+        slug = _slug_titulo(titulo)
+        if not slug:
+            continue
+        original = slug
+        while slug in vistos:
+            vistos[original] += 1
+            slug = f"{original}-{vistos[original]}"
+        vistos[slug] = 0
+        ancoras.add(slug)
+    sem_codigo = _sem_codigo_markdown(texto)
+    for tag in re.finditer(r"<([A-Za-z][\w:-]*)\b", sem_codigo):
+        barras = 0
+        while tag.start() - barras - 1 >= 0 \
+                and sem_codigo[tag.start() - barras - 1] == "\\":
+            barras += 1
+        if barras % 2 == 1:
+            continue
+        # Tag fecha no primeiro `>` fora de aspas, e atributo se lê
+        # um a um com o valor entre aspas consumido inteiro: `id=`
+        # citado num `title` é texto, não atributo.
+        i = tag.end()
+        aspas = None
+        while i < len(sem_codigo):
+            c = sem_codigo[i]
+            if aspas:
+                if c == aspas:
+                    aspas = None
+            elif c in "'\"":
+                aspas = c
+            elif c == ">":
+                break
+            i += 1
+        if i >= len(sem_codigo):
+            continue
+        vistos_atributo = set()
+        for m in re.finditer(
+                r"""([A-Za-z][-\w:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'"""
+                r"""|([^\s>"']+)))?""",
+                sem_codigo[tag.end():i]):
+            atributo = m.group(1).lower()
+            if atributo not in ("id", "name") \
+                    or atributo in vistos_atributo \
+                    or (atributo == "name"
+                        and tag.group(1).lower() != "a"):
+                continue
+            vistos_atributo.add(atributo)
+            valor = next((g for g in m.groups()[1:]
+                          if g is not None), None)
+            if valor:
+                ancoras.add(_decodificar_entidades(valor))
+    return ancoras
+
+def fragmento_link(alvo):
+    """Fragmento renderizado de um alvo de link, ou None sem fragmento.
+
+    `#` escapado (`\\#`) ou de entidade (`&#35;`) no caminho é nome
+    de arquivo, não início de fragmento — mesma régua de
+    `caminho_local_link`. Percent-encoding e entidade dentro do
+    fragmento decodificam para o nome da âncora.
+    """
+    i = 0
+    while i < len(alvo):
+        c = alvo[i]
+        if c == "\\" and i + 1 < len(alvo) \
+                and alvo[i + 1] in \
+                r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""":
+            i += 2
+            continue
+        entidade = _entidade_em(alvo, i) if c == "&" else None
+        if entidade:
+            i = entidade[1]
+            continue
+        if c == "#":
+            fragmento = unquote(_decodificar_entidades(alvo[i + 1:]))
+            return fragmento or None
+        i += 1
+    return None
+
 def extrair_revisoes(texto):
     """Revisões Blender citadas, normalizadas para o número da Bxx.
 
@@ -2736,10 +3457,13 @@ def extrair_revisoes(texto):
     `r30b57` (nome de arquivo) e `B57` — mas a conferência só enxergava
     `\\bB(\\d+)\\b`: citar `R30B99`/`R30B.88` como atual passava verde
     sem existir no catálogo, divergindo da fonte única. `AB57` não é
-    revisão (letra colada antes) e `B57a` também não.
+    revisão (letra colada antes) e `B57a` também não — letra Unicode
+    colada idem (`ÁB99`/`B98á` inventavam revisão que o texto não
+    cita, porque a fronteira só conhecia ASCII); `_` segue separador
+    de nome de arquivo (`r30b57_x` conta).
     """
     return {int(n) for n in re.findall(
-        r"(?<![A-Za-z0-9])(?:R30)?B\.?(\d+)(?![0-9A-Za-z])",
+        r"(?<![^\W_])(?:R30)?B\.?(\d+)(?![^\W_])",
         texto, re.I)}
 
 def revisoes_conhecidas_catalogo(texto):
@@ -2781,9 +3505,25 @@ def revisoes_fora_do_catalogo(texto, conhecidas):
     citar `R30B99`/`B90`/`B120` como atual passava verde sem existir
     no catálogo, o mesmo defeito que `extrair_revisoes` fechou na
     extração. O catálogo cobre desde B1, então histórica conhecida
-    não precisa de faixa.
+    não precisa de faixa. O status é Markdown: entidade HTML é o
+    caractere renderizado (`R30B&#57;&#57;` cita B99 e escapava
+    inteira, mesma régua de flag/âncora), então decodifica antes de
+    extrair — só aqui, não no catálogo JSON, onde a forma é texto
+    cru e entidade não inventa revisão conhecida. Formatação
+    invisível idem: `R30B\\u200b99` renderiza B99 e escapava.
+    Formatação partida no meio idem: `R30B**99**`, ``B`88` ``,
+    `B[77](x)` e `B<em>66</em>` renderizam a revisão citada, mas a
+    extração crua não via número nenhum — mesma régua já fechada
+    para flag/script/frase (`_inline_renderizado`, com comentário
+    HTML fora: não renderiza e não cita). A ordem importa:
+    renderizar antes de decodificar, senão `B&#42;&#42;99&#42;&#42;`
+    (asterisco literal renderizado) viraria formatação e inventaria
+    a revisão; código literal idem não cola as metades.
     """
-    return sorted(b for b in extrair_revisoes(texto)
+    citadas = extrair_revisoes(_sem_formatacao_invisivel(
+        _decodificar_entidades(
+            _inline_renderizado(_sem_comentarios_html(texto)))))
+    return sorted(b for b in citadas
                   if b not in conhecidas and b != 97)
 
 def alvos_do_indice(texto, diretorio):
@@ -2817,14 +3557,20 @@ def alvos_do_indice(texto, diretorio):
         alvos.add(posixpath.relpath(resolvido, diretorio))
     return alvos
 
+EXTENSOES_MARKDOWN = {".md", ".markdown", ".mdown", ".mdwn",
+                      ".mkd", ".mkdn", ".mkdown"}
+
 def arquivos_markdown(base, recursivo=True):
     """Arquivos Markdown sob `base`, extensão insensível a caixa.
 
     O inventário era `glob("**/*.md")`, sensível a caixa no Linux:
     `docs/GUIA.MD` (forma que o GitHub renderiza igual) escapava de
     todas as réguas — link quebrado, flag fantasma e frase proibida
-    nele passavam verdes, e o índice nem o exigia. `node_modules` e
-    `.git` seguem fora, e `.md.bak` não é Markdown.
+    nele passavam verdes, e o índice nem o exigia. A extensão longa
+    idem: `docs/GUIA.markdown` (e as variantes `.mdown`/`.mkdn`
+    que o GitHub também renderiza como Markdown) seguia fora do
+    inventário mesmo depois da caixa. `node_modules` e `.git`
+    seguem fora, e `.md.bak`/`.markdown.bak` não são Markdown.
     """
     base = Path(base)
     if not base.is_dir():
@@ -2832,7 +3578,7 @@ def arquivos_markdown(base, recursivo=True):
     candidatos = base.rglob("*") if recursivo else base.iterdir()
     return sorted(
         p for p in candidatos
-        if p.is_file() and p.suffix.lower() == ".md"
+        if p.is_file() and p.suffix.lower() in EXTENSOES_MARKDOWN
         and "node_modules" not in p.relative_to(base).parts
         and ".git" not in p.relative_to(base).parts)
 
@@ -2853,6 +3599,165 @@ def scripts_no_disco(pasta):
             if p.is_file() and len(p.name) > 4
             and p.name.lower().endswith(".mjs")}
 
+def arquivos_codigo_parametros(lab):
+    """Código do protótipo que pode ler parâmetro de URL.
+
+    `src/` recursivo (`.js`/`.mjs`/`.html`) mais os HTML da raiz do
+    lab — o script inline do index.html lê parâmetros antes do
+    módulo (menu/autostart/menuWatchdogMs). O inventário era
+    `glob("src/**/*.*")` + `glob("*.html")` com filtro de extensão
+    sensível a caixa: parâmetro lido em `src/novo.JS` ou `LAB.HTML`
+    (o Vite importa/serve igual) escapava da tabela do README e da
+    régua de flag fantasma, e `src/.oculto.js` nem entrava no glob
+    — o mesmo escape já fechado para `.MD`/`.MJS`. Extensão conta
+    sem caixa, dotfile conta, `.js.bak` não é código e
+    `node_modules`/`.git` seguem fora.
+    """
+    lab = Path(lab)
+    arquivos = []
+    src = lab / "src"
+    if src.is_dir():
+        arquivos += [
+            p for p in src.rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in (".js", ".mjs", ".html")
+            and "node_modules" not in p.relative_to(src).parts
+            and ".git" not in p.relative_to(src).parts]
+    if lab.is_dir():
+        arquivos += [p for p in lab.iterdir()
+                     if p.is_file() and p.suffix.lower() == ".html"]
+    return sorted(arquivos)
+
+def _sem_definicoes_referencia(texto):
+    """Apaga definição de referência Markdown, preservando linhas.
+
+    Definição (`[x]: destino "título"`, inclusive o comentário
+    `[//]: # (...)`) não renderiza: destino e título só aparecem
+    se algum link usar a referência, e aí quem cita é o texto do
+    link. Dentro de código cercado é texto visível e fica.
+    Nota de rodapé (`[^1]: texto`) renderiza e fica.
+    """
+    container = r" {0,3}(?:> ?|(?:[-*+]|\d{1,9}[.)]) {1,4})*"
+    rotulo = (r"\[(?!\^)(?:\\.|[^\[\]\\]"
+              r"|\[(?:\\.|[^\[\]\\])*\])+\]:")
+    destino = r"(?:<(?:\\.|[^>\\])*>|\S+)"
+    titulo = r"""(?:"[^"]*"|'[^']*'|\([^)]*\))"""
+    completa = re.compile(
+        rf"^{container}{rotulo}[ \t]*{destino}"
+        rf"(?:[ \t]+{titulo})?[ \t]*\r?$")
+    so_rotulo = re.compile(rf"^{container}{rotulo}[ \t]*\r?$")
+    continuacao = re.compile(
+        rf"^{container}{destino}(?:[ \t]+{titulo})?[ \t]*\r?$")
+    so_titulo = re.compile(rf"^{container}{titulo}[ \t]*\r?$")
+    linhas = texto.split("\n")
+    saida = []
+    cerca = None
+    i = 0
+    while i < len(linhas):
+        linha = linhas[i]
+        m = re.match(r" {0,3}(`{3,}|~{3,})", linha)
+        if cerca is not None:
+            saida.append(linha)
+            if m and m.group(1)[0] == cerca[0] \
+                    and len(m.group(1)) >= len(cerca):
+                cerca = None
+            i += 1
+            continue
+        if m:
+            cerca = m.group(1)
+            saida.append(linha)
+            i += 1
+            continue
+        if completa.match(linha):
+            saida.append("")
+            i += 1
+            # Título pode vir sozinho na linha seguinte.
+            if i < len(linhas) and so_titulo.match(linhas[i]) \
+                    and not re.search(
+                        rf"{destino}[ \t]+{titulo}[ \t]*\r?$", linha):
+                saida.append("")
+                i += 1
+            continue
+        if so_rotulo.match(linha) and i + 1 < len(linhas) \
+                and continuacao.match(linhas[i + 1]):
+            saida.extend(["", ""])
+            i += 2
+            continue
+        saida.append(linha)
+        i += 1
+    return "\n".join(saida)
+
+def _entidades_mencao_script(texto):
+    """Entidade/escape de nome de script no texto que renderiza.
+
+    Na prosa, `test-&#110;ovo.mjs` lê `test-novo.mjs` (mesma
+    régua de revisão/flag/tabela), mas a extração crua via só o
+    fantasma `ovo.mjs`; `test-novo&#46;bak` e
+    `outra&#47;test-novo.mjs` catalogavam por substring o
+    backup/outra pasta que o leitor vê. Só caractere de nome ou
+    separador decodifica — entidade de crase/marcador segue
+    literal e não inventa contexto. Em código (inline, cercado
+    ou indentado) a entidade é texto literal visível: vira
+    sentinela que quebra o token sem inventar fantasma do
+    sufixo. Escape idem: `test\\-novo.mjs` na prosa lê o nome,
+    `\\&#110;` lê a entidade literal.
+    """
+    sentinela = "\ue000"
+
+    def literal(trecho):
+        return _ENTIDADE_RE.sub(
+            lambda m: sentinela if _entidade_em(m.group(), 0)
+            else m.group(), trecho)
+
+    def prosa(trecho):
+        trecho = re.sub(
+            r"\\(&(?:#\d+|#[xX][0-9A-Fa-f]+"
+            r"|[A-Za-z][A-Za-z0-9]{1,31});)",
+            lambda m: sentinela if _entidade_em(m.group(1), 0)
+            else m.group(), trecho)
+        trecho = re.sub(r"\\([._\-/\\])", r"\1", trecho)
+        return _decodificar_entidades(
+            trecho,
+            apenas=lambda c: c.isalnum() or c in "._-/\\"
+            or unicodedata.category(c) == "Cf")
+
+    def fora_de_inline(trecho):
+        partes, pos = [], 0
+        for m in re.finditer(r"(`+)(?:(?!\1|\n\s*\n).)*?\1",
+                             trecho, re.S):
+            partes.append(prosa(trecho[pos:m.start()]))
+            partes.append(literal(m.group()))
+            pos = m.end()
+        partes.append(prosa(trecho[pos:]))
+        return "".join(partes)
+
+    linhas, saida, cerca, buffer = texto.split("\n"), [], None, []
+
+    def descarregar():
+        if buffer:
+            saida.append(fora_de_inline("\n".join(buffer)))
+            buffer.clear()
+
+    for linha in linhas:
+        m = re.match(r"\s{0,3}(`{3,}|~{3,})", linha)
+        if cerca is not None:
+            saida.append(literal(linha))
+            if m and m.group(1)[0] == cerca[0] \
+                    and len(m.group(1)) >= len(cerca):
+                cerca = None
+            continue
+        if m:
+            descarregar()
+            cerca = m.group(1)
+            saida.append(linha)
+        elif re.match(r"(?: {4}|\t)", linha):
+            descarregar()
+            saida.append(literal(linha))
+        else:
+            buffer.append(linha)
+    descarregar()
+    return "\n".join(saida)
+
 def scripts_mencionados(texto):
     """Scripts citados no catálogo, pelo nome inteiro do arquivo.
 
@@ -2869,52 +3774,431 @@ def scripts_mencionados(texto):
     catalogava `test-novo.mjs` por substring, embora o script em
     si nunca fosse citado. Ponto de fim de frase, âncora e query
     seguem valendo. Placeholder (`test-*.mjs`,
-    `test-<nome>.mjs`) segue sem inventar menção.
+    `test-<nome>.mjs`) segue sem inventar menção. Separador
+    Windows é separador igual: `outra-pasta\\test-novo.mjs` e
+    `test-novo.mjs\\sub` escapavam da régua (só `/` contava) e
+    catalogavam por substring, enquanto `scripts\\test-novo.mjs`
+    e o caminho do repo com `\\` são o mesmo arquivo declarado.
+    Menção dentro de comentário HTML não renderiza e não cataloga
+    (mesma régua de link/flag/índice): script citado só em
+    `<!-- test-novo.mjs -->` passava como catalogado sem aparecer
+    no catálogo. Marcador citado em código é texto visível e a
+    menção ao lado segue contando. Definição de referência idem:
+    script citado só no destino/título de `[x]: test-novo.mjs` ou
+    no comentário `[//]: # (test-novo.mjs)` não aparece no
+    catálogo renderizado e não cataloga; o texto do link que usa
+    a referência segue citando. Formatação invisível no nome
+    (``test-\\u200bnovo.mjs``) renderiza o script citado e
+    cataloga igual — sem isso extraía só `novo.mjs` fantasma.
+    Entidade HTML no nome idem (`test-&#110;ovo.mjs` na prosa
+    lê `test-novo.mjs` e extraía o fantasma `ovo.mjs`;
+    `test-novo&#46;bak`/`outra&#47;test-novo.mjs` catalogavam
+    outro arquivo por substring) — decodifica fora de código,
+    onde a entidade é literal e não inventa menção. Formatação
+    inline partida no meio do nome idem (`test-**novo**.mjs`,
+    ``test-`novo`.mjs``, `test-<em>novo</em>.mjs`): renderiza o
+    script citado, mas a extração crua não via menção nenhuma e
+    o real ficava fora do catálogo — mesma régua já fechada
+    para flag e nome na tabela de parâmetros, então a extração
+    roda também sobre o inline renderizado
+    (`_inline_renderizado`), sem inventar a partir de código,
+    destino ou sufixo/pasta, onde o marcador é literal.
     """
-    prefixo = (r"(?:prototypes/threejs-water-lab/scripts/"
-               r"|(?:\./)?(?:scripts/)?)")
-    return {m.group(1) for m in re.finditer(
-        rf"(?<![\w./-]){prefixo}([\w][\w.-]*\.mjs)"
-        rf"(?![\w-])(?!\.[A-Za-z0-9])(?!/[\w.-])",
+    bruto = _sem_definicoes_referencia(_sem_comentarios_html(texto))
+    texto = _sem_formatacao_invisivel(_entidades_mencao_script(bruto))
+    prefixo = (r"(?:prototypes[/\\]threejs-water-lab[/\\]scripts[/\\]"
+               r"|(?:\.[/\\])?(?:scripts[/\\])?)")
+    mencionados = {m.group(1) for m in re.finditer(
+        rf"(?<![\w./\\\ue000-]){prefixo}([\w][\w.-]*\.mjs)"
+        rf"(?![\w-])(?!\.[A-Za-z0-9])(?![/\\][\w.-])",
         texto, re.I)}
+    # Extração direta sobre o renderizado, sem reprocessar:
+    # pontuação escapada ali é literal de código/escape
+    # (`` `test-&#110;ovo.mjs` ``, `test-\&#110;ovo.mjs`) e
+    # vira sentinela que quebra o token — redecodificar a
+    # entidade inventaria a menção que o leitor não vê.
+    # Entidade genuína da prosa segue decodificando, p/
+    # nome partido e entidade no mesmo nome contarem.
+    # Entidade escapada na prosa (`test-\&#110;ovo.mjs`) lê a
+    # entidade literal: protege antes de renderizar, senão o
+    # renderizado a devolve como entidade genuína.
+    bruto = re.sub(
+        r"(?<!\\)\\&(?:#\d+|#[xX][0-9A-Fa-f]+"
+        r"|[A-Za-z][A-Za-z0-9]{1,31});", "\ue000", bruto)
+    # Linha de código (cerca/indentado) é literal visível: a
+    # passagem renderizada só soma nome partido da prosa, então
+    # ela sai — entidade/marcador ali não inventa menção (nome
+    # pelado em código já contou na passagem crua).
+    apagadas = _sem_codigo_markdown(bruto, inline=False).split("\n")
+    bruto = "\n".join(
+        "" if linha.strip() and (not apagada.strip()
+                                 or re.match(r"(?: {4}|\t)", linha))
+        else linha
+        for linha, apagada in zip(bruto.split("\n"), apagadas))
+    renderizado = re.sub(r"\\.", "\ue000",
+                         _inline_renderizado(bruto))
+    renderizado = _sem_formatacao_invisivel(
+        _decodificar_entidades(
+            renderizado,
+            apenas=lambda c: c.isalnum() or c in "._-/\\"
+            or unicodedata.category(c) == "Cf"))
+    mencionados.update(m.group(1) for m in re.finditer(
+        rf"(?<![\w./\\\ue000-]){prefixo}([\w][\w.-]*\.mjs)"
+        rf"(?![\w-])(?!\.[A-Za-z0-9])(?![/\\][\w.-])",
+        renderizado, re.I))
+    return mencionados
+
+def contagem_scripts_declarada(texto):
+    """Contagem declarada no catálogo de scripts, sem verdade dupla.
+
+    A leitura era `re.search` da primeira ocorrência: duplicar a
+    declaração com número contraditório (`**200 scripts**` no
+    cabeçalho e `**999 scripts**` depois) passava verde porque só
+    a primeira era conferida contra o disco, e declaração só em
+    comentário HTML, cerca de código ou definição de referência
+    contava sem renderizar no catálogo — o mesmo escape já
+    fechado para menção de script e linha da tabela de
+    parâmetros. A contagem é fonte única: exatamente uma
+    declaração renderizada; duplicada ou ausente reprova
+    nomeada. Formatação que renderiza o mesmo negrito conta
+    igual (`__200 scripts .mjs__`, entidade no dígito), e
+    formatação invisível no número (`**2\\u200b00 scripts**`)
+    renderiza a declaração que se lê. Sem a extensão, com
+    `.MJS` em caixa alta, com pontuação dentro do negrito ou
+    com só o número em negrito idem — a leitura exigia
+    `scripts .mjs` exato dentro do marcador e a segunda
+    verdade nessas formas passava verde; formato citado em
+    código inline é literal e não inventa duplicada. A
+    pontuação não é só `.`/`!`: dois-pontos, vírgula,
+    interrogação e fecha-parênteses dentro do negrito
+    (`**999 scripts .mjs:**`) renderizam a mesma declaração e
+    escapavam, e o número só em negrito sem a extensão
+    (`**999** scripts`) idem — a forma inteira sem extensão já
+    contava, a partida não.
+    """
+    visivel = _sem_formatacao_invisivel(_decodificar_entidades(
+        _sem_definicoes_referencia(
+            _sem_codigo_markdown(texto, inline=False))))
+    # Código inline é texto literal: formato citado
+    # (`` `**999 scripts .mjs**` ``) não é declaração e não
+    # inventa duplicada. Só o `.mjs` da própria declaração
+    # mora em crase e fica.
+    visivel = re.sub(
+        r"(`+)(?:(?!\1|\n\s*\n).)*?\1",
+        lambda m: m.group()
+        if m.group()[len(m.group(1)):-len(m.group(1))]
+        .strip().lower() == ".mjs"
+        else " " * len(m.group()),
+        visivel, flags=re.S)
+    espaco = r"[^\S\n]+(?:\n[^\S\n]*)?"
+    # A mesma declaração renderizada conta igual sem a
+    # extensão (`**999 scripts**`), com a extensão em caixa
+    # alta (o inventário aceita `.MJS`, mesma régua de
+    # `scripts_no_disco`), com pontuação dentro do negrito
+    # (`**999 scripts .mjs!**`) ou com só o número em negrito
+    # (`**999** scripts .mjs`): a leitura exigia
+    # `scripts .mjs` exato dentro do marcador e a segunda
+    # verdade contraditória nessas formas passava verde.
+    declaradas = [int(a or b) for _, a, _, b in re.findall(
+        rf"(\*\*|__)(\d+){espaco}(?i:scripts)"
+        rf"(?:{espaco}`?(?i:\.mjs)`?)?[.!?,:;)…]?\1"
+        rf"|(\*\*|__)(\d+)\3{espaco}(?i:scripts)"
+        rf"(?:{espaco}`?(?i:\.mjs)`?)?",
+        visivel)]
+    if len(declaradas) != 1:
+        return None, [
+            "contagem de scripts do catálogo: esperado exatamente "
+            f"uma declaração renderizada, achei {declaradas}"]
+    return declaradas[0], []
 
 def flags_fantasma(documentadas, codigo):
     """Documentadas que o código não lê e ninguém declarou inexistentes."""
     return documentadas - codigo - FLAGS_DECLARADAS_INEXISTENTES
+
+def _normalizar_prosa_frase(texto):
+    """Prosa Markdown no texto que ela renderiza, p/ frase proibida."""
+    # <br>/<hr> é quebra renderizada, não cola as metades
+    # (mesma régua de _inline_renderizado/_nome_primeira_celula):
+    # `Modelagem atual:<br>B40` lê a frase morta em duas linhas e
+    # escapava porque a remoção genérica de tag juntava `atual:B40`.
+    # Escapado (`\<br>`) é texto literal e não vira quebra.
+    texto = re.sub(r"(?<!\\)<(?i:br|hr)\b[^>]*>", " ", texto)
+    texto = re.sub(r"<[^>]+>", "", texto)
+    texto = _decodificar_entidades(texto)
+    texto = re.sub(r"\]\([^)]*\)", "]", texto)
+    texto = re.sub(r"(?<!\\)[*_~`\[\]]", "", texto)
+    return re.sub(
+        r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])", r"\1", texto)
+
+def frases_proibidas(texto):
+    """Frases proibidas presentes no texto renderizado do documento.
+
+    A conferência era substring no Markdown cru: a mesma frase
+    renderizada com formatação (`Modelagem atual: **B40**`),
+    entidade (`Modelagem atual&#58; B40`), escape (`\\:`), quebra
+    de linha macia ou espaço duplo (`git apply  docs/patches`)
+    passava verde, embora o leitor veja exatamente a frase morta
+    como estado atual — o mesmo escape já fechado para revisão,
+    flag e linha da tabela de parâmetros. No sentido inverso,
+    frase só em comentário HTML ou definição de referência não
+    renderiza e reprovava doc são. Quem conta é o renderizado:
+    prosa normalizada (entidade/escape/formatação/tag/link viram
+    o texto), código cercado/inline literal (comando em cerca é
+    instrução visível e conta; entidade dentro dele é texto
+    literal e não inventa frase), quebra macia vira espaço e
+    parágrafo novo não cola duas metades. `<br>`/`<hr>` sem
+    espaço ao redor idem (`Modelagem atual:<br>B40` escapava:
+    a remoção de tag colava as metades); escapado é literal.
+    Formatação invisível dentro da frase
+    (`Modelagem atual: B\\u200b40`) não aparece para o leitor e
+    não esconde a frase morta.
+    """
+    texto = _sem_definicoes_referencia(_sem_comentarios_html(texto))
+    linhas = []
+    cerca = None
+    for linha in texto.split("\n"):
+        m = re.match(r"\s{0,3}(`{3,}|~{3,})", linha)
+        if cerca is not None:
+            if m and m.group(1)[0] == cerca[0] \
+                    and len(m.group(1)) >= len(cerca):
+                cerca = None
+                linhas.append(("branco", ""))
+            else:
+                linhas.append(("codigo", linha))
+            continue
+        if m:
+            cerca = m.group(1)
+            linhas.append(("branco", ""))
+            continue
+        if not linha.strip():
+            linhas.append(("branco", ""))
+            continue
+        linha = re.sub(r"^\s{0,3}(?:>\s?)+", "", linha)
+        partes, pos = [], 0
+        for cm in re.finditer(r"(`+)(.+?)\1", linha):
+            partes.append(_normalizar_prosa_frase(linha[pos:cm.start()]))
+            partes.append(cm.group(2))
+            pos = cm.end()
+        partes.append(_normalizar_prosa_frase(linha[pos:]))
+        linhas.append(("prosa", "".join(partes)))
+    visivel = ""
+    anterior = None
+    for tipo, linha in linhas:
+        if tipo == "branco":
+            visivel += "\n\n"
+        elif tipo == "codigo":
+            visivel += f"\n{linha}\n"
+        else:
+            visivel += (" " if anterior == "prosa" else "\n") + linha
+        anterior = tipo
+    visivel = re.sub(r"[^\S\n]+", " ",
+                     _sem_formatacao_invisivel(visivel))
+    return [frase for frase in PROIBIDAS if frase in visivel]
+
+def _entidades_fora_de_codigo(texto):
+    """Entidades de nome/espaço decodificadas fora de código inline.
+
+    Na prosa da célula, `ru&#97;s` renderiza `ruas` (mesma régua
+    de revisão/flag/contagem); dentro de crase é texto literal
+    (`ru&#97;s` visível) e não decodifica. Só caractere de nome
+    ou espaço: `&#124;` é pipe literal dentro da célula, não
+    separador, e decodificá-lo inventaria linha de tabela.
+    """
+    def decodificar(trecho):
+        return _decodificar_entidades(
+            trecho,
+            apenas=lambda c: c.isalnum() or c in "-_ \t\xa0"
+            or unicodedata.category(c) == "Cf"
+        ).replace("\xa0", " ")
+    partes, pos = [], 0
+    for m in re.finditer(r"(`+)(?:(?!\1|\n\s*\n).)*?\1",
+                         texto, re.S):
+        partes.append(decodificar(texto[pos:m.start()]))
+        partes.append(m.group())
+        pos = m.end()
+    partes.append(decodificar(texto[pos:]))
+    return "".join(partes)
+
+def _nome_primeira_celula(bruto):
+    """Nome renderizado da primeira célula, ou None se não é um nome.
+
+    Formatação inline partida no meio do nome renderiza o mesmo
+    texto (`ru**as**`, ``ru`as` ``, `ru[as](x)`, `ru<em>as</em>`):
+    a leitura antiga só aceitava o nome inteiro num único
+    invólucro e a linha duplicada nessas formas passava verde com
+    a segunda verdade. Quem conta é o texto que se lê: código
+    inline e escape são literais protegidos (`` `ru**as**` `` não
+    inventa `ruas`), link/tag/marcador pareado somem, marcador
+    sem par é texto literal e não inventa nome, e `<br>` é
+    quebra de linha, não cola as metades.
+    """
+    texto = bruto.strip()
+    literais = []
+
+    def guardar(conteudo):
+        literais.append(conteudo)
+        return f"\ue000{len(literais) - 1}\ue001"
+
+    def guardar_codigo(m):
+        conteudo = m.group(2)
+        if conteudo[:1] == " " and conteudo[-1:] == " " \
+                and conteudo.strip():
+            conteudo = conteudo[1:-1]
+        return guardar(conteudo)
+
+    texto = re.sub(r"(`+)(.+?)\1", guardar_codigo, texto)
+    texto = re.sub(
+        r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])",
+        lambda m: guardar(m.group(1)), texto)
+    texto = re.sub(r"\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])?",
+                   r"\1", texto)
+    texto = re.sub(r"<(?i:br|hr)\b[^>]*>", " ", texto)
+    texto = re.sub(r"<[^>]+>", "", texto)
+    anterior = None
+    while anterior != texto:
+        anterior = texto
+        texto = re.sub(r"\*\*(.+?)\*\*", r"\1", texto)
+        texto = re.sub(r"\*([^*]+?)\*", r"\1", texto)
+        texto = re.sub(r"~~(.+?)~~", r"\1", texto)
+        texto = re.sub(r"(?<!\w)___([^_]+?)___(?!\w)", r"\1", texto)
+        texto = re.sub(r"(?<!\w)__([^_]+?)__(?!\w)", r"\1", texto)
+        texto = re.sub(r"(?<!\w)_([^_]+?)_(?!\w)", r"\1", texto)
+    texto = re.sub(r"\ue000(\d+)\ue001",
+                   lambda m: literais[int(m.group(1))], texto)
+    texto = texto.strip()
+    return texto if re.fullmatch(r"[\w-]+", texto) else None
+
+def parametros_tabela_readme(texto):
+    """Parâmetros da tabela marcada do README, sem verdade duplicada.
+
+    A leitura era `set(re.findall(...))` sobre o primeiro bloco
+    marcado: duplicar a linha de um parâmetro com padrão
+    contraditório (`ruas` desligado numa linha, ligado na outra)
+    passava verde — o conjunto escondia a segunda verdade — e um
+    segundo bloco `params:inicio/fim` inteiro nem era enxergado.
+    A tabela marcada é a fonte única: exatamente um bloco, uma
+    linha por parâmetro; duplicada ou bloco extra reprova nomeado.
+    Linha de tabela é a que o Markdown renderiza: espaçamento ao
+    redor dos pipes (`|  `ruas` |`, `|`ruas`|`, tab) e indentação
+    de até 3 espaços são a mesma linha — a leitura exigia o
+    espaçamento exato e a duplicada com outro espaçamento voltava
+    a passar verde com a segunda verdade. Pipe inicial também é
+    opcional no GFM (`` `ruas` | ligado |`` é linha da tabela) e
+    linha em blockquote/item de lista renderiza igual
+    (`> | `ruas` |`, `- | `ruas` |`): as três formas escapavam
+    da leitura, que exigia o `|` colado no início da linha.
+    Indentação de 4+ espaços é bloco de código, não linha, e
+    segue fora. Linha dentro de comentário HTML multilinha ou de
+    cerca de código dentro do bloco também não renderiza como
+    tabela: contava como parâmetro documentado sem aparecer no
+    README — o conteúdo do bloco passa pela régua única de
+    código/comentário (inline preservado, é onde mora o nome).
+    A primeira célula também renderiza o mesmo nome sem crase ou
+    com outra formatação inline (`| ruas |`, `| **ruas** |`,
+    `| <code>ruas</code> |`, ``| ``ruas`` |``, `| [ruas](x) |`):
+    a leitura só aceitava crase simples colada e a duplicada
+    nessas formas passava verde com a segunda verdade. Entidade
+    HTML na primeira célula idem: `| ru&#97;s |` renderiza
+    `ruas` e escapava da leitura, que só via o nome cru —
+    decodifica fora de código inline (dentro de crase a
+    entidade é literal). Formatação invisível na primeira
+    célula (``ru\\u200bas``, entidade fora de crase idem)
+    renderiza o mesmo nome e a duplicada escapava igual.
+    Formatação partida no meio do nome idem (`| ru**as** |`,
+    ``| ru`as` |``, `| ru[as](x) |`): a leitura só aceitava o
+    nome inteiro num único invólucro — quem conta é o texto
+    renderizado da célula (`_nome_primeira_celula`), com código
+    inline literal sem inventar nome. Cabeçalho (`Parâmetro`)
+    e separador (`---`) não são parâmetro.
+    """
+    inicios = texto.count("<!-- params:inicio -->")
+    fins = texto.count("<!-- params:fim -->")
+    blocos = re.findall(
+        r"<!-- params:inicio -->(.*?)<!-- params:fim -->", texto, re.S)
+    erros = []
+    if inicios != 1 or fins != 1 or len(blocos) != 1:
+        erros.append(
+            "tabela de parâmetros do README: esperado exatamente um "
+            f"bloco params:inicio/fim, achei {inicios} início(s) e "
+            f"{fins} fim(ns)")
+    linhas = []
+    for bloco in blocos:
+        for grupos in re.findall(
+                r"^[ ]{0,3}(?:>[ \t]?)*"
+                r"(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?"
+                r"(?:\|([^|\n]*?)(?:\||\r?$)|([^|\n]*?)\|)",
+                _sem_formatacao_invisivel(_entidades_fora_de_codigo(
+                    _sem_codigo_markdown(bloco, inline=False))), re.M):
+            bruto = next((g for g in grupos if g), "")
+            nome_linha = _nome_primeira_celula(bruto)
+            # Cabeçalho e separador da tabela não são parâmetro;
+            # nome só de hífens também não.
+            if nome_linha \
+                    and nome_linha.lower() not in ("parâmetro", "parametro",
+                                                   "parameter") \
+                    and re.search(r"[\w]", nome_linha.replace("-", "")):
+                linhas.append(nome_linha)
+    duplicados = sorted({n for n in linhas if linhas.count(n) > 1})
+    if duplicados:
+        erros.append(
+            "tabela de parâmetros do README com linha duplicada: "
+            f"{duplicados}")
+    return set(linhas), erros
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--root", default=".")
     root = Path(ap.parse_args().root).resolve()
     erros = []
     mds = arquivos_markdown(root)
-    # 1. links relativos
+    # 1. links relativos (arquivo e âncora: fragmento para seção
+    # inexistente é link quebrado igual, ver ancoras_markdown;
+    # âncora de linha #L10 é da vista blob do GitHub, não seção)
+    ancoras_cache = {}
+    def _ancora_quebrada(arquivo, fragmento):
+        if arquivo not in ancoras_cache:
+            ancoras_cache[arquivo] = ancoras_markdown(
+                arquivo.read_text(errors="ignore"))
+        return fragmento not in ancoras_cache[arquivo]
     for md in mds:
         for alvo in extrair_links(md.read_text(errors="ignore")):
+            fragmento = fragmento_link(alvo)
+            if fragmento and re.fullmatch(r"L\d+(?:-L\d+)?", fragmento):
+                fragmento = None
             destino = destino_link_local(root, md.parent, alvo)
-            if destino is None: continue
+            if destino is None:
+                if fragmento and re.match(
+                        r"[#?]", _decodificar_entidades(alvo.strip())) \
+                        and _ancora_quebrada(md, fragmento):
+                    erros.append(
+                        f"link quebrado: {md.relative_to(root)} -> {alvo} "
+                        f"(âncora '#{fragmento}' inexistente)")
+                continue
             if not destino or not destino.exists():
                 erros.append(f"link quebrado: {md.relative_to(root)} -> {alvo}")
+            elif fragmento and destino.is_file() \
+                    and destino.suffix.lower() in EXTENSOES_MARKDOWN \
+                    and _ancora_quebrada(destino, fragmento):
+                erros.append(
+                    f"link quebrado: {md.relative_to(root)} -> {alvo} "
+                    f"(âncora '#{fragmento}' inexistente)")
     # 2. parâmetros src == tabela marcada no README do protótipo
-    # src/ e os HTML do protótipo: o script inline do index.html lê
-    # parâmetros antes do módulo (menu/autostart/menuWatchdogMs).
-    src = glob.glob(str(root / "prototypes/threejs-water-lab/src/**/*.*"), recursive=True)
-    src += glob.glob(str(root / "prototypes/threejs-water-lab/*.html"))
     codigo = set()
-    for f in src:
-        if f.endswith((".js", ".mjs", ".html")):
-            codigo.update(extrair_parametros(Path(f).read_text(errors="ignore")))
+    for f in arquivos_codigo_parametros(
+            root / "prototypes/threejs-water-lab"):
+        codigo.update(extrair_parametros(f.read_text(errors="ignore")))
     readme = (root / "prototypes/threejs-water-lab/README.md").read_text()
-    m = re.search(r"<!-- params:inicio -->(.*?)<!-- params:fim -->", readme, re.S)
-    tabela = set(re.findall(r"^\| `([\w-]+)`", m.group(1), re.M)) if m else set()
+    tabela, erros_tabela = parametros_tabela_readme(readme)
+    erros += erros_tabela
     if codigo != tabela:
         erros.append(f"parâmetros divergem: só no código={sorted(codigo-tabela)} só na tabela={sorted(tabela-codigo)}")
     # 3. scripts: contagem declarada e catálogo == disco
     scripts = scripts_no_disco(
         root / "prototypes/threejs-water-lab/scripts")
     cat = (root / "prototypes/threejs-water-lab/scripts/README.md").read_text()
-    decl = re.search(r"\*\*(\d+) scripts `\.mjs`\*\*", cat)
-    if not decl or int(decl.group(1)) != len(scripts):
-        erros.append(f"contagem de scripts: declarada={decl.group(1) if decl else '?'} disco={len(scripts)}")
+    declarada, erros_contagem = contagem_scripts_declarada(cat)
+    erros += erros_contagem
+    if declarada is not None and declarada != len(scripts):
+        erros.append(f"contagem de scripts: declarada={declarada} disco={len(scripts)}")
     mencionados = scripts_mencionados(cat)
     if scripts - mencionados: erros.append(f"scripts fora do catálogo: {sorted(scripts-mencionados)}")
     if mencionados - scripts: erros.append(f"scripts fantasmas no catálogo: {sorted(mencionados-scripts)}")
@@ -2942,12 +4226,12 @@ def main():
                 alvo == d or alvo.startswith(f"{d}/")
                 for alvo in rel_alvos):
             erros.append(f"pasta de relatórios fora do índice: docs/reports/{d}/")
-    # 6. frases proibidas como estado atual
+    # 6. frases proibidas como estado atual (texto renderizado:
+    # formatação/entidade/quebra não escondem, comentário não conta)
     for md in mds:
         texto = md.read_text(errors="ignore")
-        for frase in PROIBIDAS:
-            if frase in texto:
-                erros.append(f"frase proibida '{frase}' em {md.relative_to(root)}")
+        for frase in frases_proibidas(texto):
+            erros.append(f"frase proibida '{frase}' em {md.relative_to(root)}")
     # 7. flag documentada que o código não lê = fantasma (salvo declarada)
     documentadas_todas = set()
     for md in mds:
@@ -2967,7 +4251,7 @@ def main():
         print(f"check_docs: {len(erros)} divergência(s)")
         for e in erros: print(" -", e)
         return 1
-    print(f"check_docs: OK ({len(mds)} .md, {len(codigo)} parâmetros, {len(scripts)} scripts)")
+    print(f"check_docs: OK ({len(mds)} docs Markdown, {len(codigo)} parâmetros, {len(scripts)} scripts)")
     return 0
 
 if __name__ == "__main__":

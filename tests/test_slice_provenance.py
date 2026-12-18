@@ -36,6 +36,12 @@ class StampTest(unittest.TestCase):
                         'exportador.py')
         with self.assertRaises(ValueError):
             stamp_slice(slice_base(), CONTRACT['world_source'], '')
+        # Sem scene o carimbo é parcial: o mesmo .blend guarda várias
+        # cenas e só a declarada no contrato é a fonte de produção.
+        sem_cena = {k: v for k, v in CONTRACT['world_source'].items()
+                    if k != 'scene'}
+        with self.assertRaisesRegex(ValueError, 'scene'):
+            stamp_slice(slice_base(), sem_cena, 'exportador.py')
 
     def test_recusa_fonte_fora_do_repo_e_campos_nao_texto(self):
         for arquivo in ('../fora.blend', '/tmp/fora.blend',
@@ -43,7 +49,8 @@ class StampTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'fora do repositório'):
                 stamp_slice(slice_base(),
                             {'file': arquivo, 'revision': 'R1',
-                             'sha256': SHA}, 'exportador.py')
+                             'sha256': SHA, 'scene': 'CENA'},
+                            'exportador.py')
         with self.assertRaises(ValueError):
             stamp_slice(slice_base(),
                         {'file': 123, 'revision': ['R1'], 'sha256': SHA},
@@ -62,10 +69,29 @@ class ProvenanceErrorsTest(unittest.TestCase):
         config = stamp_slice(
             slice_base(),
             {'file': 'blender/r30c5.blend', 'revision': 'R30C.5',
-             'sha256': 'b' * 64},
+             'sha256': 'b' * 64, 'scene': 'SALVADOR | ESBOCO OFICIAL'},
             'automation/blender/urban_terrain_partition.py')
         errors = provenance_errors(config, CONTRACT)
         self.assertEqual(len([e for e in errors if '!=' in e]), 3)
+
+    def test_cena_errada_ausente_ou_branca_reprova(self):
+        # Mesmo arquivo/revisão/sha, cena outra (ou nenhuma): a slice
+        # não veio da cena de produção e não pode fechar o gate.
+        for cena in ('OUTRA CENA', None, '  '):
+            config = slice_base()
+            config['source'] = {**CONTRACT['world_source'],
+                                'exporter': 'exportador.py'}
+            if cena is None:
+                del config['source']['scene']
+            else:
+                config['source']['scene'] = cena
+            errors = provenance_errors(config, CONTRACT)
+            self.assertTrue(any('source.scene' in e for e in errors),
+                            (cena, errors))
+        config = slice_base()
+        config['source'] = {**CONTRACT['world_source'],
+                            'exporter': 'exportador.py'}
+        self.assertEqual(provenance_errors(config, CONTRACT), [])
 
     def test_config_nao_objeto_reprova_nomeado_sem_lancar(self):
         errors = provenance_errors([], CONTRACT)
@@ -88,7 +114,7 @@ class CheckDiscoTest(unittest.TestCase):
         root = Path(tmp.name)
         contract = {'world_source': {
             'file': 'blender/fonte.blend', 'revision': 'R30B.30',
-            'sha256': stamped_sha}}
+            'sha256': stamped_sha, 'scene': 'SALVADOR | ESBOCO OFICIAL'}}
         config = stamp_slice(slice_base(), contract['world_source'],
                              'exportador.py')
         for relative, payload in (
@@ -156,9 +182,12 @@ class CheckDiscoTest(unittest.TestCase):
         for arquivo in (f'../fora-{root.name}.blend', str(root.parent / f'fora-{root.name}.blend')):
             config = slice_base()
             config['source'] = {'file': arquivo, 'revision': 'R30B.30',
-                                'sha256': sha, 'exporter': 'exportador.py'}
+                                'sha256': sha,
+                                'scene': 'SALVADOR | ESBOCO OFICIAL',
+                                'exporter': 'exportador.py'}
             contract = {'world_source': {
-                'file': arquivo, 'revision': 'R30B.30', 'sha256': sha}}
+                'file': arquivo, 'revision': 'R30B.30', 'sha256': sha,
+                'scene': 'SALVADOR | ESBOCO OFICIAL'}}
             for relative, payload in (
                     ('world/areas/mvp-centro-lacerda/production.json', contract),
                     ('world/areas/mvp-centro-lacerda/urban_slice.json', config),

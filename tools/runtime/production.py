@@ -14,6 +14,15 @@ CONTRACT = ROOT / 'world/areas/mvp-centro-lacerda/production.json'
 # setorização (divisão por célula infinita põe a cidade numa célula só).
 DISTANCIA_MAX_M = 50000.0
 MAX_FPS_MAX = 1000.0
+# Mesmo teto de sanidade do runtime (TETO_PIXEL_RATIO_MAX em
+# pixelRatioAtual.js): acima de 4 não é DPR real, é teto anulado.
+MAX_PIXEL_RATIO_MAX = 4.0
+# Raiz servida pelo Vite do protótipo: é onde package_world grava a
+# release e o world/runtime.json que o boot lê. Outro caminho dentro do
+# repo (``.``, ``docs``) passava no resolve() e o empacotador gravava e
+# validava a release fora da pasta servida — pacote novo invisível para
+# o jogo, com o gate final verde contra a pasta errada (sonda 18/12).
+PUBLIC_ROOT = 'prototypes/threejs-water-lab/public'
 
 
 def sha256(path):
@@ -79,6 +88,15 @@ def load_contract():
     for path in _objeto(data.get('staging'), 'staging').values():
         resolve(path)
     runtime = _objeto(data.get('runtime'), 'runtime')
+    public_root = runtime.get('public_root')
+    try:
+        public_resolvido = resolve(public_root)
+    except ValueError:
+        public_resolvido = None
+    if public_resolvido != resolve(PUBLIC_ROOT):
+        raise ValueError(
+            f'Contrato de produção: runtime.public_root deve ser '
+            f'{PUBLIC_ROOT}: {public_root!r}')
     streaming = _objeto(runtime.get('streaming'), 'runtime.streaming')
     _numero(streaming.get('cell_m'), 'streaming.cell_m', DISTANCIA_MAX_M)
     load_radius = _numero(
@@ -93,6 +111,10 @@ def load_contract():
         raise ValueError('Concorrência inválida')
     render = _objeto(runtime.get('render'), 'runtime.render')
     _numero(render.get('max_fps'), 'render.max_fps', MAX_FPS_MAX)
+    # max_pixel_ratio vai direto ao setPixelRatio do main: texto/ausente
+    # vira NaN e absurdo anula o teto declarado do manifesto.
+    _numero(render.get('max_pixel_ratio'), 'render.max_pixel_ratio',
+            MAX_PIXEL_RATIO_MAX)
     return data
 
 

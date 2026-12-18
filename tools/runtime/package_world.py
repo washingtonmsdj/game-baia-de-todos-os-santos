@@ -53,17 +53,27 @@ def atomic(path, payload):
 
 def read_glb(path):
     data = path.read_bytes()
+    if len(data) < 20:
+        raise ValueError(f'GLB inválido: {path}')
     magic, version, size = struct.unpack_from('<III', data)
     if magic != 0x46546C67 or version != 2 or size != len(data):
         raise ValueError(f'GLB inválido: {path}')
     length, kind = struct.unpack_from('<II', data, 12)
     if kind != 0x4E4F534A:
         raise ValueError('JSON GLB ausente')
+    # Framing exato dos chunks: BIN declarado além do arquivo era
+    # fatiado em silêncio (geometria truncada entrava no pacote) e
+    # bytes depois do BIN eram ignorados sem nomear a perda.
+    if length % 4 or 20 + length + 8 > len(data):
+        raise ValueError(f'GLB inválido: chunk JSON truncado em {path}')
     doc = _doc_objeto(data[20:20 + length], 'GLB')
     offset = 20 + length
     binary_length, binary_kind = struct.unpack_from('<II', data, offset)
     if binary_kind != 0x004E4942:
         raise ValueError('BIN GLB ausente')
+    if binary_length % 4 or offset + 8 + binary_length != len(data):
+        raise ValueError(f'GLB inválido: chunk BIN truncado ou com '
+                         f'bytes extras em {path}')
     if doc.get('skins') or doc.get('animations'):
         raise ValueError('Setorização estática não pode descartar rig/animação')
     if any('uri' in image for image in doc.get('images', [])):

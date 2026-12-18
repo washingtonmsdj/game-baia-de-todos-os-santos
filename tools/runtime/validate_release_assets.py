@@ -65,6 +65,103 @@ def _int_or_zero(value):
     return value if _is_int(value) else 0
 
 
+def _glb_stats(payload):
+    """(triangles, draw_calls) medidos no GLB, ou None se ilegível.
+
+    Espelha sector_stats de package_world (draw call por primitiva,
+    triângulos só no modo 4, count//3): o orçamento do setor é medido
+    no arquivo, não declarado no manifesto — stats.triangles=0 num
+    setor de 120 milhões de triângulos passava até no --strict-budget
+    (sonda 18/12), porque check_budget só lia o número declarado.
+    """
+    if len(payload) < 20:
+        return None
+    magic, version, declared = struct.unpack_from('<III', payload)
+    if magic != 0x46546C67 or version != 2 or declared != len(payload):
+        return None
+    json_size, json_kind = struct.unpack_from('<II', payload, 12)
+    if json_kind != 0x4E4F534A or json_size % 4 \
+            or 20 + json_size + 8 > len(payload):
+        return None
+    # Framing exato, mesma régua de read_glb em package_world: sem
+    # conferir o chunk BIN, setor sem BIN (ou com BIN truncado/declarado
+    # além do arquivo, ou bytes extras depois dele) media triângulos no
+    # JSON e passava como GLB são, sem geometria para o runtime ler.
+    bin_offset = 20 + json_size
+    bin_size, bin_kind = struct.unpack_from('<II', payload, bin_offset)
+    if bin_kind != 0x004E4942 or bin_size % 4 \
+            or bin_offset + 8 + bin_size != len(payload):
+        return None
+    try:
+        doc = carregar_json_estrito(payload[20:20 + json_size])
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    buffers = doc.get('buffers', [])
+    if not isinstance(buffers, list):
+        return None
+    for index, buffer in enumerate(buffers):
+        if not isinstance(buffer, dict):
+            return None
+        byte_length = buffer.get('byteLength')
+        if not _is_int(byte_length) or byte_length < 0:
+            return None
+        uri = buffer.get('uri')
+        if uri is not None:
+            # Buffer externo não viaja na release (só o GLB é conferido
+            # por sha); data URI é autocontido e segue válido.
+            if not isinstance(uri, str) or not uri.startswith('data:'):
+                return None
+        elif index == 0 and not byte_length <= bin_size < byte_length + 4:
+            # buffers[0] sem uri É o chunk BIN (a menos do padding de
+            # alinhamento): declarar 100 bytes num BIN de 0 é geometria
+            # truncada com stats medidos no JSON.
+            return None
+        elif index > 0:
+            return None  # sem uri e fora do BIN: dado que não existe
+    buffer_views = doc.get('bufferViews', [])
+    if not isinstance(buffer_views, list):
+        return None
+    for view in buffer_views:
+        if not isinstance(view, dict):
+            return None
+        buffer_index = view.get('buffer')
+        byte_length = view.get('byteLength')
+        byte_offset = view.get('byteOffset', 0)
+        if not _is_int(buffer_index) \
+                or not 0 <= buffer_index < len(buffers) \
+                or not _is_int(byte_length) or byte_length < 0 \
+                or not _is_int(byte_offset) or byte_offset < 0 \
+                or byte_offset + byte_length \
+                > buffers[buffer_index]['byteLength']:
+            return None
+    meshes, accessors = doc.get('meshes', []), doc.get('accessors', [])
+    if not isinstance(meshes, list) or not isinstance(accessors, list):
+        return None
+    triangles = draw_calls = 0
+    for mesh in meshes:
+        primitives = mesh.get('primitives') if isinstance(mesh, dict) else None
+        if not isinstance(primitives, list):
+            return None
+        for primitive in primitives:
+            if not isinstance(primitive, dict):
+                return None
+            draw_calls += 1
+            if primitive.get('mode', 4) != 4:
+                continue
+            index = primitive.get('indices')
+            if index is None:
+                index = _obj(primitive.get('attributes')).get('POSITION')
+            if not _is_int(index) or not 0 <= index < len(accessors):
+                return None
+            count = _obj(accessors[index]).get('count')
+            if not _is_int(count) or count < 0:
+                return None
+            triangles += count // 3
+    return {'triangles': triangles, 'draw_calls': draw_calls}
+
+
 # Formato que cada papel promete (package_world emite assim): renomear
 # surfaces.json para .JSON/.bin nao pode pular a conferencia do dado.
 ASSET_FORMATS = {'surfaces': 'json', 'foundation': 'json', 'roads': 'json',
@@ -142,6 +239,7 @@ def validate_release(manifest, public_root, production_bytes=None,
 
     seen_ids, seen_urls = {}, {}
     checked = {}
+    glb_measured = {}
 
     def check_entry(kind, key, entry, formato=None):
         label = f'{kind}:{key}'
@@ -202,12 +300,12 @@ def validate_release(manifest, public_root, production_bytes=None,
                 err(f'{label}: JSON invalido ({exc})')
                 return None
         if url.lower().endswith('.glb'):
-            if len(payload) < 20:
-                err(f'{label}: GLB curto demais')
-                return None
-            magic, version, declared = struct.unpack_from('<III', payload)
-            if magic != 0x46546C67 or version != 2 or declared != len(payload):
-                err(f'{label}: cabecalho GLB invalido')
+            measured = _glb_stats(payload)
+            if measured is None:
+                err(f'{label}: GLB ilegivel (cabecalho, chunk JSON ou '
+                    'primitivas/accessors invalidos)')
+            else:
+                glb_measured[url] = measured
             return None
         warn(f'{label}: extensao nao conferida alem de bytes/sha')
         return None
@@ -248,6 +346,19 @@ def validate_release(manifest, public_root, production_bytes=None,
                 and budget['ok'] is not (not expected_over):
             err(f'{label}: budget.ok inconsistente com os limites')
         return expected_over
+
+    def check_glb_stats(label, entry):
+        """Stats declarados têm de ser os medidos no GLB em disco."""
+        measured = glb_measured.get(entry.get('url'))
+        if measured is None:
+            return  # ausência/ilegível já reprovou em check_entry
+        stats = _obj(entry.get('stats'))
+        for field in ('triangles', 'draw_calls'):
+            declared = stats.get(field)
+            if _is_int(declared) and declared != measured[field]:
+                err(f'{label}: stats.{field} declarado={declared} '
+                    f'GLB={measured[field]} (orcamento se mede no '
+                    'arquivo, nao se declara no manifesto)')
 
     parsed = {}
     for key in sorted(assets):
@@ -292,6 +403,7 @@ def validate_release(manifest, public_root, production_bytes=None,
         if role in KNOWN_ROLES - RESIDENT_ROLES and always is not False:
             err(f'sector:{key}: papel streamavel {role} marcado always_loaded')
         stats = _obj(sector.get('stats'))
+        check_glb_stats(f'sector:{key}', sector)
         if check_budget(f'sector:{key}', sector, role):
             over_budget.append(key)
         total_bytes += _int_or_zero(sector.get('bytes'))
@@ -368,6 +480,7 @@ def validate_release(manifest, public_root, production_bytes=None,
             if sector.get('always_loaded') is not False:
                 err(f'authored-sector:{key}: candidata opt-in nao pode ser '
                     'always_loaded')
+            check_glb_stats(f'authored-sector:{key}', sector)
             if check_budget(f'authored-sector:{key}', sector,
                             'authored-streets-cell'):
                 authored_over.append(key)

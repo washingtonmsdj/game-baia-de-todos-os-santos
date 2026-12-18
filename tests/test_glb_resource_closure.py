@@ -99,6 +99,31 @@ class GLBResourceClosureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Índice glTF inválido"):
             prune_render_resources(source, target)
 
+    def test_mesh_primitive_and_sampler_extensions_preserve_tables(self):
+        # Extensão fora de material/textura/imagem também pode referenciar
+        # recurso por índice: KHR_materials_variants mapeia material na
+        # primitiva e extensão de malha/sampler é desconhecida. Podar
+        # deixava o índice pendente (material/imagem 1 com tabela de 1).
+        for mutate in (
+                lambda s: s["meshes"][0]["primitives"][0].update(
+                    extensions={"KHR_materials_variants": {"mappings": [
+                        {"material": 1, "variants": [0]}]}}),
+                lambda s: s["meshes"][0].update(
+                    extensions={"VENDOR_example": {"material": 1}}),
+                lambda s: s["samplers"][0].update(
+                    extensions={"VENDOR_example": {"image": 1}})):
+            source = fixture()
+            mutate(source)
+            target = {"meshes": copy.deepcopy(source["meshes"][:1]),
+                      **{key: copy.deepcopy(source[key])
+                         for key in ("materials", "textures", "images",
+                                     "samplers")}}
+            self.assertFalse(prune_render_resources(source, target))
+            for key in ("materials", "textures", "images", "samplers"):
+                self.assertEqual(source[key], target[key], key)
+            self.assertEqual(
+                0, target["meshes"][0]["primitives"][0]["material"])
+
     def test_texture_extension_is_not_reindexed(self):
         source = fixture()
         source["textures"][0]["extensions"] = {"KHR_texture_basisu": {"source": 1}}

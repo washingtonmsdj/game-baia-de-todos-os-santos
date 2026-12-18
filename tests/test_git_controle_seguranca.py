@@ -8,8 +8,27 @@ lia o conteúdo: apagar `.env`/`*.pem` do ignore, acrescentar
 versionável e `.blend`/`.glb`/`.bin` saíam do LFS para o Git comum
 (sonda 18/12, conferida com `git check-ignore`/`check-attr`).
 Mudar estes arquivos exige atualizar este contrato no mesmo ciclo.
+
+Sonda seguinte (18/12): o contrato só lia os três arquivos
+declarados — um `.gitignore` aninhado novo (ex.: `sub/.gitignore`
+com `!.env`) des-ignora o segredo na subárvore e um
+`.gitattributes` aninhado (`*.glb -filter -text`) desliga o LFS
+nela, sem disparar a CI (fora dos `paths:`) nem reprovar teste
+nenhum. Arquivo de controle fora dos declarados reprova nomeado;
+criar um legítimo exige declará-lo aqui e nos `paths:` no mesmo
+ciclo.
+
+Sonda seguinte (18/12): os declarados atrás de symlink passavam —
+o teste lê através do link e aprova o corpo declarado, mas o Git
+não segue symlink em `.gitignore`/`.gitattributes` (conferido com
+`git check-ignore`/`check-attr`: `.env` não ignorado, `filter`
+unspecified). Declarado tem de ser arquivo regular, sem componente
+symlink no caminho (diretório-pai linkado idem: a árvore do Git
+guarda o link, não o arquivo dentro dele).
 """
 
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +36,13 @@ RAIZ = Path(__file__).resolve().parents[1]
 GITIGNORE = RAIZ / ".gitignore"
 GITIGNORE_LAB = RAIZ / "prototypes" / "threejs-water-lab" / ".gitignore"
 GITATTRIBUTES = RAIZ / ".gitattributes"
+
+# Únicos arquivos de controle do Git declarados (caminho relativo).
+ARQUIVOS_CONTROLE_DECLARADOS = {
+    ".gitignore",
+    "prototypes/threejs-water-lab/.gitignore",
+    ".gitattributes",
+}
 
 # Padrões de segredo declarados na seção nº 16 do .gitignore raiz.
 # Forma exata importa: `/.env` só cobre a raiz, `# .env` é comentário
@@ -117,6 +143,69 @@ def violacoes_gitattributes(texto):
     return violacoes
 
 
+def violacoes_arquivos_controle_extras(raiz):
+    """`.gitignore`/`.gitattributes` fora dos declarados reprova.
+
+    O Git aplica o arquivo aninhado sobre a subárvore dele com
+    precedência sobre o da raiz: negação/`-filter` lá dentro
+    desfaz o contrato sem tocar nos arquivos declarados.
+    `node_modules`/`.git` ficam fora (não são versionados).
+    """
+    violacoes = []
+    for diretorio, subdiretorios, arquivos in os.walk(raiz):
+        subdiretorios[:] = [
+            nome for nome in subdiretorios
+            if nome not in (".git", "node_modules")
+        ]
+        for nome in arquivos:
+            if nome not in (".gitignore", ".gitattributes"):
+                continue
+            relativo = (
+                Path(diretorio, nome).relative_to(raiz).as_posix()
+            )
+            if relativo not in ARQUIVOS_CONTROLE_DECLARADOS:
+                violacoes.append(
+                    f"arquivo de controle fora do contrato: {relativo} "
+                    "(aninhado des-ignora segredo/desliga LFS na "
+                    "subárvore; declarar aqui e nos paths: da CI)"
+                )
+    return sorted(violacoes)
+
+
+def violacoes_arquivos_controle_declarados(raiz):
+    """Declarado atrás de symlink reprova: o Git não o lê.
+
+    O teste leria através do link e aprovaria o corpo declarado,
+    mas `git check-ignore`/`check-attr` ignoram `.gitignore`/
+    `.gitattributes` linkados — segredo versionável e LFS desligado
+    com o contrato verde. Componente-pai symlink idem (a árvore
+    guarda o link, não o arquivo dentro dele). Ausente/não-regular
+    também reprova nomeado, em vez de estourar na leitura do corpo.
+    """
+    violacoes = []
+    for relativo in sorted(ARQUIVOS_CONTROLE_DECLARADOS):
+        atual = Path(raiz)
+        percorrido = []
+        problema = None
+        for parte in Path(relativo).parts:
+            atual = atual / parte
+            percorrido.append(parte)
+            if atual.is_symlink():
+                problema = (
+                    f"componente symlink: {'/'.join(percorrido)}"
+                )
+                break
+        if problema is None and not atual.is_file():
+            problema = "ausente ou não é arquivo regular"
+        if problema is not None:
+            violacoes.append(
+                f"arquivo de controle declarado ilegível p/ o Git: "
+                f"{relativo} ({problema}; o Git não segue symlink "
+                "em .gitignore/.gitattributes)"
+            )
+    return violacoes
+
+
 class TestGitControleSeguranca(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -133,6 +222,90 @@ class TestGitControleSeguranca(unittest.TestCase):
         )
         self.assertEqual(violacoes_gitignore_lab(self.gitignore_lab), [])
         self.assertEqual(violacoes_gitattributes(self.gitattributes), [])
+        self.assertEqual(violacoes_arquivos_controle_extras(RAIZ), [])
+        self.assertEqual(
+            violacoes_arquivos_controle_declarados(RAIZ), [])
+
+    def test_arquivo_controle_aninhado_reprova(self):
+        # Regressão da sonda: aninhado novo passava verde e o Git
+        # des-ignorava `sub/.env` / desligava o LFS de `sub/*.glb`.
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            for relativo in ARQUIVOS_CONTROLE_DECLARADOS:
+                caminho = raiz / relativo
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text("", encoding="utf-8")
+            self.assertEqual(violacoes_arquivos_controle_extras(raiz), [])
+            (raiz / "sub").mkdir()
+            (raiz / "sub" / ".gitignore").write_text(
+                "!.env\n", encoding="utf-8")
+            (raiz / "sub" / ".gitattributes").write_text(
+                "*.glb -filter -text\n", encoding="utf-8")
+            # node_modules não é versionado: fora da régua.
+            pacote = raiz / "node_modules" / "pacote"
+            pacote.mkdir(parents=True)
+            (pacote / ".gitignore").write_text("!.env\n", encoding="utf-8")
+            violacoes = violacoes_arquivos_controle_extras(raiz)
+            self.assertEqual(len(violacoes), 2, violacoes)
+            self.assertTrue(any("sub/.gitignore" in v for v in violacoes))
+            self.assertTrue(
+                any("sub/.gitattributes" in v for v in violacoes))
+
+    def test_declarado_atras_de_symlink_reprova(self):
+        # Regressão da sonda: corpo declarado atrás de symlink
+        # aprovava lendo através do link, mas o Git não segue o
+        # link — `.env` versionável e LFS desligado, gate verde.
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            for relativo in ARQUIVOS_CONTROLE_DECLARADOS:
+                caminho = raiz / relativo
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text("", encoding="utf-8")
+            self.assertEqual(
+                violacoes_arquivos_controle_declarados(raiz), [])
+            (raiz / "real-ignore").write_text(
+                self.gitignore, encoding="utf-8")
+            (raiz / ".gitignore").unlink()
+            try:
+                (raiz / ".gitignore").symlink_to(raiz / "real-ignore")
+            except OSError:
+                self.skipTest("sem permissão para criar symlink")
+            # Lendo através do link o corpo é o declarado...
+            self.assertEqual(
+                violacoes_gitignore(
+                    (raiz / ".gitignore").read_text(encoding="utf-8"),
+                    negacoes_vigentes=NEGACOES_VIGENTES,
+                ),
+                [],
+            )
+            # ...mas o arquivo em si reprova nomeado.
+            violacoes = violacoes_arquivos_controle_declarados(raiz)
+            self.assertEqual(len(violacoes), 1, violacoes)
+            self.assertIn(".gitignore", violacoes[0])
+            # Diretório-pai linkado idem: o .gitignore do lab atrás
+            # de prototypes/threejs-water-lab symlink reprova.
+            (raiz / ".gitignore").unlink()
+            (raiz / ".gitignore").write_text("", encoding="utf-8")
+            lab_real = raiz / "lab-real"
+            lab_real.mkdir()
+            (lab_real / ".gitignore").write_text("", encoding="utf-8")
+            lab = raiz / "prototypes" / "threejs-water-lab"
+            (lab / ".gitignore").unlink()
+            lab.rmdir()
+            lab.symlink_to(lab_real, target_is_directory=True)
+            violacoes = violacoes_arquivos_controle_declarados(raiz)
+            self.assertEqual(len(violacoes), 1, violacoes)
+            self.assertIn(
+                "prototypes/threejs-water-lab/.gitignore",
+                violacoes[0],
+            )
+            # Ausente também reprova nomeado, sem estourar.
+            (raiz / ".gitattributes").unlink()
+            violacoes = violacoes_arquivos_controle_declarados(raiz)
+            self.assertTrue(
+                any(".gitattributes" in v for v in violacoes),
+                violacoes,
+            )
 
     def test_afrouxar_ignore_de_segredo_reprova(self):
         afrouxamentos = {

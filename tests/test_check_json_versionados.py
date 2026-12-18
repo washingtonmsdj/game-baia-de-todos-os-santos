@@ -80,6 +80,67 @@ class TestCheckJsonVersionados(unittest.TestCase):
             self.assertEqual(len(erros), 2)
             self.assertEqual(main(["--root", str(root)]), 1)
 
+    def test_invalido_staged_com_worktree_corrigido_reprova(self):
+        # O gate lia só o disco: duplicada staged + worktree
+        # corrigido/apagado sem stage saía OK e o commit levava o
+        # inválido (sonda 18/12). Vale índice ∪ worktree, como o
+        # gate de tamanho; contagem segue por arquivo.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _repo(tmp)
+            _gravar(root, "ok.json", '{"a": 1}\n')
+            _gravar(root, "dup.json",
+                    '{"approved": false, "approved": true}\n')
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            _gravar(root, "dup.json", '{"approved": false}\n')
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual(conferidos, 1)
+            self.assertEqual(len(erros), 1)
+            self.assertIn("dup.json (índice)", erros[0])
+            self.assertEqual(main(["--root", str(root)]), 1)
+            (root / "dup.json").unlink()  # apaga só o worktree
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual((conferidos, len(erros)), (1, 1))
+            self.assertIn("dup.json (índice)", erros[0])
+            # Stage da correção fecha os dois lados: verde de verdade.
+            _gravar(root, "dup.json", '{"approved": false}\n')
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual((erros, conferidos), ([], 2))
+            self.assertEqual(main(["--root", str(root)]), 0)
+
+    def test_symlink_json_reprova_staged_worktree_e_apagado(self):
+        # Sonda 18/12: o gate lia através do link e o alvo válido
+        # passava verde, mas o blob versionado é o caminho-alvo
+        # (texto, não JSON); com o worktree apagado, o symlink
+        # staged sumia do gate.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _repo(tmp)
+            _gravar(root, "ok.json", '{"a": 1}\n')
+            _gravar(root, "alvo.txt", '{"approved": true}\n')
+            (root / "link.json").symlink_to("alvo.txt")
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual(conferidos, 1)
+            self.assertEqual(len(erros), 1)
+            self.assertIn("link.json (índice): symlink", erros[0])
+            self.assertEqual(main(["--root", str(root)]), 1)
+            (root / "link.json").unlink()  # staged segue reprovando
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual((conferidos, len(erros)), (1, 1))
+            self.assertIn("link.json (índice): symlink", erros[0])
+            # Arquivo regular staged trocado por symlink sem stage:
+            # é o próximo commit, reprova pelo worktree.
+            _gravar(root, "link.json", '{"approved": false}\n')
+            subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual((erros, conferidos), ([], 2))
+            (root / "link.json").unlink()
+            (root / "link.json").symlink_to("alvo.txt")
+            erros, conferidos, _ = avaliar(root, coletar(root))
+            self.assertEqual(conferidos, 1)
+            self.assertEqual(len(erros), 1)
+            self.assertIn("link.json: symlink", erros[0])
+
     def test_ponteiro_malformado_e_inventario_vazio_reprovam(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = _repo(tmp)

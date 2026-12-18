@@ -2,7 +2,7 @@
 """Aplica schemas/*.json aos documentos de world/ e valida sintaxe de
 public/**/*.json (D6). Stdlib apenas: subconjunto de JSON Schema usado
 pelos schemas do repo (type/required/properties/items/enum/const/
-pattern/minimum/maximum/exclusive*/minLength/uniqueItems/
+pattern/minimum/maximum/exclusive*/minLength/minItems/maxItems/uniqueItems/
 additionalProperties/$ref local/$defs). Keyword desconhecida reprova
 (fail-closed: schema novo não vira contrato decorativo).
 
@@ -34,7 +34,8 @@ CONTRATOS = {
 SUPORTADAS = {"$schema", "$id", "$defs", "$ref", "title", "description",
               "type", "required", "properties", "items", "enum", "const",
               "pattern", "minimum", "maximum", "exclusiveMinimum",
-              "exclusiveMaximum", "minLength", "uniqueItems",
+              "exclusiveMaximum", "minLength", "minItems", "maxItems",
+              "uniqueItems",
               "additionalProperties", "notes", "format"}
 TIPOS = {"object": dict, "array": list, "string": str, "boolean": bool,
          "number": (int, float), "integer": int, "null": type(None)}
@@ -78,23 +79,61 @@ def _chave_unica(valor):
     return (type(valor).__name__, valor)
 
 
+# \s do ECMA-262: WhiteSpace + LineTerminator (inclui NBSP e U+FEFF,
+# exclui \x1c-\x1f/\x85 que o \s Unicode do Python aceita).
+_ESPACO_ECMA = r"\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_CLASSES_ECMA = {
+    "d": ("[0-9]", "0-9"),
+    "D": ("[^0-9]", None),
+    "w": ("[A-Za-z0-9_]", "A-Za-z0-9_"),
+    "W": ("[^A-Za-z0-9_]", None),
+    "s": (f"[{_ESPACO_ECMA}]", _ESPACO_ECMA),
+    "S": (f"[^{_ESPACO_ECMA}]", None),
+}
+
+
 def _padrao_ecma(padrao):
-    """pattern de JSON Schema é regex ECMA-262: sem flag multiline, o
-    ``$`` casa só no fim do texto. O ``$`` do Python também casa antes
-    de um ``\\n`` final, então ``^[0-9a-f]{64}$`` aprovava sha256 com
-    quebra de linha no fim (idem area_id/location_id/.blend) — valor
-    que nenhuma comparação exata rio abaixo reconhece (sonda 17/12).
-    Traduz ``$``-âncora (fora de classe, não escapado) para ``\\Z``;
-    ``\\$`` e ``[$]`` literais ficam intactos."""
+    """pattern de JSON Schema é regex ECMA-262, sem flags. Traduz as
+    divergências do ``re`` do Python que aprovavam valor fora do
+    contrato (sondas 17-18/12):
+
+    - ``$`` do Python casa antes de ``\\n`` final; o ECMA só no fim do
+      texto (sha256/area_id/.blend com quebra passavam) -> ``\\Z``;
+    - ``.`` do Python casa ``\\r``/U+2028/U+2029; o ECMA exclui todo
+      terminador de linha (``blender/a\\rb.blend`` passava);
+    - ``\\d``/``\\w`` do Python são Unicode (dígito arábico, ``café``);
+      os do ECMA são ASCII -> classes explícitas (``\\b`` idem, via
+      ``re.ASCII`` na busca);
+    - flag/grupo só do Python (``(?i)``, ``(?m)``, ``(?s)``, ``(?x)``,
+      ``(?P<nome>)``, âncoras ``\\A``/``\\Z``) é erro de sintaxe no
+      ECMA: reprova como pattern inválido em vez de afrouxar o gate
+      (``(?m)^[a-z]+$`` aprovava ``"DEF\\nabc"``).
+
+    ``\\$``, ``[$]`` e ``[.]`` literais ficam intactos."""
     saida = []
     em_classe = False
     i = 0
     while i < len(padrao):
         c = padrao[i]
         if c == "\\" and i + 1 < len(padrao):
-            saida.append(padrao[i:i + 2])
+            esc = padrao[i + 1]
+            if esc in _CLASSES_ECMA:
+                fora, dentro = _CLASSES_ECMA[esc]
+                if em_classe and dentro is None:
+                    raise re.error(
+                        f"\\{esc} em classe sem equivalente ECMA simples")
+                saida.append(dentro if em_classe else fora)
+            elif esc in "AZ" and not em_classe:
+                raise re.error(f"\\{esc} não é âncora ECMA")
+            else:
+                saida.append(padrao[i:i + 2])
             i += 2
             continue
+        if c == "(" and not em_classe and padrao[i + 1:i + 2] == "?":
+            if padrao[i + 2:i + 3] not in (":", "=", "!") and not (
+                    padrao[i + 2:i + 3] == "<"
+                    and padrao[i + 3:i + 4] in ("=", "!")):
+                raise re.error("grupo/flag (?...) não é ECMA sem flags")
         if c == "[" and not em_classe:
             em_classe = True
             saida.append(c)
@@ -111,6 +150,8 @@ def _padrao_ecma(padrao):
             em_classe = False
         if c == "$" and not em_classe:
             saida.append(r"\Z")
+        elif c == "." and not em_classe:
+            saida.append(r"[^\n\r\u2028\u2029]")
         else:
             saida.append(c)
         i += 1
@@ -180,7 +221,9 @@ def validar(inst, schema, raiz_schema, trilha, erros, _cadeia_refs=()):
                 erros.append(f"{trilha}: pattern não é texto")
             else:
                 try:
-                    casa = re.search(_padrao_ecma(padrao), inst) is not None
+                    # re.ASCII: \b/\B do ECMA são ASCII, como \d/\w.
+                    casa = re.search(
+                        _padrao_ecma(padrao), inst, re.ASCII) is not None
                 except re.error as e:
                     erros.append(f"{trilha}: pattern inválido /{padrao}/: {e}")
                     casa = True
@@ -190,7 +233,9 @@ def validar(inst, schema, raiz_schema, trilha, erros, _cadeia_refs=()):
             # Data de calendário real no formato exato: int() aceita
             # "2_26", "+026" e "2026-1-011" como data (sonda 17/12).
             try:
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", inst):
+                # [0-9], não \d: o \d Unicode + int() aceitavam data
+                # em dígito arábico como AAAA-MM-DD (sonda 18/12).
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", inst):
                     raise ValueError
                 ano, mes, dia = (int(x) for x in inst.split("-"))
                 date(ano, mes, dia)
@@ -246,6 +291,21 @@ def validar(inst, schema, raiz_schema, trilha, erros, _cadeia_refs=()):
             if chave in inst:
                 validar(inst[chave], sub, raiz_schema, f"{trilha}/{chave}", erros)
     if isinstance(inst, list):
+        # minItems entrou no schema real (required_views) sem suporte
+        # aqui: o gate reprovava 20x "keyword não suportada" em todo
+        # location válido — vermelho permanente mascarando violação
+        # de verdade (sonda 18/12). Mesma régua do minLength.
+        for chave, viola in (("minItems", lambda n, lim: n < lim),
+                             ("maxItems", lambda n, lim: n > lim)):
+            if chave in schema:
+                limite = schema[chave]
+                if (not isinstance(limite, int)
+                        or isinstance(limite, bool) or limite < 0):
+                    erros.append(f"{trilha}: {chave} inválido {limite!r}")
+                elif viola(len(inst), limite):
+                    erros.append(
+                        f"{trilha}: {len(inst)} item(ns) viola "
+                        f"{chave}={limite}")
         if "uniqueItems" in schema:
             if not isinstance(schema["uniqueItems"], bool):
                 erros.append(f"{trilha}: uniqueItems deve ser booleano")

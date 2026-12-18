@@ -41,6 +41,7 @@ class LoadContractTest(unittest.TestCase):
         data = self.carregar()
         self.assertEqual(data['runtime']['streaming']['cell_m'], 256)
         self.assertEqual(data['runtime']['render']['max_fps'], 30)
+        self.assertEqual(data['runtime']['render']['max_pixel_ratio'], 1.25)
 
     def test_max_fps_absurdo_reprova_nomeado(self):
         for valor in (float('nan'), float('inf'), '30', True, 0, -1, 1e308):
@@ -48,6 +49,41 @@ class LoadContractTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.carregar(lambda d, v=valor:
                                   d['runtime']['render'].__setitem__('max_fps', v))
+
+    def test_max_pixel_ratio_absurdo_reprova_nomeado(self):
+        # Vai direto ao setPixelRatio: texto/ausente vira NaN, absurdo
+        # anula o teto. Teto 4 espelha TETO_PIXEL_RATIO_MAX do runtime.
+        for valor in (float('nan'), float('inf'), '1.25', True, 0, -1,
+                      4.5, 9999, 1e308, None):
+            with self.subTest(valor=valor):
+                with self.assertRaises(ValueError):
+                    self.carregar(lambda d, v=valor: d['runtime']['render']
+                                  .__setitem__('max_pixel_ratio', v))
+        with self.assertRaises(ValueError):
+            self.carregar(lambda d: d['runtime']['render']
+                          .pop('max_pixel_ratio'))
+        data = self.carregar(lambda d: d['runtime']['render']
+                             .__setitem__('max_pixel_ratio', 4))
+        self.assertEqual(data['runtime']['render']['max_pixel_ratio'], 4)
+
+    def test_public_root_fora_da_pasta_servida_reprova_nomeado(self):
+        # package_world grava release + world/runtime.json sob
+        # public_root e valida contra a mesma pasta: '.'/'docs' gerava
+        # pacote verde fora da raiz que o Vite serve, invisível ao boot.
+        for valor in (None, '', '.', 'docs', 'README.md',
+                      'prototypes/threejs-water-lab',
+                      '../fora', '/tmp/public'):
+            with self.subTest(valor=valor):
+                with self.assertRaisesRegex(ValueError, 'public_root'):
+                    self.carregar(lambda d, v=valor: d['runtime']
+                                  .__setitem__('public_root', v))
+        with self.assertRaisesRegex(ValueError, 'public_root'):
+            self.carregar(lambda d: d['runtime'].pop('public_root'))
+        # Forma normalizada do mesmo caminho segue aceita exata.
+        data = self.carregar(lambda d: d['runtime'].__setitem__(
+            'public_root', './prototypes/threejs-water-lab/public/'))
+        self.assertEqual(data['runtime']['public_root'],
+                         './prototypes/threejs-water-lab/public/')
 
     def test_streaming_absurdo_reprova_nomeado(self):
         casos = [

@@ -11,10 +11,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "docs"))
 from check_docs import (  # noqa: E402
-    alvos_do_indice, arquivos_markdown, caminho_local_link,
+    alvos_do_indice, ancoras_markdown, arquivos_codigo_parametros,
+    arquivos_markdown, caminho_local_link,
+    contagem_scripts_declarada, fragmento_link,
     destino_link_local,
     extrair_flags_documentadas, extrair_links, extrair_parametros,
-    extrair_revisoes, flags_fantasma, revisoes_conhecidas_catalogo,
+    extrair_revisoes, flags_fantasma, frases_proibidas,
+    parametros_tabela_readme,
+    revisoes_conhecidas_catalogo,
     revisoes_fora_do_catalogo,
     scripts_mencionados, scripts_no_disco)
 
@@ -683,6 +687,76 @@ class TestExtrairParametros(unittest.TestCase):
              "audio", "hora", "clima", "vida", "ceu", "ibl",
              "tonemap"})
 
+    def test_objeto_from_entries_conta(self):
+        # `Object.fromEntries(receptor)` lê parâmetro sem
+        # `get`/`has`: desestruturar ou acessar a propriedade
+        # escapava da tabela e da régua de flag fantasma.
+        # Receptor desconhecido, membro do protótipo, escrita,
+        # variável reatribuída e retorno de chamada não inventam.
+        codigo = (
+            "const {ruas, costa} = Object.fromEntries("
+            "new URLSearchParams(location.search));"
+            "const {water: w, 'menu-watchdog': m, ...resto} = "
+            "Object.fromEntries(params);"
+            "const o = Object.fromEntries(params.entries());"
+            "o.traffic; o['vehicle']; o?.npc;"
+            "const {audio} = o;"
+            "Object.fromEntries(params).hora;"
+            "(Object.fromEntries(params)).clima;"
+            "const {vida} = Object.fromEntries(url.searchParams);"
+            "const q = params;"
+            "const {ceu} = Object.fromEntries(q);"
+            "const caixa = {q: params};"
+            "const {sombra} = Object.fromEntries(caixa.q);"
+            "const {ibl} = window.Object.fromEntries(params);"
+            "const {tonemap} = Object['fromEntries'](params);"
+            "const {fantasma} = Object.fromEntries(outro);"
+            "const p = Object.fromEntries(outro); p.fantasma2;"
+            "const r = Object.fromEntries("
+            "chaves.map(k => [k, params.get(k)])); r.fantasma3;"
+            "o.toString; o.constructor; o.fantasma4 = '1';"
+            "let s = Object.fromEntries(params); s = {}; s.fantasma5;"
+            "// const {fantasma6} = Object.fromEntries(params)\n"
+            "foo(Object.fromEntries(params)).fantasma7")
+        self.assertEqual(
+            extrair_parametros(codigo),
+            {"ruas", "costa", "water", "menu-watchdog", "traffic",
+             "vehicle", "npc", "audio", "hora", "clima", "vida",
+             "ceu", "sombra", "ibl", "tonemap"})
+
+    def test_mapa_de_parametros_conta(self):
+        # `new Map(receptor)` lê parâmetro sem o receptor
+        # original: direto ou em variável escapava da tabela e
+        # da régua de flag fantasma, igual ao fromEntries.
+        # Receptor desconhecido, retorno de chamada, variável
+        # reatribuída, `Map` sombreado e `getAll` (Map não tem)
+        # não inventam leitura.
+        codigo = (
+            "const o = new Map(params); o.get('ruas');"
+            "const p = new Map(params.entries()); p.has('costa');"
+            "new Map(params).get('water');"
+            "(new Map(params)).get('traffic');"
+            "new Map(new URLSearchParams(location.search))"
+            ".get('vehicle');"
+            "const q = new Map(url.searchParams); q?.get?.('npc');"
+            "const r = new window.Map(params); r.get('audio');"
+            "const s = new Map(outro); s.get('fantasma');"
+            "new Map(outro).get('fantasma2');"
+            "foo(new Map(params)).get('fantasma3');"
+            "let t = new Map(params); t = {}; t.get('fantasma4');"
+            "o.getAll('fantasma5');"
+            "// new Map(params).get('fantasma6')\n")
+        self.assertEqual(
+            extrair_parametros(codigo),
+            {"ruas", "costa", "water", "traffic", "vehicle",
+             "npc", "audio"})
+        self.assertEqual(
+            extrair_parametros(
+                "const Map = class {}; "
+                "const o = new Map(params); o.get('fantasma'); "
+                "const p = new window.Map(params); p.get('ruas')"),
+            {"ruas"})
+
 
 class TestFlagsDocumentadas(unittest.TestCase):
     def test_url_canonica_local_conta(self):
@@ -838,6 +912,77 @@ class TestFlagsDocumentadas(unittest.TestCase):
                 "[x](docs/A&#63;fantasma=1) "
                 "[y](https&#58;//exemplo.com/?q=1)"),
             set())
+        # Letra/hífen do nome em entidade é o caractere
+        # renderizado igual ao separador: `?fant&#97;sma=1`
+        # escapava inteiro e a URL local sem `=` capturava só
+        # `fant`. Externa com nome em entidade segue fora.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "?fant&#97;sma=1 e ?fantasma&#45;x=1 e "
+                "http://localhost:5173/?costa&#95;alta e "
+                "https://exemplo.com/?fant&#97;sma=1"),
+            {"fantasma", "fantasma-x", "costa_alta"})
+        # Formatação invisível (literal, entidade ou
+        # percent-encoded) renderiza a flag que se lê:
+        # `?fant\u200basma=1` escapava do fantasma inteiro.
+        # Externa com invisível segue externa.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "`?fant\u200basma=1` e ?outra&#8203;=1 e "
+                "?ter%E2%80%8Bceira=1 e "
+                "http://local\u200bhost:5173/?costa e "
+                "https://exemplo.com/?externa\u200b=1"),
+            {"fantasma", "outra", "terceira", "costa"})
+
+    def test_nome_de_flag_percent_encoded_conta_decodificado(self):
+        # Percent-encoding é como o URLSearchParams lê o nome:
+        # `?fant%61sma=1` é a flag `fantasma`, mas escapava do
+        # fantasma (encadeada, capturava só `fant`). Separador
+        # codificado é dado e não separa; externa e percent
+        # inválido seguem fora.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "?fant%61sma=1 e ?fantasma%2Dx=1 e "
+                "http://localhost:5173/?costa%5Falta e "
+                "[j](?agua%3D1) e ?ruas=1&ceu%2Dalta e "
+                "?hora%5Falta&ruas=1 e ?se%C3%A7ao=1"),
+            {"fantasma", "fantasma-x", "costa_alta", "ruas",
+             "ceu-alta", "hora_alta", "se\u00e7ao"})
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "https://exemplo.com/?fant%61sma=1 e "
+                "?fant%ZZsma=1 e ?ruas%26fantasma=1 e "
+                "[x](docs/A%3Ffantasma=1) e ?fantasma%20alta=1"),
+            set())
+
+    def test_flag_partida_por_formatacao_inline_conta_renderizada(self):
+        # Formatação inline partida no meio do nome renderiza a
+        # flag inteira (`?fant**asma**=1` lê `?fantasma=1`), mas a
+        # extração crua não via flag nenhuma e o fantasma escapava
+        # — mesma régua do nome partido na tabela de parâmetros.
+        # Host local partido idem, e encadeada sem `=` também.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "?fant**asma**=1 e ?outra`x`=1 e "
+                "?ter<em>ceira</em>=1 e ?quar[ta](guia.md)=1 e "
+                "[?quin**ta**=1](guia.md) e "
+                "http://local**host**:5173/?costa e "
+                "?sexta**x**&ruas=1"),
+            {"fantasma", "outrax", "terceira", "quarta", "quinta",
+             "costa", "sextax", "ruas"})
+        # Marcador em código (inline/cercado/indentado), destino,
+        # href, definição de referência e externa é literal: não
+        # cola as metades nem inventa flag. Escape idem, e
+        # underscore intra-palavra é nome, não ênfase.
+        self.assertEqual(
+            extrair_flags_documentadas(
+                "`?fant**asma**=1` e [jogar](?outra**x**=1) e "
+                '<a href="?ter**ceira**=1">a</a> e '
+                "https://exemplo.com/?quar**ta**=1 e "
+                r"?quin\*\*ta=1" " e ?sexta_asma_=1\n"
+                "```\n?setima**x**=1\n```\n"
+                "[ref]: /?oitava**x**=1\n\n[x][ref]"),
+            {"sexta_asma_"})
 
     def test_flag_em_comentario_html_nao_conta(self):
         # Comentário não renderiza: URL antiga comentada inventava
@@ -870,6 +1015,152 @@ class TestFlagsDocumentadas(unittest.TestCase):
         documentadas = {"ruas", "predios", "bench", "inventada"}
         self.assertEqual(flags_fantasma(documentadas, {"ruas"}),
                          {"inventada"})
+
+    def test_tabela_readme_sem_verdade_duplicada(self):
+        # O conjunto escondia a linha duplicada: `ruas` com padrão
+        # contraditório nas duas linhas passava verde, e um segundo
+        # bloco marcado inteiro nem era enxergado.
+        bloco = ("<!-- params:inicio -->\n"
+                 "| `ruas` | padrão desligado | x |\n"
+                 "| `hora` | 0-24 | y |\n"
+                 "<!-- params:fim -->\n")
+        self.assertEqual(parametros_tabela_readme(bloco),
+                         ({"ruas", "hora"}, []))
+        duplicada = bloco.replace(
+            "| `hora`", "| `ruas` | padrão LIGADO | z |\n| `hora`")
+        tabela, erros = parametros_tabela_readme(duplicada)
+        self.assertEqual(tabela, {"ruas", "hora"})
+        self.assertEqual(len(erros), 1)
+        self.assertIn("duplicada", erros[0])
+        self.assertIn("ruas", erros[0])
+        tabela, erros = parametros_tabela_readme(bloco + bloco)
+        self.assertEqual(tabela, {"ruas", "hora"})
+        self.assertTrue(any("exatamente um bloco" in e for e in erros))
+        self.assertTrue(any("duplicada" in e for e in erros))
+        tabela, erros = parametros_tabela_readme("sem marcadores")
+        self.assertEqual(tabela, set())
+        self.assertEqual(len(erros), 1)
+        # Espaçamento de tabela que o Markdown renderiza igual
+        # (pipes colados/espaçados, tab, indentação até 3) é a
+        # mesma linha: a duplicada nessas formas escapava da
+        # régua, que exigia o espaçamento exato. Indentação de 4
+        # é bloco de código e não inventa linha.
+        for forma in ("|  `ruas` | padrão LIGADO | z |\n",
+                      "|`ruas`| padrão LIGADO | z |\n",
+                      "  | `ruas` | padrão LIGADO | z |\n",
+                      "|\t`ruas`\t| padrão LIGADO | z |\n",
+                      # Pipe inicial opcional no GFM e linha em
+                      # blockquote/item de lista renderizam a
+                      # mesma linha duplicada.
+                      "`ruas` | padrão LIGADO | z |\n",
+                      "> | `ruas` | padrão LIGADO | z |\n",
+                      "> `ruas` | padrão LIGADO | z |\n",
+                      "- | `ruas` | padrão LIGADO | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", forma + "| `hora`"))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        tabela, erros = parametros_tabela_readme(bloco.replace(
+            "| `hora`",
+            "    | `ruas` | exemplo em código | z |\n| `hora`"))
+        self.assertEqual((tabela, erros), ({"ruas", "hora"}, []))
+        # Primeira célula sem crase ou com outra formatação
+        # inline renderiza o mesmo nome: a duplicada nessas
+        # formas escapava da leitura, que só aceitava crase
+        # simples colada. Cabeçalho/separador não são parâmetro.
+        for forma in ("| ruas | padrão LIGADO | z |\n",
+                      "| **ruas** | padrão LIGADO | z |\n",
+                      "| *ruas* | padrão LIGADO | z |\n",
+                      "| [ruas](x) | padrão LIGADO | z |\n",
+                      "| <code>ruas</code> | padrão LIGADO | z |\n",
+                      "| ``ruas`` | padrão LIGADO | z |\n",
+                      "| ` ruas ` | padrão LIGADO | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", forma + "| `hora`"))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        # Entidade HTML na primeira célula renderiza o mesmo
+        # nome (`ru&#97;s` é `ruas` para o leitor): a duplicada
+        # nessas formas escapava da leitura do nome cru. Dentro
+        # de crase a entidade é literal e não inventa duplicada,
+        # e `&#124;` é pipe literal na célula, não separador.
+        for forma in ("| ru&#97;s | padrão LIGADO | z |\n",
+                      "| &#114;uas | padrão LIGADO | z |\n",
+                      "| ruas&#32; | padrão LIGADO | z |\n",
+                      "| ruas&nbsp; | padrão LIGADO | z |\n",
+                      "| **ru&#97;s** | padrão LIGADO | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", forma + "| `hora`"))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        # Formatação invisível na primeira célula renderiza o
+        # mesmo nome: a duplicada `ru\u200bas` (literal ou
+        # entidade fora de crase) escapava; entidade dentro de
+        # crase é literal e não inventa duplicada.
+        for forma in ("| `ru\u200bas` | padrão LIGADO | z |\n",
+                      "| ru&#8203;as | padrão LIGADO | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", forma + "| `hora`"))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        for literal in ("| `ru&#97;s` | exemplo literal | z |\n",
+                        "| `ru&#8203;as` | exemplo literal | z |\n",
+                        "| &#124; ruas | exemplo literal | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", literal + "| `hora`"))
+            self.assertEqual((tabela, erros),
+                             ({"ruas", "hora"}, []), literal)
+        # Formatação inline partida no meio do nome renderiza o
+        # mesmo `ruas`: a leitura só aceitava o nome inteiro num
+        # único invólucro e a duplicada nessas formas passava
+        # verde com a segunda verdade. Código inline literal,
+        # marcador sem par e <br> não inventam duplicada.
+        for forma in ("| ru**as** | padrão LIGADO | z |\n",
+                      "| **ru**as | padrão LIGADO | z |\n",
+                      "| ru`as` | padrão LIGADO | z |\n",
+                      "| `ru`as | padrão LIGADO | z |\n",
+                      "| ru[as](x) | padrão LIGADO | z |\n",
+                      "| [ru](x)as | padrão LIGADO | z |\n",
+                      "| ru<em>as</em> | padrão LIGADO | z |\n",
+                      "| *ru*as | padrão LIGADO | z |\n",
+                      "| ru~~as~~ | padrão LIGADO | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", forma + "| `hora`"))
+            self.assertEqual(tabela, {"ruas", "hora"}, forma)
+            self.assertTrue(
+                any("duplicada" in e and "ruas" in e
+                    for e in erros), forma)
+        for literal in ("| `ru**as**` | exemplo literal | z |\n",
+                        "| ru**as | exemplo literal | z |\n",
+                        "| ru<br>as | exemplo literal | z |\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", literal + "| `hora`"))
+            self.assertEqual((tabela, erros),
+                             ({"ruas", "hora"}, []), literal)
+        com_cabecalho = bloco.replace(
+            "| `ruas`",
+            "| Parâmetro | Valores | Efeito |\n|---|---|---|\n| `ruas`")
+        self.assertEqual(parametros_tabela_readme(com_cabecalho),
+                         ({"ruas", "hora"}, []))
+        # Linha só em comentário HTML multilinha ou em cerca de
+        # código dentro do bloco não renderiza como tabela:
+        # contava como parâmetro documentado sem aparecer no
+        # README, e a duplicada invisível reprovava doc são.
+        for invisivel in ("<!--\n| `costa` | x | y |\n-->\n",
+                          "```\n| `costa` | x | y |\n```\n",
+                          "~~~\n| `costa` | x | y |\n~~~\n"):
+            tabela, erros = parametros_tabela_readme(
+                bloco.replace("| `hora`", invisivel + "| `hora`"))
+            self.assertEqual((tabela, erros),
+                             ({"ruas", "hora"}, []), invisivel)
 
 
 class TestExtrairLinks(unittest.TestCase):
@@ -1476,6 +1767,34 @@ class TestExtrairLinks(unittest.TestCase):
                          "docs/A#B.md")
         self.assertEqual(caminho_local_link("docs/A.md"), "docs/A.md")
 
+    def test_file_e_drive_nao_sao_externos(self):
+        # `file:` e letra de drive caíam na régua de esquema
+        # qualquer e voltavam None (externo): path absoluto da
+        # máquina (`file:///etc/passwd`, `C:/Users/...`) versionado
+        # em doc passava verde em qualquer outro clone. São caminho
+        # local e entram no confinamento; relativo resolve, rede
+        # `file://host/...` não indexa o nome pelado.
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(caminho_local_link("file:docs/README.md"),
+                         "docs/README.md")
+        self.assertEqual(
+            destino_link_local(root, root, "file:docs/README.md"),
+            root / "docs" / "README.md")
+        for alvo in ("file:///etc/passwd", "file:/etc/passwd",
+                     "FILE:///etc/passwd", "file&#58;///etc/passwd",
+                     "file://host/docs/README.md",
+                     "C:/Users/ordax/README.md",
+                     r"C:\Users\ordax\README.md", "c:README.md"):
+            destino = destino_link_local(root, root, alvo)
+            self.assertIsNotNone(destino, alvo)
+            self.assertFalse(destino and destino.exists(), alvo)
+        self.assertNotIn(
+            "FOO.md",
+            alvos_do_indice(
+                "[x](file://host/docs/FOO.md) "
+                "[y](C:/x/docs/FOO.md)", "docs"))
+        self.assertIsNone(caminho_local_link("https://exemplo.com/a.md"))
+
     def test_destino_confinado_ao_repo(self):
         # `md.parent / caminho` validava contra o filesystem da
         # máquina: /etc/passwd (idem %2fetc%2fpasswd) e sair-e-voltar
@@ -1498,6 +1817,171 @@ class TestExtrairLinks(unittest.TestCase):
                 destino_link_local(root, root, alvo), False, alvo)
         self.assertIsNone(destino_link_local(
             root, root, "https://example.com/A.md"))
+
+
+class TestAncorasMarkdown(unittest.TestCase):
+    def test_fragmento_para_secao_inexistente_nao_e_link_sao(self):
+        # A conferência só exigia o arquivo existir: o fragmento era
+        # cortado e GUIA.md#secao-que-nao-existe passava verde,
+        # embora o clique não pouse em seção nenhuma no GitHub.
+        texto = ("# Build canônico — v0 (candidato)\n\n"
+                 "## Uso de `?ruas=1`\n\n"
+                 "## Uso de `?ruas=1`\n\n"
+                 "Título setext\n-------------\n\n"
+                 "> ## Dentro de citação\n\n"
+                 "```\n## Dentro de código\n```\n\n"
+                 "<!-- ## Dentro de comentário -->\n\n"
+                 '<a id="manual"></a> `<a id="exemplo"></a>`\n')
+        self.assertEqual(
+            ancoras_markdown(texto),
+            {"build-canônico--v0-candidato", "uso-de-ruas1",
+             "uso-de-ruas1-1", "título-setext", "dentro-de-citação",
+             "manual"})
+        # Fragmento decodifica; # escapado/de entidade no caminho é
+        # nome de arquivo, não fragmento.
+        self.assertEqual(fragmento_link("GUIA.md#se%C3%A7%C3%A3o"),
+                         "seção")
+        self.assertEqual(fragmento_link("#manual"), "manual")
+        self.assertIsNone(fragmento_link(r"docs/A\#B.md"))
+        self.assertIsNone(fragmento_link("docs/A&#35;B.md"))
+        self.assertIsNone(fragmento_link("GUIA.md#"))
+        self.assertIsNone(fragmento_link("GUIA.md"))
+
+    def test_ancora_segue_o_slug_renderizado_do_github(self):
+        # Setext é o parágrafo inteiro (só a última linha inventava
+        # #continua e reprovava #titulo-continua), sublinhado em
+        # blockquote também é título, repetido colide com slug já
+        # sufixado na régua do slugger, e o slug nasce do texto
+        # renderizado: referência vale o texto, autolink é texto e
+        # `_` de ênfase é delimitador (o de foo_bar fica).
+        self.assertEqual(
+            ancoras_markdown("Titulo\ncontinua\n===\n\n"
+                             "> Outro\n> segue\n> ---\n"),
+            {"titulo-continua", "outro-segue"})
+        self.assertEqual(
+            ancoras_markdown("## Foo\n## Foo\n## Foo 1\n"),
+            {"foo", "foo-1", "foo-1-1"})
+        self.assertEqual(
+            ancoras_markdown("## Foo 1\n## Foo\n## Foo\n"),
+            {"foo-1", "foo", "foo-2"})
+        self.assertEqual(
+            ancoras_markdown("## [Guia][g] e ![Foto][]\n\n"
+                             "## <https://example.com/guia>\n\n"
+                             "## _Guia_ e foo_bar\n"),
+            {"guia-e-foto", "httpsexamplecomguia",
+             "guia-e-foo_bar"})
+        # Imagem dentro de link (badge): uma passagem só deixava o
+        # destino do link de fora no slug (`fotoguiamd`/`fotog`),
+        # inventando âncora e reprovando a real.
+        self.assertEqual(
+            ancoras_markdown(
+                "## [![Foto](img.png)](guia.md) Titulo\n\n"
+                "## [![Foto][i]][g] Outro\n"),
+            {"foto-titulo", "foto-outro"})
+        # Sublinhado sem parágrafo acima é régua, não título.
+        self.assertEqual(
+            ancoras_markdown("paragrafo\n\n---\n\n- item\n---\n"),
+            set())
+        # Título ATX dentro de item de lista é título de verdade
+        # (CommonMark: o conteúdo do item é bloco, e o GitHub ancora
+        # igual ao de citação) — só a citação era despida, então
+        # link são para a âncora reprovava como quebrado e o
+        # repetido em lista perdia o sufixo do slugger. Código
+        # indentado no item (5 espaços), tarefa e marcador longo
+        # demais não são título e não inventam âncora.
+        self.assertEqual(
+            ancoras_markdown(
+                "- # Na lista\n1. ## Numerada\n- - ### Aninhada\n"
+                "> - #### Citada\n- > ##### Dentro\n"),
+            {"na-lista", "numerada", "aninhada", "citada", "dentro"})
+        self.assertEqual(
+            ancoras_markdown("# Foo\n- # Foo\n"),
+            {"foo", "foo-1"})
+        self.assertEqual(
+            ancoras_markdown(
+                "-     # Codigo\n- [ ] # Tarefa\n"
+                "1234567890. # Longo\n"),
+            set())
+        # Setext dentro de item idem: o sublinhado alinhado à
+        # coluna de conteúdo fecha o parágrafo do item (simples,
+        # numerado, aninhado e combinado com citação), inclusive
+        # multilinha/lazy e tarefa. Só a última linha contava no
+        # multilinha (`#continua`) e as demais nem ancoravam.
+        # Sublinhado fora do item é régua, não título; alinhado
+        # além de 3 espaços da coluna também não fecha setext.
+        self.assertEqual(
+            ancoras_markdown(
+                "- Simples\n  ===\n"
+                "1. Numerada\n   ---\n"
+                "- - Aninhada\n    ===\n"
+                "> - Citada\n>   ===\n"
+                "- > Dentro\n  > ===\n"
+                "- Titulo\n  continua\n  ===\n"
+                "- Lazy\ncontinua\n  ===\n"
+                "- [ ] Tarefa\n  ===\n"
+                "> Preguicosa\ncontinua\n> ===\n"),
+            {"simples", "numerada", "aninhada", "citada", "dentro",
+             "titulo-continua", "lazy-continua", "tarefa",
+             "preguicosa-continua"})
+        self.assertEqual(
+            ancoras_markdown(
+                "- Item\n---\n\n"
+                "- Longe\n      ===\n\n"
+                "-     Codigo\n      ===\n"),
+            set())
+        # Front matter YAML inicial é metadado, não corpo: o fecho
+        # `---` não é sublinhado setext das chaves e `id=` num
+        # valor não é elemento — os dois inventavam âncora para
+        # link quebrado passar verde. Sem chave YAML, com linha
+        # em branco antes ou com `----`, segue título de verdade.
+        self.assertEqual(
+            ancoras_markdown(
+                "---\ntitle: Guia Secreto\nauthor: Alguem\n"
+                "html: '<a id=\"fantasma\"></a>'\n---\n# Real\n"),
+            {"real"})
+        self.assertEqual(
+            ancoras_markdown(
+                "\ufeff---\r\ntitle: Guia\r\n...\r\n# Real\r\n"),
+            {"real"})
+        self.assertEqual(
+            ancoras_markdown("---\nTitulo Real\n---\n"),
+            {"titulo-real"})
+        self.assertEqual(
+            ancoras_markdown("\n---\ntitle: Guia\n---\n"),
+            {"title-guia"})
+        self.assertEqual(
+            ancoras_markdown("----\ntitle: Guia\n----\n"),
+            {"title-guia"})
+
+    def test_ancora_html_e_o_atributo_de_verdade(self):
+        # `data-id=`/`xml:id=` casavam pelo \b e inventavam âncora
+        # para link quebrado passar verde; valor sem aspas (que o
+        # navegador lê igual) não contava e reprovava link são;
+        # entidade no valor não decodificava; atributo repetido
+        # valia os dois, embora o navegador fique com o primeiro.
+        # `id=` citado dentro de outro atributo inventava âncora e
+        # `>` entre aspas antes do `id` apagava a real; tag
+        # escapada/fechamento não é elemento. `name=` fora de
+        # `<a>` (div/img/form) também inventava âncora: fragmento
+        # só resolve por `id=` ou `name=` de `<a>`.
+        self.assertEqual(
+            ancoras_markdown(
+                '<div data-id="fantasma" xml:id="outro"></div>\n'
+                '<a id=secao></a> <a id = secao-1></a>\n'
+                '<a id="se&#231;ao"></a>\n'
+                '<a id="primeiro" id="segundo" '
+                'name="legado"></a>\n'
+                '<a title="id=fantasma2">x</a> '
+                "<a title=' name=\"fantasma3\" '>x</a>\n"
+                '<a title="antes > depois" id="com-maior">x</a> '
+                "<img alt='a > b' id='foto'>\n"
+                '<div name="fantasma4"></div> '
+                '<img name="fantasma5"> '
+                '<form name="fantasma6"></form> '
+                '<A NAME="legado-maiusculo"></A>\n'
+                '\\<a id="escapada"></a> </a id="fechamento">\n'),
+            {"secao", "secao-1", "seçao", "primeiro", "legado",
+             "com-maior", "foto", "legado-maiusculo"})
 
 
 class TestAlvosDoIndice(unittest.TestCase):
@@ -1537,6 +2021,10 @@ class TestExtrairRevisoes(unittest.TestCase):
                          {99, 88})
         self.assertEqual(extrair_revisoes("AB57 e B57a não são revisão"),
                          set())
+        # Letra Unicode colada é letra colada igual: a fronteira só
+        # conhecia ASCII e ÁB99/B98á inventavam revisão não citada.
+        self.assertEqual(extrair_revisoes("ÁB99 e B98á não são revisão"),
+                         set())
 
     def test_excecao_do_catalogo_e_so_a_b97(self):
         # A faixa antiga (40 <= b < 90) deixava B90/B99/B120 citados
@@ -1553,6 +2041,42 @@ class TestExtrairRevisoes(unittest.TestCase):
                 "produção B30, histórica R30B08, B97 em outro "
                 "dispositivo", conhecidas),
             [])
+        # O status é Markdown: entidade é o caractere renderizado e
+        # R30B&#57;&#57;/&#66;88 citam B99/B88 fora do catálogo —
+        # escapavam inteiras; conhecida em entidade segue conhecida.
+        self.assertEqual(
+            revisoes_fora_do_catalogo(
+                "atual R30B&#57;&#57; e &#66;88", conhecidas),
+            [88, 99])
+        self.assertEqual(
+            revisoes_fora_do_catalogo(
+                "produção R30B&#51;&#48;", conhecidas),
+            [])
+        # Formatação invisível renderiza a revisão que se lê:
+        # R30B\u200b99/B\ufeff88 escapavam do catálogo.
+        self.assertEqual(
+            revisoes_fora_do_catalogo(
+                "atual R30B\u200b99, B\ufeff88 e R30B&#8203;77",
+                conhecidas),
+            [77, 88, 99])
+        # Formatação partida no meio renderiza a revisão citada:
+        # R30B**99**/B`88`/B[77](x)/B<em>66</em> escapavam inteiras
+        # da conferência do catálogo.
+        self.assertEqual(
+            revisoes_fora_do_catalogo(
+                "atual R30B**99**, B`88`, B[77](x) e B<em>66</em>",
+                conhecidas),
+            [66, 77, 88, 99])
+        # Literal não cola nem cita: código inline, comentário,
+        # definição de referência, atributo e entidade de asterisco
+        # não inventam revisão; conhecida partida segue conhecida.
+        self.assertEqual(
+            revisoes_fora_do_catalogo(
+                "`B**99**` <!-- B88 -->\n\n[x]: B77\n\n"
+                "<span title='B66'>ok</span> B&#42;&#42;55&#42;&#42; "
+                "e produção R30B**30**",
+                conhecidas),
+            [])
 
     def test_catalogo_duplicado_ou_malformado_reprova(self):
         # A leitura era json.loads cru: "revisions"/"revision"
@@ -1562,6 +2086,12 @@ class TestExtrairRevisoes(unittest.TestCase):
         valido = ('{"revisions":[{"revision":"R30B.30"},'
                   '{"revision":null},{"revision":"R30B57"}]}')
         self.assertEqual(revisoes_conhecidas_catalogo(valido), {30, 57})
+        # No JSON a forma é texto cru: entidade não inventa conhecida
+        # (decodificar é régua do status Markdown, não do catálogo).
+        self.assertEqual(
+            revisoes_conhecidas_catalogo(
+                '{"revisions":[{"revision":"R30B&#57;&#57;"}]}'),
+            set())
         for texto in (
                 '{"revisions":[{"revision":"R30B30"}],'
                 '"revisions":[{"revision":"R30B999"}]}',
@@ -1580,26 +2110,70 @@ class TestArquivosMarkdown(unittest.TestCase):
     def test_extensao_maiuscula_e_markdown(self):
         # O inventário era glob("**/*.md"), sensível a caixa no
         # Linux: docs/GUIA.MD escapava de link/flag/frase e do
-        # índice. node_modules/.git seguem fora, .md.bak não conta
-        # e o recorte do índice é só o nível de docs/.
+        # índice. A extensão longa idem: GUIA.markdown/NOTA.mdown
+        # renderizam como Markdown no GitHub e seguiam fora.
+        # node_modules/.git seguem fora, .md.bak/.markdown.bak não
+        # contam e o recorte do índice é só o nível de docs/.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for rel in ("docs/GUIA.MD", "docs/ok.md", "docs/sub/NOTA.Md",
                         "README.MD", "docs/velho.md.bak",
+                        "docs/GUIA.markdown", "docs/sub/NOTA.mdown",
+                        "docs/velho.markdown.bak",
                         "node_modules/pacote.MD", ".git/interno.md"):
                 caminho = root / rel
                 caminho.parent.mkdir(parents=True, exist_ok=True)
                 caminho.write_text("x")
             self.assertEqual(
                 [str(p.relative_to(root)) for p in arquivos_markdown(root)],
-                ["README.MD", "docs/GUIA.MD", "docs/ok.md",
-                 "docs/sub/NOTA.Md"])
+                ["README.MD", "docs/GUIA.MD", "docs/GUIA.markdown",
+                 "docs/ok.md", "docs/sub/NOTA.Md",
+                 "docs/sub/NOTA.mdown"])
             self.assertEqual(
                 [p.name for p in arquivos_markdown(
                     root / "docs", recursivo=False)],
-                ["GUIA.MD", "ok.md"])
+                ["GUIA.MD", "GUIA.markdown", "ok.md"])
             self.assertEqual(
                 arquivos_markdown(root / "ausente"), [])
+
+    def test_codigo_parametros_caixa_e_dotfile_contam(self):
+        # O inventário era glob("src/**/*.*") + glob("*.html") com
+        # filtro sensível a caixa: parâmetro lido em src/novo.JS ou
+        # LAB.HTML escapava da tabela e da flag fantasma, e
+        # src/.oculto.js nem entrava no glob. .js.bak não é código,
+        # node_modules segue fora e HTML de subpasta do lab (fora
+        # de src/) não é entrypoint.
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Path(tmp)
+            for rel, parametro in (
+                    ("src/main.js", "main"), ("src/novo.JS", "novo"),
+                    ("src/.oculto.js", "oculto"),
+                    ("src/sub/modulo.MJS", "modulo"),
+                    ("src/pagina.HTML", "pagina"),
+                    ("src/velho.js.bak", "velho"),
+                    ("src/node_modules/pacote.js", "pacote"),
+                    ("index.html", "index"), ("LAB.HTML", "lab"),
+                    ("outro/lab.html", "outro")):
+                caminho = lab / rel
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text(
+                    "new URLSearchParams(location.search)"
+                    f".get('{parametro}')")
+            arquivos = arquivos_codigo_parametros(lab)
+            self.assertEqual(
+                [str(p.relative_to(lab)) for p in arquivos],
+                ["LAB.HTML", "index.html", "src/.oculto.js",
+                 "src/main.js", "src/novo.JS", "src/pagina.HTML",
+                 "src/sub/modulo.MJS"])
+            parametros = set()
+            for p in arquivos:
+                parametros |= extrair_parametros(p.read_text())
+            self.assertEqual(
+                parametros,
+                {"lab", "index", "oculto", "main", "novo",
+                 "pagina", "modulo"})
+            self.assertEqual(
+                arquivos_codigo_parametros(lab / "ausente"), [])
 
 
 class TestCatalogoScripts(unittest.TestCase):
@@ -1650,6 +2224,252 @@ class TestCatalogoScripts(unittest.TestCase):
                 "rode test-novo.mjs. [x](test-novo.mjs#secao) "
                 "[y](test-novo.mjs?v=1)"),
             {"test-novo.mjs"})
+        # Separador Windows é separador igual: outra pasta e
+        # sufixo com `\` não catalogam; prefixo declarado com
+        # `\` cita o mesmo arquivo.
+        self.assertEqual(
+            scripts_mencionados(
+                r"`outra-pasta\test-novo.mjs` "
+                r"`test-novo.mjs\sub`"),
+            set())
+        self.assertEqual(
+            scripts_mencionados(
+                r"`scripts\test-novo.mjs` "
+                r"`prototypes\threejs-water-lab\scripts\validate.mjs`"),
+            {"test-novo.mjs", "validate.mjs"})
+        # Menção só em comentário HTML não renderiza e não
+        # cataloga; marcador citado em código é texto visível e
+        # não engole a menção real ao lado nem a do bloco cercado.
+        self.assertEqual(
+            scripts_mencionados(
+                "<!-- test-novo.mjs -->\n"
+                "<!--\nvalidate.mjs\n-->"),
+            set())
+        self.assertEqual(
+            scripts_mencionados(
+                "`<!--` `test-novo.mjs`\n"
+                "```\n<!-- validate.mjs -->\n```"),
+            {"test-novo.mjs", "validate.mjs"})
+        # Definição de referência não renderiza: destino/título
+        # (inclusive comentário `[//]: # (...)`) não catalogam.
+        # Texto do link, nota de rodapé e código seguem citando.
+        self.assertEqual(
+            scripts_mencionados(
+                "[//]: # (test-novo.mjs)\n"
+                "[x]: validate.mjs\n"
+                "[y]: /alvo \"outro.mjs\"\n"
+                "[z]:\n  quarto.mjs\n"
+                "> [w]: quinto.mjs"),
+            set())
+        self.assertEqual(
+            scripts_mencionados(
+                "[test-novo.mjs][x]\n\n[x]: /alvo\n"
+                "[^1]: validate.mjs\n"
+                "```\n[//]: # (outro.mjs)\n```"),
+            {"test-novo.mjs", "validate.mjs", "outro.mjs"})
+        # Formatação invisível no nome renderiza o script
+        # citado: `test-\u200bnovo.mjs` extraía só o fantasma
+        # `novo.mjs` e o real ficava fora do catálogo.
+        self.assertEqual(
+            scripts_mencionados("`test-\u200bnovo.mjs`"),
+            {"test-novo.mjs"})
+        # Entidade HTML no nome idem: na prosa lê o script
+        # citado (extraía o fantasma `ovo.mjs`), e sufixo/pasta
+        # por entidade não catalogam outro arquivo. Em código a
+        # entidade é literal e não inventa menção; escape de
+        # nome na prosa lê o nome, entidade escapada não.
+        self.assertEqual(
+            scripts_mencionados(
+                "test-&#110;ovo.mjs test-novo&#46;mjs "
+                "scripts&#47;validate.mjs test\\-quarto.mjs"),
+            {"test-novo.mjs", "validate.mjs", "test-quarto.mjs"})
+        self.assertEqual(
+            scripts_mencionados(
+                "outra&#47;test-novo.mjs test-novo.mjs&#46;bak "
+                "test-novo.mjs&#47;sub outra\\/quinto.mjs"),
+            set())
+        self.assertEqual(
+            scripts_mencionados(
+                "`test-&#110;ovo.mjs`\n"
+                "```\nvalidate-&#110;ovo.mjs\n```\n"
+                "    outro-&#110;ovo.mjs\n"
+                "test-\\&#110;ovo.mjs"),
+            set())
+        # Formatação inline partida no meio do nome renderiza o
+        # script citado (mesma régua de flag/tabela): a extração
+        # crua não via menção nenhuma. Em código o marcador é
+        # literal e não inventa menção; sufixo/pasta/destino
+        # partidos seguem outro arquivo.
+        self.assertEqual(
+            scripts_mencionados(
+                "test-**novo**.mjs test-*outro*.mjs "
+                "test-~~terceiro~~.mjs test-<em>quarto</em>.mjs "
+                "test-[quinto](x).mjs test-`sexto`.mjs "
+                "scripts/test-**setimo**.mjs"),
+            {"test-novo.mjs", "test-outro.mjs",
+             "test-terceiro.mjs", "test-quarto.mjs",
+             "test-quinto.mjs", "test-sexto.mjs",
+             "test-setimo.mjs"})
+        self.assertEqual(
+            scripts_mencionados(
+                "`test-**novo**.mjs`\n"
+                "```\ntest-**outro**.mjs\n```\n"
+                "    test-**terceiro**.mjs\n"
+                "test-**quarto**.mjs.bak "
+                "outra/test-**quinto**.mjs "
+                "[x](test-**sexto**.mjs)"),
+            set())
+
+    def test_contagem_declarada_sem_verdade_duplicada(self):
+        # A leitura era re.search da primeira ocorrência:
+        # declaração contraditória depois da certa passava verde,
+        # e declaração só invisível (comentário/cerca/definição)
+        # contava sem renderizar no catálogo.
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "pasta: **200 scripts `.mjs`** além do README"),
+            (200, []))
+        valor, erros = contagem_scripts_declarada(
+            "**200 scripts `.mjs`**\n\n**999 scripts `.mjs`**")
+        self.assertIsNone(valor)
+        self.assertEqual(len(erros), 1)
+        self.assertIn("[200, 999]", erros[0])
+        for invisivel in (
+                "<!-- **200 scripts `.mjs`** -->",
+                "```\n**200 scripts `.mjs`**\n```",
+                "\n    **200 scripts `.mjs`**\n",
+                "[//]: # (**200 scripts `.mjs`**)"):
+            valor, erros = contagem_scripts_declarada(invisivel)
+            self.assertIsNone(valor, invisivel)
+            self.assertEqual(len(erros), 1, invisivel)
+        # Invisível certa não esconde a renderizada errada: quem
+        # vale é a que aparece, e ela reprova contra o disco.
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "<!-- **200 scripts `.mjs`** -->\n"
+                "**999 scripts `.mjs`**"),
+            (999, []))
+        # Formatação que renderiza o mesmo negrito conta igual,
+        # inclusive como segunda verdade contraditória.
+        self.assertEqual(
+            contagem_scripts_declarada("__200 scripts .mjs__"),
+            (200, []))
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "**&#50;00 scripts `.mjs`**"),
+            (200, []))
+        valor, erros = contagem_scripts_declarada(
+            "**200 scripts `.mjs`** e __999 scripts .mjs__")
+        self.assertIsNone(valor)
+        self.assertIn("[200, 999]", erros[0])
+        # Marcador citado em código inline é texto visível e não
+        # engole a declaração real ao lado.
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "`<!--` **200 scripts `.mjs`**"),
+            (200, []))
+        # Formatação invisível no número renderiza a declaração
+        # que se lê: `**2\u200b00 scripts**` não era declaração
+        # nenhuma para a leitura crua.
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "**2\u200b00 scripts `.mjs`**"),
+            (200, []))
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "**2&#8203;00 scripts `.mjs`**"),
+            (200, []))
+        # A mesma declaração renderizada sem a extensão, com a
+        # extensão em caixa alta (o inventário aceita `.MJS`),
+        # com pontuação dentro do negrito ou com só o número em
+        # negrito também é segunda verdade contraditória: a
+        # leitura exigia `scripts .mjs` exato dentro do marcador
+        # e todas passavam verdes ao lado da certa.
+        for segunda in (
+                "**999 scripts**",
+                "**999 scripts .MJS**",
+                "**999 Scripts .mjs**",
+                "**999 scripts .mjs!**",
+                # Pontuação dentro do negrito não é só `.`/`!`:
+                # dois-pontos/vírgula/interrogação/fecha-parênteses
+                # renderizam a mesma declaração e escapavam.
+                "**999 scripts .mjs:**",
+                "**999 scripts .mjs,**",
+                "**999 scripts .mjs?**",
+                "**999 scripts:**",
+                "**999** scripts .mjs",
+                # Número só em negrito sem a extensão idem: a
+                # forma inteira sem extensão já contava.
+                "**999** scripts"):
+            valor, erros = contagem_scripts_declarada(
+                "**200 scripts `.mjs`** e " + segunda)
+            self.assertIsNone(valor, segunda)
+            self.assertIn("[200, 999]", erros[0], segunda)
+        # Formato citado em código inline é texto literal, não
+        # declaração: não inventa duplicada ao lado da real.
+        self.assertEqual(
+            contagem_scripts_declarada(
+                "**200 scripts `.mjs`** "
+                "(formato: `**999 scripts .mjs**`)"),
+            (200, []))
+
+
+class TestFrasesProibidas(unittest.TestCase):
+    def test_frase_renderizada_nao_escapa_por_formatacao(self):
+        # A conferência era substring no Markdown cru: a frase
+        # morta renderizada com negrito/entidade/escape/quebra
+        # passava verde como estado atual, e frase só em
+        # comentário HTML (invisível) reprovava doc são.
+        for texto in (
+                "Modelagem atual: B40",
+                "Modelagem atual: **B40**",
+                "Modelagem atual&#58; B40",
+                r"Modelagem atual\: B40",
+                "Modelagem atual:\nB40",
+                "> Modelagem atual:\n> B40",
+                "[Modelagem atual:](x.md) B40",
+                "Modelagem atual: <b>B40</b>",
+                # <br>/<hr> é quebra renderizada, não cola as
+                # metades: sem espaço ao redor a frase escapava.
+                "Modelagem atual:<br>B40",
+                "Modelagem atual:<BR/>B40",
+                "Modelagem atual:<hr>B40",
+                "Modelagem atual: `B40`"):
+            self.assertEqual(
+                frases_proibidas(texto), ["Modelagem atual: B40"],
+                texto)
+        self.assertEqual(
+            frases_proibidas("rode `git apply  docs/patches`"),
+            ["git apply docs/patches"])
+        self.assertEqual(
+            frases_proibidas("```\ngit apply docs/patches\n```"),
+            ["git apply docs/patches"])
+        self.assertEqual(
+            frases_proibidas("(praia,&nbsp;cais, oceano)"),
+            ["(praia, cais, oceano)"])
+        self.assertEqual(frases_proibidas("?orla&#61;1"), ["?orla="])
+        # Formatação invisível dentro da frase não aparece para
+        # o leitor e não esconde a frase morta.
+        for texto in ("Modelagem atual: B\u200b40",
+                      "Modelagem atual: B&#8203;40"):
+            self.assertEqual(
+                frases_proibidas(texto), ["Modelagem atual: B40"],
+                texto)
+        # Invisível não conta; literal em código não inventa;
+        # parágrafo novo não cola as duas metades.
+        for texto in (
+                "<!-- Modelagem atual: B40 -->",
+                '[x]: y.md "Modelagem atual: B40"',
+                "Modelagem atual:\n\nB40",
+                "```\nModelagem atual&#58; B40\n```",
+                "`Modelagem atual&#58; B40`",
+                # <br> escapado/entidade é texto literal visível,
+                # não quebra: não inventa a frase.
+                r"Modelagem atual:\<br>B40",
+                "Modelagem atual:&lt;br&gt;B40",
+                "```\ngit apply\ndocs/patches\n```",
+                "Modelagem atual: B57, candidata"):
+            self.assertEqual(frases_proibidas(texto), [], texto)
 
 
 if __name__ == "__main__":
