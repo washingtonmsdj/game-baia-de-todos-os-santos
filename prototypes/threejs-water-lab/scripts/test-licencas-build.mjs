@@ -105,6 +105,9 @@ t('lerMarcas: linha malformada lança e outra tabela não vira marca', () => {
   // estado resolvido explícito libera no comercial
   const e = completa(); e.comercial = true; e.marcas[0].estado = 'resolvido (fictionalizado)';
   assert.equal(avaliarGate(e).aprovado, true);
+  // "descaracterizado" é resolução, não negação do radical.
+  e.marcas[0].estado = 'descaracterizado';
+  assert.equal(avaliarGate(e).aprovado, true);
   // ação explicitamente liberada (manter uso nominativo) pendente não
   // bloqueia o comercial; o resto bloqueia (fail-closed invertido)
   const m = completa(); m.comercial = true;
@@ -124,6 +127,24 @@ t('lerMarcas: linha malformada lança e outra tabela não vira marca', () => {
     ['fictionalizar', 'concluído parcialmente'],
     ['fictionalizar', 'aprovado com ressalvas'],
     ['fictionalizar', 'removido do menu, segue no modelo'],
+    // Futuro/quase não é resolvido (sonda 18/12).
+    ['fictionalizar', 'quase resolvido'],
+    ['fictionalizar', 'será resolvido'],
+    ['fictionalizar', 'a ser resolvido'],
+    ['fictionalizar', 'resolvido em breve'],
+    ['fictionalizar', 'licença em negociação, resolvido depois'],
+    ['fictionalizar', 'aprovado para remoção'],
+    ['fictionalizar', 'autorizado a remover'],
+    // Particípio negado contém o radical de conclusão: "desaprovado"/
+    // "desfeito"/"jamais resolvido" aprovavam o comercial (sonda 18/12).
+    ['remover', 'desaprovado'],
+    ['remover', 'desautorizado'],
+    ['remover', 'desfeito'],
+    ['remover', 'irresolvido'],
+    ['remover', 'inconclusivo'],
+    ['remover', 'inconcluído'],
+    ['remover', 'jamais resolvido'],
+    ['remover', 'nunca foi removido'],
   ]) {
     const entrada = completa(); entrada.comercial = true;
     entrada.marcas = [{ item: 'X', acao, estado }];
@@ -214,21 +235,337 @@ t('CLASSES_USO espelha VALID_USAGE_CLASS do validador Python (SSOT)', () => {
 t('licença-placeholder e caminho de ativo fora de public/vendor reprovam', () => {
   // Inclui a ausência de licença com outro nome (sonda 18/12):
   // "Proprietary"/"UNLICENSED"/"direitos reservados" aprovavam o gate.
-  for (const licenca of ['PENDENTE', 'Proprietary', 'UNLICENSED',
+  for (const licenca of ['PENDENTE', 'Pending verification',
+    'License pending', 'To be determined', 'not verified', 'unverified',
+    'Proprietary', 'UNLICENSED',
     'not licensed', 'não licenciado', 'no license',
     'SEE LICENSE IN LICENSE.txt', 'All rights reserved',
     'Todos os direitos reservados', 'sem direitos de uso',
-    'uso proibido', 'uso interno', 'internal use only', 'none', 'N/A']) {
+    'uso proibido', 'uso interno', 'internal use only', 'none', 'N/A',
+    // Licença ainda por confirmar/especificar (sonda 18/12).
+    'License to be confirmed', 'licença a confirmar', 'TBA',
+    'not specified', 'unspecified', 'não especificada', 'indefinida',
+    'undetermined', 'license missing', 'licença ausente',
+    'sem informação de licença', 'a verificar', 'em verificação',
+    'aguardando aprovação', 'awaiting approval',
+    // Proíbe redistribuir ou só avaliação/demo (sonda 18/12): não
+    // autoriza distribuir no jogo nem de graça.
+    'Not for redistribution', 'Redistribution prohibited',
+    'Do not distribute', 'No redistribution',
+    'Proibida a redistribuição', 'Não redistribuir',
+    'Free for commercial use, no redistribution',
+    'Evaluation only', 'Evaluation license', 'Trial version',
+    'Demo only', 'For review purposes only',
+    'Somente avaliação', 'Versão de demonstração',
+    // Licença ainda não concedida (sonda 18/12): permissão a pedir
+    // não é licença obtida.
+    'Permission required', 'Written permission is required',
+    'Permission must be obtained from the author',
+    'Ask author for permission',
+    'Contact owner for licensing',
+    'License to be negotiated', 'Terms to be agreed',
+    'Permissão necessária', 'Autorização exigida', 'Sob consulta',
+    'Licença a negociar', 'Solicitar autorização ao autor',
+    'Uso mediante autorização prévia',
+    // Proíbe derivada/modificação (sonda 18/12): o pipeline adapta
+    // e distribui a adaptação; ND veda exatamente isso.
+    'CC BY-ND 4.0', 'CC-BY-ND-4.0', 'CC BY-NC-ND 4.0',
+    'Attribution-NoDerivatives 4.0 International',
+    'Attribution-NonCommercial-NoDerivatives 4.0',
+    'No derivatives allowed', 'Derivative works prohibited',
+    'Modification prohibited', 'Do not modify',
+    'Use unmodified only', 'Sem obras derivadas',
+    'Obras derivadas proibidas', 'Não modificar',
+    'Uso sem modificação',
+    // Só prévia/comp/mockup ou proibido publicar/produção (sonda
+    // 18/12): forma de stock da avaliação/demo já fechada.
+    'Watermarked comp — preview only', 'Comp image, do not publish',
+    'FPO (for position only)', 'Preview only',
+    'For preview purposes only', 'Mockup only',
+    'Not for production use', 'Production use prohibited',
+    'Imagem com marca dágua, apenas prévia', 'Somente prévia',
+    'Versão de prévia com marca dágua', 'Não publicar',
+    'Proibida a publicação', 'Não usar em produção',
+    'Uso em produção proibido', 'Apenas para posicionamento',
+    // Assento/usuário único ou vedação de transferir/sublicenciar
+    // (sonda 18/12): não autoriza embutir e distribuir ao jogador.
+    'Single-user license', 'Single seat license',
+    'For one named user only', 'Named user only',
+    'Non-transferable license', 'Non-sublicensable',
+    'No sublicensing', 'Sublicensing prohibited',
+    'Cannot be transferred or sublicensed',
+    'Licença de usuário único', 'Assento único',
+    'Somente um usuário', 'Licença intransferível',
+    'Não sublicenciável', 'Sem sublicenciamento',
+    'Sublicenciamento proibido', 'Proibido transferir',
+    // Licença com prazo/subscrição (sonda 18/12): sem campo de
+    // vencimento, o gate aprovava para sempre o que vence.
+    'Subscription license', 'Annual subscription',
+    'License term: 12 months', 'Term-limited license',
+    'Valid for one year', 'Valid until 2027-01-01',
+    'License expires 2027-01-01', 'Renewal required',
+    'Licença por assinatura', 'Assinatura anual',
+    'Licença anual', 'Válida por 1 ano', 'Válida até 2027',
+    'Licença com prazo de 12 meses', 'Expira em 2027',
+    'Renovação obrigatória',
+    // Condicionada a território/teto de faturamento (sonda 18/12):
+    // sem campo para declarar, o gate aprovava em qualquer lugar
+    // e com qualquer faturamento.
+    'License valid only in Brazil', 'Territory: Brazil only',
+    'Distribution limited to Brazil',
+    'Territorially restricted license',
+    'Valid while annual revenue is under USD 100,000',
+    'Indie license — revenue below $200k',
+    'Revenue cap: USD 100,000',
+    'Uso restrito ao território brasileiro',
+    'Licença válida apenas no Brasil',
+    'Território: Brasil',
+    'Licença válida para faturamento de até R$ 500 mil',
+    'Teto de faturamento de R$ 500 mil',
+    // Copyleft/share-alike (sonda 18/12): sem campo para declarar
+    // o cumprimento, a obrigação sumia do gate.
+    'GPL-3.0-only', 'GPLv3', 'AGPL-3.0-only', 'LGPL-2.1-or-later',
+    'GNU General Public License v3', 'CC BY-SA 4.0',
+    'CC BY-NC-SA 4.0', 'Attribution-ShareAlike 4.0 International',
+    'MPL-2.0', 'EPL-2.0', 'EUPL-1.2', 'Copyleft',
+    'Derivative works must be licensed under the same license',
+    'Obras derivadas sob a mesma licença',
+    // Source-available restritiva (sonda 18/12): não é open
+    // source e aprovava produção sem declarar a restrição.
+    'BUSL-1.1', 'Business Source License 1.1',
+    'Elastic License 2.0', 'SSPL-1.0',
+    'Server Side Public License', 'Commons Clause',
+    'PolyForm Noncommercial 1.0.0', 'PolyForm Shield 1.0.0',
+    'PolyForm Strict 1.0.0', 'Functional Source License',
+    'FSL-1.1-MIT', 'Fair Source License',
+    'Confluent Community License',
+    'Redis Source Available License', 'RSALv2',
+    // Limitada em escopo quantitativo (sonda 18/12): sem campo
+    // para declarar o teto, distribuir para todos ultrapassa.
+    'Licensed for one project only', 'Single-project license',
+    'Per-project license', 'One title only',
+    'Up to 500,000 copies', 'Limited to 1000 copies',
+    'Copy limit: 10000', 'Team license for up to 10 seats',
+    'Maximum of five users',
+    'Licença para um único projeto', 'Projeto único',
+    'Licença por projeto',
+    'Licença para até 500 mil cópias',
+    'Limitado a 1000 cópias', 'Licença para até 5 usuários',
+    'Limite de cópias: 10000',
+    // Travada em outra engine ou veda uso em jogo (sonda 18/12):
+    // sem campo para declarar a trava, ativo de outra engine
+    // entraria no jogo Three.js em silêncio.
+    'Unreal Engine only', 'Licensed for Unity only',
+    'For use in Unreal Engine projects only',
+    'Only for use with RPG Maker', 'Unity Asset Store license',
+    'Unreal Marketplace EULA', 'RPG Maker RTP license',
+    'Somente para Unity', 'Apenas para Unreal Engine',
+    'Not for use in video games', 'Video game use prohibited',
+    'Games prohibited', 'Interactive use prohibited',
+    'Uso em jogos proibido', 'Não usar em jogos',
+    // Royalties/participação na receita (sonda 18/12): sem campo
+    // para declarar o pagamento, a obrigação sumia do gate.
+    'Royalty-bearing license', '5% royalty on gross revenue',
+    'Royalties required', 'Subject to royalties',
+    'Revenue share: 10%', 'Revenue-sharing license',
+    'Share of revenue', 'Per-unit fee required',
+    'Per-copy fee', 'Licença com royalties de 5%',
+    'Pagamento de royalties', 'Participação na receita',
+    'Repasse de receita de 10%', 'Taxa por cópia vendida',
+    'Pagamento por unidade',
+    // Revogável/fair use (sonda 18/12): autorização que pode
+    // sumir, ou nem licença há — sumia do gate.
+    'Revocable license', 'License revocable at any time',
+    'May be revoked at any time', 'Can be revoked by licensor',
+    'Licença revogável', 'Revogável a qualquer tempo',
+    'Pode ser revogada pelo autor', 'Fair use',
+    'Uso sob fair use', 'Fair dealing', 'Uso justo',
+    // Streaming/transmissão vedados (sonda 18/12): sem campo
+    // para declarar a trava, ela sumia do gate.
+    'Streaming prohibited', 'No streaming',
+    'Broadcasting not allowed', 'Do not stream',
+    'Not for streaming', 'Streaming rights not included',
+    'Broadcast rights excluded', 'Streaming proibido',
+    'Transmissão ao vivo proibida', 'Proibida a transmissão',
+    'Não transmitir', 'Sem transmissão ao vivo',
+    'Direitos de transmissão não incluídos',
+    // Travada em outra plataforma (sonda 18/12): sem campo
+    // para declarar a trava, ativo de plataforma alheia
+    // entraria no jogo web em silêncio.
+    'Windows only', 'Licensed for mobile use only',
+    'iOS only', 'Android only', 'Console only', 'PC only',
+    'For desktop use only', 'PlayStation only',
+    'Only for use on Windows', 'Exclusive to mobile',
+    'Somente para celular', 'Apenas para Windows',
+    'Uso exclusivo em PC', 'Somente para consoles',
+    'Exclusivamente para Android']) {
     const entrada = completa();
     entrada.fontes[0].license = licenca;
     assert.ok(avaliarGate(entrada).reprovas.some((r) => /licença-placeholder/.test(r)), licenca);
   }
   // Licença nomeada de verdade segue aprovando.
-  for (const licenca of ['MIT', 'ODbL', 'CC0-1.0', 'Apache-2.0', 'CC BY 4.0']) {
+  for (const licenca of ['MIT', 'ODbL', 'CC0-1.0', 'Apache-2.0', 'CC BY 4.0',
+    'MIT (redistribution permitted)',
+    'MIT (no permission required)',
+    'MIT (modification and derivative works permitted)',
+    'MIT (no watermark)', 'MIT (watermark removed)',
+    'CC0-1.0 (sem marca dágua)',
+    'MIT (preview and production use permitted)',
+    'MIT (sublicensing and transfer permitted)',
+    'CC0-1.0 (multi-user, transferable)',
+    'MIT (perpetual, does not expire)',
+    'MIT (valid for commercial use)',
+    'CC0-1.0 (sem expiração, sem prazo)',
+    'Subscription (perpetual use of downloaded assets)',
+    'MIT (territory: worldwide, no revenue cap)',
+    'CC0-1.0 (território: mundial, sem limite de faturamento)',
+    'MIT (no copyleft)', 'CC0-1.0 (sem copyleft)',
+    'BSL-1.0', 'Boost Software License 1.0',
+    'MIT (unlimited copies, users and projects)',
+    'MIT (multiple projects, no copy limit)',
+    'CC0-1.0 (cópias e usuários ilimitados)',
+    'CC0-1.0 (sem limite de cópias)',
+    'MIT (for use in any game engine, including Unity and Unreal)',
+    'CC0-1.0 (games permitted, engine-agnostic)',
+    'MIT (Unity and Unreal supported)',
+    'CC0-1.0 (uso em jogos permitido, qualquer engine)',
+    'Royalty-free license', 'MIT (no royalties)',
+    'CC0-1.0 (sem royalties, livre de royalties)',
+    'Irrevocable license', 'MIT (irrevocable, non-revocable)',
+    'CC0-1.0 (licença irrevogável, não revogável)',
+    'MIT (streaming and broadcasting permitted)',
+    'MIT (no streaming restrictions)',
+    'CC0-1.0 (transmissão ao vivo permitida)',
+    'MIT (all platforms)', 'MIT (cross-platform)',
+    'MIT (Windows, macOS, Linux, mobile and web supported)',
+    'CC0-1.0 (todas as plataformas)',
+    'CC0-1.0 (sem restrição de plataforma)']) {
     const entrada = completa();
     entrada.fontes[0].license = licenca;
     assert.equal(avaliarGate(entrada).aprovado, true, licenca);
   }
+  // Regressão (sonda 18/12): licença que exige atribuição pelo
+  // próprio nome com attribution_required=false aprovava sem crédito
+  // nenhum — a obrigação sumia pela flag errada.
+  for (const licenca of ['CC BY 4.0', 'CC-BY-SA-4.0', 'CC BY-NC-ND 4.0',
+    'Creative Commons Attribution 4.0',
+    'Attribution-ShareAlike 4.0 International', 'ODbL',
+    'Open Database License', 'ODC-By 1.0',
+    'Attribution required', 'atribuição obrigatória']) {
+    const entrada = completa();
+    entrada.fontes[2].license = licenca;
+    assert.ok(
+      avaliarGate(entrada).reprovas.some((r) => /licença exige atribuição/.test(r)),
+      licenca);
+  }
+  // Declarada a atribuição (flag + linha de créditos já na fixture),
+  // a mesma licença aprova; dispensa explícita do autor também.
+  const comAtribuicao = completa();
+  comAtribuicao.fontes[2].license = 'CC BY 4.0';
+  comAtribuicao.fontes[2].attribution_required = true;
+  assert.equal(avaliarGate(comAtribuicao).aprovado, true);
+  const dispensada = completa();
+  dispensada.fontes[2].license = 'CC BY 4.0 (attribution waived by the author)';
+  assert.equal(avaliarGate(dispensada).aprovado, true);
+  // Regressão (sonda 18/12): aviso de copyright das permissivas —
+  // ativo distribuído sob MIT/BSD/Apache/ISC/Zlib com a flag falsa
+  // aprovava sem crédito/aviso nenhum. MIT-0/0BSD/Unlicense não
+  // exigem aviso e seguem aprovando com a flag falsa.
+  for (const licenca of ['MIT', 'MIT License', 'BSD-3-Clause',
+    'BSD-2-Clause', 'Apache-2.0', 'Apache License 2.0', 'ISC',
+    'Zlib']) {
+    const entrada = completa();
+    entrada.fontes[2].license = licenca;
+    assert.ok(
+      avaliarGate(entrada).reprovas.some((r) => /licença exige atribuição/.test(r)),
+      licenca);
+  }
+  for (const licenca of ['MIT-0', 'MIT No Attribution', '0BSD',
+    'Unlicense', 'CC0-1.0']) {
+    const entrada = completa();
+    entrada.fontes[2].license = licenca;
+    assert.equal(avaliarGate(entrada).aprovado, true, licenca);
+  }
+  // Regressão (sonda 18/12): licença não-comercial pelo próprio nome
+  // com commercial_use_prohibited=false aprovava o gate --comercial.
+  // No modo comercial reprova nomeada; no público gratuito, NC segue
+  // distribuível e não reprova por esta régua.
+  for (const licenca of ['CC-BY-NC-4.0', 'CC BY-NC 4.0',
+    'Editorial use only', 'Personal use only',
+    'Non-commercial use only', 'uso não comercial', 'uso pessoal',
+    'commercial use prohibited', 'proibido uso comercial',
+    'Not for commercial use', 'No commercial use',
+    'Commercial use is not permitted',
+    'Prohibited for commercial purposes',
+    'Uso comercial não permitido', 'Vedado para fins comerciais',
+    // Restrição sem a palavra "comercial" (sonda 18/12): uso só
+    // educacional/acadêmico/pesquisa, sem fins lucrativos e proibição
+    // de venda/revenda também excluem o build comercial.
+    'Educational use only', 'Academic purposes only',
+    'Research use only', 'Free for personal and educational use',
+    'For non-profit use only', 'Not for profit',
+    'uso sem fins lucrativos', 'fins não lucrativos',
+    'Not for sale', 'Resale prohibited', 'Cannot be sold',
+    'venda proibida', 'proibida a revenda',
+    'somente uso educacional', 'apenas fins acadêmicos',
+    'uso educacional apenas']) {
+    const comercial = completa();
+    comercial.comercial = true;
+    comercial.marcas[0].estado = 'resolvido';
+    comercial.fontes[0].license = licenca;
+    comercial.fontes[0].commercial_use_prohibited = false;
+    assert.ok(
+      avaliarGate(comercial).reprovas.some((r) => /licença proíbe uso comercial/.test(r)),
+      licenca);
+    const gratuito = completa();
+    gratuito.fontes[0].license = licenca;
+    gratuito.fontes[0].commercial_use_prohibited = false;
+    assert.equal(avaliarGate(gratuito).aprovado, true, licenca);
+  }
+  // Licença nomeada sem restrição segue aprovando o comercial,
+  // inclusive citando uso educacional permitido (não "somente").
+  for (const licenca of ['MIT', 'CC BY 4.0', 'CC BY 4.0 (uso educacional permitido)']) {
+    const comercial = completa();
+    comercial.comercial = true;
+    comercial.marcas[0].estado = 'resolvido';
+    comercial.fontes[0].license = licenca;
+    comercial.fontes[0].commercial_use_prohibited = false;
+    assert.equal(avaliarGate(comercial).aprovado, true, licenca);
+  }
+  // Regressão (sonda 18/12): status pendente com outro nome aprovava
+  // produção e fonte interna sustentando conteúdo distribuído.
+  for (const status of ['pending', 'pending_verification',
+    'aguardando verificação', 'em verificação', 'a verificar',
+    'to be verified', 'unverified', 'não verificado',
+    'em análise', 'under review', 'a confirmar',
+    // Sonda 18/12 (irmãos): andamento/espera em EN também é pendência.
+    'em andamento', 'in progress', 'ongoing',
+    'awaiting verification', 'awaiting review', 'a revisar',
+    'to be reviewed', 'needs verification', 'not yet verified',
+    'por verificar',
+    // Sonda 18/12 (terminal): licença revogada/expirada/suspensa
+    // aprovava produção e interna igual à pendente.
+    'license revoked', 'licença revogada', 'expired', 'expirado',
+    'vencido', 'suspended', 'suspenso', 'withdrawn', 'cancelled',
+    'canceled', 'cancelado', 'invalid', 'inválido', 'denied',
+    'negado', 'rejected', 'rejeitado',
+    // Sonda 18/12 (não aprovado/bloqueado): status sem aprovação ou
+    // parado aprovava produção e interna igual ao pendente.
+    'unapproved', 'not approved', 'not yet approved',
+    'não aprovado', 'disapproved', 'reprovado', 'blocked',
+    'bloqueado', 'on hold', 'em espera', 'waiting', 'incomplete',
+    'incompleto', 'missing', 'faltando', 'open', 'aberto',
+    'todo', 'a fazer']) {
+    const producao = completa();
+    producao.fontes[0].status = status;
+    assert.ok(avaliarGate(producao).reprovas.some((r) => /status pendente/.test(r)), status);
+    const interna = completa();
+    interna.fontes[1].status = status;
+    assert.equal(avaliarGate(interna).aprovado, false, status);
+  }
+  const statusOk = completa();
+  statusOk.fontes[0].status = 'PROVA_ARQUIVADA';
+  assert.equal(avaliarGate(statusOk).aprovado, true);
   const traversal = completa();
   traversal.ativos[0].caminho = '../segredo.glb';
   assert.ok(avaliarGate(traversal).reprovas.some((r) => /caminho inválido/.test(r)));

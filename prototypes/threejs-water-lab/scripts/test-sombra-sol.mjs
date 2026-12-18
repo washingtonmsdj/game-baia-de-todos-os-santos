@@ -731,4 +731,332 @@ test('config/opções null caem no padrão declarado (não lançam)', () => {
   assert.throws(() => criarSombraSol(null), /scene obrigatoria/);
 });
 
+test('getter hostil nas opções da sombra vale o padrão do campo', () => {
+  const hostil = (chave, extra = {}) => Object.defineProperty(
+    { ...extra }, chave, { get() { throw new Error('boom'); } });
+  const c = configSombra(hostil('mapa', { tamanhoCaixa: 200 }));
+  assert.equal(c.tamanhoCaixa, 200, 'campo são ao lado preservado');
+  assert.equal(c.mapa, 1024, 'mapa ilegível vale o padrão');
+  assert.equal(opacidadeSombraFalsa(0.5,
+    hostil('cobertura', { sombraRealAtiva: true })), 0.2);
+  assert.equal(avaliarOrcamentoSombra(
+    { drawCallsEstimadas: 10, triangulosEstimados: 10 },
+    hostil('drawCalls')).recomendacao, 'ligar', 'teto ilegível vale o padrão');
+  assert.deepEqual(avaliarOrcamentoSombra(
+    hostil('drawCallsEstimadas', { triangulosEstimados: 10 })).excedeu,
+  ['medicao-invalida'], 'medição ilegível nunca recomenda ligar');
+  assert.deepEqual(decidirAtualizacaoSombra(
+    { centro: [0, 0, 0], direcaoSol: [0, 1, 0] },
+    hostil('centro', { direcaoSol: [0, 1, 0] })),
+  { redesenhar: true, motivos: ['dados-invalidos'] });
+  assert.equal(esferaNaCaixaSombra([0, 0, 0], 5, [0, 0, 0], [0, 1, 0],
+    hostil('meiaCaixa')), false, 'derivado ilegível reprova como incoerente');
+  let leituras = 0;
+  const mutante = { tamanhoCaixa: 200,
+    get mapa() { leituras++; return leituras === 1 ? 2048 : 256; } };
+  assert.equal(configSombra(mutante).mapa, 2048);
+  assert.equal(leituras, 1, 'opção mutante lida uma vez');
+  const scene = new THREE.Scene();
+  const luzSol = new THREE.DirectionalLight();
+  scene.add(luzSol);
+  const sombra = criarSombraSol(hostil('habilitada', { scene, luzSol }));
+  assert.equal(sombra.snapshot().enabled, false,
+    'habilitada ilegível nasce desligada declarada');
+  sombra.dispose();
+  // Métodos: getter hostil nas opções derrubava o frame/medição,
+  // apagando o campo são ao lado — ilegível vale o padrão do campo.
+  const sombra2 = criarSombraSol({ scene: new THREE.Scene(),
+    luzSol: new THREE.DirectionalLight() });
+  sombra2.seguirJogador([0, 0, 0], [0, 1, 0]);
+  const decisao = sombra2.seguirJogador([0, 0, 0], [0, 1, 0],
+    hostil('castersMoveis', { castersSujos: true }));
+  assert.deepEqual(decisao.motivos, ['casters-sujos'],
+    'móveis ilegível vale false, sujos são segue forçando redesenho');
+  const medicao = sombra2.medirCasters(undefined,
+    hostil('posicao', { direcaoSol: [0, 1, 0] }));
+  assert.deepEqual(medicao.centroCaixa, [0, 0, 0],
+    'posição ilegível mede no centro vigente, sem lançar');
+  let leiturasMoveis = 0;
+  const mutanteMoveis = { castersSujos: false,
+    get castersMoveis() { leiturasMoveis++; return leiturasMoveis === 1; } };
+  assert.deepEqual(sombra2.seguirJogador([0, 0, 0], [0, 1, 0],
+    mutanteMoveis).motivos, ['casters-moveis']);
+  assert.equal(leiturasMoveis, 1, 'opção mutante lida uma vez');
+  sombra2.dispose();
+});
+
+test('índice hostil/mutante/revogado no vetor degrada declarado', () => {
+  const hostilIdx = (arr, i) => Object.defineProperty(arr, i,
+    { get() { throw new Error('boom'); } });
+  assert.deepEqual(baseLuz(hostilIdx([0, 1, 0], 1)).sol, [0, 1, 0],
+    'sol ilegível vale o padrão vertical');
+  assert.deepEqual(ancorarCaixa(hostilIdx([10, 0, 10], 0), [0, 1, 0]),
+    ancorarCaixa([0, 0, 10], [0, 1, 0]),
+    'coordenada ilegível vale 0, sãs ao lado preservadas');
+  assert.deepEqual(ancorarCaixa([10, 0, 10], hostilIdx([0, 1, 0], 2)),
+    ancorarCaixa([10, 0, 10], [0, 1, 0]));
+  assert.equal(esferaNaCaixaSombra(hostilIdx([0, 0, 0], 0), 5,
+    [0, 0, 0], [0, 1, 0]), false);
+  assert.equal(esferaNaCaixaSombra([0, 0, 0], 5,
+    hostilIdx([0, 0, 0], 1), [0, 1, 0]), false);
+  assert.deepEqual(decidirAtualizacaoSombra(
+    { centro: [0, 0, 0], direcaoSol: [0, 1, 0] },
+    { centro: hostilIdx([0, 0, 0], 0), direcaoSol: [0, 1, 0] }),
+  { redesenhar: true, motivos: ['dados-invalidos'] });
+  let leiturasSol = 0;
+  const solMutante = [0, 1, 0];
+  Object.defineProperty(solMutante, 0,
+    { get() { leiturasSol++; return leiturasSol === 1 ? 0 : 1e308; } });
+  assert.deepEqual(baseLuz(solMutante).sol, [0, 1, 0],
+    'mutante publica o vetor conferido');
+  assert.equal(leiturasSol, 1, 'índice mutante lido uma vez');
+  let leiturasPos = 0;
+  const posMutante = [10, 0, 10];
+  Object.defineProperty(posMutante, 0,
+    { get() { leiturasPos++; return leiturasPos === 1 ? 10 : 99999; } });
+  assert.deepEqual(ancorarCaixa(posMutante, [0, 1, 0]),
+    ancorarCaixa([10, 0, 10], [0, 1, 0]),
+    'âncora não passa do teto pela releitura');
+  assert.equal(leiturasPos, 1);
+  const revogado = Proxy.revocable([0, 1, 0], {});
+  revogado.revoke();
+  assert.deepEqual(baseLuz(revogado.proxy).sol, [0, 1, 0]);
+  assert.deepEqual(ancorarCaixa(revogado.proxy, [0, 1, 0]),
+    ancorarCaixa([0, 0, 0], [0, 1, 0]));
+});
+
+test('cena/posição hostil ou congelada degrada declarada no adaptador', () => {
+  const hostil = (objeto, chave) => Object.defineProperty(objeto, chave,
+    { get() { throw new Error('boom'); } });
+  const geometria = new THREE.BoxGeometry(1, 1, 1);
+  const material = new THREE.MeshBasicMaterial();
+  // Marcar: congelado/material/visible hostis contam ignorados e o
+  // vizinho são projeta/recebe exato, sem derrubar a marcação.
+  for (const preparar of [
+    (mesh) => Object.freeze(mesh),
+    (mesh) => hostil(mesh, 'material'),
+    (mesh) => hostil(mesh, 'visible'),
+  ]) {
+    const cena = new THREE.Scene();
+    const quebrado = new THREE.Mesh(geometria, material);
+    const sao = new THREE.Mesh(geometria, material);
+    cena.add(quebrado, sao);
+    preparar(quebrado);
+    assert.deepEqual(marcarSombras(cena),
+      { casters: 1, receivers: 1, transparentes: 0, ignorados: 1 });
+    assert.equal(sao.castShadow, true);
+    assert.equal(sao.receiveShadow, true);
+  }
+  assert.deepEqual(marcarSombras(hostil({ isMesh: false }, 'children')),
+    { casters: 0, receivers: 0, transparentes: 0, ignorados: 0 });
+  assert.deepEqual(marcarSombras(null),
+    { casters: 0, receivers: 0, transparentes: 0, ignorados: 0 });
+  // Seguir: coordenada hostil vale 0 naquela coordenada, direção
+  // ilegível vale o sol vertical e mutante é lido uma vez.
+  const scene = new THREE.Scene();
+  const luzSol = new THREE.DirectionalLight();
+  scene.add(luzSol);
+  const sombra = criarSombraSol({ scene, luzSol });
+  assert.deepEqual(
+    sombra.seguirJogador(hostil({ y: 0, z: 0 }, 'x'), [0, 1, 0]).centro,
+    [0, 0, 0]);
+  sombra.seguirJogador([0, 0, 0], hostil([0, 1, 0], '1'));
+  assert.deepEqual(luzSol.position.toArray(), [0, 220, 0],
+    'direção ilegível não envenena a luz');
+  let leituras = 0;
+  const posicaoMutante = { y: 0, z: 0 };
+  Object.defineProperty(posicaoMutante, 'x',
+    { get() { leituras++; return leituras === 1 ? 10 : 99999; } });
+  const centroMutante = sombra.seguirJogador(posicaoMutante, [0, 1, 0]).centro;
+  assert.ok(Math.abs(centroMutante[0]) < 20,
+    'âncora usa a coordenada conferida, não a releitura');
+  assert.equal(leituras, 1, 'coordenada mutante lida uma vez');
+  // Medir: raiz nula/material hostil é medição inválida declarada
+  // (nunca custo zero que recomenda ligar) e nome circular vira
+  // '(sem nome)' serializável.
+  const medicaoNula = sombra.medirCasters(null);
+  assert.ok(Number.isNaN(medicaoNula.drawCallsEstimadas));
+  assert.equal(medicaoNula.orcamento.recomendacao, 'medir-antes-de-ligar');
+  const cenaHostil = new THREE.Scene();
+  const meshHostil = new THREE.Mesh(geometria, material);
+  meshHostil.castShadow = true;
+  cenaHostil.add(meshHostil);
+  hostil(meshHostil, 'material');
+  const medicaoHostil = sombra.medirCasters(cenaHostil,
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.ok(Number.isNaN(medicaoHostil.triangulosEstimados));
+  assert.equal(medicaoHostil.orcamento.recomendacao, 'medir-antes-de-ligar');
+  const cenaNome = new THREE.Scene();
+  const meshNome = new THREE.Mesh(geometria, material);
+  meshNome.castShadow = true;
+  const circular = {};
+  circular.eu = circular;
+  meshNome.name = circular;
+  cenaNome.add(meshNome);
+  const medicaoNome = sombra.medirCasters(cenaNome,
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.equal(medicaoNome.maiores[0].nome, '(sem nome)');
+  assert.doesNotThrow(() => JSON.stringify(medicaoNome));
+  // Ciclo/filho compartilhado em children forjado: marcar contava
+  // o mesh 2× e ciclo derrubava marcar/medir/recompilar com
+  // RangeError. Revisita vale já marcada; na medição é subárvore
+  // sem prova (inválida declarada, nunca custo fingido).
+  const cenaCiclo = new THREE.Scene();
+  const grupoCiclo = new THREE.Group();
+  const meshCiclo = new THREE.Mesh(geometria, material);
+  grupoCiclo.add(meshCiclo);
+  grupoCiclo.children.push(grupoCiclo);
+  cenaCiclo.add(grupoCiclo);
+  assert.deepEqual(marcarSombras(cenaCiclo),
+    { casters: 1, receivers: 1, transparentes: 0, ignorados: 0 });
+  const medicaoCiclo = sombra.medirCasters(cenaCiclo,
+    { posicao: [0, 0, 0], direcaoSol: [0, 1, 0] });
+  assert.ok(Number.isNaN(medicaoCiclo.drawCallsEstimadas));
+  assert.equal(medicaoCiclo.orcamento.recomendacao,
+    'medir-antes-de-ligar');
+  const cenaDag = new THREE.Scene();
+  const g1 = new THREE.Group();
+  const g2 = new THREE.Group();
+  const meshDag = new THREE.Mesh(geometria, material);
+  g1.add(meshDag);
+  g2.children.push(meshDag);
+  cenaDag.add(g1, g2);
+  assert.deepEqual(marcarSombras(cenaDag),
+    { casters: 1, receivers: 1, transparentes: 0, ignorados: 0 });
+  // Recompilar materiais (definirHabilitada) sobre cena com ciclo
+  // também não derruba a troca.
+  const cenaRecompila = new THREE.Scene();
+  const luzRecompila = new THREE.DirectionalLight();
+  const grupoRecompila = new THREE.Group();
+  grupoRecompila.children.push(grupoRecompila);
+  cenaRecompila.add(luzRecompila, grupoRecompila);
+  const sombraRecompila = criarSombraSol({
+    scene: cenaRecompila, luzSol: luzRecompila,
+    renderer: { shadowMap: { enabled: false, autoUpdate: true, type: null, needsUpdate: false } },
+  });
+  assert.equal(sombraRecompila.definirHabilitada(true), true);
+  sombraRecompila.dispose();
+  sombra.dispose();
+});
+
+test('escrita congelada/hostil no ciclo de vida não finge estado', () => {
+  // Renderer congelado: ligar lançava com ativa já true e
+  // castShadow ligado sem shadowMap; agora segue desligada exata.
+  const congelado = montar();
+  Object.freeze(congelado.renderer.shadowMap);
+  assert.equal(congelado.sombra.definirHabilitada(true), false);
+  assert.equal(congelado.sombra.habilitada(), false);
+  assert.equal(congelado.luzSol.castShadow, false);
+  congelado.sombra.dispose();
+  // Luz congelada: idem, renderer intocado.
+  const luzCongelada = montar();
+  Object.freeze(luzCongelada.luzSol);
+  assert.equal(luzCongelada.sombra.definirHabilitada(true), false);
+  assert.deepEqual(luzCongelada.renderer.shadowMap,
+    { enabled: false, autoUpdate: true, type: null, needsUpdate: false });
+  luzCongelada.sombra.dispose();
+  // mapSize congelado: config não vira 2048 com o mapa velho.
+  const mapaCongelado = montar();
+  Object.freeze(mapaCongelado.luzSol.shadow.mapSize);
+  assert.equal(mapaCongelado.sombra.aplicarMapaSombra(2048), 1024);
+  assert.equal(mapaCongelado.sombra.config.mapa, 1024);
+  assert.equal(mapaCongelado.sombra.snapshot().mapa, 1024);
+  mapaCongelado.sombra.dispose();
+  // Dispose do mapa que lança não segura a troca nem o dispose.
+  const mapaQueLanca = montar();
+  mapaQueLanca.luzSol.shadow.map = {
+    dispose() { throw new Error('boom'); },
+  };
+  assert.equal(mapaQueLanca.sombra.aplicarMapaSombra(2048), 2048);
+  assert.equal(mapaQueLanca.luzSol.shadow.map, null);
+  mapaQueLanca.luzSol.shadow.map = {
+    dispose() { throw new Error('boom'); },
+  };
+  mapaQueLanca.sombra.dispose();
+  assert.equal(mapaQueLanca.luzSol.target.parent, null,
+    'dispose segue até tirar o target da cena');
+  // Câmera congelada no dispose: o resto restaura e segue terminal.
+  const cameraCongelada = montar();
+  cameraCongelada.sombra.definirHabilitada(true);
+  Object.freeze(cameraCongelada.luzSol.shadow.camera);
+  cameraCongelada.sombra.dispose();
+  assert.equal(cameraCongelada.sombra.habilitada(), false);
+  assert.equal(cameraCongelada.renderer.shadowMap.enabled, false);
+  assert.equal(cameraCongelada.luzSol.target.parent, null);
+  assert.equal(cameraCongelada.sombra.definirHabilitada(true), false);
+});
+
+test('internos hostis/congelados na criação reprovam nomeados', () => {
+  const hostil = (objeto, chave) => Object.defineProperty(objeto, chave,
+    { get() { throw new Error('boom'); } });
+  const montarCru = (preparar) => {
+    const scene = new THREE.Scene();
+    const luzSol = new THREE.DirectionalLight();
+    scene.add(luzSol);
+    preparar(scene, luzSol);
+    return () => criarSombraSol({ scene, luzSol });
+  };
+  assert.throws(montarCru((scene) => hostil(scene, 'add')),
+    /scene obrigatoria/);
+  for (const preparar of [
+    (_scene, luz) => hostil(luz, 'shadow'),
+    (_scene, luz) => hostil(luz.shadow, 'mapSize'),
+    (_scene, luz) => hostil(luz.shadow, 'camera'),
+    (_scene, luz) => hostil(luz, 'target'),
+    (_scene, luz) => hostil(luz, 'castShadow'),
+  ]) {
+    assert.throws(montarCru(preparar), /luzSol\.shadow ilegivel/);
+  }
+  for (const preparar of [
+    (_scene, luz) => Object.freeze(luz.shadow.mapSize),
+    (_scene, luz) => Object.freeze(luz.shadow.camera),
+  ]) {
+    assert.throws(montarCru(preparar), /luzSol\.shadow nao configuravel/);
+  }
+  // Sem prova de configuração, o anterior volta e o target não
+  // entra na cena: nada meio-configurado fingindo caixa pronta.
+  const scene = new THREE.Scene();
+  const luzSol = new THREE.DirectionalLight();
+  scene.add(luzSol);
+  luzSol.shadow.mapSize.set(512, 512);
+  luzSol.shadow.bias = -0.001;
+  Object.freeze(luzSol.shadow.camera);
+  assert.throws(() => criarSombraSol({ scene, luzSol }),
+    /luzSol\.shadow nao configuravel/);
+  assert.equal(luzSol.shadow.mapSize.x, 512);
+  assert.equal(luzSol.shadow.bias, -0.001);
+  assert.equal(luzSol.target.parent, null);
+});
+
+test('seguirJogador com luz/target hostil ou congelado não derruba o frame', () => {
+  const hostil = (objeto, chave) => Object.defineProperty(objeto, chave,
+    { get() { throw new Error('boom'); } });
+  for (const preparar of [
+    (luz) => hostil(luz.target, 'position'),
+    (luz) => hostil(luz, 'target'),
+    (luz) => { luz.position.set = () => { throw new Error('boom'); }; },
+    (luz) => { luz.target.updateMatrixWorld = () => { throw new Error('boom'); }; },
+    (luz) => Object.freeze(luz.position),
+    // set que finge gravar: sem prova por releitura, não ancora.
+    (luz) => { luz.target.position.set = () => {}; },
+  ]) {
+    const { luzSol, sombra } = montar();
+    preparar(luzSol);
+    const r = sombra.seguirJogador([30, 8, -40], solDia);
+    assert.equal(r.redesenhar, false);
+    assert.deepEqual(r.motivos, ['luz-ilegivel']);
+    assert.equal(sombra.snapshot().redesenhos, 0,
+      'sem ancoragem provada, nenhum redesenho fingido');
+    sombra.dispose();
+  }
+  // São ao lado segue exato: ancora, redesenha na primeira e
+  // reaproveita parado, como antes da régua.
+  const { luzSol, sombra } = montar();
+  const r = sombra.seguirJogador([0, 0, 0], solDia);
+  assert.equal(r.redesenhar, true);
+  assert.deepEqual(luzSol.target.position.toArray(), r.centro);
+  assert.equal(sombra.seguirJogador([0, 0, 0], solDia).redesenhar, false);
+  sombra.dispose();
+});
+
 console.log(`test-sombra-sol: ${passed} testes ok`);

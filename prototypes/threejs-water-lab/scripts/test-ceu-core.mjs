@@ -4,7 +4,8 @@
 // meio-dia solar ~11h30 em dezembro com elevação ~80°.
 import assert from 'node:assert/strict';
 import {
-  CLIMAS_CEU, PRESETS_CLIMA_CEU, atualizarCicloDia, avancarCicloDia,
+  CLIMAS_CEU, HORA_PADRAO_JOGAVEL, HORA_VITRINE_DOURADA,
+  PRESETS_CLIMA_CEU, atualizarCicloDia, avancarCicloDia,
   calibracaoIluminacao, calibracaoToneMapping, chaveIBL, criarCicloDia,
   deltaExposicaoPorElevacao, estadoCeu, estadoCeuDoCiclo,
   exposicaoPorElevacao, faseDoDia, fbmTileavel, formatarHora,
@@ -50,13 +51,29 @@ test('manhã: sol a leste (+X), tarde a oeste (-X)', () => {
   assert.ok(posicaoSolar({ hora: 16, diaDoAno: 351 }).direcaoSol[0] < -0.5);
 });
 
-test('preset dia: elevação perto da luz atual, azimute verdadeiro', () => {
+test('preset dia: padrão jogável 16h30, vitrine dourada 17h10', () => {
+  // Decisão Ordax 2026-12-18 (referência: água do Space).
   const dia = estadoCeu({ clima: 'dia' });
-  perto(dia.hora, PRESETS_CLIMA_CEU.dia.horaPadrao, 0, 'hora padrao dia');
-  perto(dia.elevacaoDeg, 60, 4, 'elevacao dia');
+  assert.equal(HORA_PADRAO_JOGAVEL, 16.5);
+  perto(HORA_VITRINE_DOURADA, 17 + 10 / 60, 1e-9, 'vitrine 17h10');
+  perto(dia.hora, HORA_PADRAO_JOGAVEL, 0, 'hora padrao dia');
+  perto(dia.elevacaoDeg, 18.9, 1.5, 'elevacao dia 16h30');
+  const vitrine = estadoCeu({ clima: 'dia', hora: HORA_VITRINE_DOURADA });
+  perto(vitrine.elevacaoDeg, 9.8, 1.5, 'elevacao vitrine');
+  assert.ok(vitrine.fatorDourado > dia.fatorDourado);
+  // corSol avermelha da vitrine p/ o padrão jogável (glitter P0).
+  assert.ok((vitrine.corSol & 0xff) < (dia.corSol & 0xff));
   assert.ok(dia.direcaoSol[0] < 0 && dia.direcaoSol[2] > 0,
     'tarde de Salvador = sudoeste, nao o noroeste antigo');
   perto(Math.hypot(...dia.direcaoSol), 1, 1e-9, 'direcao unitaria');
+  // Presets congelados fundo: ventoNuvem mutável fazia o próprio
+  // estadoCeu reprovar no validarEstadoCeu p/ todo consumidor.
+  for (const preset of Object.values(PRESETS_CLIMA_CEU)) {
+    assert.ok(Object.isFrozen(preset.ventoNuvem));
+    assert.throws(() => { preset.ventoNuvem[0] = 9; }, TypeError);
+  }
+  assert.deepEqual(estadoCeu({ clima: 'dia' }).ventoNuvem, [0.006, 0.002]);
+  assert.equal(validarEstadoCeu(estadoCeu({ clima: 'dia' })).ok, true);
 });
 
 test('crepúsculo é elevação baixa de verdade, não paleta', () => {
@@ -72,7 +89,8 @@ test('crepúsculo é elevação baixa de verdade, não paleta', () => {
 });
 
 test('névoa/chuva: sol velado, fog curto, cobertura alta', () => {
-  const dia = estadoCeu({ clima: 'dia' });
+  // Referência de sol alto explícita: padrão dia agora é 16h30.
+  const dia = estadoCeu({ clima: 'dia', hora: 13.5 });
   for (const clima of ['nevoa', 'chuva']) {
     const e = estadoCeu({ clima });
     assert.ok(e.intensidadeSol < dia.intensidadeSol * 0.5, clima);
@@ -116,6 +134,52 @@ test('entrada inválida cai no padrão declarado, nunca inventa', () => {
   assert.equal(estadoCeu({ clima: 'nevoa', hora: Infinity }).hora,
     PRESETS_CLIMA_CEU.nevoa.horaPadrao);
   perto(estadoCeu({ hora: 25.5 }).hora, 1.5, 1e-9, 'hora da volta');
+  // Getter hostil nas opções derrubava posicaoSolar/estadoCeu na
+  // desestruturação, apagando os campos sãos ao lado: campo
+  // ilegível vale o padrão declarado dele, o são segue valendo.
+  const hostil = (campo, extra = {}) => Object.defineProperty(
+    { ...extra }, campo, { get() { throw new Error('hostil'); } });
+  assert.equal(posicaoSolar(hostil('hora', { diaDoAno: 172 })).diaDoAno, 172);
+  assert.equal(posicaoSolar(hostil('hora', { diaDoAno: 172 })).hora,
+    HORA_PADRAO_JOGAVEL);
+  assert.equal(posicaoSolar(hostil('latitudeDeg', { hora: 8 })).hora, 8);
+  assert.equal(estadoCeu(hostil('clima', { hora: 12 })).clima, 'dia');
+  assert.equal(estadoCeu(hostil('clima', { hora: 12 })).hora, 12);
+  assert.equal(estadoCeu(hostil('hora', { clima: 'chuva' })).clima, 'chuva');
+  assert.equal(estadoCeu(hostil('hora', { clima: 'chuva' })).hora,
+    PRESETS_CLIMA_CEU.chuva.horaPadrao);
+  // Getter mutante é lido uma única vez (a fotografia vale).
+  let leituras = 0;
+  const mutante = Object.defineProperty({}, 'hora',
+    { get() { leituras += 1; return leituras === 1 ? 8 : 20; } });
+  assert.equal(posicaoSolar(mutante).hora, 8);
+  assert.equal(leituras, 1);
+  // Mesma régua nos demais núcleos do céu: getter hostil nas
+  // opções de ciclo/ruído/horários/calibração lançava na
+  // desestruturação; campo ilegível vale o padrão dele e o são
+  // ao lado segue valendo.
+  assert.equal(criarCicloDia(hostil('horaInicial', { clima: 'chuva' })).clima,
+    'chuva');
+  assert.equal(criarCicloDia(hostil('horaInicial', { clima: 'chuva' })).hora,
+    PRESETS_CLIMA_CEU.dia.horaPadrao);
+  const cicloHostil = hostil('hora', { clima: 'chuva', velocidade: 2 });
+  const atualizado = atualizarCicloDia(cicloHostil, hostil('clima', { hora: 8 }));
+  assert.equal(atualizado.hora, 8);
+  assert.equal(atualizado.clima, 'chuva');
+  assert.equal(atualizado.velocidade, 2);
+  assert.equal(gerarRuidoNuvem(hostil('tamanho', { oitavas: 2 })).oitavas, 2);
+  assert.equal(gerarRuidoNuvem(hostil('tamanho', { oitavas: 2 })).tamanho, 256);
+  assert.equal(fbmTileavel(0.1, 0.2, hostil('oitavas', { periodo: 4 })),
+    fbmTileavel(0.1, 0.2, { periodo: 4 }));
+  assert.equal(horariosSolares(hostil('diaDoAno')).diaDoAno, 351);
+  assert.equal(
+    calibracaoToneMapping(estadoCeu(), hostil('curva', { iblAtivo: true })).curva,
+    'aces');
+  assert.equal(
+    calibracaoToneMapping(estadoCeu(), hostil('curva', { iblAtivo: true })).iblAtivo,
+    true);
+  assert.equal(calibracaoIluminacao(estadoCeu(), hostil('iblAtivo')).iblAtivo,
+    false);
   assert.equal(validarEstadoCeu(null).ok, false);
   assert.equal(validarEstadoCeu({ ...estadoCeu(), direcaoSol: [2, 0, 0] }).ok, false);
   // Array esparso: every() pula buraco e o estado só de buracos
@@ -127,6 +191,49 @@ test('entrada inválida cai no padrão declarado, nunca inventa', () => {
   }).ok, false);
   assert.equal(validarEstadoCeu({ ...sao, ventoNuvem: new Array(2) }).ok, false);
   assert.equal(validarEstadoCeu(sao).ok, true);
+  // Getter hostil no estado/índice lançava o boom cru do gate em
+  // vez de reprovar nomeado (aplicarEstado/resolverCeu consomem sem
+  // try); campo ilegível reprova só no nome dele, são ao lado fica.
+  assert.deepEqual(validarEstadoCeu(hostil('clima', sao)).erros, ['clima']);
+  assert.deepEqual(validarEstadoCeu(hostil('corSol', sao)).erros, ['corSol']);
+  const dirHostil = [...sao.direcaoSol];
+  Object.defineProperty(dirHostil, '1',
+    { get() { throw new Error('hostil'); } });
+  assert.deepEqual(validarEstadoCeu({ ...sao, direcaoSol: dirHostil }).erros,
+    ['direcaoSol [x,y,z]']);
+  const ventoHostil = [...sao.ventoNuvem];
+  Object.defineProperty(ventoHostil, '0',
+    { get() { throw new Error('hostil'); } });
+  assert.deepEqual(validarEstadoCeu({ ...sao, ventoNuvem: ventoHostil }).erros,
+    ['ventoNuvem [x,z]']);
+  const revogado = Proxy.revocable({}, {});
+  revogado.revoke();
+  assert.equal(validarEstadoCeu(revogado.proxy).ok, false);
+  // Getter mutante lido uma única vez: alternar coerente/incoerente
+  // aprovava estado que se contradiz (elevacaoDeg era lido 6x).
+  let leiturasElevacao = 0;
+  const mutanteElevacao = Object.defineProperty({ ...sao }, 'elevacaoDeg', {
+    get() {
+      leiturasElevacao += 1;
+      return leiturasElevacao === 1 ? sao.elevacaoDeg : -60;
+    },
+  });
+  assert.equal(validarEstadoCeu(mutanteElevacao).ok, true);
+  assert.equal(leiturasElevacao, 1);
+  // A fotografia conferida volta no resultado: consumidor que
+  // relia o objeto cru gravava a segunda leitura do mutante.
+  let leiturasTurbidity = 0;
+  const mutanteTurbidity = Object.defineProperty({ ...sao }, 'turbidity', {
+    get() {
+      leiturasTurbidity += 1;
+      return leiturasTurbidity === 1 ? sao.turbidity : Number.NaN;
+    },
+  });
+  const validacao = validarEstadoCeu(mutanteTurbidity);
+  assert.equal(validacao.ok, true);
+  assert.equal(validacao.estado.turbidity, sao.turbidity);
+  assert.deepEqual(validacao.estado.direcaoSol, sao.direcaoSol);
+  assert.equal(leiturasTurbidity, 1);
 });
 
 test('mesclar estados: extremos exatos, meio coerente e válido', () => {
@@ -157,8 +264,10 @@ test('mesclar estados: extremos exatos, meio coerente e válido', () => {
     { ...dia, corSol: 'red' }, chuva, 0.5), /corSol/);
   const hostil = Object.defineProperty({ ...dia }, 'direcaoSol',
     { get() { throw new Error('getter'); } });
+  // Campo ilegível reprova no nome dele (fotografia protegida do
+  // gate), não mais no genérico ilegivel.
   assert.throws(() => mesclarEstadosCeu(hostil, chuva, 0.5),
-    /estado a invalido \(ilegivel\)/);
+    /estado a invalido \(direcaoSol \[x,y,z\]\)/);
   assert.equal(mesclarEstadosCeu(dia, null, 0).clima, dia.clima);
   assert.equal(mesclarEstadosCeu(null, chuva, 1).clima, chuva.clima);
   assert.equal(validarEstadoCeu(mesclarEstadosCeu(dia, chuva, 0.5)).ok, true);
@@ -168,6 +277,12 @@ test('misturarCorHex: extremos e meio', () => {
   assert.equal(misturarCorHex(0x000000, 0xffffff, 0), 0x000000);
   assert.equal(misturarCorHex(0x000000, 0xffffff, 1), 0xffffff);
   assert.equal(misturarCorHex(0x000000, 0xffffff, 0.5), 0x808080);
+  // Extremo fora do contrato (BigInt/Symbol lançavam, string era
+  // coagida, absurdo truncado) vale preto declarado, sem lançar.
+  assert.equal(misturarCorHex(0xff0000n, 0x0000ff, 0.5), 0x000080);
+  assert.equal(misturarCorHex(Symbol('cor'), 0xffffff, 1), 0xffffff);
+  assert.equal(misturarCorHex('16711680', 0x000000, 0), 0x000000);
+  assert.equal(misturarCorHex(0x1ff0000, -1, 0), 0x000000);
 });
 
 test('IBL item 3: hemi residual cai, sol ganha contraste, exposicao desce', () => {
@@ -179,7 +294,8 @@ test('IBL item 3: hemi residual cai, sol ganha contraste, exposicao desce', () =
     assert.ok(e.exposicaoComIBL < e.exposicao, `${clima} exposicao`);
     assert.equal(validarEstadoCeu(e).ok, true, clima);
   }
-  const dia = estadoCeu({ clima: 'dia' });
+  // Calibração de sol alto: referência explícita 13h30 (padrão é 16h30).
+  const dia = estadoCeu({ clima: 'dia', hora: 13.5 });
   perto(dia.intensidadeHemiComIBL, 0.75, 0.05, 'hemi dia 2.5 -> residual');
   perto(dia.intensidadeIBL, 0.5, 0.01, 'environmentIntensity dia');
   // Chuva: sol velado nao ganha contraste inventado.
@@ -279,7 +395,7 @@ test('fog direcional (item 4): quente p/ o sol, frio no oposto, forca por clima'
   }
   // Dourado manda; meio-dia sutil; sol velado quase sem direcional.
   assert.ok(estadoCeu({ clima: 'crepusculo' }).forcaFogDirecional > 0.5);
-  assert.ok(estadoCeu({ clima: 'dia' }).forcaFogDirecional < 0.3);
+  assert.ok(estadoCeu({ clima: 'dia', hora: 13.5 }).forcaFogDirecional < 0.3);
   assert.ok(estadoCeu({ clima: 'chuva' }).forcaFogDirecional
     < estadoCeu({ clima: 'dia' }).forcaFogDirecional);
   assert.ok(estadoCeu({ clima: 'nevoa' }).forcaFogDirecional < 0.2);
@@ -366,7 +482,7 @@ test('exposicao por elevacao (item 7): meio-dia=base, pico no crepusculo, sem sa
   // Sem regressao da calibracao itens 2/3 com sol alto.
   assert.equal(deltaExposicaoPorElevacao(60), 0);
   assert.equal(deltaExposicaoPorElevacao(35), 0);
-  perto(estadoCeu({ clima: 'dia' }).exposicao,
+  perto(estadoCeu({ clima: 'dia', hora: 13.5 }).exposicao,
     PRESETS_CLIMA_CEU.dia.exposicaoBase, 1e-9, 'dia 13h30 exposicao base');
   // Sobe monotonicamente de 35 graus ate o crepusculo civil (-6).
   let anterior = -Infinity;
@@ -428,19 +544,19 @@ test('horarios solares: por do sol 17h-18h sobre a Baia, dez e jun', () => {
 
 test('ciclo do dia: relogio avanca, pausa, velocidade e virada de dia', () => {
   const ciclo = criarCicloDia();
-  perto(ciclo.hora, 13.5, 0, 'boot sem regressao 13h30');
+  perto(ciclo.hora, HORA_PADRAO_JOGAVEL, 0, 'ciclo nasce 16h30');
   assert.equal(ciclo.duracaoDiaSegundos, 1200);
   // 60 s reais = 1,2 h de jogo no padrao 24h/20min.
-  perto(avancarCicloDia(ciclo, 60).ciclo.hora, 14.7, 1e-9, '60s reais');
+  perto(avancarCicloDia(ciclo, 60).ciclo.hora, 17.7, 1e-9, '60s reais');
   // Pausa e dt invalido sao no-op declarado, nunca NaN.
-  assert.equal(avancarCicloDia(atualizarCicloDia(ciclo, { velocidade: 0 }), 60).ciclo.hora, 13.5);
+  assert.equal(avancarCicloDia(atualizarCicloDia(ciclo, { velocidade: 0 }), 60).ciclo.hora, HORA_PADRAO_JOGAVEL);
   assert.deepEqual(avancarCicloDia(ciclo, Number.NaN).eventos, []);
-  assert.equal(avancarCicloDia(ciclo, -5).ciclo.hora, 13.5);
+  assert.equal(avancarCicloDia(ciclo, -5).ciclo.hora, HORA_PADRAO_JOGAVEL);
   // Velocidade multiplica; duracao menor acelera o dia inteiro.
   perto(avancarCicloDia(atualizarCicloDia(ciclo, { velocidade: 4 }), 60).ciclo.hora,
-    18.3, 1e-9, 'velocidade 4x');
+    21.3, 1e-9, 'velocidade 4x');
   perto(avancarCicloDia(criarCicloDia({ duracaoDiaSegundos: 600 }), 60).ciclo.hora,
-    15.9, 1e-9, 'dia de 10 min');
+    18.9, 1e-9, 'dia de 10 min');
   // Virada: hora da volta, dia do ano anda (365 -> 1), evento unico.
   const virada = avancarCicloDia(criarCicloDia({ horaInicial: 23.9, diaDoAno: 365 }), 30);
   perto(virada.ciclo.hora, 0.5, 1e-9, 'hora apos virada');
@@ -451,6 +567,24 @@ test('ciclo do dia: relogio avanca, pausa, velocidade e virada de dia', () => {
     'crepusculo e fase, nao clima base do ciclo');
   assert.equal(criarCicloDia({ duracaoDiaSegundos: 1 }).duracaoDiaSegundos, 60);
   assert.equal(criarCicloDia({ velocidade: 999 }).velocidade, 64);
+  // Ajuste inválido legível mantém o vigente (como a hora e o campo
+  // ilegível): não reseta chuva p/ dia, não despausa, não volta
+  // dia/duração ao padrão global. Válido ao lado segue aplicando.
+  const vigente = criarCicloDia({
+    clima: 'chuva', velocidade: 0, diaDoAno: 172,
+    duracaoDiaSegundos: 600, horaInicial: 8,
+  });
+  assert.deepEqual(atualizarCicloDia(vigente, {
+    clima: 'crepusculo', velocidade: 'x',
+    diaDoAno: Number.NaN, duracaoDiaSegundos: 'x', hora: 'x',
+  }), vigente);
+  const ajustado = atualizarCicloDia(vigente, {
+    clima: 'nevoa', velocidade: 2, diaDoAno: 100, duracaoDiaSegundos: 900,
+  });
+  assert.equal(ajustado.clima, 'nevoa');
+  assert.equal(ajustado.velocidade, 2);
+  assert.equal(ajustado.diaDoAno, 100);
+  assert.equal(ajustado.duracaoDiaSegundos, 900);
   // dt finito absurdo transbordava p/ Infinity e o ciclo nascia
   // com hora/diaDoAno NaN; reduzido modulo o periodo, segue finito.
   const absurdo = avancarCicloDia(
@@ -461,8 +595,8 @@ test('ciclo do dia: relogio avanca, pausa, velocidade e virada de dia', () => {
   assert.deepEqual(absurdo.eventos, ['novo-dia']);
   // Salto grande finito mantem a aritmetica modulo exata.
   const salto = avancarCicloDia(ciclo, 1e15);
-  perto(salto.ciclo.hora, 21.5, 1e-9, 'salto 1e15 hora');
-  assert.equal(salto.ciclo.diaDoAno, 289);
+  perto(salto.ciclo.hora, 0.5, 1e-9, 'salto 1e15 hora');
+  assert.equal(salto.ciclo.diaDoAno, 290);
 });
 
 test('posicaoSolar: coordenada/fuso fora do dominio cai em Salvador', () => {
@@ -596,6 +730,29 @@ test('oitavas coagidas caem no padrão (não inventam tier nem lançam)', () => 
     assert.deepEqual(gerado.dados, padrao.dados);
   }
   assert.equal(gerarRuidoNuvem({ tamanho: 32, oitavas: 2 }).oitavas, 2);
+});
+
+test('periodo coagido/hostil do fbm cai no padrão (não lança nem inventa)', () => {
+  // periodo era o elo restante: fbm multiplicava o cru antes da
+  // régua do ruidoValorTileavel — Symbol/BigInt/valueOf que lança
+  // derrubavam a criação, '4'/[4]/true coagiam p/ período que
+  // ninguém pediu e 1e308 transbordava p/ Infinity nas oitavas.
+  const padrao = fbmTileavel(0.3, 0.7);
+  for (const periodo of ['4', true, [4], 4n, Symbol('x'),
+    { valueOf() { throw new Error('boom'); } }, Object.create(null)]) {
+    assert.equal(fbmTileavel(0.3, 0.7, { periodo }), padrao);
+  }
+  // Fracionário arredonda uma vez só: tileável no período inteiro.
+  assert.equal(fbmTileavel(0.25, 0.75, { periodo: 4.5 }),
+    fbmTileavel(5.25, 5.75, { periodo: 4.5 }));
+  // Absurdo satura no teto declarado, sem transbordar nas oitavas.
+  assert.equal(fbmTileavel(0.25, 0.75, { periodo: 1e308 }),
+    fbmTileavel(0.25, 0.75, { periodo: 4096 }));
+  assert.equal(fbmTileavel(0.25, 0.75, { periodo: 4096 }),
+    fbmTileavel(4096.25, 4096.75, { periodo: 4096 }));
+  // Oitavas dobram além do teto de entrada sem abrir costura.
+  assert.equal(fbmTileavel(0.25, 0.75, { periodo: 100, oitavas: 8 }),
+    fbmTileavel(100.25, 100.75, { periodo: 100, oitavas: 8 }));
 });
 
 test('opções null caem no padrão declarado (não lançam TypeError)', () => {

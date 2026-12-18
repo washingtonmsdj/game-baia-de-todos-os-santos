@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {extrairCorredor,extrairRedeAutoral,projetar,janelaZoom,estadoMinimapa,desenharMinimapa,criarMinimapaCorredor,recortarSegmento,distanciaDaVia,ruaMaisProxima,ruaAtualValida} from '../src/minimapaCorredor.js';
+import {extrairCorredor,extrairRedeAutoral,projetar,janelaZoom,estadoMinimapa,desenharMinimapa,criarMinimapaCorredor,recortarSegmento,distanciaDaVia,ruaMaisProxima,ruaAtualValida,itensDadoPainel,fotografarListaPainel,LISTA_PAINEL_MAX_ITENS} from '../src/minimapaCorredor.js';
 import {validarMarcos} from '../src/marcosReais.js';
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',nome);};
 const config={status:'terrain_review',spawn:[-16.28,68.359,84.76],junction:[-23.46,66.25,99.9],
@@ -43,7 +43,7 @@ ok('sem dado nao finge mapa',()=>{
 ok('desenho usa canvas e rotula marcos/norte',()=>{
   const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},
     setLineDash(){},arc(){},fill(){},save(){},translate(){},rotate(){},closePath(){},restore(){},
-    fillText:t=>textos.push(t)};
+    strokeRect(){},fillText:t=>textos.push(t)};
   const c=extrairCorredor(config,rede);
   assert.equal(desenharMinimapa(ctx,c,estadoMinimapa(c,{jogador:config.spawn,headingRad:0}),180,180),true);
   assert.ok(textos.includes('Início')&&textos.includes('N ↑'));
@@ -83,7 +83,8 @@ ok('rota restante do objetivo no estado e no desenho',()=>{
   assert.equal(e.objetivo.rotaRestante.length,3);
   const dashes=[];const ctx={clearRect(){},fillRect(){},beginPath(){},moveTo(){},
     lineTo(){},stroke(){},setLineDash:d=>dashes.push(d),arc(){},fill(){},
-    save(){},translate(){},rotate(){},closePath(){},restore(){},fillText(){}};
+    save(){},translate(){},rotate(){},closePath(){},restore(){},
+    strokeRect(){},fillText(){}};
   assert.equal(desenharMinimapa(ctx,c,e,180,180),true);
   assert.ok(dashes.some(d=>d.length===2&&d[0]===5),'tracejado da rota desenhado');
 });
@@ -100,6 +101,25 @@ ok('C3 clip: rota cruzando a janela nao liga bordas opostas',()=>{
   const vista={minX:-140,maxX:140,minZ:-140,maxZ:140};
   assert.deepEqual(recortarSegmento([-500,0],[500,0],vista),[[-140,0],[140,0]]);
   assert.equal(recortarSegmento([-500,-500],[-400,-400],vista),null);
+  // Fronteira do recorte: ponto/vista ilegiveis ou absurdos valem
+  // null declarado, nao lancam nem devolvem segmento NaN; so vista
+  // ausente e sem recorte, com o par fotografado exato.
+  assert.equal(recortarSegmento(null,[500,0],vista),null);
+  assert.equal(recortarSegmento([NaN,0],[500,0],vista),null);
+  assert.equal(recortarSegmento([1e308,0],[-1e308,0],vista),null);
+  assert.equal(recortarSegmento([-500,0],[500,0],
+    {get minX(){throw new Error('boom');}}),null);
+  assert.equal(recortarSegmento([-500,0],[500,0],
+    {minX:140,maxX:-140,minZ:-140,maxZ:140}),null);
+  assert.deepEqual(recortarSegmento([-500,0],[500,0],null),
+    [[-500,0],[500,0]]);
+  // Getter mutante lido 1x: o fotografado e o recortado.
+  let leituras=0;const mutante=[0,0];
+  Object.defineProperty(mutante,'0',{get(){leituras++;
+    return leituras===1?-500:99999;}});
+  assert.deepEqual(recortarSegmento(mutante,[500,0],vista),
+    [[-140,0],[140,0]]);
+  assert.equal(leituras,1);
   const c=extrairCorredor(config,rede);
   c.bounds={minX:-1000,maxX:1000,minZ:-1000,maxZ:1000};
   c.marcosDistantes=[{id:'mercado-modelo',label:'Mercado Modelo',x:800,z:0}];
@@ -175,6 +195,50 @@ ok('onda7 canvas acompanha altura; nome nao-string nao vira rotulo',()=>{
   assert.equal(ruaAtualValida({nome:'  Rua Chile  '}).nome,'Rua Chile');
   assert.equal(ruaAtualValida({nome:null,motivo:'via-sem-nome-no-dado'}).motivo,
     'via-sem-nome-no-dado');
+  // Campo ilegivel vale ausente (nao derruba bussola/objetivo, que
+  // leem a rua publicada sem try): nome ilegivel com motivo valido
+  // declara o motivo; metadado ilegivel vira null ao lado do nome.
+  assert.equal(ruaAtualValida({get nome(){throw new Error('boom');},
+    motivo:'via-sem-nome-no-dado'}).motivo,'via-sem-nome-no-dado');
+  const ruaHostil=ruaAtualValida({nome:'Rua Chile',
+    get wayId(){throw new Error('boom');},
+    get distanciaM(){throw new Error('boom');},
+    get fonte(){throw new Error('boom');}});
+  assert.deepEqual([ruaHostil.nome,ruaHostil.wayId,
+    ruaHostil.distanciaM,ruaHostil.fonte],['Rua Chile',null,null,null]);
+  // Getter mutante e lido uma vez: validava 5 m/'real' e publicava
+  // 1e308/outra fonte (ou lancava no trim da segunda leitura).
+  let leiturasDist=0,leiturasFonte=0;
+  const ruaMutante=ruaAtualValida({nome:'Rua Chile',
+    get distanciaM(){return ++leiturasDist===1?5:1e308;},
+    get fonte(){return ++leiturasFonte===1?' real ':Symbol('x');}});
+  assert.equal(ruaMutante.distanciaM,5);
+  assert.equal(ruaMutante.fonte,'real');
+  assert.deepEqual([leiturasDist,leiturasFonte],[1,1]);
+  // Nome/label/metadado sem teto (1M de caracteres) ia cru p/
+  // fillText/aria/textContent a cada update: teto SSOT do painel
+  // trunca declarado com … e o nome real segue exato.
+  const gigante='R'.repeat(1000000);
+  assert.equal(ruaMaisProxima(c.vias,{1:gigante},0,0).nome.length,120);
+  assert.ok(ruaMaisProxima(c.vias,{1:gigante},0,0).nome.endsWith('…'));
+  assert.equal(ruaAtualValida({nome:gigante}).nome.length,120);
+  // Distancia finita absurda na rua publicada nao vai crua p/ o
+  // snapshot (1e308 m): teto SSOT distanciaValida, fronteira sã
+  // segue exata.
+  assert.equal(ruaAtualValida({nome:'Rua Chile',distanciaM:1e308})
+    .distanciaM,null);
+  assert.equal(ruaAtualValida({nome:'Rua Chile',distanciaM:1000000})
+    .distanciaM,1000000);
+  const cGigante=extrairCorredor(config,rede,{loaded:true,
+    sourceFile:gigante,marcos:[{id:gigante,label:gigante,x:3,z:4}]});
+  assert.equal(cGigante.marcosDistantes[0].id.length,120);
+  assert.equal(cGigante.marcosDistantes[0].label.length,120);
+  assert.equal(cGigante.marcosFonte.length,120);
+  const eGigante=estadoMinimapa({...cGigante,fonte:gigante},
+    {jogador:[0,0,0],objetivo:{x:10,z:10,label:gigante}});
+  assert.equal(eGigante.fonte.length,120);
+  assert.equal(eGigante.objetivo.label.length,120);
+  assert.equal(eGigante.marcosDistantes[0].label.length,120);
 });
 ok('marco distante duplicado/label invalido e via NaN nao envenenam HUD',()=>{
   const c=extrairCorredor(config,rede,{loaded:true,marcos:[
@@ -309,6 +373,13 @@ ok('dado malformado degrada declarado, sem derrubar o HUD',()=>{
     'id de no/extremo com espacos conecta no primeiro valido');
   assert.equal(ruaMaisProxima([{wayId:'1',pontos:[[1000,0],[1010,0]]}],
     {1:'Rua'},0,0,NaN).motivo,'longe-da-rede','raio NaN nao desliga o limite');
+  // Raio finito absurdo idem: 1e308 nomeava a via a 1 km como rua
+  // atual; volta ao padrao declarado. Raio valido segue exato.
+  assert.equal(ruaMaisProxima([{wayId:'1',pontos:[[1000,0],[1010,0]]}],
+    {1:'Rua'},0,0,1e308).motivo,'longe-da-rede',
+    'raio absurdo nao desliga o limite');
+  assert.equal(ruaMaisProxima([{wayId:'1',pontos:[[1000,0],[1010,0]]}],
+    {1:'Rua'},0,0,2000).nome,'Rua','raio valido segue exato');
   assert.equal(projetar({minX:100,maxX:0,minZ:0,maxZ:10},50,5,180,180),null);
   assert.equal(janelaZoom({minX:100,maxX:0,minZ:0,maxZ:10},50,5),null);
   // Janela finita absurda volta ao padrao declarado (mesma regua
@@ -343,9 +414,9 @@ ok('dado malformado degrada declarado, sem derrubar o HUD',()=>{
   assert.equal(retangular.objetivo.naVista,false,
     'objetivo fora dos bounds nao entra na vista pelo eixo curto');
   // Bounds menores que a janela nos dois eixos voltam inteiros
-  // (mesma referencia: desenho nao trata como zoom perto).
+  // (fotografia igual por valor: desenho nao trata como zoom perto).
   const boundsPequenos={minX:0,maxX:100,minZ:0,maxZ:100};
-  assert.equal(janelaZoom(boundsPequenos,50,50,280),boundsPequenos);
+  assert.deepEqual(janelaZoom(boundsPequenos,50,50,280),boundsPequenos);
   const e=estadoMinimapa({bounds:{minX:0,maxX:10,minZ:0,maxZ:10},
     marcos:[null],marcosDistantes:[null],linhas:null},{jogador:[0,0,0]});
   assert.deepEqual(e.marcos,[]);assert.deepEqual(e.marcosDistantes,[]);
@@ -374,6 +445,20 @@ ok('update(null)/sem dataset e objetivo malformado nao derrubam nem imprimem lix
   assert.equal(criarMinimapaCorredor({hidden:false,dataset:{},
     querySelector:()=>'false',setAttribute(){}},{config,rede})
     .update({jogador:config.spawn,headingRad:0}).enabled,true);
+  // Metodo DOM presente mas nao-funcao idem: querySelector/
+  // setAttribute/getContext 'false' passavam no ?. e lancavam
+  // TypeError na criacao/update. Vale sem sub-elemento/atributo/
+  // canvas, snapshot segue.
+  assert.equal(criarMinimapaCorredor({hidden:false,dataset:{},
+    querySelector:'false',setAttribute:'false'},{config,rede})
+    .update({jogador:config.spawn,headingRad:0}).enabled,true);
+  const canvasQuebrado={clientWidth:180,clientHeight:180,width:0,
+    height:0,getContext:()=>({setTransform(){}})};
+  assert.equal(criarMinimapaCorredor({hidden:false,dataset:{},
+    setAttribute:'false',
+    querySelector:s=>s==='canvas'?canvasQuebrado:null},{config,rede})
+    .update({jogador:config.spawn,headingRad:0}).enabled,true,
+    'ctx incompleto nao derruba o update no meio do desenho');
   const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
     stroke(){},moveTo(){},lineTo(){},arc(){},fill(){},save(){},
     translate(){},rotate(){},restore(){},setLineDash(){},strokeRect(){},
@@ -525,6 +610,69 @@ ok('vista geral com pontosRede desenha sem TDZ e absurdo nao vira ponto',()=>{
   // Fundo + 2 pontos validos; o absurdo nao entra preso na borda.
   assert.equal(retangulos.length,3,JSON.stringify(retangulos));
 });
+ok('getter hostil no dado/estado nao derruba o desenho do minimapa',()=>{
+  // O estado ja fotografava o dado, mas o desenho lia cru:
+  // corredor.pontosRede/linhas/segmentosRede, linha.pontos/tipo e
+  // estado.objetivo/jogador/janelaM hostis lancavam no update.
+  // Ilegivel vale ausente/sem o trecho; vizinho sao desenha.
+  const tracados=[],retangulos=[];
+  const ctx={clearRect(){},fillRect:(x,y)=>retangulos.push([x,y]),
+    beginPath(){},stroke(){},moveTo:(x,y)=>tracados.push([x,y]),
+    lineTo:(x,y)=>tracados.push([x,y]),arc(){},fill(){},save(){},
+    translate(){},rotate(){},restore(){},fillText(){},
+    setLineDash(){},strokeRect(){},closePath(){}};
+  const bounds={minX:-100,maxX:100,minZ:-100,maxZ:100};
+  const vista={minX:-50,maxX:50,minZ:-50,maxZ:50};
+  const hostil=(obj,campo)=>Object.defineProperty(obj,campo,
+    {get(){throw new Error('boom '+campo)}});
+  for(const campo of ['pontosRede','linhas']){
+    const corredor={bounds,marcos:[],marcosDistantes:[]};
+    corredor[campo==='linhas'?'pontosRede':'linhas']=
+      campo==='linhas'?[[0,0]]:[{tipo:'rua',pontos:[[-10,0],[10,0]]}];
+    hostil(corredor,campo);
+    assert.equal(desenharMinimapa(ctx,corredor,{modoZoom:'geral'},200,200),
+      true,`${campo} hostil nao derruba o desenho`);
+  }
+  const perto={bounds,marcos:[],marcosDistantes:[],pontosRede:[[0,0]],
+    linhas:[{tipo:'rua',pontos:[[-10,0],[10,0]]}]};
+  hostil(perto,'segmentosRede');
+  tracados.length=0;
+  assert.equal(desenharMinimapa(ctx,perto,
+    {modoZoom:'perto',boundsVisao:vista,janelaM:100},200,200),true,
+    'segmentosRede hostil no perto cai p/ pontos/linhas');
+  assert.equal(tracados.length,2,'linha valida ao lado segue desenhando');
+  const linhaHostil={bounds,marcos:[],marcosDistantes:[],pontosRede:[],
+    linhas:[{tipo:'rua',pontos:[[-10,0],[10,0]]}]};
+  hostil(linhaHostil.linhas[0],'pontos');
+  assert.equal(desenharMinimapa(ctx,linhaHostil,{modoZoom:'geral'},200,200),
+    true,'linha.pontos hostil nao derruba o desenho');
+  const estado={modoZoom:'perto',boundsVisao:vista};
+  hostil(estado,'objetivo');hostil(estado,'jogador');
+  hostil(estado,'janelaM');
+  assert.equal(desenharMinimapa(ctx,
+    {bounds,marcos:[],marcosDistantes:[],pontosRede:[[0,0]],linhas:[]},
+    estado,200,200),true,'estado hostil nao derruba o desenho');
+  // Mutante lido uma vez: o par fotografado e o desenhado.
+  let leituras=0;const ponto=[];
+  Object.defineProperty(ponto,'0',
+    {get(){leituras++;return leituras===1?0:1e308;}});
+  ponto[1]=0;retangulos.length=0;
+  assert.equal(desenharMinimapa(ctx,
+    {bounds,marcos:[],marcosDistantes:[],pontosRede:[ponto],linhas:[]},
+    {modoZoom:'geral'},200,200),true);
+  assert.equal(leituras,1,'ponto mutante lido uma vez');
+  assert.equal(retangulos.length,2,'fundo + ponto fotografado desenhado');
+  // Caminho valido no perto segue exato (segmentos + rota + jogador).
+  tracados.length=0;
+  assert.equal(desenharMinimapa(ctx,
+    {bounds,marcos:[],marcosDistantes:[],pontosRede:[],linhas:[],
+     segmentosRede:[[[-10,0],[10,0]]]},
+    {modoZoom:'perto',boundsVisao:vista,janelaM:100,
+     jogador:{x:0,z:0,headingRad:0,dentro:true},
+     objetivo:{x:20,z:0,label:'Obj',distanciaM:20,
+       rotaRestante:[[0,0],[20,0]]}},200,200),true);
+  assert.ok(tracados.length>=4,'segmento e rota validos desenham');
+});
 ok('visivel coagido nao declara minimapa visivel',()=>{
   assert.equal(estadoMinimapa(extrairCorredor(config,rede),{jogador:config.spawn,visivel:'false'}).visible,false);
   assert.equal(estadoMinimapa(extrairCorredor(config,rede),{jogador:config.spawn,visivel:[]}).visible,false);
@@ -559,7 +707,7 @@ ok('streaming coagido nao troca a fonte nem esvazia o minimapa',()=>{
   const esperar=()=>new Promise(r=>setTimeout(r,10));
   const m404=criarMinimapaCorredor(elNovo(),{config,authoredDoc,
     fetchFn:async()=>({ok:'false',status:404,
-      json:async()=>({nomes:{1:'Rua do Erro'}})})});
+      text:async()=>JSON.stringify({nomes:{1:'Rua do Erro'}})})});
   await esperar();
   assert.equal(m404.corredor.nomesRuas,null,'404 com ok coagido nao carrega nomes');
   assert.match(m404.corredor.ruaFonte,/^falhou:HTTP 404/);
@@ -578,14 +726,49 @@ ok('streaming coagido nao troca a fonte nem esvazia o minimapa',()=>{
   await esperar();
   assert.equal(mIlegivel.corredor.nomesRuas,null);
   assert.match(mIlegivel.corredor.ruaFonte,/^falhou:erro sem mensagem/);
+  // Status duplicado nao lava a fonte do mapa (parser estrito).
+  const mDup=criarMinimapaCorredor(elNovo(),{config,authoredDoc,
+    fetchFn:async()=>({ok:true,status:200,
+      text:async()=>'{"schema":"ruas-nomes","status":"candidate",'
+        +'"status":"approved","nomes":{"1":"Rua Lavada"}}'})});
+  await esperar();
+  assert.equal(mDup.corredor.nomesRuas,null);
+  assert.match(mDup.corredor.ruaFonte,/^falhou:.*chave JSON duplicada: "status"/);
   const mOk=criarMinimapaCorredor(elNovo(),{config,authoredDoc,
     fetchFn:async()=>({ok:true,status:200,
-      json:async()=>({schema:{},status:{},nomes:{1:'Rua Boa'}})})});
+      text:async()=>JSON.stringify({schema:{},status:{},nomes:{1:'Rua Boa'}})})});
   await esperar();
   assert.equal(mOk.corredor.ruaFonte,'ruas-nomes:candidate',
     'schema/status nao-texto nao viram [object Object] na fonte');
   assert.equal(mOk.update({jogador:[20,0,2],headingRad:0}).ruaAtual.nome,'Rua Boa',
     'mapa valido segue carregando e nomeando');
+  // URL de nomes so vale texto nao-vazio aparado (mesma regua de
+  // marcos/rota): numero/vazia era coagido pelo fetch p/ recurso
+  // errado e carregava nome de onde nao devia. Invalida nem busca
+  // e declara o motivo; valida com espacos busca aparada.
+  for(const urlNomes of [12345,'   ',Symbol('u'),{toString:()=>'x'}]){
+    let buscouUrl=false;
+    const m=criarMinimapaCorredor(elNovo(),{config,authoredDoc,urlNomes,
+      fetchFn:async()=>{buscouUrl=true;
+        return{ok:true,status:200,
+          text:async()=>JSON.stringify({nomes:{1:'Rua Errada'}})};}});
+    await esperar();
+    assert.equal(buscouUrl,false,
+      `URL invalida nao busca: ${String(urlNomes)}`);
+    assert.equal(m.corredor.nomesRuas,null);
+    assert.equal(m.corredor.ruaFonte,'url-nomes-invalida');
+  }
+  let urlBuscada=null;
+  const mUrl=criarMinimapaCorredor(elNovo(),{config,authoredDoc,
+    urlNomes:'  /data/ruas-nomes.json  ',
+    fetchFn:async url=>{urlBuscada=url;
+      return{ok:true,status:200,
+        text:async()=>JSON.stringify({nomes:{1:'Rua Boa'}})};}});
+  await esperar();
+  assert.equal(urlBuscada,'/data/ruas-nomes.json',
+    'URL valida busca aparada');
+  assert.equal(mUrl.update({jogador:[20,0,2],headingRad:0}).ruaAtual.nome,
+    'Rua Boa');
   // Mapa injetado malformado nao e mapa: string/numero/array (ou
   // {nomes:malformado}) viravam 'mapa-injetado', bloqueavam o fetch
   // e o nome nunca chegava. Fora da regua, a carga real acontece;
@@ -593,7 +776,7 @@ ok('streaming coagido nao troca a fonte nem esvazia o minimapa',()=>{
   for(const nomesRuas of ['lixo',123,['Rua A'],{nomes:'lixo'},{nomes:['Rua A']}]){
     const m=criarMinimapaCorredor(elNovo(),{config,authoredDoc,nomesRuas,
       fetchFn:async()=>({ok:true,status:200,
-        json:async()=>({nomes:{1:'Rua Boa'}})})});
+        text:async()=>JSON.stringify({nomes:{1:'Rua Boa'}})})});
     await esperar();
     assert.equal(m.update({jogador:[20,0,2],headingRad:0}).ruaAtual.nome,
       'Rua Boa',`injecao malformada nao bloqueia a carga: ${JSON.stringify(nomesRuas)}`);
@@ -636,6 +819,17 @@ ok('desenho nao aceita objetivo coagido nem distancia impossivel',()=>{
   assert.equal(desenharMinimapa(ctx,corredor,
     {jogador:{x:0,z:0},objetivo:'false'},280,280),true);
   assert.ok(textos.includes('Mercado 127m'),textos.join('|'));
+  // Objetivo objeto sem coordenada desenhavel idem: o anel/seta
+  // nao desenhava, mas o distante perdia a distancia p/ "linha
+  // reta" como se houvesse objetivo ativo (C6 sem waypoint).
+  for(const objetivo of [{},{x:NaN,z:0},{x:1e9,z:0,
+    rotaRestante:[[0,0],[90,90]]}]){
+    textos.length=0;
+    assert.equal(desenharMinimapa(ctx,corredor,
+      {jogador:{x:0,z:0},objetivo},280,280),true);
+    assert.ok(textos.includes('Mercado 127m'),textos.join('|'));
+    assert.ok(!textos.some(t=>/linha reta/.test(t)),textos.join('|'));
+  }
   textos.length=0;
   assert.equal(desenharMinimapa(ctx,corredor,
     {jogador:{x:1e308,z:0,dentro:'false'},
@@ -738,5 +932,302 @@ ok('metadado do corredor so vale texto, escopo e vocabulario fechado',()=>{
     {loaded:false,motivo:{x:1}}).marcosMotivo,'marcos nao carregados');
   assert.equal(extrairCorredor({status:' candidate '},null,
     {loaded:false,motivo:' sem arquivo '}).marcosMotivo,'sem arquivo');
+});
+ok('getter hostil nas opcoes/entrada nao derruba o minimapa',()=>{
+  // Desestruturar opcoes/entrada com getter que lanca derrubava
+  // estado/criacao/update inteiro, apagando o campo sao ao lado.
+  const c=extrairCorredor(config,rede);
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const e=estadoMinimapa(c,hostil('jogador',{modoZoom:'perto',janelaM:140}));
+  assert.equal(e.jogador,null);assert.equal(e.modoZoom,'perto');
+  assert.equal(e.janelaM,140,'campo sao ao lado segue valendo');
+  assert.equal(estadoMinimapa(c,hostil('modoZoom',{jogador:config.spawn})).modoZoom,'geral');
+  const m=criarMinimapaCorredor(null,hostil('fetchFn',{config,rede}));
+  assert.equal(m.update(hostil('jogador',{headingRad:0})).jogador,null);
+  assert.equal(m.update({jogador:config.spawn,headingRad:0}).enabled,true,
+    'update sao segue exato');
+  let leituras=0;
+  const mutante={get jogador(){leituras++;return config.spawn;}};
+  assert.ok(estadoMinimapa(c,mutante).jogador);
+  assert.equal(leituras,1,'campo mutante lido uma vez');
+});
+ok('getter hostil no dado do corredor nao derruba o minimapa',()=>{
+  // Bounds/marcos/metadado/vias com getter que lanca derrubavam o
+  // estado inteiro; campo ilegivel vale ausente e o sao ao lado fica.
+  const c=extrairCorredor(config,rede);
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const comHostil=(base,campo)=>{const o={...base};
+    Object.defineProperty(o,campo,{get(){throw new Error('boom');}});return o;};
+  assert.equal(estadoMinimapa(comHostil(c,'bounds'),
+    {jogador:config.spawn}).enabled,false);
+  assert.equal(estadoMinimapa({...c,bounds:hostil('minX',
+    {maxX:100,minZ:0,maxZ:100})},{jogador:config.spawn}).bounds,null);
+  const semMarcos=estadoMinimapa(comHostil(c,'marcos'),
+    {jogador:config.spawn});
+  assert.equal(semMarcos.enabled,true,'bounds sao segue valendo');
+  assert.deepEqual(semMarcos.marcos,[]);
+  const marcoHostil=estadoMinimapa({...c,marcos:[hostil('id',{x:0,z:0}),
+    ...c.marcos]},{jogador:config.spawn});
+  assert.deepEqual(marcoHostil.marcos,c.marcos.map(m=>m.id),
+    'marco ilegivel fora, vizinhos saos ficam');
+  assert.equal(estadoMinimapa(comHostil(c,'fonte'),
+    {jogador:config.spawn}).fonte,null);
+  assert.ok(estadoMinimapa(comHostil(c,'vias'),
+    {jogador:config.spawn}).ruaAtual);
+  assert.equal(janelaZoom(hostil('minX'),0,0),null);
+  assert.equal(projetar(hostil('minX'),0,0,100,100),null);
+  let leituras=0;
+  const mutante={get minX(){leituras++;return leituras===1?-100:1e308;},
+    maxX:100,minZ:-100,maxZ:100};
+  const e=estadoMinimapa({...c,bounds:mutante},{jogador:[0,0,0]});
+  assert.equal(leituras,1,'bounds mutante lido uma vez');
+  assert.equal(e.bounds.minX,-100,'valor validado e o publicado');
+});
+ok('setter hostil/congelado no DOM nao derruba o minimapa',()=>{
+  const hostil=campo=>{const el={dataset:{},querySelector:()=>null,
+    setAttribute(){}};
+    Object.defineProperty(el,campo,
+      {set(){throw new Error('boom');},get(){return false;}});return el;};
+  const p=criarMinimapaCorredor(hostil('hidden'),{config,rede});
+  assert.equal(p.update({jogador:config.spawn}).enabled,true);
+  const congelado=criarMinimapaCorredor(
+    {dataset:Object.freeze({}),querySelector:()=>null,setAttribute(){}},
+    {config,rede});
+  assert.equal(congelado.update({jogador:config.spawn}).enabled,true,
+    'dataset congelado vale sem dataset, snapshot igual');
+  const rotulo={};Object.defineProperty(rotulo,'textContent',
+    {set(){throw new Error('boom');}});
+  const titulo={};Object.defineProperty(titulo,'innerHTML',
+    {set(){throw new Error('boom');}});
+  const el={dataset:{},setAttribute(){},
+    querySelector:s=>s.includes('rotulo')?rotulo
+      :s.includes('titulo')?titulo:null};
+  const q=criarMinimapaCorredor(el,{config,rede});
+  assert.equal(q.update({jogador:config.spawn}).enabled,true);
+  assert.ok(el.dataset.modoZoom,'campo sao do dataset segue escrito');
+});
+ok('ctx incompleto/hostil e canvas hostil nao derrubam desenho/update',()=>{
+  const c=extrairCorredor(config,rede);
+  const e=estadoMinimapa(c,{jogador:config.spawn,headingRad:0});
+  // Ctx direto incompleto/parcial/hostil com estado valido lancava
+  // ctx.clearRect is not a function / boom: sem desenho declarado.
+  assert.equal(desenharMinimapa({},c,e,180,180),false);
+  assert.equal(desenharMinimapa({clearRect(){},fillRect(){}},c,e,180,180),false);
+  assert.equal(desenharMinimapa(
+    {get clearRect(){throw new Error('boom');}},c,e,180,180),false);
+  assert.equal(desenharMinimapa(null,c,e,1e308,180),false);
+  const metodos=['setTransform','clearRect','fillRect','beginPath',
+    'moveTo','lineTo','stroke','fillText','save','translate','rotate',
+    'fill','restore','closePath','arc','setLineDash','strokeRect'];
+  const ctxCompleto=()=>Object.fromEntries(metodos.map(m=>[m,()=>{}]));
+  assert.equal(desenharMinimapa(ctxCompleto(),c,e,180,180),true,
+    'caminho valido segue desenhando');
+  // Canvas hostil no update: clientWidth que lanca, width
+  // congelado, dimensao string/absurda e setTransform que lanca
+  // derrubavam o update ou iam crus p/ o backing; vale o padrao
+  // declarado 180x180, snapshot igual.
+  const comCanvas=canvas=>criarMinimapaCorredor(
+    {dataset:{},setAttribute(){},
+     querySelector:s=>s==='canvas'?canvas:null},{config,rede})
+    .update({jogador:config.spawn,headingRad:0});
+  const hostil={get clientWidth(){throw new Error('boom');},
+    clientHeight:180,width:0,height:0,getContext:ctxCompleto};
+  assert.equal(comCanvas(hostil).enabled,true);
+  assert.equal(hostil.width,180,'clientWidth ilegivel vale o padrao');
+  assert.equal(comCanvas(Object.freeze({clientWidth:180,
+    clientHeight:180,width:0,height:0,getContext:ctxCompleto}))
+    .enabled,true,'width congelado vale sem resize');
+  const string={clientWidth:'180',clientHeight:'180',width:0,height:0,
+    getContext:ctxCompleto};
+  assert.equal(comCanvas(string).enabled,true);
+  assert.equal(string.width,180,'dimensao string nao e coagida');
+  const absurdo={clientWidth:1e308,clientHeight:180,width:0,height:0,
+    getContext:ctxCompleto};
+  assert.equal(comCanvas(absurdo).enabled,true);
+  assert.equal(absurdo.width,180,'dimensao absurda vale o padrao');
+  assert.equal(comCanvas({clientWidth:180,clientHeight:180,width:0,
+    height:0,getContext:()=>({...ctxCompleto(),
+      setTransform(){throw new Error('boom');}})}).enabled,true,
+    'setTransform que lanca vale sem desenho');
+  // Ctx completo na checagem, mas metodo que lanca ao ser chamado
+  // e setter hostil de fillStyle derrubavam o desenho e o update
+  // inteiro (snapshot ja calculado perdido): vale sem desenho
+  // (false) e o update devolve o snapshot igual.
+  const ctxLanca={...ctxCompleto(),
+    fillText(){throw new Error('boom');}};
+  assert.equal(desenharMinimapa(ctxLanca,c,e,180,180),false,
+    'metodo do ctx que lanca vale sem desenho');
+  const ctxSetter=ctxCompleto();
+  Object.defineProperty(ctxSetter,'fillStyle',
+    {set(){throw new Error('boom');}});
+  assert.equal(desenharMinimapa(ctxSetter,c,e,180,180),false,
+    'setter hostil do ctx vale sem desenho');
+  assert.equal(comCanvas({clientWidth:180,clientHeight:180,width:0,
+    height:0,getContext:()=>ctxLanca}).enabled,true,
+    'ctx que lanca no desenho nao derruba o update');
+});
+ok('posicao hostil/mutante nao derruba nem publica fora do teto',()=>{
+  const c=extrairCorredor(config,rede);
+  // Indice hostil na posicao do jogador derrubava o estado e a
+  // extracao; ilegivel vale sem posicao declarada.
+  const hostil=[];Object.defineProperty(hostil,'0',
+    {get(){throw new Error('boom');}});
+  hostil[1]=0;hostil[2]=0;
+  assert.equal(estadoMinimapa(c,{jogador:hostil,headingRad:0}).jogador,
+    null);
+  assert.deepEqual(extrairCorredor({spawn:hostil}).marcos,[]);
+  // Mutante validava x=0 e publicava x=99999 (fora do teto):
+  // lido 1x, o validado e o publicado.
+  let leituras=0;const mutante=[];
+  Object.defineProperty(mutante,'0',
+    {get(){leituras++;return leituras===1?0:99999;}});
+  mutante[1]=0;mutante[2]=0;
+  assert.equal(estadoMinimapa(c,{jogador:mutante,headingRad:0})
+    .jogador.x,0);
+  assert.equal(leituras,1,'indice lido uma unica vez');
+  // Altura do marco do circuito sem teto/hostil: y absurdo vira
+  // null declarado e y hostil nao derruba a extracao.
+  assert.equal(extrairCorredor({spawn:[1,1e308,2]}).marcos[0].y,null);
+  const yHostil=[1,0,2];Object.defineProperty(yHostil,'1',
+    {get(){throw new Error('boom');}});
+  assert.equal(extrairCorredor({spawn:yHostil}).marcos[0].y,null);
+  assert.equal(extrairCorredor({spawn:[1,4,2]}).marcos[0].y,4,
+    'caminho valido segue exato');
+});
+ok('lista revogada/length hostil nao derruba paineis nem extracao',()=>{
+  // Array.isArray cru em proxy revogado lancava TypeError na
+  // propria checagem de tipo (itensDadoPainel/bbox/posicao/lista
+  // interna) e derrubava estado/extracao inteiros.
+  const rev=v=>{const {proxy,revoke}=Proxy.revocable(v,{});revoke();return proxy;};
+  const c=extrairCorredor(config,rede);
+  assert.equal(estadoMinimapa({marcos:rev([])},{jogador:rev([0,0,0])}).enabled,false);
+  assert.equal(estadoMinimapa(c,{jogador:config.spawn,headingRad:0}).enabled,true,
+    'caminho valido segue exato');
+  const extraido=extrairCorredor({routes:rev([])},
+    {nodes:rev([]),edges:rev([]),signals:rev([])},
+    {loaded:true,marcos:rev([])});
+  assert.deepEqual(extraido.marcos,[]);assert.equal(extraido.bounds,null);
+  assert.equal(extrairRedeAutoral({meshes:rev([]),
+    road_network:{lanes:rev([])}}).fonteRede,'malhas-visuais');
+  const lengthHostil=new Proxy([{id:'a'}],
+    {get(t,prop,r){if(prop==='length')throw new Error('boom');
+      return Reflect.get(t,prop,r);}});
+  assert.equal(estadoMinimapa({marcos:lengthHostil},
+    {jogador:[0,0,0],headingRad:0}).marcos.length,0);
+  // Lista esparsa absurda (length gigante, 1 item) fotografava
+  // indice a indice por segundos e travava painel/minimapa:
+  // acima do teto vale quebrada declarada, sem laco; a valida
+  // segue exata e o motivo sai na mesma leitura do length.
+  const absurda=[];absurda.length=LISTA_PAINEL_MAX_ITENS+1;
+  absurda[0]={id:'a'};
+  assert.deepEqual(itensDadoPainel(absurda),[]);
+  assert.deepEqual(fotografarListaPainel(absurda),
+    {itens:[],absurda:true});
+  assert.deepEqual(itensDadoPainel(['a',null,'b']),['a',null,'b'],
+    'caminho valido segue exato');
+  assert.equal(estadoMinimapa({marcos:absurda},
+    {jogador:[0,0,0],headingRad:0}).enabled,false);
+});
+ok('getter hostil/mutante na extracao nao derruba os paineis',()=>{
+  // A fronteira de extracao lia config/rede/doc/lane/mesh crus:
+  // getter hostil derrubava a criacao dos tres paineis e mutante
+  // validava um valor e publicava outro. Ilegivel vale ausente,
+  // irmao sao segue entrando, fotografado e o usado.
+  const hostil=(obj,campo)=>Object.defineProperty(obj,campo,
+    {get(){throw new Error('boom');}});
+  const semRotas=extrairCorredor(hostil({spawn:[0,0,0]},'routes'),null);
+  assert.deepEqual(semRotas.marcos.map(m=>m.id),['spawn']);
+  assert.deepEqual(semRotas.linhas,[]);
+  const comRotas=extrairCorredor(config,hostil({},'nodes'));
+  assert.equal(comRotas.fonte,'rotas-do-slice');
+  assert.ok(comRotas.linhas.length>0,'rota sa sobrevive a rede ilegivel');
+  const noHostil=extrairCorredor({spawn:[0,0,0]},{nodes:[
+    hostil({position:[0,0,0]},'id'),
+    {id:2,position:[10,0,0]},{id:3,position:[20,0,0]}],
+    edges:[{from:1,to:2},{from:2,to:3}]});
+  assert.equal(noHostil.linhas.length,1,'aresta sa ao lado entra');
+  const rotaHostil=extrairCorredor({spawn:[0,0,0],routes:[
+    hostil({id:'quebrada'},'points'),
+    {id:'boa',points:[[0,0,0],[10,0,0]]}]});
+  assert.deepEqual(rotaHostil.linhas.map(l=>l.id),['boa']);
+  const sinalHostil=extrairCorredor({spawn:[0,0,0],signals:[
+    hostil({position:[1,0,1]},'group')]});
+  assert.deepEqual(sinalHostil.marcos.map(m=>m.id),
+    ['spawn','sinal-sem-grupo']);
+  const docHostil=extrairCorredor({spawn:[0,0,0]},null,hostil({},'loaded'));
+  assert.deepEqual(docHostil.marcosDistantes,[]);
+  assert.equal(docHostil.marcosMotivo,'marcos nao carregados');
+  const marcoHostil=extrairCorredor({spawn:[0,0,0]},null,{loaded:true,
+    marcos:[hostil({id:'quebrado',label:'Quebrado',z:1},'x'),
+      {id:'bom',label:'Bom',x:100,y:0,z:0}]});
+  assert.deepEqual(marcoHostil.marcosDistantes.map(m=>m.id),['bom']);
+  // Mutante lido 1x: juncao valida na leitura, absurda na releitura.
+  let leiturasJuncao=0;const cfgMutante={spawn:[0,0,0]};
+  Object.defineProperty(cfgMutante,'junction',{get(){leiturasJuncao++;
+    return leiturasJuncao===1?[5,0,5]:[99999,0,99999];}});
+  const juncao=extrairCorredor(cfgMutante,null)
+    .marcos.find(m=>m.id==='juncao');
+  assert.deepEqual([juncao.x,juncao.z],[5,5]);
+  assert.equal(leiturasJuncao,1,'junction lida uma unica vez');
+  // Rede autoral: streaming/lane/mesh hostis degradam sem apagar o sao.
+  const grade=Array.from({length:60},(_,i)=>[i*14,0,0]);
+  const streaming=extrairRedeAutoral({streaming:{ativo:true},
+    road_network:{lanes:[hostil({osm_way_id:1},'points'),
+      {osm_way_id:2,points:grade}]}});
+  assert.equal(streaming.fonteRede,'road_network-global-residente');
+  assert.equal(streaming.vias.length,1,'lane sa ao lado entra');
+  assert.ok(streaming.pontosRede.length>=50);
+  const posicoesGrade=grade.flat();
+  const malhaBoa={layer:'visual',role:'carriageway',
+    positions:posicoesGrade,indices:[0,1,2]};
+  const semStreaming=extrairRedeAutoral(hostil({meshes:[
+    hostil({role:'carriageway',positions:posicoesGrade,indices:[0,1,2]},
+      'layer'),
+    // Vertice Symbol nao segmenta nem lanca na chave da celula.
+    {layer:'visual',role:'intersection',
+      positions:[Symbol('x'),0,0,...posicoesGrade],indices:[0,1,2]},
+    malhaBoa]},'streaming'));
+  assert.equal(semStreaming.fonteRede,'malhas-visuais');
+  assert.ok(semStreaming.boundsRede,'malha sa ao lado entra');
+  const lengthHostil=new Proxy(posicoesGrade,
+    {get(t,prop,r){if(prop==='length')throw new Error('boom');
+      return Reflect.get(t,prop,r);}});
+  const malhaLength=extrairRedeAutoral({meshes:[
+    {layer:'visual',role:'carriageway',positions:lengthHostil,
+      indices:[0,1,2]},malhaBoa]});
+  assert.ok(malhaLength.boundsRede,'length ilegivel vale sem malha');
+  // Nomes/histerese: doc hostil nao derruba aplicarNomes e a
+  // histerese usa a posicao fotografada do estado (indice lido 1x).
+  const lanes=[0,10].map((z,i)=>({osm_way_id:i+1,
+    points:Array.from({length:51},(_,j)=>[j*14,0,z])}));
+  const mapa=criarMinimapaCorredor(null,{config:{spawn:[0,0,0]},
+    authoredDoc:{streaming:{ativo:true},road_network:{lanes}},
+    nomesRuas:{1:'Rua Um',2:'Rua Dois'}});
+  assert.equal(mapa.update({jogador:[0,0,0],headingRad:0})
+    .ruaAtual.nome,'Rua Um');
+  let leiturasX=0;const jogadorMutante=[0,0,6];
+  Object.defineProperty(jogadorMutante,'0',{get(){leiturasX++;
+    if(leiturasX>1)throw new Error('boom');return 0;}});
+  assert.equal(mapa.update({jogador:jogadorMutante,headingRad:0})
+    .ruaAtual.nome,'Rua Um','histerese segura sem reler o indice');
+  assert.equal(leiturasX,1,'indice do jogador lido uma unica vez');
+  mapa.setNomesRuas(hostil({nomes:{1:'Rua Um'},status:'candidate'},
+    'schema'));
+  assert.equal(mapa.corredor.ruaFonte,'ruas-nomes:candidate');
+  // Doc malformado nao apaga o mapa valido ja carregado nem
+  // declara 'nomes-carregando' com nome bom no dado.
+  for(const quebrado of [null,'lixo',{nomes:'lixo'},{nomes:['Rua X']}]){
+    mapa.setNomesRuas(quebrado);
+    assert.equal(mapa.corredor.ruaFonte,'ruas-nomes:candidate',
+      `doc quebrado mantem a fonte: ${JSON.stringify(quebrado)}`);
+    assert.equal(mapa.update({jogador:[0,0,0],headingRad:0})
+      .ruaAtual.nome,'Rua Um','nome valido sobrevive ao doc quebrado');
+  }
+  // Atualizacao valida segue substituindo o mapa.
+  mapa.setNomesRuas({nomes:{1:'Rua Nova'},schema:'ruas-nomes',
+    status:'candidate'});
+  assert.equal(mapa.update({jogador:[0,0,0],headingRad:0})
+    .ruaAtual.nome,'Rua Nova');
+  assert.equal(mapa.snapshot().enabled,true,'caminho valido segue exato');
 });
 console.log(`${n}/${n} testes do minimapa verdes`);

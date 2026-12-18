@@ -295,6 +295,22 @@ const paredeFrente = [{ bounds: [[-10, 0, 10], [10, 5, 12]] }];
     Object.keys(contatosEnvelope({ x: 0, y: 0, z: 0, heading: 0,
       comprimento: COMP, largura: LARG, altura: ALT,
       carrosIA: {}, obstaculosIndexados: {} })).length === 0);
+  // Lista esparsa absurda (length de 50 milhoes) nao trava indexar/
+  // contatos fotografando buraco: leitura para no teto e o sao
+  // dentro dele segue exato (obstaculo no indice 0 contata).
+  const esparsaObs = []; esparsaObs.length = 50_000_000;
+  esparsaObs[0] = { bounds: [[-2, 0, -2], [2, 5, 2]] };
+  const esparsaCarros = []; esparsaCarros.length = 50_000_000;
+  esparsaCarros[0] = { id: 'ia0', p: [0, 0, 0], direction: [0, 0, 1] };
+  const indiceEsparso = indexarObstaculos(esparsaObs);
+  const contatosEsparsos = contatosEnvelope({ x: 0, y: 0, z: 0,
+    heading: 0, comprimento: COMP, largura: LARG, altura: ALT,
+    obstaculosIndexados: indiceEsparso, carrosIA: esparsaCarros });
+  check('lista esparsa absurda para no teto e sao contata exato',
+    indiceEsparso.length === 1
+    && contatosEsparsos['obstaculo:0']?.tipo === 'obstaculo'
+    && contatosEsparsos['carro-ia:ia0']?.tipo === 'carro-ia'
+    && Object.keys(contatosEsparsos).length === 2);
   // Carros IA sem id: identidade pelo indice (mesma regra do detector
   // de batida) — undefined compartilhado fundia os dois num contato
   // so e o mais profundo (centro coincidente) sumia atras do raso.
@@ -308,6 +324,71 @@ const paredeFrente = [{ bounds: [[-10, 0, 10], [10, 5, 12]] }];
     && semId['carro-ia:sem-id:0'].profundidade
       > semId['carro-ia:sem-id:1'].profundidade
     && semId['carro-ia:7'].tipo === 'carro-ia');
+  // Id invalido (Symbol/objeto hostil/''/NaN) vale sem-id, mesma
+  // regua do detector de batida: Symbol/toString hostil lancava na
+  // interpolacao da chave e derrubava o update; ''/NaN fundiam
+  // carros distintos. Obstaculo idem: chave Symbol era invisivel
+  // p/ Object.keys e o contato sumia do resolver.
+  const idInvalido = contatosEnvelope({ x: 0, y: 0, z: 0, heading: 0,
+    comprimento: COMP, largura: LARG, altura: ALT,
+    carrosIA: [{ id: Symbol('x'), p: [0, 0, 0], direction: [0, 0, 1] },
+      { id: { toString() { throw new Error('boom'); } },
+        p: [0.5, 0, 0], direction: [0, 0, 1] },
+      { id: '', p: [-0.5, 0, 0], direction: [0, 0, 1] },
+      { id: NaN, p: [0, 0, 0.5], direction: [0, 0, 1] }] });
+  check('carro IA id invalido = sem-id:indice, sem lancar nem fundir',
+    Object.keys(idInvalido).length === 4
+    && idInvalido['carro-ia:sem-id:0'].tipo === 'carro-ia'
+    && idInvalido['carro-ia:sem-id:3'].tipo === 'carro-ia');
+  const obsSemId = (id) => ({ id, lo: [-2, 0, -2], hi: [2, 5, 2],
+    cx: 0, cz: 0, raio: 3, bounds: [[-2, 0, -2], [2, 5, 2]] });
+  const obsInvalido = contatosEnvelope({ x: 0, y: 0, z: 0, heading: 0,
+    comprimento: COMP, largura: LARG, altura: ALT,
+    obstaculosIndexados: [obsSemId(Symbol('o')), obsSemId('')] });
+  check('obstaculo id invalido = obstaculo:indice visivel ao resolver',
+    Object.keys(obsInvalido).length === 2
+    && obsInvalido['obstaculo:0'].tipo === 'obstaculo'
+    && obsInvalido['obstaculo:1'].tipo === 'obstaculo');
+  // Getter hostil/mutante nas opcoes: mesma regua dos nucleos
+  // irmaos — campo ilegivel vale ausente/padrao, sem derrubar o
+  // passo; contato mutante e lido 1x (validado = resolvido).
+  const boom = () => { throw new Error('boom'); };
+  let erroNomeadoHostil = false;
+  try {
+    criarEnvelope({ get x() { boom(); }, z: 0, comprimento: COMP, largura: LARG });
+  } catch (e) { erroNomeadoHostil = /exige x\/z\/heading/.test(e.message); }
+  check('envelope x hostil reprova nomeado (sem boom)', erroNomeadoHostil);
+  check('deslizamento pos hostil = livre sem lancar',
+    resolverDeslizamento({ pos: { get x() { boom(); }, z: 0 }, heading: 0,
+      velocidade: 5, colisao: { profundidade: 0.2, normal: [0, -1] } }).tipo === 'livre');
+  const impactoHostil = resolverDeslizamento({ pos: { x: 0, z: 0 }, heading: 0,
+    velocidade: 5, colisao: { profundidade: 0.2, normal: [0, -1] },
+    parametros: { get limiarImpactoMS() { boom(); } } });
+  check('parametro hostil cai no padrao e impacto sao segue',
+    impactoHostil.tipo === 'impacto' && impactoHostil.pos.z === -0.201);
+  check('contatosEm que lanca = livre sem contato provado',
+    resolverContatosEnvelope({ pos: { x: 0, z: 0 }, heading: 0, velocidade: 5,
+      contatosEm: () => { boom(); } }).tipo === 'livre');
+  check('contatos x hostil/bounds hostil = sem contato, sem lancar',
+    Object.keys(contatosEnvelope({ get x() { boom(); }, y: 0, z: 0, heading: 0,
+      comprimento: COMP, largura: LARG, altura: ALT })).length === 0
+    && indexarObstaculos([{ get bounds() { boom(); } }]).length === 0
+    && subpassosColisao(28, dt, { get passoMaxSubpassoM() { boom(); } }) === 2);
+  let leituras = 0;
+  const mutante = resolverDeslizamento({ pos: { x: 0, z: 0 }, heading: 0,
+    velocidade: 1, colisao: { get profundidade() {
+      leituras++; return leituras === 1 ? 0.2 : 50;
+    }, normal: [0, -1] } });
+  check('contato mutante lido 1x, empurra o validado exato',
+    leituras === 1 && mutante.pos.z === -0.201);
+  // Lista/bounds/normal revogados: Array.isArray cru lancava.
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  check('lista/bounds/normal revogados = sem contato, sem lancar',
+    indexarObstaculos(revogado([])).length === 0
+    && colisaoObbAabb(criarEnvelope({ x: 0, z: 0, comprimento: COMP, largura: LARG }),
+      revogado([])) === null
+    && resolverDeslizamento({ pos: { x: 0, z: 0 }, heading: 0, velocidade: 5,
+      colisao: { profundidade: 0.2, normal: revogado([0, -1]) } }).tipo === 'livre');
 }
 console.log(`${ok}/${ok + bad} checks`);
 process.exit(bad ? 1 : 0);

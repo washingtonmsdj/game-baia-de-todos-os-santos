@@ -7,6 +7,7 @@ import {
   focaveisDialogo, abrirDialogoFoco, fecharDialogoFoco, prenderTabDialogo,
 } from '../src/dialogoFoco.js';
 import { formatarSensibilidade, htmlPausa, defaultSettings } from '../src/pauseMenu.js';
+import { creditosHtml } from '../src/creditosCore.mjs';
 
 let passed = 0;
 const check = (name, fn) => { fn(); passed++; console.log(`ok ${passed} - ${name}`); };
@@ -291,6 +292,17 @@ check('sensibilidade em pt-BR: virgula decimal no rotulo', () => {
   assert.equal(formatarSensibilidade(0.3), '0,3×');
   assert.ok(htmlPausa(defaultSettings()).includes('1,0×'));
   assert.ok(!htmlPausa(defaultSettings()).includes('1.0×'));
+  // Slider sem aria-valuetext anuncia o value cru ao leitor de tela
+  // (0.3 com ponto, 68 sem unidade), contra o rotulo visivel pt-BR.
+  const pausa = htmlPausa({ ...defaultSettings(), sensibilidade: 0.3, fov: 68 });
+  assert.match(pausa, /data-setting="sensibilidade"[^>]*aria-valuetext="0,3×"/);
+  assert.match(pausa, /data-setting="fov"[^>]*aria-valuetext="68 graus"/);
+  assert.match(ler('../index.html'),
+    /data-menu-opcao-fov[^>]*aria-valuetext="68 graus"/);
+  assert.match(ler('../src/telaInicio.js'),
+    /definirAtributo\(el\.opcaoFov, 'aria-valuetext'/);
+  assert.match(ler('../src/pauseMenu.js'),
+    /definirAtributo\(alvo, 'aria-valuetext'/);
 });
 
 check('index: diagnostico sem aria-live, svg decorativo oculto, progressbar', () => {
@@ -316,8 +328,34 @@ check('todos os HTML do lab declaram lang pt-BR e viewport', () => {
 
 check('styles: foco visivel global e movimento reduzido nas barras', () => {
   const css = ler('../src/styles.css');
-  assert.match(css, /button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible/);
+  // A lista espelha os focaveis do trap (dialogoFoco): link de
+  // creditos (a[href] do creditosCore, no menu e na ajuda), textarea,
+  // contenteditable e painel [tabindex] recebem o foco pelo Tab e
+  // ficavam so com o outline padrao sobre fundo escuro.
+  assert.match(css, /button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible,a\[href\]:focus-visible,summary:focus-visible,\[contenteditable\]:not\(\[contenteditable="false"\]\):focus-visible,\[tabindex\]:focus-visible\{outline:3px solid #e5be57;outline-offset:2px\}/);
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.boot-barra span,\.objetivo-trilho span\{transition:none\}\}/);
+  // CSS critico inline pinta antes do styles.css: o shim abre
+  // Opcoes focando o select e Creditos tem links alcancaveis por
+  // Tab — sem a regra inline, esses focaveis ficavam so com o
+  // outline padrao sobre fundo escuro ate o modulo carregar.
+  const critico = ler('../index.html').split('</style>')[0];
+  assert.match(critico, /\.menu-opcoes select:focus-visible,\.menu-opcoes input:focus-visible,\.menu-creditos a\[href\]:focus-visible\{outline:3px solid #e5be57;outline-offset:2px\}/);
+  // Acoes do HUD (~400px) sem wrap e com scale(.92) cortavam o
+  // botao Pausa fora da viewport estreita/zoom (overflow:hidden).
+  assert.match(css, /@media\(max-width:700px\)\{\.actions\{flex-wrap:wrap;max-width:calc\(100vw - 20px\);transform:none\}\.hud details:has\(>#diagnostics\)\{top:142px\}\}/);
+});
+
+check('link de credito em nova aba avisa e tem nome acessivel, nao so a URL crua', () => {
+  // Creditos (menu e ajuda, fonte unica creditosCore) abrem em nova
+  // aba p/ nao descartar a sessao; sem aria-label o leitor de tela
+  // anunciava a URL crua e a troca de aba era surpresa.
+  const links = [...creditosHtml().matchAll(/<a [^>]*>[^<]*<\/a>/g)].map((m) => m[0]);
+  assert.ok(links.length >= 6);
+  for (const link of links) {
+    assert.match(link, /target="_blank"/, link);
+    assert.match(link, /aria-label="Site de [^"]+ \(abre em nova aba\)"/, link);
+  }
+  assert.match(links[0], /aria-label="Site de OpenStreetMap \(abre em nova aba\)"/);
 });
 
 console.log(`test-acessibilidade-i18n: ${passed} ok`);

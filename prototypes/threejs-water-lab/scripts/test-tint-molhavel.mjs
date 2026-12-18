@@ -1,7 +1,8 @@
 import assert from 'node:assert';
 import * as THREE from 'three';
 import { createVisualLife, tintFacadeMaterials, superficieMolhavel,
-  podarRegistrosPorDono } from '../src/visualLife.js';
+  podarRegistrosPorDono, authoredSidewalkPlacements,
+  sombrasContatoProps } from '../src/visualLife.js';
 import { optimizeSectorScene } from '../src/runtime/cityInstancing.js';
 
 // C4 (críticos cidade/instancing): tint e molhável com cache por material
@@ -272,6 +273,38 @@ check('fundido com sourceNames esparso/nao-texto nao tinge nem molha', () => {
     userData: { boasRuntimeMerged: true,
       sourceNames: ['calçada esquerda', 'calçada direita'] } };
   assert.equal(superficieMolhavel(integro), true);
+  // Lista acima do teto de contagem do tema (1 milhão): esparsa de
+  // 50 milhões travava o tint por ~6,8 s fotografando buraco.
+  // Identidade acima do teto é quebrada (não tinge nem molha, sem
+  // cair na regra do material), e material/props idem contidos.
+  const acimaDoTeto = (valor) => new Array(1_000_001).fill(valor);
+  const material = new THREE.MeshStandardMaterial(
+    { name: 'reboco', color: 0xcccccc });
+  const root = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), material);
+  mesh.name = 'merged runtime city-cell-0-0 reboco';
+  mesh.userData = { boasRuntimeMerged: true,
+    sourceNames: acimaDoTeto('predio') };
+  root.add(mesh);
+  assert.equal(tintFacadeMaterials(root, new Map()), 0);
+  assert.equal(mesh.material, material);
+  assert.equal(superficieMolhavel({ isMesh: true,
+    name: 'merged runtime city-cell-0-0 asfalto',
+    material: { name: 'asfalto' },
+    userData: { boasRuntimeMerged: true,
+      sourceNames: acimaDoTeto('calçada') } }), false);
+  const materialArray = acimaDoTeto(material);
+  const solto = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6),
+    materialArray);
+  solto.name = 'predio';
+  const rootSolto = new THREE.Group();
+  rootSolto.add(solto);
+  assert.equal(tintFacadeMaterials(rootSolto, new Map()), 0);
+  assert.equal(solto.material, materialArray);
+  assert.deepEqual(sombrasContatoProps({
+    trees: acimaDoTeto({ x: 0, y: 5, z: 0, scale: 1 }) }), []);
+  assert.equal(sombrasContatoProps({
+    trees: [{ x: 0, y: 5, z: 0, scale: 1 }] }).length, 1);
 });
 
 check('tint: cache/registro quebrado cai no padrao sem lancar', () => {
@@ -311,4 +344,63 @@ check('tint: cache/registro quebrado cai no padrao sem lancar', () => {
     .owners instanceof Set, 'replay re-registra owners');
 });
 
-console.log(`${passed}/10`);
+check('opcoes com getter hostil valem o padrao do campo, sao ao lado fica', () => {
+  // Desestruturação crua lançava boom e derrubava criação/poda/
+  // placements inteiros, apagando o campo são ao lado.
+  const hostil = (chave, extras = {}) => Object.defineProperty(
+    { ...extras }, chave, { get() { throw new Error('boom'); } });
+  const vidaHostil = createVisualLife(new THREE.Scene(),
+    hostil('clima', { lightScale: 1 }));
+  assert.equal(vidaHostil.snapshot().clima, 'dia', 'clima ilegivel = padrao');
+  assert.equal(vidaHostil.snapshot().lightScale, 1, 'lightScale sao preservado');
+  vidaHostil.dispose();
+  const vidaChuva = createVisualLife(new THREE.Scene(),
+    hostil('config', { clima: 'chuva' }));
+  assert.equal(vidaChuva.snapshot().clima, 'chuva', 'clima sao preservado');
+  vidaChuva.dispose();
+  assert.equal(authoredSidewalkPlacements({ meshes: [] }, hostil('spacing')),
+    null, 'spacing ilegivel nao lanca');
+  const donoVivo = new THREE.Group();
+  const pai = new THREE.Group();
+  pai.add(donoVivo);
+  const cache = new Map([['a', { clone: {}, owners: new Set([donoVivo]) }]]);
+  assert.equal(podarRegistrosPorDono(cache, hostil('dono')), 0,
+    'dono ilegivel poda so sem pai, sem lancar');
+  assert.equal(cache.size, 1);
+});
+
+
+check('tint/molhavel: nome Symbol/hostil nao derruba o setor, sao ao lado segue', () => {
+  // Nome Symbol lançava na interpolação e getter hostil em
+  // name/color/traverse/cache derrubava o tint inteiro, inclusive
+  // o prédio são ao lado. Só texto vale nome (material decide sem
+  // nome de objeto); campo ilegível vale ausente declarado.
+  const hostil = (objeto, chave) => Object.defineProperty(objeto, chave,
+    { get() { throw new Error('boom'); } });
+  const material = () => new THREE.MeshStandardMaterial(
+    { name: 'reboco', color: 0xcccccc });
+  const root = new THREE.Group();
+  const semNome = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), material());
+  semNome.name = Symbol('predio');
+  const quebrado = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6),
+    hostil(material(), 'color'));
+  quebrado.name = 'predio quebrado';
+  const sao = new THREE.Mesh(new THREE.BoxGeometry(6, 9, 6), material());
+  sao.name = 'predio sao';
+  root.add(semNome, quebrado, sao);
+  assert.equal(tintFacadeMaterials(root, new Map()), 2,
+    'sem nome tinge pelo material, sao tinge, quebrado fica');
+  assert.notEqual(sao.material.color.getHex(), 0xcccccc, 'sao tingido');
+  assert.equal(tintFacadeMaterials(root, hostil({}, 'get')), 0,
+    'cache hostil no replay sem lancar');
+  assert.equal(tintFacadeMaterials(hostil({}, 'traverse')), 0,
+    'root hostil vale sem travessia declarada');
+  assert.equal(superficieMolhavel(
+    { isMesh: true, name: Symbol('x'), material: { name: 'asfalto' } }), true,
+    'molhavel decide pelo material sem nome de objeto');
+  assert.equal(superficieMolhavel(hostil(
+    { isMesh: true, material: { name: 'asfalto' } }, 'name')), true,
+    'nome hostil nao derruba o molhavel');
+});
+
+console.log(`${passed}/12`);

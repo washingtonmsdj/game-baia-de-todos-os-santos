@@ -3,7 +3,8 @@
 // Parede lateral vazada para config.surfaces NÃO pode suportar o jogador;
 // chão autoral continua suportando; mesh inválida não vira chão.
 import assert from 'node:assert/strict';
-import { partitionCollision } from '../src/lateralCollision.js';
+import { partitionCollision, validateLateralDocument, meshBounds,
+  lateralClearanceGate, isLateralRole, LATERAL_ROLES } from '../src/lateralCollision.js';
 import { createSupportIndex } from '../src/supportIndex.js';
 import { limiteQueda } from '../src/urbanPlayer.js';
 
@@ -135,5 +136,117 @@ check('limiteQueda: ground malformado cai no fallback, item quebrado não derrub
   // Terreno proxy segue fora do mínimo mesmo com item quebrado junto.
   const proxy = { role: 'terrain', positions: [0, -50, 0, 1, -50, 0, 1, -50, 1] };
   assert.equal(limiteQueda(config, [null, proxy, chao]), 2);
+});
+check('getter hostil/mutante na partição degrada nomeado, são ao lado segue', () => {
+  // Config ilegível numa camada não derruba a outra; mesh hostil
+  // rejeita nomeada sem apagar o chão são.
+  const configHostil = partitionCollision({
+    get surfaces() { throw new Error('boom'); },
+    lateralCollision: [quad('lateral_collision', 20, 0, 'parede')],
+  });
+  assert.equal(configHostil.stats.lateralMeshes, 1);
+  assert.equal(configHostil.stats.rejected, 1);
+  assert.match(configHostil.reports[0].errors.join(' '), /surfaces deve ser lista/);
+  const meshHostil = partitionCollision({ surfaces: [
+    { id: 'bad', role: 'walkable',
+      get positions() { throw new Error('boom'); }, indices: [0, 1, 2] },
+    quad('walkable'),
+  ] });
+  assert.equal(meshHostil.stats.groundMeshes, 1);
+  assert.equal(meshHostil.stats.rejected, 1);
+  // Mutante: validava y=0 e entregava y=999 ao suporte/Rapier.
+  // Fotografia lida 1×: o validado é o entregue, bounds idem.
+  let leituras = 0;
+  const mutante = { id: 'mut', role: 'walkable', indices: [0, 1, 2, 0, 2, 3],
+    get positions() {
+      leituras++;
+      const y = leituras === 1 ? 0 : 999;
+      return [-5, y, -5, 5, y, -5, 5, y, 5, -5, y, 5];
+    } };
+  const partMut = partitionCollision({ surfaces: [mutante] });
+  assert.equal(leituras, 1);
+  assert.equal(partMut.ground[0].positions[1], 0);
+  assert.equal(partMut.reports[0].bounds.hi[1], 0);
+  // Role só texto: toString hostil não lança, objeto que devolve
+  // 'lateral_collision' não vira parede sem role no dado.
+  assert.equal(isLateralRole({ toString() { throw new Error('boom'); } }), false);
+  assert.equal(isLateralRole({ toString: () => 'lateral_collision' }), false);
+  assert.equal(isLateralRole(' Lateral_Collision '), true);
+  // Vocabulário é só leitura: mutar a lista exportada não apaga
+  // parede nem promove terreno a parede (Set exportado mutável
+  // fazia os dois, para todo consumidor).
+  assert.equal(Object.isFrozen(LATERAL_ROLES), true);
+  assert.throws(() => LATERAL_ROLES.push('terrain'), TypeError);
+  assert.throws(() => { LATERAL_ROLES[0] = 'terrain'; }, TypeError);
+  assert.equal(isLateralRole('lateral_collision'), true);
+  assert.equal(isLateralRole('terrain'), false);
+  const partRoles = partitionCollision({
+    surfaces: [quad('terrain', 0, 0), quad('lateral_collision', 20, 0, 'parede')] });
+  assert.deepEqual(partRoles.ground.map(m => m.role), ['terrain']);
+  assert.deepEqual(partRoles.lateral.map(m => m.role), ['lateral_collision']);
+  // Bounds/gate na mesma régua: string/absurdo/hostil vale null,
+  // distância ilegível não é folga provada (null segue sem-hit).
+  assert.equal(meshBounds({ positions: '123456' }), null);
+  assert.equal(meshBounds({ positions: [0, 0, 0, 1e308, 0, 0] }), null);
+  assert.deepEqual(meshBounds(quad('walkable')),
+    { lo: [-5, 0, -5], hi: [5, 0, 5] });
+  assert.deepEqual(lateralClearanceGate('0.5'), { player: false, npc: false });
+  assert.deepEqual(lateralClearanceGate(Symbol('x')), { player: false, npc: false });
+  assert.deepEqual(lateralClearanceGate(null), { player: true, npc: true });
+  assert.deepEqual(lateralClearanceGate(0.5), { player: true, npc: true });
+  // Documento: meshes string não itera caractere, source hostil
+  // reprova nomeado e o documento válido segue ok.
+  const docBase = { schema: 'boas/lateral-collision-v1',
+    source: { file: 'f', revision: 'r', sha256: 's' }, approved: false,
+    meshes: [{ ...quad('lateral_collision'), sourceObject: 'parede' }] };
+  assert.equal(validateLateralDocument(docBase).ok, true);
+  const docString = validateLateralDocument({ ...docBase, meshes: 'abc' });
+  assert.equal(docString.ok, false);
+  assert.equal(docString.errors.length, 1);
+  const docHostil = validateLateralDocument({ ...docBase,
+    get source() { throw new Error('boom'); } });
+  assert.equal(docHostil.ok, false);
+  assert.match(docHostil.errors.join(' '), /proveniência/);
+});
+check('limiteQueda: hostil/revogado degrada, chão são ao lado manda', () => {
+  const config = { spawn: [0, 68, 0] };
+  const chao = { role: 'walkable', positions: [0, 7, 0, 1, 7, 0, 1, 7, 1] };
+  const hostil = (campo) => ({ role: 'walkable',
+    positions: [0, 7, 0], [campo]: undefined,
+    get [campo]() { throw new Error('boom'); } });
+  // Antes: cada forma lançava o erro cru e o chão são ao lado se perdia.
+  for (const item of [hostil('role'), hostil('positions')])
+    assert.equal(limiteQueda(config, [item, chao]), 2);
+  const lengthHostil = { role: 'walkable',
+    positions: { get length() { throw new Error('boom'); } } };
+  assert.equal(limiteQueda(config, [lengthHostil, chao]), 2);
+  const p = [0, 7, 0];
+  Object.defineProperty(p, '1', { get() { throw new Error('boom'); } });
+  assert.equal(limiteQueda(config, [{ role: 'walkable', positions: p }, chao]), 2);
+  const rev = Proxy.revocable(chao, {}); rev.revoke();
+  assert.equal(limiteQueda(config, [rev.proxy, chao]), 2);
+  const listaRev = Proxy.revocable([chao], {}); listaRev.revoke();
+  assert.equal(limiteQueda(config, listaRev.proxy), 48); // fallback spawn-20
+  // Spawn hostil/revogado: fallback declarado -20, sem lançar.
+  assert.equal(limiteQueda({ get spawn() { throw new Error('boom'); } }, []), -20);
+  const cfgRev = Proxy.revocable({ spawn: [0, 68, 0] }, {}); cfgRev.revoke();
+  assert.equal(limiteQueda(cfgRev.proxy, []), -20);
+  // Mutante: spawn e Y lidos 1×, o conferido é o usado.
+  let leiturasSpawn = 0;
+  const cfgMut = { get spawn() {
+    leiturasSpawn++; return [0, leiturasSpawn === 1 ? 68 : 7, 0]; } };
+  assert.equal(limiteQueda(cfgMut, []), 48);
+  assert.equal(leiturasSpawn, 1);
+  let leiturasY = 0;
+  const pMut = [0, 0, 0];
+  Object.defineProperty(pMut, '1', { get() {
+    leiturasY++; return leiturasY === 1 ? 7 : -90; } });
+  assert.equal(limiteQueda(config, [{ role: 'walkable', positions: pMut }]), 2);
+  assert.equal(leiturasY, 1);
+  // Vista tipada segue válida exata; string não inventa vértice.
+  assert.equal(limiteQueda(config,
+    [{ role: 'walkable', positions: new Float32Array([0, 7, 0]) }]), 2);
+  assert.equal(limiteQueda(config,
+    [{ role: 'walkable', positions: 'abc' }]), 48);
 });
 console.log(`${n}/${n} verdes`);

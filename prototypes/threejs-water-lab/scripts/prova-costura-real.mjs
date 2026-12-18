@@ -6,8 +6,8 @@ import {carregarGrafoPedonalReal,componentesPedonais}
 import {GrafoNPC} from '../src/simulation/npcGrafo.js';
 
 const fetchFn=async url=>{
-  try{return {ok:true,json:async()=>JSON.parse(readFileSync(
-    new URL('../public'+url,import.meta.url),'utf8'))};}
+  try{return {ok:true,text:async()=>readFileSync(
+    new URL('../public'+url,import.meta.url),'utf8')};}
   catch{return {ok:false,status:404};}
 };
 const {doc,resumo}=await carregarGrafoPedonalReal(fetchFn);

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { SAVE_MISSAO_KEY, SAVE_MISSAO_VERSAO, validarSaveMissao,
   montarSaveMissao, lerSaveMissaoDetalhado, gravarSaveMissao, limparSaveMissao,
   resumoSaveMissao, migrarSaveV1, resolverPosicaoRestore, posicaoValidaSave,
-  TETO_DURACAO_SAVE_MS, TETO_DISTANCIA_SAVE_M, TETO_EVENTOS_SAVE }
+  TETO_DURACAO_SAVE_MS, TETO_DISTANCIA_SAVE_M, TETO_EVENTOS_SAVE,
+  ETAPAS_SAVE, ROTULO_ETAPA_SAVE }
   from '../src/saveMissao.js';
 import { criarObjetivoTutorial } from '../src/objetivoTutorial.js';
 
@@ -19,6 +20,10 @@ t('montar/validar: save valido de etapa sinal', () => {
   assert.deepEqual(s.concluidas, ['olhar', 'juncao']);
   assert.equal('pontos' in s, false, 'pontos nao sao gravados (C5)');
   assert.equal(s.salvoEm, 123);
+  // Congelados: mutar etapa/rotulo quebrava migracao e cartao.
+  assert.ok(Object.isFrozen(ETAPAS_SAVE) && Object.isFrozen(ROTULO_ETAPA_SAVE));
+  assert.throws(() => { ETAPAS_SAVE[3] = 'inventada'; }, TypeError);
+  assert.throws(() => { ROTULO_ETAPA_SAVE.sinal = 'Inventado'; }, TypeError);
 });
 
 t('validar rejeita: versao, pulo de etapa, concluido, posicao absurda', () => {
@@ -78,6 +83,15 @@ t('ler detalhado/gravar/limpar; ausente != presente-invalido (C5)', () => {
   mem.set(SAVE_MISSAO_KEY, '{quebrado');
   assert.deepEqual(lerSaveMissaoDetalhado(storage),
     { save: null, descartado: true, motivo: 'json-invalido' });
+  // Chave duplicada no disco nao lava progresso (parser estrito
+  // SSOT): concluidas/etapaId repetidos sao descarte declarado,
+  // nao a ultima copia vencendo em silencio.
+  mem.set(SAVE_MISSAO_KEY, '{"versao":2,"etapaId":"olhar","concluidas":[],'
+    + '"concluidas":["olhar","juncao","sinal"],"etapaId":"lacerda",'
+    + '"posicao":[0,60,0],"sinal":"verde"}');
+  assert.deepEqual(lerSaveMissaoDetalhado(storage),
+    { save: null, descartado: true, motivo: 'json-invalido' },
+    'duplicada reprova nomeada, sem fabricar progresso');
   mem.set(SAVE_MISSAO_KEY, JSON.stringify({ versao: 9 }));
   assert.deepEqual(lerSaveMissaoDetalhado(storage),
     { save: null, descartado: true, motivo: 'schema-invalido' });
@@ -105,6 +119,16 @@ t('ler detalhado/gravar/limpar; ausente != presente-invalido (C5)', () => {
   assert.equal(limparSaveMissao(getterQueLanca), false);
   assert.equal(gravarSaveMissao({ setItem: 'false' }, s), false);
   assert.equal(limparSaveMissao({ removeItem: 'false' }), false);
+  // Escrita/apagar que engole sem lancar: sucesso so com releitura
+  // provando (autosave fora do disco e Recomecar com save velho
+  // ainda la nao declaram true).
+  const engole = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  assert.equal(gravarSaveMissao(engole, s), false, 'setItem que engole nao declara gravado');
+  gravarSaveMissao(storage, s);
+  const engoleApagar = { getItem: storage.getItem, setItem: storage.setItem,
+    removeItem: () => {} };
+  assert.equal(limparSaveMissao(engoleApagar), false, 'removeItem que engole nao declara limpo');
+  assert.notEqual(lerSaveMissaoDetalhado(storage).save, null, 'save velho segue no disco');
   // Caminho valido inalterado.
   assert.equal(gravarSaveMissao(storage, s), true);
   assert.equal(limparSaveMissao(storage), true);
@@ -371,8 +395,47 @@ t('contexto veiculo/barco exige rumo e checkpoint preserva etapaId', () => {
     'pontos fracionarios nao viram cartao');
   assert.ok(!resumoSaveMissao(s, 10.5).texto.includes('pts salvos'),
     'texto sem pontos fracionarios prometidos');
-  assert.equal(resumoSaveMissao(s, 110).pontos, 110,
+  assert.equal(resumoSaveMissao(s, 10).pontos, 10,
     'pontos inteiros recalculados seguem no cartao');
+  // Teto do progresso, nao do modo: so olhar concluido recalcula
+  // no maximo 10 — o teto do modo anunciava 110/1035 pts salvos
+  // na Juncao. Acima do progresso nao vira cartao; o maximo
+  // real deste save segue exato.
+  for (const pontos of [11, 110, 1035, 99999]) {
+    assert.equal(resumoSaveMissao(s, pontos).pontos, null,
+      `pontos recalculados de ${pontos} acima do progresso nao viram cartao`);
+    assert.ok(!resumoSaveMissao(s, pontos).texto.includes('pts salvos'));
+  }
+  // Retorno curto: retorno/bonus ainda nao pagaram, o maximo e a
+  // soma das concluidas (110/60/60), nao os 310 do modo inteiro.
+  for (const [concluidas, maximo] of [
+    [['olhar', 'juncao', 'sinal'], 110], [['olhar', 'sinal'], 60],
+    [['olhar', 'juncao'], 60]]) {
+    const curta = { etapaId: 'retorno', concluidas };
+    for (const pontos of [maximo + 1, 310, 999]) {
+      assert.equal(resumoSaveMissao(curta, pontos).pontos, null,
+        `curta definitiva nao anuncia ${pontos} pts salvos`);
+      assert.ok(!resumoSaveMissao(curta, pontos).texto.includes('pts salvos'));
+    }
+    assert.equal(resumoSaveMissao(curta, maximo).pontos, maximo,
+      'maximo real do progresso curto segue no cartao');
+  }
+  // Retorno da completa sem concluir: maximo 410 (etapas ate o
+  // mercado); extra pendente com retorno concluido: 935 (etapas
+  // + conclusao + variaveis), nunca os 1035 do extra concluido,
+  // que nao mora em save nenhum.
+  const retornoCompleta = { etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao', 'sinal', 'lacerda', 'mercado'] };
+  assert.equal(resumoSaveMissao(retornoCompleta, 410).pontos, 410,
+    'maximo real do retorno da completa segue no cartao');
+  assert.equal(resumoSaveMissao(retornoCompleta, 1035).pontos, null,
+    'retorno da completa nao anuncia pontos do futuro');
+  const extra = { etapaId: 'extra-palacio',
+    concluidas: ['olhar', 'juncao', 'sinal', 'lacerda', 'mercado', 'retorno'] };
+  assert.equal(resumoSaveMissao(extra, 935).pontos, 935,
+    'maximo real da extra pendente segue no cartao');
+  assert.equal(resumoSaveMissao(extra, 1035).pontos, null,
+    'extra pendente nao anuncia os pontos dela mesma');
   assert.equal(resumoSaveMissao({ etapaId: 'juncao' }), null,
     'save sem concluidas nao lanca nem vira cartao');
   assert.equal(resumoSaveMissao({ etapaId: 'inventada', concluidas: [] }), null,
@@ -468,10 +531,51 @@ t('coerencia: vermelho/entrega/waypoint incompativeis rejeitam', () => {
     concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'vermelho',
     eventos: { vermelhos: 2 } }), null, 'vermelho so acontece uma vez');
   // Tutorial curto: vermelho sem penalidade/evento e legitimo.
-  assert.ok(validarSaveMissao({ ...base,
+  assert.ok(validarSaveMissao({ ...base, etapaId: 'retorno',
     concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'vermelho' }));
+  // Ja na descida o produtor grava o evento junto da avaliacao:
+  // vermelho sem evento escapava da penalidade no restore, e
+  // evento de batida/queda no retorno curto (sem mercado)
+  // penalizava uma missao sem conflito no recalculo.
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'lacerda',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'vermelho' }), null,
+    'vermelho na descida sem evento escapa da penalidade');
+  assert.ok(validarSaveMissao({ ...base, etapaId: 'lacerda',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'vermelho',
+    eventos: { vermelhos: 1 } }),
+    'vermelho na descida com evento segue valido');
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'verde',
+    eventos: { batidas: 1 } }), null,
+    'batida no tutorial curto penaliza sem conflito');
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'vermelho',
+    eventos: { vermelhos: 1 } }), null,
+    'evento vermelho no tutorial curto idem');
+  // Etapa inicial ambigua pode ser a completa: evento segue
+  // aceito ate o modo ficar definitivo.
+  assert.ok(validarSaveMissao({ ...base,
+    concluidas: ['olhar'], eventos: { batidas: 1 } }));
   assert.equal(validarSaveMissao({ ...base, waypointIndice: 3 }), null,
     'waypoint em etapa sem rota');
+  // Retorno do tutorial curto nao tem rota (waypoints vazios no
+  // produtor): indice > 0 sem mercado e save impossivel, nas
+  // sequencias com e sem Juncao/Sinal. Retorno da completa, apos
+  // a entrega, segue com waypoint valido.
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'verde',
+    waypointIndice: 3 }), null,
+    'waypoint no retorno curto sem rota');
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'sinal'], sinal: 'verde',
+    waypointIndice: 3 }), null,
+    'waypoint no retorno curto sem Juncao idem');
+  assert.equal(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao'], waypointIndice: 3 }), null,
+    'waypoint no retorno curto sem Sinal idem');
+  assert.ok(validarSaveMissao({ ...base, etapaId: 'retorno',
+    concluidas: ['olhar', 'juncao', 'sinal'], sinal: 'verde',
+    waypointIndice: 0 }), 'retorno curto com waypoint 0 segue valido');
   const entregue = { ...base, duracaoMs: 1000, sinal: 'verde',
     concluidas: ['olhar', 'juncao', 'sinal', 'lacerda', 'mercado'] };
   assert.equal(validarSaveMissao({ ...entregue, entregaAtivaMs: 2000 }), null,
@@ -487,6 +591,9 @@ t('coerencia: vermelho/entrega/waypoint incompativeis rejeitam', () => {
     'mercado concluido sem instante da entrega');
   assert.ok(validarSaveMissao({ ...entregue, entregaAtivaMs: 1000 }),
     'entrega registrada no teto da duracao segue valida');
+  assert.equal(validarSaveMissao({ ...entregue, entregaAtivaMs: 1000,
+    waypointIndice: 3 })?.waypointIndice, 3,
+    'waypoint no retorno da completa segue valido');
 });
 
 t('tutorial curto salva no retorno (sequencia sem descida)', () => {

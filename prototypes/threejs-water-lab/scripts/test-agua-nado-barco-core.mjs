@@ -322,6 +322,28 @@ t('sampler/query que lanca degrada nomeado sem lancar', () => {
   const barcoRestore = { x: -300, z: -300, heading: 0 };
   assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
     barco: barcoRestore, hullClear: boom }).motivo, 'casco-colide:consulta-falhou');
+  // Retorno da consulta hostil idem: getter em ok/hit e hit
+  // Symbol/objeto hostil reprovam nomeados, sem lançar na leitura
+  // nem na interpolação do motivo; hit texto segue exato.
+  for (const hullClear of [
+    () => ({ get ok() { throw new Error('boom'); } }),
+    () => ({ ok: false, get hit() { throw new Error('boom'); } }),
+    () => ({ ok: false, hit: Symbol('estaca') }),
+    () => ({ ok: false, hit: { toString: boom } }),
+  ]) {
+    assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
+      barco: barcoRestore, hullClear }).motivo, 'casco-colide:consulta-falhou');
+  }
+  assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
+    barco: barcoRestore, hullClear: () => ({ ok: false, hit: 'estaca' }) }).motivo,
+  'casco-colide:estaca');
+  // Entrada/posição hostis reprovam nomeadas, sem lançar.
+  assert.equal(classificarDestinoRestoreAgua({
+    get contexto() { throw new Error('boom'); },
+  }).motivo, 'contexto-nao-aquatico');
+  assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'agua',
+    posicao: { get x() { throw new Error('boom'); }, z: -300 } }).motivo,
+  'posicao-invalida');
   // Caminho válido inalterado.
   assert.equal(embarkCheck(0, 0, { x: 3, z: 0 }, { isWaterAt: soAgua }).canEmbark, true);
   assert.equal(classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
@@ -422,12 +444,111 @@ t('prova de restore so vale p/ o destino provado', () => {
     barcoPosicao: [-300, 0.53, -300], barcoHeadingRad: 0.5 }, provaBarco).ok, true);
 });
 
+// Getter mutante provava pose/rumo no destino da prova e o plano
+// relia o save p/ posicionar em outro XZ/rumo; getter hostil
+// lançava em vez do fallback. Fotografia única: o plano usa a
+// pose/rumo conferidos, ilegível cai no fallback declarado.
+t('plano restore fotografa pose/rumo e getter hostil nao lanca', () => {
+  const provaAgua = classificarDestinoRestoreAgua({ ...baseProva, contexto: 'agua' });
+  let leiturasAgua = 0;
+  const saveAgua = { contexto: 'agua',
+    get posicao() { return ++leiturasAgua === 1 ? [-300, -0.2, -300] : [0, 0, 0]; } };
+  const planoAgua = planejarRestoreAgua(saveAgua, provaAgua);
+  assert.equal(planoAgua.ok, true);
+  assert.deepEqual(planoAgua.jogadorPosicao, [-300, -0.2, -300]);
+  assert.equal(leiturasAgua, 1);
+  const barco = { x: -300, z: -300, heading: 0.5 };
+  const provaBarco = classificarDestinoRestoreAgua({ ...baseProva, contexto: 'barco',
+    barco, hullClear: () => ({ ok: true }) });
+  let leiturasPose = 0; let leiturasRumo = 0;
+  const saveBarco = { contexto: 'barco',
+    get barcoPosicao() {
+      return ++leiturasPose === 1 ? [-300, 0.53, -300] : [0, 0.53, 0];
+    },
+    get barcoHeadingRad() { return ++leiturasRumo === 1 ? 0.5 : 1.5; } };
+  const planoBarco = planejarRestoreAgua(saveBarco, provaBarco);
+  assert.equal(planoBarco.ok, true);
+  assert.deepEqual([planoBarco.barco.x, planoBarco.barco.z,
+    planoBarco.barco.heading], [-300, -300, 0.5]);
+  assert.equal(leiturasPose, 1); assert.equal(leiturasRumo, 1);
+  const boom = () => { throw new Error('getter'); };
+  assert.equal(planejarRestoreAgua(
+    { get contexto() { return boom(); } }, provaAgua).contextoRestaurado,
+  'ape-fallback');
+  assert.equal(planejarRestoreAgua(
+    { contexto: 'agua', get posicao() { return boom(); } },
+    provaAgua).motivo, 'save-aquatico-invalido');
+  assert.equal(planejarRestoreAgua(
+    { contexto: 'agua', posicao: [-300, -0.2, -300] },
+    { get ok() { return boom(); } }).contextoRestaurado, 'ape-fallback');
+  // Caminho são inalterado.
+  assert.equal(planejarRestoreAgua(
+    { contexto: 'agua', posicao: [-300, -0.2, -300] }, provaAgua).ok, true);
+});
+
 t('opcoes null caem no padrao declarado, sem lancar', () => {
   assert.deepEqual(boatBuoyancy(null), { y: 0, pitch: 0, roll: 0, corners: [0, 0, 0, 0] });
   assert.equal(embarkCheck(0, 0, { x: 0, z: 0 }, null).canEmbark, true);
   assert.equal(classificarDestinoRestoreAgua(null).motivo, 'contexto-nao-aquatico');
   assert.equal(contextoSaveAgua(null), 'ape');
   assert.equal(embarkCheck(0, 0, { x: 0, z: 0 }, {}).radiusM, 8);
+});
+
+t('getter hostil/mutante na entrada do nucleo degrada sem lancar', () => {
+  const hostil = (obj, chave) => Object.defineProperty(obj, chave, {
+    enumerable: true, get() { throw new Error(`boom-${chave}`); },
+  });
+  // Hostil vale ausente declarado em cada fronteira, vizinho sao segue.
+  assert.equal(classifyPlayer(hostil({ surfaceY: 0, overWater: true }, 'feetY')), 'A PÉ');
+  assert.deepEqual(boatBuoyancy(hostil({ z: 0, sampleHeight: () => 0 }, 'x')),
+    { y: 0, pitch: 0, roll: 0, corners: [0, 0, 0, 0] });
+  assert.deepEqual(stepBoat(hostil({ z: 0, heading: 0, speed: 0 }, 'x'), {}, 0.1, () => 0),
+    { z: 0, heading: 0, speed: 0 });
+  const passoExtra = stepBoat(
+    hostil({ x: 0, z: 0, heading: 0, speed: 0 }, 'extra'),
+    { throttle: 1 }, 0.1, () => 0);
+  assert.equal(passoExtra.extra, undefined);
+  assert.ok(passoExtra.z > 0);
+  assert.equal(stepBoat({ x: 0, z: 0, heading: 0, speed: 0 },
+    hostil({}, 'throttle'), 0.1, () => 0).speed, 0);
+  assert.equal(embarkCheck(0, 0, hostil({ z: 0 }, 'x'), {}).ok, false);
+  assert.equal(embarkCheck(0, 0, { x: 3, z: 0 },
+    hostil({}, 'radiusM')).canEmbark, true);
+  assert.deepEqual(disembarkCandidates(hostil({ z: 0, heading: 0 }, 'x')), []);
+  assert.equal(disembarkCandidates({ x: 0, z: 0, heading: 0 },
+    hostil({}, 'lengthM')).length, 8);
+  assert.equal(contextoSaveAgua(hostil({ mode: 'NADANDO' }, 'aboard')), 'agua');
+  const revogado = Proxy.revocable({ x: 0, z: 0, heading: 0, speed: 0 }, {});
+  revogado.revoke();
+  assert.deepEqual(stepBoat(revogado.proxy, {}, 0.1, () => 0), {});
+  assert.equal(classifyPlayer(revogado.proxy), 'A PÉ');
+  // Mutante: campo conferido e o usado, lido uma unica vez.
+  let leituras = 0;
+  const barco = { z: 0 };
+  Object.defineProperty(barco, 'x', {
+    enumerable: true, get() { return ++leituras === 1 ? 3 : 1e6; },
+  });
+  assert.equal(embarkCheck(0, 0, barco, {}).distanceM, 3);
+  assert.equal(leituras, 1);
+  leituras = 0;
+  const estado = { z: 0, heading: 0, speed: 0 };
+  Object.defineProperty(estado, 'x', {
+    enumerable: true, get() { return ++leituras === 1 ? 0 : 1e6; },
+  });
+  assert.equal(stepBoat(estado, { throttle: 1 }, 0.1, () => 0).x, 0);
+  assert.equal(leituras, 1);
+  leituras = 0;
+  const casco = { z: 0, heading: 0 };
+  Object.defineProperty(casco, 'x', {
+    enumerable: true, get() { return ++leituras === 1 ? 0 : 1e6; },
+  });
+  assert.equal(disembarkCandidates(casco).length, 8);
+  assert.equal(leituras, 1);
+  // Caminho sao inalterado, campo extra preservado no passo.
+  assert.equal(classifyPlayer(
+    { feetY: -2, groundY: -9, surfaceY: 0, overWater: true }), 'MERGULHO');
+  assert.equal(stepBoat({ x: 0, z: 0, heading: 0, speed: 0, extra: 7 },
+    { throttle: 1 }, 0.1, () => 0).extra, 7);
 });
 
 console.log(`${n}/${n}`);

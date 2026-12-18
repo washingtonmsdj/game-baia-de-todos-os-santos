@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { StreamingCity } from '../src/runtime/streamingCity.js';
 import {
-  distanceToBoundsXZ, idSetorValido, isGroundSector, isReadyAt, isResidentSector,
+  distanceToBoundsXZ, GROUND_ROLES, idSetorValido, isGroundSector, isReadyAt, isResidentSector,
   normalizePositionXZ, readinessAt, sectorLoadPriority, sortSectorsForLoad,
 } from '../src/runtime/streamingGate.mjs';
 import {
@@ -77,6 +77,20 @@ test('ground-core legado residente continua contando como chao', () => {
   assert.equal(isGroundSector(core), true);
   assert.equal(readinessAt([core], new Set(['ground-core']), spawn).ready, true);
   assert.equal(readinessAt([core], new Set(), spawn).groundReady, false);
+});
+
+test('vocabulario de chao e so leitura: mutacao nao inverte o gate', () => {
+  // Set exportado mutável: apagar 'ground-cell' e somar 'visual-cell'
+  // declarava groundReady com só o visual carregado.
+  assert.equal(Object.isFrozen(GROUND_ROLES), true);
+  assert.deepEqual([...GROUND_ROLES], ['ground-cell', 'ground-core']);
+  assert.throws(() => GROUND_ROLES.push('visual-cell'), TypeError);
+  assert.throws(() => { GROUND_ROLES[0] = 'visual-cell'; }, TypeError);
+  assert.equal(isGroundSector(ground), true);
+  assert.equal(isGroundSector(visual), false);
+  const r = readinessAt([ground, visual], new Set(['city-cell--1-0']), spawn);
+  assert.equal(r.groundReady, false);
+  assert.deepEqual(r.requiredGround, ['ground-cell--1-0']);
 });
 
 test('prioridade: chao sob os pes > residente > chao perto > visual', () => {
@@ -161,6 +175,24 @@ test('bounds/posicao absurdos nao fingem chao pronto no mapa inteiro', () => {
     [setorCidade('a', 0)], { unload_radius_m: 1e308 })), /raios de streaming inválidos/);
   // Teto exato segue válido.
   assert.deepEqual(normalizePositionXZ({ x: 50000, z: -50000 }), { x: 50000, z: -50000 });
+});
+test('posicao com getter hostil/mutante nao lanca nem troca o valor validado', () => {
+  assert.equal(normalizePositionXZ({ get x() { throw new Error('boom'); }, z: 0 }), null);
+  assert.equal(normalizePositionXZ({ x: 0, get z() { throw new Error('boom'); } }), null);
+  const hostil = [0, 0, 0];
+  Object.defineProperty(hostil, '0', { get() { throw new Error('boom'); } });
+  assert.equal(normalizePositionXZ(hostil), null);
+  // Mutante: valida 10, segunda leitura devolveria 1e308 — a
+  // fotografia lida uma única vez é o valor publicado.
+  let leituras = 0;
+  const mutante = { get x() { return leituras++ === 0 ? 10 : 1e308; }, z: 20 };
+  assert.deepEqual(normalizePositionXZ(mutante), { x: 10, z: 20 });
+  assert.equal(leituras, 1);
+  const r = readinessAt(sectors,
+    new Set(['ground-cell--1-0', 'city-cell--1-0', 'water-core']),
+    { get x() { throw new Error('boom'); }, z: 0 });
+  assert.equal(r.ready, false);
+  assert.equal(r.reason, 'invalid-position');
 });
 test("always_loaded 'false' nao vira residente exigido em todo ponto", () => {
   const longe = { id: 'v-longe', role: 'visual-cell', always_loaded: 'false',
@@ -289,6 +321,61 @@ test('onda8 manifesto invalido reprova nomeado', () => {
     { ...setorCidade('ground-cell-10-0', 1000, 'ground-cell'),
       ...asset('/world/releases/r/ground-cell-10-0.glb') }])).dispose();
 });
+{
+  // Manifesto fotografado no construtor: mutar id/bounds/raios/
+  // concurrency depois da validação órfãva o setor residente
+  // (loaded com id antigo, entrada nova fora do desejado, nunca
+  // descarregava) e derrubava a prontidão com a cidade carregada.
+  const entrada = setorCidade('g0', 0, 'ground-cell');
+  const manifesto = manifestoCidade([entrada]);
+  let cargas = 0, entradaVista = null;
+  const cidade = new StreamingCity(manifesto, () => {}, {
+    instancing: false,
+    carregarSetor: async (entry) => {
+      cargas++; entradaVista = entry; return cenaFake();
+    },
+  });
+  await cidade.initialize({ x: 50, z: 50 });
+  entrada.id = 'outro';
+  entrada.bounds = [[10000, 0, 10000], [10100, 10, 10100]];
+  manifesto.settings.streaming.load_radius_m = 0;
+  manifesto.settings.streaming.unload_radius_m = 0;
+  manifesto.settings.streaming.concurrency = 0;
+  cidade.update({ x: 50, z: 50 });
+  assert.equal(cidade.getStats({ x: 50, z: 50 }).ready, true);
+  assert.deepEqual([...cidade.loaded.keys()], ['g0']);
+  assert.deepEqual([...cidade.desired], ['g0']);
+  assert.equal(cargas, 1);
+  assert.ok(Object.isFrozen(entradaVista) &&
+    Object.isFrozen(entradaVista.bounds) &&
+    Object.isFrozen(entradaVista.bounds[0]));
+  cidade.dispose();
+  assert.equal(cidade.loaded.size, 0);
+  // Getter mutante lido 1x, chave desconhecida hostil omitida e id
+  // hostil reprova nomeado, sem vazar o erro cru.
+  let leituras = 0;
+  const mutante = { role: 'ground-cell',
+    bounds: [[0, 0, 0], [100, 10, 100]] };
+  Object.defineProperty(mutante, 'id', { enumerable: true,
+    get() { leituras++; return leituras === 1 ? 'g1' : 'trocado'; } });
+  Object.defineProperty(mutante, 'extra', { enumerable: true,
+    get() { throw new Error('boom-extra'); } });
+  const cidade2 = new StreamingCity(manifestoCidade([mutante]), () => {}, {
+    instancing: false, carregarSetor: async () => cenaFake(),
+  });
+  await cidade2.initialize({ x: 50, z: 50 });
+  assert.equal(leituras, 1);
+  assert.deepEqual([...cidade2.loaded.keys()], ['g1']);
+  assert.equal(cidade2.getStats({ x: 50, z: 50 }).ready, true);
+  cidade2.dispose();
+  const hostil = { role: 'ground-cell',
+    bounds: [[0, 0, 0], [100, 10, 100]] };
+  Object.defineProperty(hostil, 'id', { enumerable: true,
+    get() { throw new Error('boom-id'); } });
+  assert.throws(() => new StreamingCity(manifestoCidade([hostil])),
+    /setor sem id ou duplicado null/);
+  passed++; console.log(`ok ${passed} - manifesto mutado/hostil nao orfa setor residente`);
+}
 {
   // Concorrencia compartilhada: update ocupa 2 slots, ensureReadyAt de
   // outro ponto nao soma cargas por cima do teto.
@@ -543,6 +630,83 @@ test('onda8 manifesto invalido reprova nomeado', () => {
     'interesse chegou e saiu: descarga normal sem esperar a graça');
   cidade.dispose();
   passed++; console.log(`ok ${passed} - update longe não cancela/descarrega destino forçado da cidade`);
+}
+
+test('getter hostil/mutante em bounds/role/id/opcoes nao lanca nem troca o validado', () => {
+  // Bounds mutante: validava minX=0 e calculava com 100000 (distancia
+  // 100000 p/ ponto dentro do setor); fotografia le 1x e usa o validado.
+  let leituras = 0;
+  const min = [0, 0, 0];
+  Object.defineProperty(min, '0', { get() { return leituras++ === 0 ? 0 : 100000; } });
+  assert.equal(distanceToBoundsXZ({ x: 0, z: 0 }, [min, [10, 0, 10]]), 0);
+  assert.equal(leituras, 1);
+  const hostil = [[0, 0, 0], [10, 0, 10]];
+  Object.defineProperty(hostil[0], '0', { get() { throw new Error('boom'); } });
+  assert.equal(distanceToBoundsXZ({ x: 0, z: 0 }, hostil), Infinity);
+  // Role hostil: nao e chao provado, gate reprova nomeado sem lancar.
+  const semRole = { id: 'a', bounds: [[0, 0, 0], [10, 0, 10]],
+    get role() { throw new Error('boom'); } };
+  assert.equal(isGroundSector(semRole), false);
+  assert.equal(readinessAt([semRole], new Set(['a']), { x: 1, z: 1 }).reason,
+    'no-ground-sector');
+  // Id mutante: lido 1x; o id conferido e o id exigido/carregado.
+  let leiturasId = 0;
+  const mutante = { role: 'ground-cell', bounds: [[0, 0, 0], [10, 0, 10]],
+    get id() { return leiturasId++ === 0 ? 'a' : 'b'; } };
+  const r = readinessAt([mutante], new Set(['a']), { x: 1, z: 1 });
+  assert.equal(r.ready, true);
+  assert.deepEqual(r.requiredGround, ['a']);
+  assert.equal(leiturasId, 1);
+  // Id ilegivel: fail-closed com null publico (sem Symbol no snapshot).
+  const semId = { role: 'ground-cell', bounds: [[0, 0, 0], [10, 0, 10]],
+    get id() { throw new Error('boom'); } };
+  const r2 = readinessAt([semId], new Set(), { x: 1, z: 1 });
+  assert.equal(r2.ready, false);
+  assert.deepEqual(r2.missingGround, [null]);
+  // Opcoes hostis nao derrubam o gate.
+  assert.equal(readinessAt([ground], new Set(['ground-cell--1-0']), spawn,
+    { get pendingIds() { throw new Error('boom'); } }).ready, true);
+  // Ordenacao com id mutante nao inverte a fila relendo a chave.
+  let leiturasOrdem = 0;
+  const perto = { role: 'visual-cell', bounds: [[0, 0, 0], [10, 0, 10]],
+    get id() { return leiturasOrdem++ === 0 ? 'perto' : 'zzz'; } };
+  const longe = { id: 'longe', role: 'visual-cell', bounds: [[100, 0, 0], [110, 0, 10]] };
+  assert.equal(sortSectorsForLoad([longe, perto], { x: 1, z: 1 })[0], perto);
+});
+
+{
+  // ensureReadyAt da cidade relia posição/opções crus: posição
+  // mutante validava x=50 e exigia/carregava o setor de x=1050
+  // (restore pronto no ponto errado), getter hostil derrubava com o
+  // erro cru e opções null lançavam TypeError — régua do núcleo de
+  // setores (fotografia normalizePositionXZ + campo protegido).
+  const setores = [setorCidade('g0', 0, 'ground-cell'),
+    setorCidade('g1', 1000, 'ground-cell')];
+  const opcoes = { instancing: false, carregarSetor: async () => cenaFake() };
+  const cidade = new StreamingCity(manifestoCidade(setores), () => {}, opcoes);
+  let leituras = 0;
+  const mutante = { get x() { return leituras++ === 0 ? 50 : 1050; }, z: 50 };
+  assert.deepEqual([...await cidade.ensureReadyAt(mutante, null)], ['g0'],
+    'mutante prepara o setor do ponto validado; opções null = padrão');
+  assert.equal(leituras, 1, 'posição lida uma única vez');
+  assert.equal(cidade.loaded.has('g1'), false);
+  await assert.rejects(
+    () => cidade.ensureReadyAt({ get x() { throw new Error('boom'); }, z: 50 }),
+    /posição inválida/, 'getter hostil reprova nomeado, sem vazar o boom');
+  await assert.rejects(() => cidade.ensureReadyAt({ x: 1e308, z: 50 }),
+    /posição inválida/, 'absurda é posição inválida, não sem ground-cell');
+  cidade.dispose();
+  const cidade2 = new StreamingCity(manifestoCidade(setores), () => {}, opcoes);
+  assert.deepEqual([...await cidade2.ensureReadyAt({ x: 50, z: 50 }, {
+    get timeoutMs() { throw new Error('boom'); },
+    get incluirRaioCarga() { throw new Error('boom'); },
+  })], ['g0'], 'opção hostil vale o padrão declarado do campo');
+  // Timeout explícito inválido segue reprovando nomeado.
+  await assert.rejects(
+    () => cidade2.ensureReadyAt({ x: 50, z: 50 }, { timeoutMs: 0 }),
+    /timeoutMs inválido/);
+  cidade2.dispose();
+  passed++; console.log(`ok ${passed} - ensureReadyAt da cidade fotografa posição/opções`);
 }
 
 console.log(`\n${passed}/${passed} testes verdes`);

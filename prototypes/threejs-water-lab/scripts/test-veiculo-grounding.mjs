@@ -219,6 +219,65 @@ const base = { x: 0, z: 0, yCentro: 10, heading: 0, distanciaEixos: 2.7, largura
     Array.from({ length: 100000 }, (_, i) => bons[i % 4]));
   check('contatos gigantes sem apoio e intacto (sem estourar pilha)',
     !gigante.ok && gigante.intacto);
+  // Degrau de costura/borda entre eixos (10 m): sem o clampRad SSOT
+  // do nucleo do dirigivel o onibus apoiava a 86-89 graus declarado
+  // supported; inclinacao fica no teto de 0,35 rad e ladeira real
+  // de 15 graus segue exata.
+  const inclinacao = (q) => Math.acos(Math.min(1, Math.max(-1,
+    new THREE.Vector3(0, 1, 0).applyQuaternion(q).y)));
+  configureGroundSurface({ sample: (x, z) => (z > 3 ? 20 : 10) });
+  const degrauPitch = tentar(frente, bons);
+  check('degrau pitch clampado no clampRad',
+    degrauPitch.ok && inclinacao(degrauPitch.q) <= 0.35 + 1e-6);
+  configureGroundSurface({ sample: (x) => (x > 1 ? 20 : 10) });
+  const degrauRoll = tentar(frente, bons);
+  check('degrau roll clampado no clampRad',
+    degrauRoll.ok && inclinacao(degrauRoll.q) <= 0.35 + 1e-6);
+  configureGroundSurface({
+    sample: (x, z) => 10 + (z - 3) * Math.tan(15 * Math.PI / 180) });
+  const ladeira = tentar(frente, bons);
+  check('ladeira real 15 graus segue exata',
+    ladeira.ok && perto(inclinacao(ladeira.q), 15 * Math.PI / 180, 0.01)
+    && perto(ladeira.p.y, 10, 0.02));
+  configureGroundSurface({ sample: () => altura });
+  // Getter hostil/mutante no adaptador: contato/posicao/heading/
+  // quaternion crus derrubavam o grounding do trafego com o erro
+  // cru, e o mutante era relido 8x entre validar e amostrar.
+  const boom = () => { throw new Error('boom'); };
+  const contatoHostil = tentar(frente,
+    [{ get x() { boom(); }, y: 0, z: 2 }, ...bons.slice(1)]);
+  check('contato hostil sem apoio e intacto',
+    !contatoHostil.ok && contatoHostil.intacto);
+  let leiturasContato = 0;
+  const contatoMutante = tentar(frente, [
+    { get x() { return leiturasContato++ ? 1e308 : -1; }, y: 0, z: 2 },
+    ...bons.slice(1)]);
+  check('contato mutante lido 1x apoia no validado',
+    contatoMutante.ok && contatoMutante.p.y === 10
+    && leiturasContato === 1);
+  check('posicao hostil sem apoio sem lancar',
+    groundVehicle({ get x() { boom(); }, y: 2, z: 3 },
+      new THREE.Quaternion(), frente, bons) === false);
+  let leiturasRumo = 0;
+  const rumoMutante = tentar(
+    { get x() { return leiturasRumo++ ? 1e308 : 0; }, z: 1 }, bons);
+  check('heading mutante lido 1x apoia no validado',
+    rumoMutante.ok && rumoMutante.p.y === 10 && leiturasRumo === 1);
+  check('quaternion copy hostil sem apoio sem lancar',
+    groundVehicle(new THREE.Vector3(1, 2, 3),
+      { get copy() { boom(); } }, frente, bons) === false);
+  // Nome Symbol/hostil de mesh derrubava a medicao na RegExp;
+  // mesh ilegivel vale ausente e o erro segue o declarado.
+  const raizNomeQuebrado = new THREE.Group();
+  const meshSymbol = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial());
+  meshSymbol.name = Symbol('pneu');
+  raizNomeQuebrado.add(meshSymbol);
+  check('nome Symbol/hostil mede sem lancar erro cru',
+    (() => { try { measureWheelContacts(raizNomeQuebrado); return false; }
+      catch (e) { return /Pneus ausentes/.test(e.message); } })()
+    && (() => { try { measureWheelContacts(null); return false; }
+      catch (e) { return /Pneus ausentes/.test(e.message); } })());
 }
 // Opcoes null: plano declarado/sem apoio, nao TypeError opaco.
 {
@@ -230,5 +289,40 @@ const base = { x: 0, z: 0, yCentro: 10, heading: 0, distanciaEixos: 2.7, largura
     && posicoesApoio({ x: 0, z: 0, heading: NaN, distanciaEixos: 2.7,
       largura: 2 }).length === 0
     && posicoesApoio({ ...base }).length === 4);
+}
+// Getter hostil/mutante na fronteira: desestruturacao/spread crus
+// derrubavam posicoes/apoiar (inclusive chave desconhecida de
+// parametros) e o snapshot validava um yVisual e publicava 1e308.
+{
+  const boom = () => { throw new Error('boom'); };
+  check('posicoes x hostil sem apoio provado',
+    posicoesApoio({ get x() { boom(); }, z: 0, heading: 0,
+      distanciaEixos: 2.7, largura: 2 }).length === 0);
+  const rParam = apoiarVeiculo({ ...base, sampleGround: () => 10,
+    parametros: { get desconhecido() { boom(); },
+      get clampRad() { boom(); } } });
+  check('parametro hostil/desconhecido cai no padrao com sao ao lado',
+    rParam.apoiosValidos === 4 && rParam.yVisual === 10
+    && rParam.pitch === 0);
+  let leituras = 0;
+  const alvoMutante = { get yVisual() { return leituras++ ? 1e308 : 11; },
+    pitch: 0.2, roll: 0, apoiosValidos: 4, alturas: [11, 11, 11, 11] };
+  const sMut = suavizarGrounding(null, alvoMutante, 0);
+  check('alvo mutante lido 1x publica o validado',
+    sMut.yVisual === 11 && leituras === 1);
+  const altHostil = [11, 11, 11, 11];
+  Object.defineProperty(altHostil, '1', { get() { boom(); } });
+  const sAlt = suavizarGrounding(null,
+    { yVisual: 11, pitch: 0, roll: 0, apoiosValidos: 4,
+      alturas: altHostil }, 0);
+  check('altura hostil vale null sem apagar as sas',
+    JSON.stringify(sAlt.alturas) === JSON.stringify([11, null, 11, 11]));
+  const revogado = Proxy.revocable([], {});
+  revogado.revoke();
+  const sRev = suavizarGrounding(null,
+    { yVisual: 11, pitch: 0, roll: 0, apoiosValidos: 4,
+      alturas: revogado.proxy }, 0);
+  check('alturas revogadas valem vazias sem lancar',
+    sRev.yVisual === 11 && sRev.alturas.length === 0);
 }
 console.log(`test-veiculo-grounding: ${n} OK`);

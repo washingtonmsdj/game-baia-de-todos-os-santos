@@ -196,5 +196,42 @@ try {
 check('opções null = padrão', JSON.stringify(passoFovPitch(criarEstadoFovPitch(), null))
   === JSON.stringify(passoFovPitch(criarEstadoFovPitch(), {})));
 
+// getter hostil em opções/parâmetros/alvo/estado não derruba o passo:
+// campo ilegível vale o padrão/neutro declarado, são ao lado segue
+// valendo, estado ausente/primitivo/congelado devolve neutro sem
+// lançar — mesma régua do chase/lean/bob.
+{
+  const hostil = (campo) => ({ get [campo]() { throw new Error('boom'); } });
+  const neutro = { fovExtra: 0, pitchExtra: 0, velocidade: 0, inclinacao: 0 };
+  check('getter hostil em dt vale neutro',
+    JSON.stringify(passoFovPitch(criarEstadoFovPitch(), hostil('dt')))
+      === JSON.stringify(neutro));
+  check('getter hostil em parâmetros vale o padrão',
+    JSON.stringify(passoFovPitch(criarEstadoFovPitch(),
+      { alvo: [0, 0, 0], dt, parametros: hostil('pe') }))
+      === JSON.stringify(passoFovPitch(criarEstadoFovPitch(),
+        { alvo: [0, 0, 0], dt })));
+  check('estado null/primitivo/congelado vale neutro sem lançar',
+    [null, 'false', Object.freeze(criarEstadoFovPitch())].every((estado) =>
+      JSON.stringify(passoFovPitch(estado, { alvo: [0, 0, 0], dt }))
+        === JSON.stringify(neutro)));
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  const eRev = criarEstadoFovPitch(); eRev.ultimoAlvo = revogado([0, 0, 0]);
+  check('alvo/ultimoAlvo revogados valem neutro sem lançar',
+    JSON.stringify(passoFovPitch(criarEstadoFovPitch(),
+      { alvo: revogado([0, 0, 0]), dt })) === JSON.stringify(neutro)
+      && JSON.stringify(passoFovPitch(eRev, { alvo: [0, 0, 0], dt }))
+        === JSON.stringify(neutro)
+      && JSON.stringify(eRev.ultimoAlvo) === '[0,0,0]');
+  check('reiniciar ausente devolve estado neutro novo',
+    JSON.stringify(reiniciarFovPitch(null))
+      === JSON.stringify(criarEstadoFovPitch())
+      && !!reiniciarFovPitch(Object.freeze(criarEstadoFovPitch())));
+  let leituras = 0;
+  passoFovPitch(criarEstadoFovPitch(),
+    { alvo: [0, 0, 0], get dt() { leituras++; return dt; } });
+  check('getter mutante de dt lido 1×', leituras === 1, `leituras=${leituras}`);
+}
+
 console.log(`test-camera-fov-pitch ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

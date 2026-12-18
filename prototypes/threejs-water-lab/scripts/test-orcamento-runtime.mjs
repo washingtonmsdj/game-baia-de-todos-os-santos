@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ORCAMENTO_V1, avaliarOrcamento, agregarAmostras, tetosGateD,
+  percentil, mediana,
 } from './orcamento-runtime-core.mjs';
 import { GATE_D_DEFAULTS } from './gates-de-core.mjs';
 import { analisarArgsChunk, medirChunks } from './check-chunk-budget.mjs';
@@ -220,10 +221,48 @@ ok('medição impossível (negativa/fora do domínio) reprova, não aprova aceit
   assert.equal(r2.ok, false);
   assert.match(r2.falhas.join('\n'), /longFramesPct: valor impossível 150/);
   assert.match(r2.falhas.join('\n'), /escalaQualidadeFinal: valor impossível 2/);
-  // Fronteiras válidas seguem aprovando.
+  // FPS mediano absurdo: teto "min" aprovava 1e308 como medição;
+  // acima do teto de sanidade (1000) reprova nomeado.
+  const mFps = medicaoBoa();
+  mFps.cenas.waterfront.fpsMediano = 1e308;
+  const rFps = avaliarOrcamento(mFps, calibrado);
+  assert.equal(rFps.ok, false);
+  assert.match(rFps.falhas.join('\n'), /fpsMediano: valor impossível 1e\+308/);
+  // Absurdo na direção "max" com teto não calibrado/sem teto:
+  // frame/cpu/boot/chunk/bytes/calls 1e308 saíam ok:true em
+  // aceite (só avisos). Fora do domínio físico reprova nomeado
+  // nos dois modos, como o FPS acima.
+  const mAbs = medicaoBoa({
+    boot: { duracaoMs: 1e308, bytesAteJogavel: 1e308 },
+    chunk: { inicialGzipBytes: 1e308, rapierGzipBytes: 1e308 },
+  });
+  Object.assign(mAbs.cenas['spawn-dia'], {
+    frameMsP95: 1e308, cpuMsP95: 1e308, callsMax: 1e308,
+  });
+  const rAbs = avaliarOrcamento(mAbs); // tetos reais não calibrados
+  assert.equal(rAbs.ok, false);
+  for (const trecho of [/frameMsP95: valor impossível/, /cpuMsP95: valor impossível/,
+    /callsMax: valor impossível/, /boot duracaoMs \(p95\): valor impossível/,
+    /boot bytesAteJogavel: valor impossível/,
+    /chunk inicialGzipBytes: valor impossível/,
+    /chunk rapierGzipBytes: valor impossível/])
+    assert.match(rAbs.falhas.join('\n'), trecho);
+  // No teto do domínio exato segue medição sã: estouro de teto
+  // não calibrado continua só aviso (ok:true), sem virar falha.
+  const mDom = medicaoBoa({
+    boot: { duracaoMs: 600_000, bytesAteJogavel: 1e12 },
+    chunk: { inicialGzipBytes: 1e12, rapierGzipBytes: 1e12 },
+  });
+  Object.assign(mDom.cenas['spawn-dia'], {
+    frameMsP95: 10_000, cpuMsP95: 10_000, callsMax: 1_000_000,
+  });
+  assert.equal(avaliarOrcamento(mDom).ok, true);
+  // Fronteiras válidas seguem aprovando (1000 FPS = teto de
+  // sanidade generoso p/ qualquer jogador, não da GTX 750).
   const m3 = medicaoBoa();
   m3.cenas.waterfront.longFramesPct = 0;
   m3.cenas.waterfront.escalaQualidadeFinal = 1;
+  m3.cenas.waterfront.fpsMediano = 1000;
   assert.equal(avaliarOrcamento(m3, calibrado).ok, true);
 });
 ok('check-chunk: manifest incompleto não subconta o grafo inicial', () => {
@@ -298,5 +337,218 @@ ok('check-chunk: manifest incompleto não subconta o grafo inicial', () => {
   } finally {
     rmSync(dist, { recursive: true, force: true });
   }
+});
+ok('check-chunk: inventário recursivo/sem caixa e rapier partido somam inteiros', () => {
+  // .JS maiúsculo e .js em subpasta ficavam fora da soma (readdir
+  // raso + endsWith minúsculo) e o 2º chunk rapier escapava do teto
+  // próprio (só o primeiro /rapier/i contava): inicial e rapier
+  // subcontados aprovando até --exigir. Diretório *.js lançava
+  // EISDIR cru em vez de simplesmente não ser chunk.
+  const dist = mkdtempSync(join(tmpdir(), 'boas-chunk-rec-'));
+  try {
+    mkdirSync(join(dist, 'assets', 'sub'), { recursive: true });
+    mkdirSync(join(dist, 'assets', 'pasta.js'));
+    writeFileSync(join(dist, 'assets', 'index.js'), 'a'.repeat(1_000));
+    writeFileSync(join(dist, 'assets', 'UPPER.JS'), 'b'.repeat(2_000));
+    writeFileSync(join(dist, 'assets', 'sub', 'big.js'), 'c'.repeat(4_000));
+    writeFileSync(join(dist, 'assets', 'rapier-a.js'), 'd'.repeat(1_000));
+    writeFileSync(join(dist, 'assets', 'rapier-b.js'), 'e'.repeat(8_000));
+    let m = medirChunks(dist);
+    assert.deepEqual(m.arquivos.map((a) => a.nome),
+      ['UPPER.JS', 'index.js', 'rapier-a.js', 'rapier-b.js', 'sub/big.js']);
+    assert.equal(m.inicialBytes, 7_000); // sem os dois rapier
+    const rapierGzip = m.arquivos.filter((a) => /rapier/i.test(a.nome))
+      .reduce((s, a) => s + a.gzipBytes, 0);
+    assert.equal(m.rapierGzipBytes, rapierGzip);
+    assert.equal(m.rapierChunk, 'rapier-a.js+rapier-b.js');
+    // Manifest apontando p/ subpasta mede o grafo, não cai p/ soma.
+    mkdirSync(join(dist, '.vite'));
+    writeFileSync(join(dist, '.vite', 'manifest.json'), JSON.stringify({
+      'index.html': { file: 'assets/index.js', isEntry: true, imports: ['src/big.js'] },
+      'src/big.js': { file: 'assets/sub/big.js' },
+    }));
+    m = medirChunks(dist);
+    assert.equal(m.metodo, 'manifest-vite-grafo-inicial');
+    assert.equal(m.inicialBytes, 5_000);
+  } finally {
+    rmSync(dist, { recursive: true, force: true });
+  }
+});
+ok('medição/orçamento/amostra hostis reprovam nomeados, sem lançar', () => {
+  // Getter hostil/mutante e Symbol derrubavam o gate com o erro cru
+  // (ou validavam um valor e comparavam outro) em vez de reprovar
+  // nomeado fail-closed; freeze raso deixava o teto SSOT mutável.
+  assert.ok(Object.isFrozen(ORCAMENTO_V1.tetosCena));
+  assert.ok(Object.isFrozen(ORCAMENTO_V1.cenas[0].callsMax));
+  const hostil = avaliarOrcamento({ get modo() { throw new Error('boom'); } });
+  assert.equal(hostil.ok, false);
+  assert.match(hostil.falhas.join(), /modo ausente\/inválido: <ilegivel>/);
+  assert.match(avaliarOrcamento({ modo: Symbol('x') }).falhas.join(),
+    /modo ausente\/inválido: <ilegivel>/);
+  assert.match(avaliarOrcamento(medicaoBoa({ fallback: [Symbol('x')] })).falhas.join(),
+    /fallback declarado reprova: <ilegivel>/);
+  // Mutante lido 1×: vale o valor fotografado, são ao lado intacto.
+  let leituras = 0;
+  const m = medicaoBoa();
+  m.cenas.waterfront = cenaBoa({
+    get callsMax() { leituras += 1; return leituras === 1 ? 450 : 99_999; },
+  });
+  assert.equal(avaliarOrcamento(m, calibrado).ok, true);
+  assert.equal(leituras, 1);
+  // Orçamento malformado não vira teto frouxo nem aviso.
+  for (const orc of [{}, null, { ...calibrado, cenas: [] }]) {
+    const r = avaliarOrcamento(medicaoBoa(), orc);
+    assert.equal(r.ok, false);
+    assert.match(r.falhas.join(), /orçamento malformado/);
+  }
+  const tetoQuebrado = JSON.parse(JSON.stringify(calibrado));
+  tetoQuebrado.tetosCena.frameMsP95Max.valor = '40';
+  assert.match(avaliarOrcamento(medicaoBoa(), tetoQuebrado).falhas.join(),
+    /orçamento malformado/);
+  // Agregação: campo hostil vale ausente, amostra sã segue contando.
+  const agregado = agregarAmostras([
+    { get fps() { throw new Error('boom'); }, calls: 10, longFrames: 0,
+      samples: 0, escala: 1, pixelRatio: 1, foco: true, visibilityState: 'visible' },
+    { fps: 30, calls: 20, longFrames: 1, samples: 100, escala: 1,
+      pixelRatio: 1, foco: true, visibilityState: 'visible' },
+  ]);
+  assert.equal(agregado.fpsMediano, 30);
+  assert.equal(agregado.callsMax, 20);
+  assert.equal(agregado.longFramesPct, 1);
+  assert.equal(agregado.focoSempre, true);
+  // Percentil ilegível vale null declarado, válido segue exato.
+  assert.equal(percentil(null, 0.5), null);
+  assert.equal(percentil([1, 2], NaN), null);
+  assert.equal(percentil([1, 2], -1), null);
+  assert.equal(percentil([3, 1, 2], 0.5), 2);
+  assert.equal(mediana('abc'), null);
+  // Lista absurda não trava o gate: esparsa de 50 milhões iterava
+  // buraco a buraco por >5 s em percentil/agregação. Acima do teto
+  // vale null/sem amostras (fail-closed rio abaixo), no teto exato
+  // segue válido e nada é truncado em silêncio.
+  assert.equal(percentil(new Array(50_000_000), 0.5), null);
+  assert.equal(agregarAmostras(new Array(50_000_000)).amostras, 0);
+  assert.equal(percentil(new Array(100_000).fill(2), 0.5), 2);
+  assert.equal(percentil(new Array(100_001).fill(2), 0.5), null);
+  const fallbackAbsurdo = avaliarOrcamento(
+    medicaoBoa({ fallback: new Array(50_000_000) }), calibrado);
+  assert.equal(fallbackAbsurdo.ok, false);
+  assert.match(fallbackAbsurdo.falhas.join(), /fallback declarado reprova/);
+  // Cenas extras sem teto fotografavam 10 campos de cada uma e
+  // geravam um aviso por cena (200 mil cenas = 3,8 s e 200 mil
+  // avisos em sonda): acima de 1000 reprova nomeado fail-closed
+  // com avisos limitados; no teto exato, extra segue só aviso.
+  const comExtras = (total) => {
+    const m = medicaoBoa();
+    for (let i = 0; Object.keys(m.cenas).length < total; i += 1)
+      m.cenas[`extra-${i}`] = cenaBoa();
+    return m;
+  };
+  const excedente = avaliarOrcamento(comExtras(1001), calibrado);
+  assert.equal(excedente.ok, false);
+  assert.match(excedente.falhas.join(), /cenas da medição acima do teto de 1000/);
+  assert.ok(excedente.avisos.length <= 1000,
+    `avisos explodiram: ${excedente.avisos.length}`);
+  assert.equal(avaliarOrcamento(comExtras(1000), calibrado).ok, true);
+  // O mesmo teto vale p/ as cenas do orçamento: 100 mil cenas
+  // geravam 100 mil falhas/porCena, e cena acima do teto nem
+  // poderia ser medida. Acima reprova malformado; no teto exato,
+  // orçamento são segue decidindo.
+  const orcComCenas = (total) => {
+    const orc = JSON.parse(JSON.stringify(calibrado));
+    orc.cenas = Array.from({ length: total }, (_, i) => ({
+      nome: `cena-${i}`, canonica: true,
+      callsMax: { valor: 600, origem: 'teste', calibrado: true },
+    }));
+    return orc;
+  };
+  const orcExcedente = avaliarOrcamento(medicaoBoa(), orcComCenas(1001));
+  assert.equal(orcExcedente.ok, false);
+  assert.match(orcExcedente.falhas.join(), /orçamento malformado/);
+  assert.ok(orcExcedente.falhas.length <= 1,
+    `falhas explodiram: ${orcExcedente.falhas.length}`);
+  assert.doesNotMatch(
+    avaliarOrcamento(medicaoBoa(), orcComCenas(1000)).falhas.join(),
+    /orçamento malformado/);
+  // Texto ecoado no teto de 160 (régua do snapshot saneado):
+  // campo de 1 MB saía cru e inchava o veredito serializado;
+  // fallback em lista longa idem no join. Valor curto segue exato.
+  const gigante = 'x'.repeat(1_000_000);
+  const eco = avaliarOrcamento(medicaoBoa({
+    modo: gigante, fallback: Array.from({ length: 100 }, () => gigante),
+  }), calibrado);
+  assert.equal(eco.ok, false);
+  assert.ok(eco.falhas.join('').length < 10_000,
+    `eco explodiu: ${eco.falhas.join('').length} chars`);
+  assert.match(eco.falhas.join(), /\(\+80 outros\)/);
+  assert.match(avaliarOrcamento(medicaoBoa({ fallback: ['ruas:corredor'] }),
+    calibrado).falhas.join(), /fallback declarado reprova: ruas:corredor/);
+  // Gate D com orçamento hostil cai no teto v1, sem lançar.
+  assert.deepEqual(
+    tetosGateD({ get gateD() { throw new Error('boom'); } }), tetosGateD());
+});
+ok('teto fora do domínio físico reprova malformado, não aprova aceite ruim', () => {
+  // fpsMedianoMin -5 / frameMsP95Max 1e308 / escala -1 / pct 1e308 /
+  // calls 1e308 / pixelRatioMax 1e308 aprovavam medição péssima em
+  // aceite; null fora do bytes de boot passava sem aquele gate.
+  const cenaRuim = {
+    fpsMediano: 1, frameMsP95: 99_999, cpuMsP95: 1, callsMax: 1e9,
+    triangulosMax: 1, longFramesPct: 100, escalaQualidadeFinal: 0.01,
+    pixelRatioFinal: 999,
+  };
+  const medRuim = medicaoBoa({
+    cenas: Object.fromEntries(Object.keys(medicaoBoa().cenas)
+      .map((nome) => [nome, { ...cenaRuim }])),
+  });
+  const frouxo = JSON.parse(JSON.stringify(calibrado));
+  frouxo.tetosCena.fpsMedianoMin.valor = -5;
+  frouxo.tetosCena.frameMsP95Max.valor = 1e308;
+  frouxo.tetosCena.escalaQualidadeMin.valor = -1;
+  frouxo.tetosCena.longFramesPctMax.valor = 1e308;
+  for (const c of frouxo.cenas) c.callsMax.valor = 1e308;
+  frouxo.hardwareAlvo.pixelRatioMax = 1e308;
+  const r = avaliarOrcamento(medRuim, frouxo);
+  assert.equal(r.ok, false);
+  assert.match(r.falhas.join(), /orçamento malformado/);
+  for (const mutar of [
+    (o) => { o.tetosCena.fpsMedianoMin.valor = null; },
+    (o) => { o.tetosCena.escalaQualidadeMin.valor = 2; },
+    (o) => { o.tetosCena.longFramesPctMax.valor = 101; },
+    (o) => { o.hardwareAlvo.pixelRatioMax = 999; },
+    // canonica coagida/ausente rebaixava a cena canônica a
+    // variante: buildCanonico errado por cena virava só aviso.
+    (o) => { for (const c of o.cenas) c.canonica = 'true'; },
+    (o) => { delete o.cenas[0].canonica; },
+  ]) {
+    const orc = JSON.parse(JSON.stringify(calibrado));
+    mutar(orc);
+    assert.match(avaliarOrcamento(medicaoBoa(), orc).falhas.join(),
+      /orçamento malformado/);
+  }
+  // Build errado por cena com canonica coagida não aprova aceite.
+  const medBuildErrado = medicaoBoa({
+    cenas: Object.fromEntries(Object.keys(medicaoBoa().cenas)
+      .map((nome) => [nome, cenaBoa({ buildCanonico: 'v999' })])),
+  });
+  const orcCoagido = JSON.parse(JSON.stringify(calibrado));
+  for (const c of orcCoagido.cenas) c.canonica = 'true';
+  assert.equal(avaliarOrcamento(medBuildErrado, orcCoagido).ok, false);
+  // Com canonica booleana, o mesmo build errado reprova nomeado e
+  // o orçamento são segue aprovando exato.
+  assert.match(avaliarOrcamento(medBuildErrado, calibrado).falhas.join(),
+    /cena spawn-dia: buildCanonico v999 != v0/);
+  // Null declarado do bytes de boot e orçamento são seguem exatos.
+  assert.equal(avaliarOrcamento(medicaoBoa(), calibrado).ok, true);
+  // Gate D fora do domínio cai no v1, sem teto frouxo inventado.
+  assert.deepEqual(tetosGateD({
+    gateD: {
+      minFpsMedian: { valor: 0.001 }, maxCalls: { valor: 1e308 },
+      maxTriangles: { valor: 1e308 }, maxFrameMsP95: { valor: 1e308 },
+      minSamples: 0,
+    },
+  }), {
+    minFpsMedian: 0.001, maxCalls: 600, maxTriangles: 2_500_000,
+    maxFrameMsP95: 50, minSamples: 5,
+  });
 });
 console.log(`${n}/${n} testes orçamento runtime verdes`);

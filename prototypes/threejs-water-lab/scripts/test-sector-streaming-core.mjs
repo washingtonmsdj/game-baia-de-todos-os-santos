@@ -462,4 +462,43 @@ ok(STREAMING_PADRAO.raioCargaM === 160 && STREAMING_PADRAO.raioDescargaM === 230
   ok(true, 'controlador: id ilegível reprova nomeado, sem vazar o getter');
 }
 
+{
+  // Getter hostil nas opções do controlador/espera/hooks: padrão do
+  // campo ou reprovação nomeada, nunca o erro cru nem campo são apagado.
+  const boom = () => { throw new Error('boom'); };
+  assert.throws(() => criarControladorSetores({
+    get setores() { boom(); }, carregar: async () => ({}),
+  }), /setores deve ser array/);
+  assert.throws(() => criarControladorSetores({
+    setores: [setor('a', 0)], get carregar() { boom(); },
+  }), /carregar é obrigatório/);
+  const c = criarControladorSetores({
+    setores: [setor('a', 0)], carregar: async () => ({ id: 'a' }),
+    get raioCargaM() { boom(); }, concorrencia: 3,
+  });
+  const backoffHostil = [];
+  Object.defineProperty(backoffHostil, '0', { get() { boom(); } });
+  backoffHostil.length = 1;
+  assert.throws(() => criarControladorSetores({
+    setores: [setor('a', 0)], carregar: async () => ({}),
+    retryBackoffMs: backoffHostil,
+  }), /retryBackoffMs inválido/);
+  ok(c.stats().raioCargaM === 160 && c.stats().concorrencia === 3,
+     'opção hostil vale o padrão; campo são ao lado segue valendo');
+  await c.ensureReadyAt([10, 0, 10], { get timeoutMs() { boom(); } });
+  await c.ensureReadyAt([10, 0, 10], null);
+  ok(c.stats().residentes.join() === 'a',
+     'ensureReadyAt: timeout hostil/opções null valem o padrão');
+  assert.throws(() => c.registrarHooks({ get onCarregado() { boom(); } }),
+    /hooks inválidos/);
+  let leiturasHook = 0;
+  const desregistrar = c.registrarHooks({
+    get onCarregado() { leiturasHook++; return () => {}; },
+    onDescarregado: () => {},
+  });
+  ok(leiturasHook === 1, 'hook mutante lido 1x: fotografia registrada manda');
+  desregistrar();
+  c.dispose();
+}
+
 console.log(n + '/' + n + ' verdes');

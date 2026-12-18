@@ -7,6 +7,7 @@ import { resolverDespenetracaoJogador, contatoCarroPedestre,
   criarDetectorBatidaPedestre, passoDetectorBatidaPedestre,
   criarDetectorAtropelamento, passoDetectorAtropelamento }
   from '../src/batidaPedestreCore.js';
+import { removerColisoresRapier } from '../src/lateralCollisionRapier.js';
 
 let n = 0;
 const check = (name, fn) => { fn(); n++; console.log('ok -', name); };
@@ -152,7 +153,7 @@ check('guardas de fonte: fiação sem main.js', () => {
   const player = readFileSync(new URL('../src/urbanPlayer.js', import.meta.url), 'utf8');
   const world = readFileSync(new URL('../src/physics/urbanWorld.js', import.meta.url), 'utf8');
   assert.match(player, /despenetrarCarrosIA\(\)/);
-  assert.match(player, /config\.crossing\?\.points/);
+  assert.match(player, /lerCampo\(lerCampo\(this\.config,'crossing'\),'points'\)/);
   assert.match(player, /dispose\(\)/);
   assert.match(world, /carrosIA:/);
   assert.match(world, /stepsReports:/);
@@ -189,8 +190,12 @@ function harnessJogador(configExtra = {}) {
   const quad = { id: 'chao', role: 'walkable',
     positions: [-20, 10, -20, 20, 10, -20, 20, 10, 20, -20, 10, 20],
     indices: [0, 1, 2, 0, 2, 3] };
-  const player = new UrbanPlayer(camera, {}, physics,
-    { spawn: [0, 10, 0], surfaces: [quad], obstacles: [], ...configExtra });
+  // Descritores, nao spread: getter hostil/mutante do configExtra
+  // tem que chegar ao jogador, nao estourar no harness.
+  const config = { spawn: [0, 10, 0], surfaces: [quad], obstacles: [] };
+  Object.defineProperties(config,
+    Object.getOwnPropertyDescriptors(configExtra));
+  const player = new UrbanPlayer(camera, {}, physics, config);
   player.grounded = true;
   return { player, camera, estado: () => ({ desejado, chamadas, pos: { ...pos } }) };
 }
@@ -230,6 +235,61 @@ check('tecla em botao/campo do menu nao e roubada pelo jogador', () => {
   assert.ok(!player.keys.has('KeyA'), 'modificador comandou o jogador');
   player.onDown(tecla('KeyW', { shiftKey: true }));
   assert.ok(player.keys.has('KeyW'), 'Shift+W segue valendo');
+});
+
+check('evento hostil/coagido nao derruba nem bloqueia a tecla sa', () => {
+  // Fronteira crua: evento null, getter hostil em modificador/
+  // alvo/tag/codigo e preventDefault nao-funcao lancavam no
+  // handler global; flag 'false' truthy bloqueava W/Space e code
+  // Symbol entrava no conjunto. Mesma regua campoEvento das
+  // cameras/telas: ilegivel vale sem comando, sao ao lado segue.
+  const boom = () => { throw new Error('boom'); };
+  const { player } = harnessJogador();
+  player.onDown(null);
+  player.onDown({ code: 'KeyA', get ctrlKey() { boom(); },
+    target: { tagName: 'BODY' }, preventDefault() {} });
+  player.onDown({ code: 'KeyA', get target() { boom(); },
+    preventDefault() {} });
+  player.onDown({ code: 'KeyA',
+    target: { get tagName() { boom(); } }, preventDefault() {} });
+  player.onDown({ code: Symbol('x'), target: { tagName: 'BODY' },
+    preventDefault() {} });
+  assert.equal(player.keys.size, 0, 'evento ilegivel inventou tecla');
+  // Coagido nao bloqueia; preventDefault quebrado nao impede a tecla.
+  player.onDown(tecla('KeyW', { ctrlKey: 'false',
+    target: { tagName: 'DIV', isContentEditable: 'false' } }));
+  player.onDown({ code: 'Space', repeat: 'false',
+    target: { tagName: 'BODY' }, preventDefault: 'false' });
+  assert.ok(player.keys.has('KeyW') && player.keys.has('Space'),
+    "flag 'false' bloqueou tecla sa");
+  // Soltura valida tira so a dela; ilegivel limpa tudo (sem tecla presa).
+  player.onUp({ code: 'Space' });
+  assert.ok(player.keys.has('KeyW') && !player.keys.has('Space'));
+  player.onUp({ get code() { boom(); } });
+  assert.equal(player.keys.size, 0, 'soltura ilegivel deixou tecla presa');
+  player.onDown(tecla('KeyW'));
+  player.onUp(null);
+  assert.equal(player.keys.size, 0);
+  // Registro/dispose com ouvinte global/documento quebrado nao
+  // derruba criacao nem dispose (sem ouvinte declarado).
+  const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  const documentoOriginal = globalThis.document;
+  globalThis.addEventListener = () => { boom(); };
+  globalThis.removeEventListener = () => { boom(); };
+  globalThis.document = { get addEventListener() { boom(); },
+    get removeEventListener() { boom(); } };
+  try {
+    const semOuvinte = harnessJogador().player;
+    semOuvinte.onDown(tecla('KeyW'));
+    assert.ok(semOuvinte.keys.has('KeyW'));
+    semOuvinte.dispose();
+    assert.equal(semOuvinte.keys.size, 0);
+  } finally {
+    globalThis.addEventListener = addOriginal;
+    globalThis.removeEventListener = removeOriginal;
+    globalThis.document = documentoOriginal;
+  }
 });
 
 check('dt quebrado nao move; dt gigante e limitado (sem tunneling)', () => {
@@ -330,6 +390,70 @@ check('reset saneia spawn/crossing/heading absurdos sem envenenar camera', () =>
   assert.ok(valido.camera.rotation.toArray().slice(0, 3).every(Number.isFinite));
 });
 
+check('crossing/heading hostil nao derruba reset; fonte IA hostil nao derruba update', () => {
+  // Fronteira crua restante: getter hostil em crossing/points/
+  // heading e proxy revogado lancavam o erro cru na criacao/reset
+  // (recuperacao de queda); carrosIA que lanca/nao-funcao, fonte
+  // revogada, carros/length/comprimento hostis e o spread cru da
+  // fonte idem no despenetrar. Ilegivel vale ausente declarado;
+  // heading sao ao lado e empurrao valido seguem exatos.
+  const boom = () => { throw new Error('boom'); };
+  const revogado = (obj) => {
+    const r = Proxy.revocable(obj, {}); r.revoke(); return r.proxy;
+  };
+  for (const extra of [
+    { get crossing() { boom(); }, heading: 0.5 },
+    { crossing: { get points() { boom(); } }, heading: 0.5 },
+    { crossing: revogado({ points: [[0, 10, -10], [2, 10, -10]] }),
+      heading: 0.5 },
+    { crossing: { points: [revogado([0, 10, -10]), [2, 10, -10]] },
+      heading: 0.5 },
+  ]) {
+    const h = harnessJogador(extra);
+    assert.deepEqual(h.estado().pos, { x: 0, y: 10.82, z: 0 });
+    assert.ok(Math.abs(h.camera.rotation.y - 0.5) < 1e-9,
+      'heading sao nao mandou: ' + h.camera.rotation.y);
+  }
+  const semHeading = harnessJogador({ get heading() { boom(); } });
+  assert.equal(semHeading.camera.rotation.y, 0);
+  // Mutante: points lido 1x, o conferido e o mirado.
+  let leituras = 0;
+  const mutante = harnessJogador({ crossing: { get points() {
+    leituras++;
+    return leituras === 1 ? [[0, 10, -10], [2, 10, -10]]
+      : [[1e308, 0, 0], [1e308, 0, 0]];
+  } } });
+  assert.equal(leituras, 1);
+  assert.ok(mutante.camera.rotation.toArray().slice(0, 3)
+    .every(Number.isFinite));
+  // Fonte IA quebrada: sem empurrao, sem lancar, posicao intacta.
+  for (const fonte of [
+    () => { boom(); }, 'x',
+    () => revogado({ carros: [carro()], ...base }),
+    () => ({ get carros() { boom(); }, ...base }),
+    () => ({ carros: { get length() { boom(); } }, ...base }),
+    () => ({ carros: [carro()], get comprimento() { boom(); },
+      largura: 1.8 }),
+    () => ({ carros: [carro()], comprimento: 1e308, largura: 1.8 }),
+  ]) {
+    const h = harnessJogador();
+    h.player.physics.carrosIA = fonte;
+    assert.equal(h.player.despenetrarCarrosIA(), null);
+    assert.deepEqual(h.estado().pos, { x: 0, y: 10.82, z: 0 });
+  }
+  // Chave desconhecida hostil nao anula o empurrao valido (spread
+  // cru lancava); carro sobre os pes (y=10) empurra lateral exato.
+  const valido = harnessJogador();
+  valido.player.physics.carrosIA = () => ({
+    carros: [{ id: 1, p: [0, 10, 0], direction: [0, 0, 1] }], ...base,
+    get desconhecida() { boom(); },
+  });
+  const empurrao = valido.player.despenetrarCarrosIA();
+  assert.equal(empurrao.eixo, 'lateral');
+  assert.ok(Math.abs(Math.abs(valido.estado().pos.x) - (0.9 + 0.32)) < 1e-9,
+    'empurrao valido nao saiu exato: ' + JSON.stringify(valido.estado().pos));
+});
+
 check('dispose do jogador e terminal (tecla/update/reset tardios)', () => {
   const { player, camera, estado } = harnessJogador();
   player.dispose(); player.dispose();
@@ -355,6 +479,27 @@ check('guardas de fonte: carros IA e colliders transacionais', () => {
   assert.match(world, /dimensions_m \[largura,altura,comprimento\]/);
   assert.match(lateral, /export function criarCollidersTrimeshRapier/);
   assert.match(lateral, /removerColisoresRapier\(world, colliders\)/);
+});
+
+check('remover colliders: item hostil nao orfana os seguintes', () => {
+  // Handle hostil no meio lancava e o collider seguinte ficava no
+  // mundo (parede invisivel orfa, registro do streaming ja apagado);
+  // lista revogada idem e string "removia" handles undefined.
+  const removidos = [];
+  const vivos = new Set([1, 3]);
+  const world = {
+    getCollider: (h) => (vivos.has(h) ? { handle: h } : null),
+    removeCollider: (c) => { vivos.delete(c.handle); removidos.push(c.handle); },
+  };
+  const hostil = { get handle() { throw new Error('boom-handle'); } };
+  assert.equal(removerColisoresRapier(world,
+    [{ handle: 1 }, hostil, null, { handle: 3 }, { handle: 3 }]), 2);
+  assert.deepEqual(removidos, [1, 3], 'sao apos o hostil nao saiu');
+  const rev = Proxy.revocable([{ handle: 1 }], {}); rev.revoke();
+  assert.equal(removerColisoresRapier(world, rev.proxy), 0);
+  assert.equal(removerColisoresRapier(world, 'abc'), 0);
+  assert.equal(removerColisoresRapier(world, null), 0);
+  assert.deepEqual(removidos, [1, 3], 'remocao inventada');
 });
 
 

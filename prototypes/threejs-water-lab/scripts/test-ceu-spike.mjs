@@ -28,6 +28,11 @@ test('flag: desligado por padrão, modos válidos, inválido recusado declarado'
   const recusado = parseCeuSpike('?ceuSpike=volumetrico');
   assert.equal(recusado.modo, null, 'inválido não liga modo qualquer');
   assert.equal(recusado.recusado, 'volumetrico');
+  // Recusado gigante ecoa com o teto de 160 do snapshot saneado,
+  // sem ligar modo; valor curto segue exato (acima).
+  const gigante = parseCeuSpike(`?ceuSpike=${'x'.repeat(100000)}`);
+  assert.equal(gigante.modo, null);
+  assert.equal(gigante.recusado, 'x'.repeat(160));
   // Params fingido/valor coagido não inventa opt-in; get/valor
   // ilegível desliga declarado em vez de lançar.
   assert.deepEqual(parseCeuSpike({ get: () => 'csm2' }), { modo: null, recusado: null });
@@ -81,6 +86,25 @@ test('plano CSM2: memória declarada e draw calls só com casters medidos', () =
   }
   // Caminho válido intacto, inclusive zero medido de verdade.
   assert.equal(planoCsm2({ castersPorCascata: [0, 0] }).drawCallsProfundidade, 0);
+  // Regressão: a lista era relida crua — mutante validava 120 e
+  // publicava Infinity no custo, índice hostil/revogado lançava.
+  let leituras = 0;
+  const mutante = [0, 10];
+  Object.defineProperty(mutante, '0', {
+    get() { return leituras++ ? Infinity : 120; },
+  });
+  const planoMutante = planoCsm2({ castersPorCascata: mutante });
+  assert.equal(leituras, 1, 'caster mutante lido uma vez');
+  assert.deepEqual(planoMutante.castersPorCascata, [120, 10]);
+  assert.equal(planoMutante.drawCallsProfundidade, 130);
+  const hostil = [120, 0];
+  Object.defineProperty(hostil, '1', { get() { throw new Error('boom'); } });
+  assert.equal(planoCsm2({ castersPorCascata: hostil }).drawCallsProfundidade, null,
+    'índice hostil vale sem medição, sem lançar');
+  const revogado = Proxy.revocable([120, 260], {});
+  revogado.revoke();
+  assert.equal(planoCsm2({ castersPorCascata: revogado.proxy }).castersPorCascata, null,
+    'lista revogada vale sem medição, sem lançar');
   // Frustum absurdo declara faixa sã (perto < longe <= far) e
   // opções nulas caem no plano padrão, sem lançar.
   const absurdo = planoCsm2({ perto: 1e308, longe: 400 });
@@ -164,6 +188,16 @@ test('avaliarSpike fail-closed: sem medição no alvo não promove', () => {
     { ...medicaoBoa, drawCallsExtras: 2.5 });
   assert.equal(fracionaria.veredito, 'nao-promover');
   assert.ok(fracionaria.faltando.includes('draw-calls-extras'));
+  // Regressão: modo inválido não-texto ecoava cru e quebrava o
+  // JSON do veredito; só texto ecoa, o resto vale null.
+  const circular = {}; circular.eu = circular;
+  for (const modo of [10n, circular, Symbol('x')]) {
+    const v = avaliarSpike(modo, null);
+    assert.equal(v.veredito, 'invalido');
+    assert.equal(v.modo, null);
+    assert.doesNotThrow(() => JSON.stringify(v));
+  }
+  assert.equal(avaliarSpike('volumetrico', null).modo, 'volumetrico');
 });
 
 test('adaptador sem flag: inativo, não toca a cena', () => {
@@ -193,6 +227,13 @@ test('adaptador atlas: 2 camadas, segue câmera, dispose limpa', () => {
   assert.equal(spike.grupo.position.z, -50);
   spike.dispose();
   assert.equal(scene.children.length, 0);
+  // Dispose terminal: snapshot/ativo declaram inativo, update
+  // pós-dispose não mexe no canopy morto e repetir não lança.
+  assert.equal(spike.ativo, false);
+  assert.equal(spike.snapshot().ativo, false);
+  spike.update(estadoCeu({ clima: 'dia' }), 99, { x: 999, z: 999 });
+  assert.equal(spike.grupo.position.x, 100);
+  assert.doesNotThrow(() => spike.dispose());
 });
 
 test('atlas: cor da nuvem vem do estado (clara/sombra) e segue o update', () => {
@@ -232,12 +273,36 @@ test('adaptador CSM2: 2 cascatas oficiais, setupMaterial contado', () => {
   assert.equal(spike.ativo, true);
   assert.equal(spike.csm.cascades, 2);
   assert.equal(spike.csm.fade, true);
-  assert.equal(spike.registrarMaterial(new THREE.MeshStandardMaterial()), true);
+  const material = new THREE.MeshStandardMaterial();
+  assert.equal(spike.registrarMaterial(material), true);
+  assert.equal(spike.registrarMaterial(material), true,
+    're-registro do compartilhado é idempotente');
   assert.equal(spike.registrarMaterial(new THREE.MeshBasicMaterial()), false,
     'material sem luz não entra no CSM');
+  assert.equal(spike.snapshot().materiaisRegistrados, 1,
+    'contagem é por identidade, não por chamada');
+  // Fronteira do material streamado: getter hostil/revogado e
+  // setup que lança (congelado) valem false declarado, sem lançar
+  // p/ a carga do setor nem contar.
+  const hostil = {};
+  Object.defineProperty(hostil, 'isMeshStandardMaterial', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(spike.registrarMaterial(hostil), false);
+  const revogado = Proxy.revocable({}, {});
+  revogado.revoke();
+  assert.equal(spike.registrarMaterial(revogado.proxy), false);
+  assert.equal(spike.registrarMaterial(
+    Object.freeze(new THREE.MeshStandardMaterial())), false,
+    'setup que lança não registra');
   assert.equal(spike.snapshot().materiaisRegistrados, 1);
   spike.update(estadoCeu({ clima: 'crepusculo' }));
   spike.dispose();
+  assert.equal(spike.ativo, false);
+  assert.equal(spike.snapshot().ativo, false);
+  assert.equal(spike.registrarMaterial(new THREE.MeshStandardMaterial()), false,
+    'registro pós-dispose não entra no CSM morto');
+  assert.doesNotThrow(() => spike.dispose());
 });
 
 test('adaptador Hillaire: plano sem objeto visual', () => {
@@ -260,6 +325,86 @@ test('opções null caem no padrão declarado (spike segue desligado)', () => {
   const hillaire = criarCeuSpike({ scene, camera, flag: '?ceuSpike=hillaire', opcoes: null });
   assert.equal(hillaire.modo, 'hillaire');
   assert.equal(hillaire.plano.recomendacao, 'nao-agora');
+});
+
+test('getter hostil nas opções do spike vale o padrão do campo', () => {
+  const hostil = (chave, extra = {}) => Object.defineProperty(
+    { ...extra }, chave, { get() { throw new Error('boom'); } });
+  const plano = planoCsm2(hostil('perto', { mapa: 2048 }));
+  assert.equal(plano.perto, 0.5, 'perto ilegível vale o padrão');
+  assert.equal(plano.mapa, 2048, 'campo são ao lado preservado');
+  const atlas = gerarAtlasNuvem(hostil('tamanho', { semente: 3 }));
+  assert.equal(atlas.tamanho, 256);
+  assert.equal(atlas.semente, 3);
+  assert.equal(iluminacaoAtlas(hostil('espessura')).beer, 1);
+  assert.equal(planoHillaire(hostil('largura', { altura: 720 }))
+    .memoriaBufferHdrBytes, 1920 * 720 * 8);
+  assert.deepEqual(avaliarSpike('csm2', hostil('gpuMsExtra', {
+    hardwareAlvo: true, janelaEmFoco: true, drawCallsExtras: 10,
+  })).faltando, ['gpu-ms-extra'], 'medição ilegível é nao-promover');
+  assert.equal(criarCeuSpike(hostil('flag')).ativo, false,
+    'flag ilegível é spike desligado declarado');
+});
+
+test('estado hostil/malformado não derruba o spike nem grava NaN', () => {
+  const hostil = (chave, extra = {}) => Object.defineProperty(
+    { ...extra }, chave, { get() { throw new Error('boom'); } });
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1100);
+  // Cobertura ilegível vale o padrão; cor sã ao lado preservada.
+  const atlas = criarCeuSpike({
+    scene, camera, flag: 'atlas',
+    estado: hostil('coberturaNuvem', { corNuvemClara: 0x112233 }),
+  });
+  assert.equal(atlas.ativo, true);
+  assert.equal(atlas.grupo.children[0].material.uniforms.uCorNuvem
+    .value.getHex(), 0x112233);
+  // Update hostil/curto/tempo NaN: mantém direção e tempo anteriores.
+  atlas.update({ direcaoSol: [0, 1, 0] }, 5, camera.position);
+  atlas.update(hostil('direcaoSol'), Number.NaN, hostil('x', { z: 7 }));
+  atlas.update({ direcaoSol: [1] }, Number.NaN, hostil('x', { z: 7 }));
+  const uniforms = atlas.grupo.children[0].material.uniforms;
+  assert.deepEqual(uniforms.uDirecaoSol.value.toArray(), [0, 1, 0]);
+  assert.equal(uniforms.uTempo.value, 5);
+  assert.equal(atlas.grupo.position.z, 7, 'z são ao lado do x hostil vale');
+  atlas.dispose();
+  const csm = criarCeuSpike({
+    scene: new THREE.Scene(), camera, flag: 'csm2',
+    estado: hostil('direcaoSol', { intensidadeSol: 1.5 }),
+  });
+  assert.equal(csm.ativo, true, 'direção ilegível vale o padrão vertical');
+  csm.update(hostil('direcaoSol'));
+  csm.dispose();
+});
+
+test('scene/camera falsos ou hostis valem spike inativo declarado', () => {
+  // Regressão: a entrada só conferia presença — scene:{} lançava
+  // "scene.add is not a function", camera:{} lançava dentro do CSM
+  // e getter hostil em add lançava o erro cru, em vez de inativo.
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 1100);
+  const scene = new THREE.Scene();
+  for (const entrada of [
+    { scene: {}, camera, flag: 'atlas' },
+    { scene, camera: {}, flag: 'csm2' },
+    { scene, camera: {}, flag: 'atlas' },
+    { scene: { get add() { throw new Error('boom'); } }, camera, flag: 'atlas' },
+  ]) {
+    const spike = criarCeuSpike(entrada);
+    assert.equal(spike.ativo, false);
+    assert.equal(spike.snapshot().erro, 'scene/camera ilegiveis');
+  }
+  assert.equal(scene.children.length, 0, 'nada nasceu na cena sã');
+  // Cena de verdade que recusa o canopy: inativo nomeado, sem órfão.
+  const recusa = new THREE.Scene();
+  recusa.add = () => { throw new Error('boom'); };
+  const atlas = criarCeuSpike({ scene: recusa, camera, flag: 'atlas' });
+  assert.equal(atlas.ativo, false);
+  assert.equal(atlas.snapshot().erro, 'atlas nao configuravel');
+  assert.equal(recusa.children.length, 0);
+  // Caminho válido inalterado.
+  const sao = criarCeuSpike({ scene, camera, flag: 'atlas' });
+  assert.equal(sao.ativo, true);
+  sao.dispose();
 });
 
 console.log(`\n${passed} testes do spike céu item 9 OK`);

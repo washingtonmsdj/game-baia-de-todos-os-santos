@@ -50,19 +50,34 @@ ok(pequeno.fonte==='slice-urbano'&&/componente/.test(pequeno.motivo),'componente
 // 5 loader nunca lança: 404, JSON inválido, sucesso
 const r404=await carregarGrafoPedonalReal(async()=>({ok:false,status:404}));
 ok(!r404.resumo.loaded&&/404/.test(r404.resumo.error),'loader 404 honesto');
-const rOk=await carregarGrafoPedonalReal(async()=>({ok:true,json:async()=>real}));
+const rOk=await carregarGrafoPedonalReal(async()=>({ok:true,text:async()=>JSON.stringify(real)}));
 ok(rOk.resumo.loaded&&rOk.resumo.nodes===39&&rOk.resumo.approved===false,'loader sucesso');
+// Chave duplicada nao lava approved (parser estrito SSOT no loader):
+// "approved":false seguido de true reprova nomeado, sem carregar.
+{
+  const texto=JSON.stringify(real).replace('"approved":false','"approved":false,"approved":true');
+  const r=await carregarGrafoPedonalReal(async()=>({ok:true,text:async()=>texto}));
+  ok(!r.resumo.loaded&&r.doc===null&&/duplicada.*"approved"/.test(r.resumo.error),
+    'approved duplicado nao carrega');
+  // Overlay duplicado idem: grafo entra, costura recusada com motivo.
+  let chamada=0;
+  const r2=await carregarGrafoPedonalReal(async()=>(++chamada===1
+    ?{ok:true,text:async()=>JSON.stringify(real)}
+    :{ok:true,text:async()=>'{"schema":"boas/pedestrian-stitch-overlay-v1","schema":"boas/pedestrian-stitch-overlay-v1","edges":[]}'}));
+  ok(r2.resumo.loaded&&r2.resumo.costura.aplicada===false&&/duplicada/.test(r2.resumo.costura.motivo),
+    'overlay duplicado nao e aplicado');
+}
 // ok coagido ('false'/1/[], truthy) nao carrega grafo de HTTP de erro,
 // nem aplica overlay de resposta de erro.
 for(const okCoagido of ['false',1,[]]){
-  const r=await carregarGrafoPedonalReal(async()=>({ok:okCoagido,status:404,json:async()=>real}));
+  const r=await carregarGrafoPedonalReal(async()=>({ok:okCoagido,status:404,text:async()=>JSON.stringify(real)}));
   ok(!r.resumo.loaded&&r.doc===null&&/404/.test(r.resumo.error),`ok coagido ${JSON.stringify(okCoagido)} nao carrega`);
 }
 {
   let chamada=0;
   const r=await carregarGrafoPedonalReal(async()=>(++chamada===1
-    ?{ok:true,json:async()=>real}
-    :{ok:'false',status:404,json:async()=>({schema:'boas/pedestrian-stitch-overlay-v1',edges:[]})}));
+    ?{ok:true,text:async()=>JSON.stringify(real)}
+    :{ok:'false',status:404,text:async()=>JSON.stringify({schema:'boas/pedestrian-stitch-overlay-v1',edges:[]})}));
   ok(r.resumo.loaded&&r.resumo.costura.aplicada===false&&/overlay HTTP 404/.test(r.resumo.costura.motivo),
     'overlay de HTTP de erro nao e aplicado');
 }

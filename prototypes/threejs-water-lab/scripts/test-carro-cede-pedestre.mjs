@@ -102,6 +102,36 @@ ok('crossing_id malformado/repetido nao derruba cedencia valida',()=>{
   assert.equal(travessiasDeCedencia(semId).length,0);
 });
 
+ok('no/aresta duplicados ou numericos nao declaram cedencia ambigua',()=>{
+  // Identidade fora da regua do validarGrafoNPC: no duplicado fazia
+  // a ultima copia vencer (endpoint a 1000 m, cedencia declarada
+  // onde o carro nunca cede), no numerico casava com from numerico
+  // e aresta duplicada declarava duas cedencias com o mesmo edgeId
+  // (ocupante de uma ativava as duas). Duplicado nao declara;
+  // travessia valida ao lado segue declarando.
+  const dupNo=fonte().grafo;
+  dupNo.nodes.push({id:'a',position:[1000,0,-10]});
+  assert.equal(travessiasDeCedencia(dupNo).length,0);
+  const numerico=fonte().grafo;
+  numerico.nodes=[{id:1,position:[0,0,-10]},{id:2,position:[0,0,10]}];
+  numerico.edges[0].from=1;numerico.edges[0].to=2;
+  assert.equal(travessiasDeCedencia(numerico).length,0);
+  const dupAresta=fonte().grafo;
+  dupAresta.nodes.push({id:'c',position:[100,0,-10]},{id:'d',position:[100,0,10]});
+  dupAresta.edges.push({...dupAresta.edges[0],crossing_id:'trav-y',from:'c',to:'d'},
+    {...dupAresta.edges[0],id:'trav2',crossing_id:'trav-z',from:'c',to:'d'});
+  assert.deepEqual(travessiasDeCedencia(dupAresta).map(c=>[c.id,c.edgeId]),
+    [['trav-z','trav2']]);
+  // Homonima no mesmo segmento segue declarando as duas (cada
+  // uma com o seu conflito, comportamento da cedencia autoral).
+  const mesmoSegmento=fonte().grafo;
+  mesmoSegmento.edges.push({...mesmoSegmento.edges[0],crossing_id:'trav-y'});
+  assert.equal(travessiasDeCedencia(mesmoSegmento).length,2);
+  // Valida intacta segue declarando exata.
+  assert.deepEqual(travessiasDeCedencia(fonte().grafo).map(c=>[c.id,c.edgeId,c.from]),
+    [['trav-x','trav',[0,0,-10]]]);
+});
+
 ok('cedencia extra fora do contrato nao declara nem derruba a simulacao',()=>{
   // config.cedenciaCrossings entrava sem a validacao de
   // travessiasDeCedencia: sem from/to derrubava o construtor, width

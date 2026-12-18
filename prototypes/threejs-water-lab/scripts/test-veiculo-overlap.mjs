@@ -17,6 +17,16 @@ check('penetracao igual permite (tangencial/parado)',
 check('escapar de um entrando em outro novo bloqueia',
   resolverContatoVeiculo({ 'carro-ia:1': 2 },
     { 'carro-ia:1': 1.9, 'obstaculo:0': 0.1 }).permitido === false);
+// Mapa de contatos grande nao estoura a pilha do Math.max com spread.
+{
+  const muitos = {};
+  for (let i = 0; i < 200000; i++) muitos['c' + i] = 0.1;
+  muitos['z'] = 0.5;
+  const r = resolverContatoVeiculo(muitos, muitos);
+  check('200 mil contatos sem RangeError e penetracao exata',
+    r.permitido === true && r.penetracaoAntes === 0.5
+    && r.penetracaoDepois === 0.5 && r.bloqueios.length === 0);
+}
 
 // Harness minimo do adaptador: profundidades -> resolver -> reverte ou aceita.
 function simular({ pos, heading, entrada, profundidade, passos, pararAoSair = false }) {

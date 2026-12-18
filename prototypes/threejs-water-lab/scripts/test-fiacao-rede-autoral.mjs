@@ -133,4 +133,25 @@ ok('dimensões inválidas declaradas no resumo, não engolidas',()=>{
 ok('opções null = padrão declarado (sem opt-in, sem lançar)',()=>{
   assert.deepEqual(resolverRedeAutoral(null),resolverRedeAutoral({}));
 });
+ok('getter hostil nas opções/fallback vale padrão, são ao lado fica',()=>{
+  // viagem ilegível vale ausente; npc são segue pedindo autoral e o
+  // fallback com chave hostil degrada sem lançar, motivo fundido.
+  const r=resolverRedeAutoral({get viagem(){throw new Error('boom');},
+    npc:'autoral',ruasOptIn:false,
+    fallbackPedonal:{fonte:'slice',resumo:{a:1},
+      get extra(){throw new Error('boom2');}}});
+  assert.equal(r.resumo.viagem.modo,null);
+  assert.equal(r.resumo.npc.modo,'autoral');
+  assert.equal(r.fontePedonal.fonte,'slice');
+  assert.equal(r.fontePedonal.resumo.a,1);
+  assert.equal(r.fontePedonal.resumo.autoralRecusada.motivo,'ruas-sem-opt-in');
+  assert.match(r.fontePedonal.motivo,/fallback slice/);
+  // Getter mutante é lido uma única vez: o valor validado é o usado.
+  let leituras=0;
+  const m=resolverRedeAutoral({get npc(){leituras++;
+    return leituras===1?'autoral':'x';},ruasOptIn:false,
+    fallbackPedonal:{fonte:'slice',resumo:{}}});
+  assert.equal(leituras,1);
+  assert.equal(m.resumo.npc.modo,'autoral');
+});
 console.log(`test-fiacao-rede-autoral ${n}/${n} OK`);

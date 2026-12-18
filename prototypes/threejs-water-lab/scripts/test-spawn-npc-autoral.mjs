@@ -245,4 +245,49 @@ ok('opções null = padrão declarado no spawn autoral',()=>{
   assert.deepEqual(entradasAutorais(null),{fonte:null,lista:[]});
   assert.throws(()=>resolverSpawnsAutorais(null),/config\.spawn deve ser/);
 });
+ok('getter hostil/mutante no spawn autoral degrada sem derrubar o são ao lado',()=>{
+  // Opções/config/grafo/nó/aresta/entrada lidos crus: getter hostil
+  // lançava o erro cru e apagava o spawn válido do mesmo documento;
+  // mutante validava rate 2 e publicava 1e308, e position validada
+  // perto era medida longe. Ilegível vale ausente/padrão declarado,
+  // fotografado é o usado/publicado, lido uma única vez.
+  const boom=()=>{throw new Error('boom');};
+  const cfg={...config,spawns:{npc:[{node_id:'perto-0'}]}};
+  assert.equal(resolverSpawnsAutorais({grafo,config:cfg,
+    get quantidade(){boom();}}).aceitos.length,1);
+  assert.equal(resolverSpawnsAutorais({get grafo(){boom();},config:cfg}).aceitos.length,0);
+  assert.throws(()=>resolverSpawnsAutorais({grafo,
+    config:{get spawn(){boom();}}}),/config\.spawn deve ser/);
+  assert.equal(entradasAutorais({grafo:{...grafo,spawns:[{node_id:'perto-1'}]},
+    config:{...config,get spawns(){boom();}}}).fonte,'grafo.spawns');
+  assert.equal(resolverSpawnsAutorais({grafo:{get nodes(){boom();},edges,spawns:[]},
+    config:cfg}).aceitos.length,0);
+  assert.equal(resolverSpawnsAutorais({grafo:{nodes:[{get id(){boom();}},...nodes],
+    edges,spawns:[]},config:cfg}).aceitos.length,1);
+  assert.equal(resolverSpawnsAutorais({grafo:{nodes,
+    edges:[{get from(){boom();}},...edges],spawns:[]},config:cfg}).aceitos.length,1);
+  const entradaHostil=resolverSpawnsAutorais({grafo,config:{...config,
+    spawns:{npc:[{get node_id(){boom();}},{node_id:'perto-0',
+      get rate_per_min(){boom();}}]}}});
+  assert.equal(entradaHostil.aceitos.length,1);
+  assert.equal(entradaHostil.aceitos[0].rate_per_min,null);
+  assert.match(entradaHostil.rejeitados[0].motivo,/inexistente/);
+  let leiturasRate=0;
+  const mutante=resolverSpawnsAutorais({grafo,config:{...config,
+    spawns:{npc:[{node_id:'perto-0',
+      get rate_per_min(){leiturasRate++;return leiturasRate===1?2:1e308;}}]}}});
+  assert.equal(leiturasRate,1);
+  assert.equal(mutante.aceitos[0].rate_per_min,2);
+  let leiturasPos=0;
+  const nosMut=nodes.map(x=>x.id==='perto-0'
+    ?{id:'perto-0',get position(){leiturasPos++;
+      return leiturasPos===1?[10,10,0]:[10000,10,0];}}:x);
+  const posMut=resolverSpawnsAutorais({grafo:{nodes:nosMut,edges,spawns:[]},config:cfg});
+  assert.equal(leiturasPos,1);
+  assert.equal(posMut.aceitos[0].dist_jogador_m,10);
+  // Identidade Symbol rejeita nomeada, sem TypeError na interpolação.
+  const simbolo=resolverSpawnsAutorais({grafo,config:{...config,
+    spawns:{npc:[{node_id:Symbol('x')}]}}});
+  assert.match(simbolo.rejeitados[0].motivo,/inexistente no grafo: \(ilegível\)/);
+});
 console.log(`test-spawn-npc-autoral ${n}/${n} OK`);

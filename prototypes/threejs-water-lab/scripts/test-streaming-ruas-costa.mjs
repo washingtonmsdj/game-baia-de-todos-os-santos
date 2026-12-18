@@ -15,8 +15,8 @@ import {
   criarObjetoAuthoredStreets, amostradorPista, amostradorMalhas, camadasFisicas,
   ligarColisaoStreaming, validarAuthoredStreets,
 } from '../src/authoredStreets.js';
-import { carregarCostaSetores, criarObjetoCosta, aplicarCostaColisao, boundsSetorCosta } from '../src/coastRuntime.js';
-import { clipMeshBySea, createCoast, createRingQuery, createSeaIndex, validateCoast } from '../src/coastCore.mjs';
+import { carregarCostaSetores, criarObjetoCosta, aplicarCostaColisao, boundsSetorCosta, mundoAguaComCosta, COSTA_GRADE } from '../src/coastRuntime.js';
+import { clipMeshBySea, createBoatClearance, createCoast, createMeshSampler, createRingQuery, createSeaIndex, validateCoast } from '../src/coastCore.mjs';
 import { extrairRedeAutoral } from '../src/minimapaCorredor.js';
 import { authoredSidewalkPlacements } from '../src/visualLife.js';
 import { createSupportIndex } from '../src/supportIndex.js';
@@ -26,6 +26,8 @@ import {
   sampleTerrainHeight, sampleGameplayGround, sampleRoadHeight, terrainSourceAt,
 } from '../src/terrain.js';
 import { partitionCollision } from '../src/lateralCollision.js';
+import { itensLista, CAMPO_ILEGIVEL, LISTA_GEOMETRIA_MAX }
+  from '../src/geometriaQuadCore.mjs';
 
 let n = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); console.log('ok', ++n, msg); };
@@ -431,6 +433,25 @@ async function pacoteRuas({ corromper = null } = {}) {
        /merge global/.test(obj.userData.streaming.motivo),
        'setoresInfo ' + nome + ' cai no merge global declarado');
   }
+  // Id de setor com '|' (texto válido c/ bounds declarados): a chave
+  // de lote concatenada + split('|') trocava material/tipo — espuma
+  // perdia FOAM/renderOrder e cais+espuma viravam o mesmo material.
+  const costaPipe = {...costa,
+    meshes: costa.meshes
+      .filter(m => m.setor === '2_3').map(m => ({...m, setor: '2|3'})),
+    setoresInfo: [{id: '2|3', bounds_xz: [0, 0, 256, 256], bytes: 10}]};
+  const objetoPipe = criarObjetoCosta(THREE, costaPipe,
+    {streaming: true, posicaoInicial: [20, 1, 20], permanenciaMinimaMs: 0});
+  await esperarAte(() => objetoPipe.userData.stats.setoresResidentes.join() === '2|3',
+    'setor visual da costa 2|3 residente');
+  const lotesPipe = objetoPipe.children[0].children;
+  const espumaPipe = lotesPipe.find(m => /FOAM/.test(m.name));
+  const caisPipe = lotesPipe.find(m => /cais_pedra/.test(m.name));
+  ok(lotesPipe.length === 2 && espumaPipe && espumaPipe.renderOrder === 2 &&
+     espumaPipe.material.transparent === true && caisPipe &&
+     caisPipe.material !== espumaPipe.material &&
+     /setor 2\|3$/.test(espumaPipe.name) && /setor 2\|3$/.test(caisPipe.name),
+     'id de setor com | mantém lotes/material/espuma exatos');
 }
 
 // Costa quebrada devolve ok=false declarado, nunca exceção rio abaixo.
@@ -441,8 +462,56 @@ async function pacoteRuas({ corromper = null } = {}) {
     meshes: [{kind: 'seabed', material: 'fundo_areia', collision: true,
       positions: [0,-6,0, 10,-6,0, 0,-6,10], indices: [0,1,2]}]};
   ok(createCoast(base).ok, 'costa sintética válida cria');
+  // createCoast validava a fotografia e construía relendo o doc cru:
+  // getter mutante lançava na construção e water_level/anel nunca
+  // validados eram publicados. Uma foto só: cada campo lido 1x, o
+  // conferido é o construído.
+  {
+    let leiturasMeshes = 0;
+    const docMutante = {...base};
+    Object.defineProperty(docMutante, 'meshes', {get() {
+      leiturasMeshes++;
+      if (leiturasMeshes > 1) throw new Error('boom-meshes');
+      return base.meshes;
+    }});
+    const costaMutante = createCoast(docMutante);
+    let leiturasNivel = 0, leiturasAgua = 0;
+    const docNivel = {...base}, docAgua = {...base};
+    Object.defineProperty(docNivel, 'water_level_m',
+      {get: () => (++leiturasNivel === 1 ? 0 : 999)});
+    Object.defineProperty(docAgua, 'agua', {get: () =>
+      (++leiturasAgua === 1 ? base.agua
+        : {outer: [[0,0],[100,0],[100,100]]})});
+    ok(costaMutante.ok && leiturasMeshes === 1 &&
+       costaMutante.sample(1, 1) === -6 &&
+       createCoast(docNivel).waterLevel === 0 &&
+       !createCoast(docAgua).isWater(50, 50) &&
+       createCoast(base).isWater(1, 1),
+       'createCoast constrói da mesma fotografia validada (mutante lido 1x)');
+  }
   ok(!createCoast({...base, meshes: []}).ok,
      'costa sem malha nenhuma reprova declarado (sem chão/parede fingido)');
+  // Só visual/lateral ou 'chao' vertical (projeção XZ zero) escapava
+  // dessa régua: ok=true com sampler null em todo ponto. Exige chão
+  // utilizável; espuma/parede ao lado do fundo segue válida.
+  const triCosta = {positions: [0,0,0, 10,0,0, 0,0,10], indices: [0,1,2]};
+  for (const [nome, meshes] of [
+      ['só espuma', [{id: 'espuma', kind: 'foam_strip', material: 'FOAM',
+        collision: false, ...triCosta}]],
+      ['só parede', [{id: 'parede', kind: 'quay_wall', material: 'cais_pedra',
+        collision: true, ...triCosta}]],
+      ['fundo vertical', [{id: 'fundo', kind: 'seabed',
+        material: 'fundo_areia', collision: true,
+        positions: [0,0,0, 10,0,0, 0,10,0], indices: [0,1,2]}]]]) {
+    const v = validateCoast({...base, meshes});
+    ok(!v.ok && v.problems.some(p => p.includes('sem chão utilizável')) &&
+       !createCoast({...base, meshes}).ok,
+       'costa ' + nome + ' reprova sem chão utilizável');
+  }
+  ok(createCoast({...base, meshes: [...base.meshes,
+       {id: 'espuma', kind: 'foam_strip', material: 'FOAM',
+        collision: false, ...triCosta}]}).ok,
+     'costa com fundo + espuma segue válida');
   ok(!createCoast({...base, sea_clip: {triangles_xz: [0,0, 1,0, 0,1]}}).ok,
      'sea_clip sem indices reprova declarado');
   ok(!createCoast({...base, agua: {outer: [[0,0],[NaN,0],[10,10]]}}).ok,
@@ -474,6 +543,94 @@ async function pacoteRuas({ corromper = null } = {}) {
   ok(clipMeshBySea([0,0,0, 0,1,0, 0,2,0], [0,1,2], mar,
        {isWater: () => 'false'}).stats.kept === 1,
      "isWater 'false' (truthy) não remove face vertical");
+  // Fronteira crua do recorte: getter hostil lançava 'boom' e
+  // mutante validava são e era relido no recorte (vértice 1e308
+  // virava Infinity no Float32 publicado; coordenada do mar
+  // mutante mudava o recorte no meio, kept em vez de removed).
+  // Fotografia única: hostil/revogado reprova nomeado, mutante é
+  // lido 1× e o conferido é o publicado/recortado.
+  const terra = [20,0,20, 30,0,20, 20,0,30];
+  const posHostil = [...terra];
+  Object.defineProperty(posHostil, '0', {get() { throw new Error('boom-pos'); }});
+  const idxHostil = [0,1,2];
+  Object.defineProperty(idxHostil, '0', {get() { throw new Error('boom-idx'); }});
+  const revogada = Proxy.revocable([...terra], {}); revogada.revoke();
+  for (const [nome, pos, idx] of [['positions hostil', posHostil, [0,1,2]],
+      ['indices hostil', terra, idxHostil],
+      ['positions revogada', revogada.proxy, [0,1,2]]])
+    assert.throws(() => clipMeshBySea(pos, idx, mar),
+      /clipMeshBySea: malha inválida/, nome);
+  let leiturasPos = 0;
+  const posMutante = [...terra];
+  Object.defineProperty(posMutante, '0',
+    {get() { leiturasPos++; return leiturasPos <= 1 ? 20 : 1e308; }});
+  const recorteMutante = clipMeshBySea(posMutante, [0,1,2], mar);
+  ok(leiturasPos === 1 && recorteMutante.positions[0] === 20 &&
+     recorteMutante.stats.kept === 1,
+     'positions mutante lido 1×, publica o conferido exato');
+  let leiturasTri = 0;
+  const trisMutantes = [[[0,0], [10,0], [0,10]]];
+  Object.defineProperty(trisMutantes[0][0], '0',
+    {get() { leiturasTri++; return leiturasTri <= 1 ? 0 : 1e308; }});
+  const recorteMarMutante = clipMeshBySea(tri, [0,1,2],
+    {tris: trisMutantes, near: mar.near});
+  ok(leiturasTri === 1 && recorteMarMutante.stats.removed === 1,
+     'coordenada do mar mutante lida 1×, recorta o conferido');
+  const opHostil = {};
+  Object.defineProperty(opHostil, 'isWater',
+    {get() { throw new Error('boom-op'); }});
+  assert.throws(() => clipMeshBySea(tri, [0,1,2], mar, opHostil),
+    /isWater deve ser função/);
+  const marHostil = {tris: mar.tris};
+  Object.defineProperty(marHostil, 'near',
+    {get() { throw new Error('boom-near'); }});
+  assert.throws(() => clipMeshBySea(tri, [0,1,2], marHostil),
+    /índice do mar inválido/);
+  const candHostil = [0];
+  Object.defineProperty(candHostil, '0',
+    {get() { throw new Error('boom-cand'); }});
+  assert.throws(() => clipMeshBySea(tri, [0,1,2],
+    {tris: mar.tris, near: () => candHostil}),
+    /candidato inválido/);
+  ok(clipMeshBySea(new Float32Array(terra), new Uint32Array([0,1,2]), mar)
+       .stats.kept === 1,
+     'typed arrays seguem válidos no recorte');
+  // Sampler do chão da costa lia a fronteira crua (elo restante da
+  // régua do recorte): getter hostil em positions/índice e lista
+  // revogada lançavam o erro cru, kind Symbol quebrava o rótulo da
+  // mensagem e positions mutante validava y=2 e amostava y=999.
+  const fundo = {kind: 'seabed', id: 'fundo',
+    positions: [0,2,0, 10,2,0, 0,2,10], indices: [0,1,2]};
+  const fundoHostil = {...fundo};
+  Object.defineProperty(fundoHostil, 'positions',
+    {get() { throw new Error('boom-fundo'); }});
+  const listaHostil = [fundo];
+  Object.defineProperty(listaHostil, '0',
+    {get() { throw new Error('boom-lista'); }});
+  const listaRevogada = Proxy.revocable([fundo], {}); listaRevogada.revoke();
+  for (const [nome, meshes, padrao] of [
+      ['positions hostil', [fundoHostil], /mesh inválida: seabed/],
+      ['índice hostil', listaHostil, /mesh inválida/],
+      ['kind Symbol', [{kind: Symbol('k'), positions: [0,0], indices: []}],
+        /mesh inválida: symbol/],
+      ['lista revogada', listaRevogada.proxy, /meshes deve ser array/],
+      ['não-array', 'abc', /meshes deve ser array/]])
+    assert.throws(() => createMeshSampler(meshes), padrao, nome);
+  let leiturasFundo = 0;
+  const fundoMutante = {kind: 'seabed', id: 'fundo', indices: [0,1,2]};
+  Object.defineProperty(fundoMutante, 'positions', {get() {
+    leiturasFundo++;
+    return leiturasFundo === 1 ? [0,2,0, 10,2,0, 0,2,10]
+      : [0,999,0, 10,999,0, 0,999,10];
+  }});
+  ok(leiturasFundo === 0 &&
+     createMeshSampler([fundoMutante])(1, 1) === 2 && leiturasFundo === 1 &&
+     createMeshSampler([fundo])(1, 1) === 2 &&
+     createMeshSampler([])(1, 1) === null &&
+     createMeshSampler([{kind: 'seabed',
+       positions: new Float32Array(fundo.positions),
+       indices: new Uint32Array([0,1,2])}])(1, 1) === 2,
+     'sampler da costa: mutante lido 1× amostando o conferido, são exato');
 }
 
 // Críticos novos ruas/costa/streaming.
@@ -507,6 +664,32 @@ async function pacoteRuas({ corromper = null } = {}) {
      boundsSetorCosta({id: '2_3'}, {}).bounds_xz.join() === '0,0,256,256' &&
      boundsSetorCosta({id: '2_3'}, null).bounds_xz.join() === '0,0,256,256',
      'bounds absurdos da costa (declarado/derivado) viram null, válido/global null intactos');
+  // Getter mutante/hostil: validava são e a cópia devolvia absurdo/
+  // invertido fora da régua; hostil lançava em vez do null declarado
+  // (fallback p/ merge global). Fotografia de leitura única manda.
+  let leiturasBounds = 0;
+  const boundsMutante = {id: '0_0', get bounds_xz() {
+    leiturasBounds++; return leiturasBounds === 1 ? [0, 0, 10, 10] : [1e308, 0, -1e308, 10];
+  }};
+  const arrMutante = [0, 0, 10, 10];
+  let leiturasElemento = 0;
+  Object.defineProperty(arrMutante, '2', {get() {
+    leiturasElemento++; return leiturasElemento === 1 ? 10 : 1e308;
+  }});
+  ok(boundsSetorCosta(boundsMutante, {}).bounds_xz.join() === '0,0,10,10' &&
+     leiturasBounds === 1 &&
+     boundsSetorCosta({id: '0_0', bounds_xz: arrMutante}, {}).bounds_xz.join() === '0,0,10,10' &&
+     boundsSetorCosta({id: '0_0', get bounds_xz() { throw new Error('boom'); }}, {}).bounds_xz === null &&
+     boundsSetorCosta({get id() { throw new Error('boom'); }}, {}).bounds_xz === null &&
+     boundsSetorCosta({id: '2_3'}, {get origin_xz() { throw new Error('boom'); }}).bounds_xz === null &&
+     boundsSetorCosta({id: '0_0', bounds_xz: [0, 0, 10, 10]}, {}).bounds_xz.join() === '0,0,10,10',
+     'bounds da costa: mutante lido 1× com fotografia exata, hostil vira null sem lançar');
+  // COSTA_GRADE era freeze raso: origemXz mutável deslocava os bounds
+  // derivados de todo setor sem metadado p/ todo consumidor.
+  ok(Object.isFrozen(COSTA_GRADE) && Object.isFrozen(COSTA_GRADE.origemXz) &&
+     COSTA_GRADE.origemXz.join() === '-512,-768' && COSTA_GRADE.tamanhoM === 256 &&
+     boundsSetorCosta({id: '2_3'}, {}).bounds_xz.join() === '0,0,256,256',
+     'grade da costa congelada fundo, bounds derivado exato');
 
   // ligarColisao: replay que lança não marca ligada; retry religa.
   const { fetchFn } = await pacoteRuas();
@@ -748,6 +931,35 @@ async function pacoteRuas({ corromper = null } = {}) {
   const misto = criarAmostradorChao([parede, tri('terrain', 3)]);
   ok(misto.triangulos === 1 && misto.sample(0, 0) === 3,
      'chão oficial esparso/só-degenerado reprova; degenerado ao lado de chão segue');
+  // Fotografia única: a validação lia positions/indices crus e a
+  // montagem relia — mutante validava y=2 e amostava y=999, hostil
+  // lançava o erro cru (inclusive role, só rótulo) em vez de
+  // reprovar nomeado. O validado é o amostrado, lido 1×.
+  let leiturasPos = 0;
+  const meshMutante = {role: 'terrain', indices: [0, 1, 2],
+    get positions() { leiturasPos++;
+      return leiturasPos === 1 ? [-10, 2, -10, 10, 2, -10, 0, 2, 10]
+        : [-10, 999, -10, 10, 999, -10, 0, 999, 10]; }};
+  const foto = criarAmostradorChao([meshMutante]);
+  ok(foto.sample(0, 0) === 2 && leiturasPos === 1,
+     'chão oficial mutante: fotografia validada é a amostrada, lida 1×');
+  const posHostil = [-10, 2, -10, 10, 2, -10, 0, 2, 10];
+  Object.defineProperty(posHostil, '1', {get() { throw new Error('boom'); }});
+  const meshesHostil = [tri('terrain', 2), tri('road', 5)];
+  Object.defineProperty(meshesHostil, '0', {get() { throw new Error('boom'); }});
+  for (const meshes of [
+    [{role: 'road', get positions() { throw new Error('boom'); }, indices: [0, 1, 2]}],
+    [{role: 'terrain', positions: posHostil, indices: [0, 1, 2]}],
+    [{role: Symbol('x'), positions: [0, 0, 0], indices: [0, 1]}],
+    meshesHostil,
+  ]) assert.throws(() => criarAmostradorChao(meshes), /superfícies oficiais/);
+  const semRole = criarAmostradorChao([{get role() { throw new Error('boom'); },
+    positions: [-10, 4, -10, 10, 4, -10, 0, 4, 10], indices: [0, 1, 2]}]);
+  ok(semRole.sample(0, 0) === 4 && semRole.sample(0, 0, Infinity, true) === null &&
+     criarAmostradorChao([tri('terrain', 9), tri('road', 5)])
+       .sample(0, 0, Infinity, 'false') === 9 &&
+     chao.sample(1e308, 0) === null,
+     'chão oficial hostil reprova nomeado; role ilegível vale ausente, roadOnly só true');
 }
 
 // Fronteira terrain.js (chão composto com a costa): consulta que lança
@@ -831,6 +1043,41 @@ async function pacoteRuas({ corromper = null } = {}) {
   assert.equal(valida.stats.cellSize, 2);
   assert.ok(valida.supported(2, 2, 0));
   ok(true, 'suporte: opção inválida/absurda cai no padrão sem travar nem perder chão');
+  // Getter hostil/mutante nas opções e na mesh: mutante validava
+  // cellSize 4 e entregava 0 (laço em Infinity) ou teto são e
+  // entregava 1e308 (milhões de células); hostil derrubava o índice
+  // inteiro, inclusive a mesh sã ao lado. Fotografia lida 1×:
+  // ilegível vale padrão/ausente, são segue suportando.
+  const chaoSao = {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, 2]};
+  let leiturasCell = 0;
+  const mutCell = createSupportIndex([chaoSao],
+    {get cellSize() { leiturasCell++; return leiturasCell < 4 ? 4 : 0; }});
+  assert.equal(leiturasCell, 1);
+  assert.equal(mutCell.stats.cellSize, 4);
+  assert.ok(mutCell.supported(2, 2, 0));
+  let leiturasTeto = 0;
+  const mutTeto = createSupportIndex(
+    [{positions: [0, 0, 0, 20000, 0, 0, 0, 0, 20000], indices: [0, 1, 2]}],
+    {get maxCellsPerTriangle() {
+      leiturasTeto++; return leiturasTeto < 4 ? 256 : 1e308; }});
+  assert.equal(leiturasTeto, 1);
+  assert.equal(mutTeto.stats.large, 1);
+  assert.equal(mutTeto.stats.entries, 0);
+  const hostil = createSupportIndex([
+    {get positions() { throw new Error('boom'); }},
+    {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10],
+     get indices() { throw new Error('boom'); }},
+    {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: ['0', '1', '2']},
+    {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, Symbol('x')]},
+    chaoSao,
+  ], {get cellSize() { throw new Error('boom'); },
+      get maxCellsPerTriangle() { throw new Error('boom'); }});
+  assert.equal(hostil.stats.cellSize, 4);
+  assert.equal(hostil.stats.triangles, 1);
+  assert.ok(hostil.supported(2, 2, 0));
+  assert.equal(createSupportIndex({}).stats.triangles, 0);
+  assert.equal(createSupportIndex('abc').stats.triangles, 0);
+  ok(true, 'suporte: getter hostil/mutante degrada sem travar nem perder o são');
   // y presente mas ilegível não é consulta de planta: só patamar da
   // Alta (68) no índice, e y NaN/Infinity/string/objeto autorizava
   // como se fosse sem y. Planta (null/ausente) e y são seguem.
@@ -961,6 +1208,54 @@ async function pacoteRuas({ corromper = null } = {}) {
   ok(!r.doc && /setor inválido\/duplicado no manifesto: longe/.test(r.resumo.erro) &&
      pedidos.join() === '/rede/manifest.json',
      'setor distante fora do contrato reprova sem baixar: ' + r.resumo.erro);
+}
+
+// Descritor binário aliasando outra malha: layout do empacotador é
+// sequencial e disjunto; dois descritores de chão sobre os mesmos
+// bytes carregavam colisão/suporte duplicados residentes (hash e
+// bytes conferiam — a incoerência é interna ao descritor).
+{
+  const q = quad(10, 10, 10, 10);
+  const pacoteAlias = (segundoOffset) => {
+    const buf = new ArrayBuffer((12 + 6) * 4 + segundoOffset);
+    new Float32Array(buf, 0, 12).set(q.positions);
+    new Uint32Array(buf, 48, 6).set(q.indices);
+    if (segundoOffset) {
+      new Float32Array(buf, segundoOffset, 12).set(q.positions);
+      new Uint32Array(buf, segundoOffset + 48, 6).set(q.indices);
+    }
+    const desc = (off) => ({layer: 'collision', collision: 'ground',
+      positions: [off, 12], indices: [off + 48, 6]});
+    const glob = JSON.stringify({generated_by: 't', decals: [],
+      navigation: {}, road_network: {}, building_collision: {}});
+    const man = {schema: 'authored-streets-network-package/v1',
+      approved: false, status: 'candidate',
+      gates: {passed: true, hard_errors: []}, source: {doc_sha256: 'x'},
+      global: {file: 'global.json', bytes: glob.length, sha256: 'x'},
+      sectors: [{id: '0_0', file: 'sector_0_0.bin', bytes: buf.byteLength,
+        sha256: 'x', bounds_xz: [0, 0, 256, 256],
+        meshes: [desc(0), desc(segundoOffset)]}]};
+    const arquivos = new Map([
+      ['/rede/manifest.json',
+        new TextEncoder().encode(JSON.stringify(man)).buffer],
+      ['/rede/global.json', new TextEncoder().encode(glob).buffer],
+      ['/rede/sector_0_0.bin', buf]]);
+    return async (url) => {
+      const b = arquivos.get(url);
+      return b ? {ok: true, status: 200,
+        text: async () => new TextDecoder().decode(b),
+        arrayBuffer: async () => b.slice(0)}
+        : {ok: false, status: 404};
+    };
+  };
+  const alias = await carregarRedeAutoral(pacoteAlias(0),
+    '/rede/manifest.json', {verificarHash: false});
+  ok(!alias.doc && /faixas do binário sobrepostas/.test(alias.resumo.erro),
+     'descritor aliasando outra malha reprova nomeado: ' + alias.resumo.erro);
+  const disjunto = await carregarRedeAutoral(pacoteAlias(72),
+    '/rede/manifest.json', {verificarHash: false});
+  ok(Boolean(disjunto.doc) && disjunto.doc.meshes.length === 2,
+     'layout sequencial disjunto segue carregando as duas malhas');
 }
 
 // Costa: anel denso (coastline expandida) estourava a pilha no
@@ -1484,6 +1779,317 @@ async function pacoteRuas({ corromper = null } = {}) {
          '0,0,0,5,0,0,0,0,5',
        'recorte preparado de malha única segue exato');
   }
+}
+
+// Validador das ruas lia o doc cru: getter hostil/revogado lançava o
+// erro cru, positions mutante era relido dezenas de vezes entre
+// contrato/área e layer Symbol/sem protótipo lançava no rótulo do
+// erro. Fotografia protegida única reprova nomeado; são segue exato.
+{
+  const docRuas = () => ({schema: 'boas/authored-streets-v1', approved: false,
+    gates: {passed: true, hard_errors: []},
+    meshes: [{layer: 'collision', collision: 'ground', role: 'ground',
+      positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, 2]}]});
+  const hostil = docRuas();
+  Object.defineProperty(hostil.meshes[0], 'positions',
+    {get() { throw new Error('boom'); }});
+  const gatesHostil = docRuas();
+  Object.defineProperty(gatesHostil, 'gates',
+    {get() { throw new Error('boom'); }});
+  const revogado = Proxy.revocable(docRuas(), {});
+  revogado.revoke();
+  let leituras = 0;
+  const mutante = docRuas();
+  Object.defineProperty(mutante.meshes[0], 'positions', {get() {
+    leituras++;
+    return leituras === 1 ? [0, 0, 0, 10, 0, 0, 0, 0, 10]
+      : [0, 999, 0, 10, 999, 0, 0, 999, 10];
+  }});
+  const simbolo = docRuas();
+  simbolo.meshes[0].layer = Symbol('x');
+  const semProto = docRuas();
+  semProto.meshes[0].collision = Object.create(null);
+  ok(!validarAuthoredStreets(hostil).ok &&
+     !validarAuthoredStreets(gatesHostil).ok &&
+     !validarAuthoredStreets(revogado.proxy).ok &&
+     !validarAuthoredStreets(simbolo).ok &&
+     !validarAuthoredStreets(semProto).ok &&
+     validarAuthoredStreets(mutante).ok && leituras === 1 &&
+     validarAuthoredStreets(docRuas(),
+       Object.defineProperty({}, 'aceitarParcial',
+         {get() { throw new Error('boom'); }})).ok,
+     'validador de ruas: hostil/revogado/Symbol reprovam nomeados, ' +
+     'mutante lido 1× e opção hostil não derruba');
+}
+
+// Config de colisão hostil nos dois aplicar (ruas/costa): spread cru
+// lançava em chave desconhecida, lista string inventava superfícies
+// por caractere e elemento null/role hostil derrubava o aplicar.
+{
+  const tri = {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, 2]};
+  const costa = createCoast({schema: 'boas/coast-authored-v1',
+    approved: false, water_level_m: 0,
+    agua: {outer: [[0, 0], [10, 0], [10, 10], [0, 10]]},
+    sea_clip: {triangles_xz: [], indices: []},
+    meshes: [{id: 'fundo', kind: 'seabed', material: 'fundo_areia',
+      collision: true, ...tri}]});
+  const doc = {id: 'd', status: 'candidate',
+    meshes: [{layer: 'collision', collision: 'ground', ...tri}]};
+  const roleHostil = {name: 'x', ...tri};
+  Object.defineProperty(roleHostil, 'role',
+    {get() { throw new Error('boom'); }});
+  const comChaveHostil = (cfg) => Object.defineProperty(cfg, 'x',
+    {enumerable: true, get() { throw new Error('boom'); }});
+  const costaAplicada = aplicarCostaColisao(comChaveHostil({
+    surfaces: [null, roleHostil, {name: 'sao', role: 'walkable', ...tri}],
+    lateralCollision: 'abc', spawn: [1, 2, 3]}), costa);
+  const ruasAplicadas = aplicarAuthoredStreets(comChaveHostil({
+    surfaces: [null, roleHostil], obstacles: 'abc',
+    lateralCollision: 'abc', spawn: [1, 2, 3]}), doc);
+  const costaNula = aplicarCostaColisao(null, costa);
+  const ruasNulas = aplicarAuthoredStreets(null, doc);
+  ok(costa.ok &&
+     costaAplicada.config.surfaces.map(s => s.name).join() ===
+       'x,sao,COSTA | fundo' &&
+     costaAplicada.config.lateralCollision.length === 0 &&
+     costaAplicada.config.spawn.join() === '1,2,3' &&
+     ruasAplicadas.config.surfaces.map(s => s.name || s.role).join() ===
+       'x,authored_ground' &&
+     ruasAplicadas.config.obstacles.length === 0 &&
+     ruasAplicadas.config.lateralCollision.length === 0 &&
+     ruasAplicadas.config.spawn.join() === '1,2,3' &&
+     costaNula.config.surfaces.length === 1 &&
+     ruasNulas.config.surfaces.length === 1,
+     'aplicar ruas/costa: config hostil/string/null degrada com são preservado');
+}
+
+// validateCoast lia o doc cru: getter hostil em schema/meshes/agua/
+// boat/collision e proxy revogado lançavam o erro cru em vez de
+// reprovar nomeado, e positions mutante era relido 7x.
+{
+  const tri = {positions: [0, 0, 0, 10, 0, 0, 0, 0, 10], indices: [0, 1, 2]};
+  const docCosta = () => ({schema: 'boas/coast-authored-v1',
+    approved: false, water_level_m: 0,
+    agua: {outer: [[0, 0], [10, 0], [10, 10], [0, 10]]},
+    sea_clip: {triangles_xz: [], indices: []},
+    meshes: [{id: 'fundo', kind: 'seabed', material: 'fundo_areia',
+      collision: true, ...tri}]});
+  const hostil = (obj, campo) => Object.defineProperty(obj, campo,
+    {get() { throw new Error('boom'); }});
+  const revogado = Proxy.revocable(docCosta(), {}); revogado.revoke();
+  let leituras = 0;
+  const mutante = docCosta();
+  Object.defineProperty(mutante.meshes[0], 'positions',
+    {get() { leituras++; return tri.positions; }});
+  ok(validateCoast(docCosta()).ok &&
+     ['schema', 'meshes', 'agua', 'boat'].every((campo) =>
+       !validateCoast(hostil(docCosta(), campo)).ok) &&
+     !validateCoast((() => { const d = docCosta();
+       hostil(d.meshes[0], 'collision'); return d; })()).ok &&
+     !validateCoast(revogado.proxy).ok &&
+     validateCoast(mutante).ok && leituras === 1,
+     'validateCoast: hostil/revogado reprovam nomeados, mutante lido 1x');
+  // length hostil (fracionário) e lista esparsa gigante: a
+  // fotografia devolvia a sentinela e o .map direto lançava
+  // TypeError cru; sem teto, esparsa de 50 milhões travava o boot
+  // fotografando buraco. Acima do teto reprova nomeado sem ler
+  // índice nenhum; no teto exato a lista sã segue valendo.
+  const lengthHostil = (arr) => new Proxy(arr,
+    {get: (t, k) => k === 'length' ? 1.5 : t[k]});
+  const esparsa = []; esparsa.length = 50_000_000; esparsa[0] = 0;
+  let leiturasIndice = 0;
+  const acimaDoTeto = new Proxy([], {get: (t, k) => {
+    if (k === 'length') return LISTA_GEOMETRIA_MAX + 1;
+    leiturasIndice++; return 0;
+  }});
+  const docEsparso = docCosta(); docEsparso.meshes[0].positions = esparsa;
+  const docTyped = docCosta();
+  docTyped.meshes[0].positions =
+    new Float32Array(LISTA_GEOMETRIA_MAX + 1);
+  ok(!validateCoast((() => { const d = docCosta();
+       d.agua.outer = lengthHostil(d.agua.outer); return d; })()).ok &&
+     !validateCoast((() => { const d = docCosta();
+       d.meshes = lengthHostil(d.meshes); return d; })()).ok &&
+     !validateCoast(docEsparso).ok && !validateCoast(docTyped).ok &&
+     itensLista(acimaDoTeto) === CAMPO_ILEGIVEL &&
+     leiturasIndice === 0 &&
+     itensLista([1, 2, 3]).join() === '1,2,3' &&
+     validarAuthoredStreets({decals: {offset_m: 0.01,
+       items: lengthHostil([{kind: 'zebra', quad: []}])}})
+       .erros.some((e) => /decals inválido/.test(e)),
+     'fotografia: length hostil/esparsa gigante/typed absurdo ' +
+     'reprovam nomeados sem travar nem lançar cru');
+}
+
+// Fronteiras diretas do núcleo da costa (anel/sea_clip/barco) liam o
+// dado cru fora do createCoast: getter hostil/revogado lançava o erro
+// cru e mutante validava são e construía/medida outro valor.
+{
+  const hostil = (obj, campo) => Object.defineProperty(obj, campo,
+    {get() { throw new Error('boom'); }});
+  const reprova = (fn, re) => {
+    try { fn(); return false; } catch (e) { return re.test(e.message); }
+  };
+  const anelHostil = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  hostil(anelHostil[1], '0');
+  const anelRevogado = Proxy.revocable([[0, 0], [10, 0], [10, 10]], {});
+  anelRevogado.revoke();
+  let leiturasAnel = 0;
+  const pontoMutante = [10, 10];
+  Object.defineProperty(pontoMutante, '0',
+    {get() { leiturasAnel++; return leiturasAnel === 1 ? 10 : 10000; }});
+  const q = createRingQuery([[0, 0], [10, 0], pontoMutante, [0, 10]]);
+  const seaHostil = hostil({indices: [0, 1, 2]}, 'triangles_xz');
+  let leiturasSea = 0;
+  const triMutante = [0, 0, 10, 0, 0, 10];
+  Object.defineProperty(triMutante, '2',
+    {get() { leiturasSea++; return leiturasSea === 1 ? 10 : 9999; }});
+  const sea = createSeaIndex({triangles_xz: triMutante, indices: [0, 1, 2]});
+  const agua = createRingQuery(
+    [[-100, -100], [100, -100], [100, 100], [-100, 100]]);
+  let leiturasCasco = 0;
+  const cascoMutante = {boca_m: 2.2};
+  Object.defineProperty(cascoMutante, 'comprimento_m',
+    {get() { leiturasCasco++; return leiturasCasco === 1 ? 6 : 100; }});
+  const barco = createBoatClearance(
+    {boat: {casco: cascoMutante, obstaculos: []}}, agua);
+  const barcoSemProva = createBoatClearance({}, {
+    ring: [[-100, -100], [100, -100], [100, 100], [-100, 100]],
+    contains() { throw new Error('boom'); }});
+  ok(reprova(() => createRingQuery(anelHostil), /anel inválido/) &&
+     reprova(() => createRingQuery(anelRevogado.proxy), /anel inválido/) &&
+     reprova(() => createRingQuery([[0, 0], [10, 0], [10, 10]], Symbol('x')),
+       /cell inválida symbol/) &&
+     q.bounds.maxX === 10 && q.contains(5, 5) && q.ring[2][0] === 10 &&
+     leiturasAnel === 1 &&
+     reprova(() => createSeaIndex(seaHostil), /sea_clip inválido/) &&
+     sea.tris[0][1][0] === 10 && leiturasSea === 1 &&
+     reprova(() => createBoatClearance(hostil({}, 'boat'), agua),
+       /boat inválido/) &&
+     barco.hullClear(0, 0, 0).ok && leiturasCasco === 1 &&
+     !barcoSemProva.hullClear(0, 0, 0).ok &&
+     barcoSemProva.hullClear(0, 0, 0).hit === 'terra',
+     'costa direta: hostil/revogado reprovam nomeados, mutante lido 1x, ' +
+     'contains que lança vale terra');
+}
+
+// Runtime relia coast.doc.meshes cru: doc mutado após o createCoast
+// (validado) entrava na colisão/visual sem gate — fundo y=999 e malha
+// invasora — divergindo do sampler (foto, y=-6), e getter hostil em
+// doc.meshes lançava na montagem. Visual/colisão usam coast.meshes,
+// a mesma fotografia validada.
+{
+  const quadCosta = (x0, y) => ({
+    positions: [x0, y, 0, x0 + 100, y, 0, x0 + 100, y, 100, x0, y, 100],
+    indices: [0, 1, 2, 0, 2, 3]});
+  const doc = {schema: 'boas/coast-authored-v1', approved: false,
+    water_level_m: 0,
+    agua: {outer: [[-100, -100], [2000, -100], [2000, 500], [-100, 500]]},
+    sea_clip: {triangles_xz: [], indices: []},
+    meshes: [
+      {id: 'fundo', kind: 'seabed', material: 'fundo_areia',
+        collision: true, setor: '0_0', ...quadCosta(0, -6)},
+      {id: 'parede', kind: 'quay_wall', material: 'cais_pedra',
+        collision: true, setor: '0_0', ...quadCosta(200, 1)},
+    ]};
+  const costa = createCoast(doc);
+  doc.meshes[0].positions =
+    doc.meshes[0].positions.map((v, i) => i % 3 === 1 ? 999 : v);
+  doc.meshes.push({id: 'invasora', kind: 'seabed',
+    material: 'fundo_areia', collision: true, setor: '9_9',
+    ...quadCosta(500, 777)});
+  const aplicado = aplicarCostaColisao(
+    {surfaces: [], lateralCollision: []}, costa);
+  const objeto = criarObjetoCosta(THREE, costa);
+  Object.defineProperty(doc, 'meshes',
+    {get() { throw new Error('boom'); }});
+  const aplicadoHostil = aplicarCostaColisao(
+    {surfaces: [], lateralCollision: []}, costa);
+  ok(costa.ok && costa.sample(50, 50) === -6 &&
+     aplicado.config.surfaces.length === 1 &&
+     aplicado.config.surfaces[0].name === 'COSTA | fundo' &&
+     aplicado.config.surfaces[0].positions[1] === -6 &&
+     aplicado.config.lateralCollision.length === 1 &&
+     objeto.userData.stats.triangulos === 4 &&
+     aplicadoHostil.config.surfaces.length === 1 &&
+     costa.meshes.length === 2 && costa.meshes[0].setor === '0_0',
+     'costa: colisão/visual usam a foto validada, doc mutado/hostil ' +
+     'pós-validação não entra nem lança');
+}
+
+// mundoAguaComCosta relia coast.doc.ocean_bounds_costa cru: getter
+// hostil lançava na montagem e bounds lixo sobrescrevia os bounds
+// sãos do mundo. Bounds saem da foto do createCoast; inválido vale
+// null declarado e o mundo mantém os dele.
+{
+  const quadCosta = (x0, y) => ({
+    positions: [x0, y, 0, x0 + 100, y, 0, x0 + 100, y, 100, x0, y, 100],
+    indices: [0, 1, 2, 0, 2, 3]});
+  const base = {schema: 'boas/coast-authored-v1', approved: false,
+    water_level_m: 0,
+    agua: {outer: [[-100, -100], [2000, -100], [2000, 500], [-100, 500]]},
+    sea_clip: {triangles_xz: [], indices: []},
+    meshes: [{id: 'fundo', kind: 'seabed', material: 'fundo_areia',
+      collision: true, setor: '0_0', ...quadCosta(0, -6)}]};
+  const boundsCosta = {minX: -1400, maxX: 640, minZ: -1580, maxZ: 900};
+  const doc = {...base, ocean_bounds_costa: {...boundsCosta}};
+  const costa = createCoast(doc);
+  doc.ocean_bounds_costa.minX = NaN; // mutação pós-validação não entra
+  const mundo = {oceanBounds: {minX: -400, maxX: 10, minZ: -60, maxZ: 200}};
+  const comCosta = mundoAguaComCosta(mundo, costa);
+  const lixo = createCoast({...base,
+    ocean_bounds_costa: {minX: NaN, maxX: -1, minZ: 0, maxZ: 0}});
+  const hostil = {};
+  Object.defineProperty(hostil, 'oceanBoundsCosta',
+    {get() { throw new Error('boom'); }});
+  ok(costa.ok && Object.isFrozen(costa.oceanBoundsCosta) &&
+     comCosta.oceanBounds.minX === -1400 &&
+     comCosta.oceanBounds.maxZ === 900 &&
+     lixo.ok && lixo.oceanBoundsCosta === null &&
+     mundoAguaComCosta(mundo, lixo).oceanBounds === mundo.oceanBounds &&
+     mundoAguaComCosta(mundo, hostil).oceanBounds === mundo.oceanBounds &&
+     mundoAguaComCosta(mundo, null).oceanBounds === mundo.oceanBounds,
+     'costa: oceanBounds da foto congelada, lixo/hostil/ausente ' +
+     'mantém os bounds do mundo sem lançar');
+}
+
+// resolveBoat lia prev/next crus: getter hostil/revogado lançava no
+// frame, extra hostil lançava no spread da colisão e mutante validava
+// na água devolvendo estado relido em terra com collided:false.
+{
+  const agua = createRingQuery(
+    [[-100, -100], [100, -100], [100, 100], [-100, 100]]);
+  const barco = createBoatClearance(
+    {boat: {casco: {comprimento_m: 6, boca_m: 2.2}, obstaculos: []}}, agua);
+  const prev = {x: 0, z: 0, heading: 0, speed: 1};
+  const hostilPose = {z: 0, heading: 0, speed: 1};
+  Object.defineProperty(hostilPose, 'x',
+    {enumerable: true, get() { throw new Error('boom'); }});
+  const revogado = Proxy.revocable(
+    {x: 0, z: 0, heading: 0, speed: 1}, {});
+  revogado.revoke();
+  let leituras = 0;
+  const mutante = {z: 0, heading: 0, speed: 2, extra: 'fica'};
+  Object.defineProperty(mutante, 'x', {enumerable: true,
+    get() { leituras++; return leituras === 1 ? 0 : 500; }});
+  const extraHostil = {x: 500, z: 0, heading: 0, speed: 2};
+  Object.defineProperty(extraHostil, 'extra',
+    {enumerable: true, get() { throw new Error('boom-extra'); }});
+  const rHostil = barco.resolveBoat(prev, hostilPose);
+  const rRevogado = barco.resolveBoat(prev, revogado.proxy);
+  const rMutante = barco.resolveBoat(prev, mutante);
+  const rExtra = barco.resolveBoat(prev, extraHostil);
+  const rSao = barco.resolveBoat(prev,
+    {x: 10, z: 0, heading: 0, speed: 2, extra: 'fica'});
+  ok(rHostil.collided && rHostil.state.x === 0 &&
+     rRevogado.collided && rRevogado.state.x === 0 &&
+     leituras === 1 && !rMutante.collided && rMutante.state.x === 0 &&
+     rMutante.state.extra === 'fica' &&
+     rExtra.collided && rExtra.state.x === 0 &&
+     !('extra' in rExtra.state) &&
+     !rSao.collided && rSao.state.x === 10 && rSao.state.extra === 'fica',
+     'resolveBoat: pose fotografada 1x, hostil/revogado degradam sem ' +
+     'lançar, mutante não devolve terra como livre');
 }
 
 console.log(n + '/' + n + ' verdes');

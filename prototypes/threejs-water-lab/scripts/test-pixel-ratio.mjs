@@ -86,4 +86,62 @@ check('piso 0.35 nao fura teto do manifesto nem DPR menor', () => {
   assert.ok(perto(s.desejado(0.2), 0.2)); // DPR limita, piso nao sobe
 });
 
+check('opcoes null/hostis e coerção nao derrubam nem inventam escala', () => {
+  assert.equal(createPixelRatioState(null).snapshot().tetoManifesto, 1);
+  const hostil = createPixelRatioState({ get tetoManifesto() { throw new Error('boom'); } });
+  assert.equal(hostil.snapshot().tetoManifesto, 1);
+  // Só número de verdade: texto/booleano valem ausente/padrão.
+  assert.equal(createPixelRatioState({ tetoManifesto: '0.7' }).snapshot().tetoManifesto, 1);
+  const s = createPixelRatioState({ tetoManifesto: 1.25 });
+  s.aplicarAutomatica(0.7);
+  assert.ok(perto(s.desejado(Symbol('dpr')), 0.7)); // DPR ilegível = 1
+  assert.ok(perto(s.desejado('0.5'), 0.7));
+  s.aplicarAutomatica('0.5');
+  assert.equal(s.snapshot().escalaAtual, 0.7);
+  s.aplicarManual(Symbol('teto'));
+  assert.equal(s.snapshot().tetoManualAtual, 1.25);
+});
+
+check('teto do manifesto absurdo nao anula o teto declarado', () => {
+  // max_pixel_ratio 9999/1e308 passava no finito positivo: manual
+  // alta (= teto do manifesto) renderizava no DPR cheio e
+  // desejado(DPR absurdo) devolvia 1e308 p/ o setPixelRatio.
+  for (const absurdo of [9999, 1e308, 4.5]) {
+    const s = createPixelRatioState({ tetoManifesto: absurdo });
+    assert.equal(s.snapshot().tetoManifesto, 1);
+    assert.ok(perto(s.desejado(2), 1));
+    s.aplicarManual(absurdo);
+    assert.ok(perto(s.desejado(1e308), 1));
+  }
+  // Teto generoso de verdade segue valendo exato.
+  const retina = createPixelRatioState({ tetoManifesto: 4 });
+  assert.equal(retina.snapshot().tetoManifesto, 4);
+  assert.ok(perto(retina.desejado(3), 3));
+});
+
+check('pixelRatio minusculo nao apaga o canvas (piso simetrico ao teto)', () => {
+  // max_pixel_ratio/DPR/manual de 1e-308 passava no "finito
+  // positivo" e desejado() devolvia 1e-308 p/ o setPixelRatio.
+  for (const minusculo of [1e-308, 1e-9, 0.001, 0.09]) {
+    const s = createPixelRatioState({ tetoManifesto: minusculo });
+    assert.equal(s.snapshot().tetoManifesto, 1);
+    assert.ok(perto(s.desejado(2), 1));
+    const dpr = createPixelRatioState({ tetoManifesto: 1.25 });
+    assert.ok(perto(dpr.desejado(minusculo), 1)); // DPR ilegível = 1
+    dpr.aplicarManual(minusculo);
+    assert.equal(dpr.snapshot().tetoManualAtual, 1.25);
+    assert.ok(perto(dpr.desejado(2), 1.25));
+    dpr.aplicarAutomatica(minusculo);
+    assert.equal(dpr.snapshot().escalaAtual, 1);
+  }
+  // Piso generoso de verdade segue valendo exato em qualquer tier.
+  const fraco = createPixelRatioState({ tetoManifesto: 0.1 });
+  assert.equal(fraco.snapshot().tetoManifesto, 0.1);
+  assert.ok(perto(fraco.desejado(2), 0.1));
+  const s = createPixelRatioState({ tetoManifesto: 1.25 });
+  assert.ok(perto(s.desejado(0.2), 0.2)); // DPR de zoom baixo limita
+  s.aplicarManual(0.1);
+  assert.ok(perto(s.desejado(2), 0.1));
+});
+
 console.log(`\n${passou}/${passou} verdes`);

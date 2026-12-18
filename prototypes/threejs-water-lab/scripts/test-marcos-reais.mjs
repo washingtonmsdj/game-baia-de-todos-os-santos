@@ -79,12 +79,19 @@ ok('schema errado ou documento ausente nao finge marco',()=>{
     assert.equal(r.loaded,false);assert.deepEqual(r.marcos,[]);
     assert.match(r.motivo,/falha ao carregar .*erro sem mensagem/);
   }
-  const rOk=await carregarMarcos(async()=>({ok:true,json:async()=>doc}));
+  // Chave duplicada nao lava a candidata: resp.json() cru fazia
+  // "approved":false,"approved":true carregar como aprovado.
+  const rDup=await carregarMarcos(async()=>({ok:true,
+    text:async()=>JSON.stringify(doc).replace('"approved":false',
+      '"approved":false,"approved":true')}));
+  assert.equal(rDup.loaded,false);assert.deepEqual(rDup.marcos,[]);
+  assert.match(rDup.motivo,/chave JSON duplicada: "approved"/);
+  const rOk=await carregarMarcos(async()=>({ok:true,text:async()=>JSON.stringify(doc)}));
   assert.equal(rOk.loaded,true);assert.equal(resumoMarcos(rOk).marcos.length,2);
   // ok coagido nao carrega de resposta de erro: 'false'/1/[] com
   // 404 e json valido fingiam marco carregado.
   for(const okCoagido of ['false',1,[]]){
-    const r=await carregarMarcos(async()=>({ok:okCoagido,status:404,json:async()=>doc}));
+    const r=await carregarMarcos(async()=>({ok:okCoagido,status:404,text:async()=>JSON.stringify(doc)}));
     assert.equal(r.loaded,false);assert.match(r.motivo,/404/);
   }
   // URL malformada nao rejeita o loader nem busca recurso errado:
@@ -95,7 +102,7 @@ ok('schema errado ou documento ausente nao finge marco',()=>{
     {toString(){throw new Error('boom');}},'', '   ',123,null]){
     let chamou=false;
     const r=await carregarMarcos(async()=>{chamou=true;
-      return {ok:true,json:async()=>doc};},urlRuim);
+      return {ok:true,text:async()=>JSON.stringify(doc)};},urlRuim);
     assert.equal(chamou,false);
     assert.equal(r.loaded,false);assert.deepEqual(r.marcos,[]);
     assert.equal(r.url,null);
@@ -104,13 +111,16 @@ ok('schema errado ou documento ausente nao finge marco',()=>{
   // URL valida com espacos nas pontas segue exata aparada.
   let urlBuscada=null;
   const rUrl=await carregarMarcos(async(url)=>{urlBuscada=url;
-    return {ok:true,json:async()=>doc};},' /data/marcos.json ');
+    return {ok:true,text:async()=>JSON.stringify(doc)};},' /data/marcos.json ');
   assert.equal(urlBuscada,'/data/marcos.json');
   assert.equal(rUrl.loaded,true);assert.equal(rUrl.url,'/data/marcos.json');
   // Resumo de resultado malformado nao lanca no snapshot do HUD.
   assert.deepEqual(resumoMarcos({loaded:true,marcos:'abc',rejeitados:'x'}).marcos,[]);
   assert.deepEqual(resumoMarcos({loaded:true,marcos:[null,,{id:'a'}],rejeitados:[null,'b']}),
     {...resumoMarcos({loaded:true,marcos:[{id:'a'}],rejeitados:['b']})});
+  assert.deepEqual(
+    resumoMarcos({loaded:true,marcos:[{id:'a'},{id:'a'},{id:'b'}]}).marcos,
+    ['a','b']);
   n++;console.log('ok carga async fallback/ok');
 }
 ok('minimapa: distante nao estica bounds do circuito',()=>{
@@ -200,5 +210,24 @@ ok('resumo nao aprova sem carregar nem publica campo cru',()=>{
   // Caminho sao inalterado: carregado e aprovado de verdade segue.
   assert.equal(resumoMarcos({loaded:true,approved:true,status:'candidate',
     url:' /data/marcos.json '}).status,'candidate');
+});
+ok('lista/posicao revogada ou length hostil nao derruba validar/resumo',()=>{
+  const rev=v=>{const {proxy,revoke}=Proxy.revocable(v,{});revoke();return proxy;};
+  const lengthHostil=new Proxy([{id:'a'}],
+    {get(t,prop,r){if(prop==='length')throw new Error('boom');
+      return Reflect.get(t,prop,r);}});
+  assert.equal(validarMarcos({schema:'boas/marcos-v1',
+    marcos:lengthHostil}).loaded,false);
+  assert.equal(validarMarcos({schema:'boas/marcos-v1',
+    marcos:rev([])}).motivo,'marcos nao e lista');
+  // Posicao revogada rejeita so o marco dela; o sao ao lado entra.
+  const r=validarMarcos({schema:'boas/marcos-v1',marcos:[
+    {id:'a',label:'A',position:rev([0,0,0]),source:'s'},
+    {id:'b',label:'B',position:[1,2,3],source:'s'}]});
+  assert.deepEqual(r.marcos.map(m=>m.id),['b']);
+  assert.deepEqual(resumoMarcos({loaded:true,marcos:rev([{id:'a'}]),
+    rejeitados:lengthHostil}).marcos,[]);
+  assert.deepEqual(resumoMarcos({loaded:true,
+    marcos:[{id:'a'}]}).marcos,['a'],'caminho valido segue exato');
 });
 console.log(`${n}/${n} marcos-reais ok`);

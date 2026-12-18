@@ -2,7 +2,7 @@
 // Roda no PC: node scripts/test-ruas-autorais-integracao.mjs
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert';
-import {validarAuthoredStreets, aplicarAuthoredStreets, camadasFisicas, amostradorPista, amostradorMalhas} from '../src/authoredStreets.js';
+import {validarAuthoredStreets, aplicarAuthoredStreets, camadasFisicas, amostradorPista, amostradorMalhas, REPLACED_SLICE_ROLES, MATERIAL_GROUPS, RECORTE} from '../src/authoredStreets.js';
 import {limiteQueda} from '../src/urbanPlayer.js';
 
 let n = 0; const ok = (cond, msg) => { assert.ok(cond, msg); console.log('ok', ++n, msg); };
@@ -71,5 +71,37 @@ for (const mesh of [
 ]) ok(!validarAuthoredStreets({schema: 'boas/authored-streets-v1',
   approved: false, gates: {passed: true}, meshes: [mesh]}).ok,
   'mesh autoral inválida reprova nomeada');
+
+// Vocabulário só leitura: Set exportado mutável deixava apagar 'road'
+// (fita antiga sob a rua autoral) e somar 'terrain' (terreno removido
+// sem recorte) para todo consumidor.
+ok(Object.isFrozen(REPLACED_SLICE_ROLES) &&
+  REPLACED_SLICE_ROLES.join(',') === 'road,curb,walkable',
+  'vocabulario de papeis substituidos congelado e exato');
+let mutacaoLancou = false;
+try { REPLACED_SLICE_ROLES.push('terrain'); } catch { mutacaoLancou = true; }
+ok(mutacaoLancou, 'push no vocabulario substituido lanca TypeError');
+const reaplicado = aplicarAuthoredStreets(slice, doc);
+ok(!reaplicado.config.surfaces.some(s => ['road', 'curb', 'walkable'].includes(s.role)),
+  'fita antiga segue removida apos tentativa de mutacao');
+
+// Mesma régua no vocabulário do contrato e nos parâmetros de recorte:
+// apagar 'sidewalk' reprovava malha sã, somar role inventado aprovava
+// malha fora do vocabulário e mutar RECORTE divergia do declive pré-calculado.
+ok(Object.isFrozen(MATERIAL_GROUPS) && MATERIAL_GROUPS.sidewalk === 'calcada' &&
+  Object.isFrozen(RECORTE) && RECORTE.acima_m === 5.0,
+  'MATERIAL_GROUPS e RECORTE congelados e exatos');
+let mutacaoGruposLancou = false;
+try { delete MATERIAL_GROUPS.sidewalk; } catch { mutacaoGruposLancou = true; }
+try { MATERIAL_GROUPS.heliporto = 'pista'; } catch { mutacaoGruposLancou = true; }
+try { RECORTE.acima_m = 999; } catch { mutacaoGruposLancou = true; }
+ok(mutacaoGruposLancou, 'mutacao em MATERIAL_GROUPS/RECORTE lanca TypeError');
+const docRole = (role) => ({schema: 'boas/authored-streets-v1', approved: false,
+  gates: {passed: true, hard_errors: []},
+  meshes: [{layer: 'visual', role, collision: 'none',
+    positions: [0, 0, 0, 1, 0, 0, 0, 0, 1], indices: [0, 1, 2]}]});
+ok(validarAuthoredStreets(docRole('sidewalk')).ok &&
+  !validarAuthoredStreets(docRole('heliporto')).ok && RECORTE.acima_m === 5.0,
+  'contrato segue exato apos tentativa de mutacao');
 
 console.log(n + '/' + n + ' verdes');

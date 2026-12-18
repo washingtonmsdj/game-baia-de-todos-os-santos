@@ -28,6 +28,17 @@ ok('direcao relativa em portugues',()=>{
   assert.equal(direcaoRelativa(-90),'à esquerda');
   assert.equal(direcaoRelativa(150),'atrás à direita');
   assert.equal(direcaoRelativa(179),'atrás');
+  // Angulo acumulado normaliza como no desenho (350 = -10):
+  // marco a frente nao le "atras" no aria. Absurdo alem da regua
+  // do rumo nao inventa direcao/cardeal do resto sem precisao.
+  assert.equal(direcaoRelativa(350),'à frente');
+  assert.equal(direcaoRelativa(-350),'à frente');
+  assert.equal(direcaoRelativa(750),'à frente à direita');
+  assert.equal(direcaoRelativa(-200),'atrás à direita');
+  assert.equal(direcaoRelativa(210),'atrás à esquerda');
+  assert.equal(direcaoRelativa(1e308),null);
+  assert.equal(pontoCardeal(360+90),'L');
+  assert.equal(pontoCardeal(1e308),null);
 });
 ok('marcos reais do dado com distancia e rumo, sem inventar',()=>{
   const e=estadoBussola(corredor,{jogador:config.spawn,headingRad:0});
@@ -205,6 +216,16 @@ ok('marco sem label nao vira undefined na faixa',()=>{
   const e=estadoBussola(c,{jogador:[0,0,10],headingRad:0});
   assert.ok(e.marcos.every(m=>typeof m.label==='string'&&m.label),
     'labels sempre string nao-vazia');
+  // Label/id/fonte sem teto (1M de caracteres) ia cru p/ fillText/
+  // aria/dataset a cada update: teto SSOT do painel trunca com ….
+  const gigante='X'.repeat(1000000);
+  const eGigante=estadoBussola({fonte:gigante,marcos:[
+    {id:gigante,label:gigante,x:0,z:-10}],marcosDistantes:[]},
+    {jogador:[0,0,0],headingRad:0});
+  assert.equal(eGigante.marcos[0].id.length,120);
+  assert.equal(eGigante.marcos[0].label.length,120);
+  assert.equal(eGigante.fonte.length,120);
+  assert.equal(eGigante.maisProximo.length,120);
 });
 ok('lista malformada/id duplicado nao derrubam nem duplicam marco',()=>{
   for(const marcos of [123,'abc',null]){
@@ -259,6 +280,19 @@ ok('lista malformada/id duplicado nao derrubam nem duplicam marco',()=>{
   assert.equal(desenharBussola({},{enabled:true,rumoGraus:null,
     meiaJanelaGraus:75,marcos:[]},360,48),false);
 });
+ok('praca-cairu distante fora da navegacao (C6), como no minimapa',()=>{
+  // Corredor montado fora de extrairCorredor: a praca (centro de
+  // bbox, nao destino) nao compete com o waypoint na faixa nem
+  // vira marco mais proximo; id com espacos nao fura a exclusao.
+  const e=estadoBussola({marcos:[{id:'spawn',label:'Início',x:0,z:50}],
+    marcosDistantes:[{id:' praca-cairu ',label:'Praça Cairu',x:0,z:0},
+      {id:'mercado-modelo',label:'Mercado Modelo',x:0,z:-80}]},
+    {jogador:[0,0,10],headingRad:0});
+  assert.deepEqual(e.marcos.map(m=>m.id),['spawn','mercado-modelo']);
+  assert.equal(e.maisProximo,'spawn');
+  assert.ok(!e.naVista.includes('praca-cairu')
+    &&!e.foraDaVista.includes('praca-cairu'));
+});
 ok('update(null)/sem dataset e marco malformado nao derrubam a faixa',()=>{
   const b=criarBussolaMarcos(
     {hidden:false,querySelector:()=>null,setAttribute(){}},{corredor});
@@ -275,6 +309,21 @@ ok('update(null)/sem dataset e marco malformado nao derrubam a faixa',()=>{
     .update({jogador:[0,0,0],headingRad:0}).enabled,true);
   assert.equal(criarBussolaMarcos({hidden:false,dataset:{},
     querySelector:()=>'false',setAttribute(){}},{corredor})
+    .update({jogador:[0,0,0],headingRad:0}).enabled,true);
+  // Metodo DOM presente mas nao-funcao idem: querySelector/
+  // setAttribute/getContext 'false' passavam no ?. e lancavam
+  // TypeError na criacao/update; linha da rua com style primitivo
+  // lancava no display. Vale sem sub-elemento/atributo/canvas.
+  assert.equal(criarBussolaMarcos({hidden:false,dataset:{},
+    querySelector:'false',setAttribute:'false'},{corredor})
+    .update({jogador:[0,0,0],headingRad:0}).enabled,true);
+  const canvasQuebrado={clientWidth:360,clientHeight:48,width:0,
+    height:0,getContext:'false'};
+  const linhaQuebrada={style:'false',setAttribute:'false'};
+  assert.equal(criarBussolaMarcos({hidden:false,dataset:{},
+    setAttribute:'false',
+    querySelector:s=>s==='canvas'?canvasQuebrado
+      :s.includes('rua')?linhaQuebrada:null},{corredor})
     .update({jogador:[0,0,0],headingRad:0}).enabled,true);
   const textos=[];const ctx={clearRect(){},fillRect(){},beginPath(){},
     moveTo(){},lineTo(){},stroke(){},save(){},translate(){},rotate(){},
@@ -364,6 +413,19 @@ ok('desenho nao aceita booleano coagido nem distancia impossivel',()=>{
     objetivo:'false'},360,48),true);
   assert.ok(textos.includes('D 42m'),textos.join('|'));
   assert.ok(!textos.some(t=>/^-?A |B |1e\+308|linha reta/.test(t)),textos.join('|'));
+  // Objetivo objeto sem rumo/distancia desenhavel idem: o losango/
+  // seta nao desenhava, mas o distante perdia a distancia p/
+  // "linha reta" como se houvesse objetivo ativo (C6 sem waypoint).
+  for(const objetivo of [{},{relativoGraus:NaN,distanciaM:10},
+    {relativoGraus:0,distanciaM:NaN}]){
+    textos.length=0;
+    assert.equal(desenharBussola(ctx,{enabled:true,rumoGraus:0,
+      meiaJanelaGraus:75,maisProximo:'d',marcos:[
+        {id:'d',label:'D',tipo:'distante',distanciaM:42,
+         relativoGraus:-10,naVista:true}],objetivo},360,48),true);
+    assert.ok(textos.includes('D 42m'),textos.join('|'));
+    assert.ok(!textos.some(t=>/linha reta/.test(t)),textos.join('|'));
+  }
 });
 ok('metadado do corredor so vale texto, escopo e vocabulario fechado',()=>{
   // Mesma regua do minimapa: fonte/status objeto ou Symbol iam
@@ -381,5 +443,139 @@ ok('metadado do corredor so vale texto, escopo e vocabulario fechado',()=>{
   assert.equal(valido.fonte,'rede-autoral');
   assert.equal(valido.status,'candidate');
   assert.equal(valido.escopo,'rede-inteira');
+});
+ok('getter hostil nas opcoes/entrada nao derruba a bussola',()=>{
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const e=estadoBussola(corredor,hostil('headingRad',{jogador:config.spawn}));
+  assert.equal(e.enabled,false);assert.equal(e.motivo,'sem rumo da câmera');
+  assert.equal(estadoBussola(corredor,
+    hostil('meiaJanelaGraus',{jogador:config.spawn,headingRad:0})).meiaJanelaGraus,75,
+    'janela ilegivel vale o padrao declarado');
+  const b=criarBussolaMarcos(null,hostil('corredor',{config,rede}));
+  assert.equal(b.update(hostil('jogador',{headingRad:0})).enabled,false);
+  assert.equal(b.update({jogador:config.spawn,headingRad:0}).enabled,true,
+    'update sao segue exato');
+});
+ok('getter hostil no dado do corredor nao derruba a bussola',()=>{
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const comHostil=(base,campo)=>{const o={...base};
+    Object.defineProperty(o,campo,{get(){throw new Error('boom');}});return o;};
+  const entrada={jogador:config.spawn,headingRad:0};
+  const semMarcos=estadoBussola(comHostil(corredor,'marcos'),entrada);
+  assert.equal(semMarcos.enabled,false);
+  assert.equal(semMarcos.motivo,'sem marcos no dado');
+  const marcoHostil=estadoBussola({...corredor,
+    marcos:[hostil('id',{x:0,z:0}),...corredor.marcos]},entrada);
+  assert.equal(marcoHostil.enabled,true);
+  assert.ok(corredor.marcos.every(m=>
+    marcoHostil.marcos.some(x=>x.id===m.id)),
+    'vizinhos saos seguem valendo');
+  assert.equal(estadoBussola(comHostil(corredor,'fonte'),
+    entrada).fonte,null);
+  assert.ok(estadoBussola(comHostil(corredor,'vias'),
+    entrada).ruaAtual);
+});
+ok('setter hostil/congelado no DOM nao derruba a bussola',()=>{
+  const hostil=campo=>{const el={dataset:{},querySelector:()=>null,
+    setAttribute(){}};
+    Object.defineProperty(el,campo,
+      {set(){throw new Error('boom');},get(){return false;}});return el;};
+  const p=criarBussolaMarcos(hostil('hidden'),{config,rede});
+  assert.equal(p.update({jogador:config.spawn,headingRad:0}).enabled,true);
+  const congelado=criarBussolaMarcos(
+    {dataset:Object.freeze({}),querySelector:()=>null,setAttribute(){}},
+    {config,rede});
+  assert.equal(congelado.update(
+    {jogador:config.spawn,headingRad:0}).enabled,true);
+  const rotulo={};Object.defineProperty(rotulo,'textContent',
+    {set(){throw new Error('boom');}});
+  const el={dataset:{},setAttribute(){},
+    querySelector:s=>s.includes('rotulo')?rotulo:null};
+  const q=criarBussolaMarcos(el,{config,rede});
+  assert.equal(q.update({jogador:config.spawn,headingRad:0}).enabled,true);
+  assert.ok(el.dataset.cardeal,'campo sao do dataset segue escrito');
+});
+ok('ctx/estado hostil e canvas hostil nao derrubam desenho/update',()=>{
+  const metodos=['setTransform','clearRect','fillRect','beginPath',
+    'moveTo','lineTo','stroke','fillText','save','translate','rotate',
+    'fill','restore','closePath','arc','setLineDash','strokeRect'];
+  const ctxCompleto=()=>Object.fromEntries(metodos.map(m=>[m,()=>{}]));
+  const base={enabled:true,rumoGraus:0,meiaJanelaGraus:75,marcos:[],
+    maisProximo:null,objetivo:null};
+  // Ctx direto incompleto/parcial com estado valido lancava
+  // ctx.clearRect is not a function: sem desenho declarado.
+  assert.equal(desenharBussola({},base,360,48),false);
+  assert.equal(desenharBussola({clearRect(){},fillRect(){}},base,360,48),
+    false);
+  assert.equal(desenharBussola(ctxCompleto(),base,1e308,48),false);
+  assert.equal(desenharBussola(ctxCompleto(),base,360,48),true,
+    'caminho valido segue desenhando');
+  // Getter hostil no estado derrubava o desenho inteiro; campo
+  // ilegivel vale ausente e o sao ao lado segue desenhando.
+  assert.equal(desenharBussola(ctxCompleto(),
+    {...base,get enabled(){throw new Error('boom');}},360,48),false);
+  assert.equal(desenharBussola(ctxCompleto(),
+    {...base,get rumoGraus(){throw new Error('boom');}},360,48),false);
+  assert.equal(desenharBussola(ctxCompleto(),
+    {...base,get marcos(){throw new Error('boom');}},360,48),true);
+  assert.equal(desenharBussola(ctxCompleto(),{...base,marcos:[
+    {id:'a',label:'A',tipo:'circuito',naVista:true,distanciaM:10,
+     get relativoGraus(){throw new Error('boom');}},
+    {id:'b',label:'B',tipo:'circuito',naVista:true,distanciaM:10,
+     relativoGraus:0,get x(){throw new Error('boom');}}]},360,48),true,
+    'marco hostil sai, vizinho sao e chave nao lida nao derrubam');
+  assert.equal(desenharBussola(ctxCompleto(),
+    {...base,get objetivo(){throw new Error('boom');}},360,48),true);
+  // Canvas hostil no update: clientWidth que lanca, width
+  // congelado e dimensao absurda derrubavam o update ou iam crus
+  // p/ o backing; vale o padrao declarado 360x48, snapshot igual.
+  const comCanvas=canvas=>criarBussolaMarcos(
+    {dataset:{},setAttribute(){},
+     querySelector:s=>s==='canvas'?canvas:null},{corredor})
+    .update({jogador:config.spawn,headingRad:0});
+  const hostil={get clientWidth(){throw new Error('boom');},
+    clientHeight:48,width:0,height:0,getContext:ctxCompleto};
+  assert.equal(comCanvas(hostil).enabled,true);
+  assert.equal(hostil.width,360,'clientWidth ilegivel vale o padrao');
+  assert.equal(comCanvas(Object.freeze({clientWidth:360,
+    clientHeight:48,width:0,height:0,getContext:ctxCompleto}))
+    .enabled,true,'width congelado vale sem resize');
+  const absurdo={clientWidth:1e308,clientHeight:48,width:0,height:0,
+    getContext:ctxCompleto};
+  assert.equal(comCanvas(absurdo).enabled,true);
+  assert.equal(absurdo.width,360,'dimensao absurda vale o padrao');
+  // Ctx completo na checagem, mas metodo que lanca ao ser chamado
+  // e setter hostil de fillStyle derrubavam o desenho e o update
+  // inteiro (snapshot ja calculado perdido): vale sem desenho
+  // (false) e o update devolve o snapshot igual.
+  const ctxLanca={...ctxCompleto(),
+    fillText(){throw new Error('boom');}};
+  assert.equal(desenharBussola(ctxLanca,base,360,48),false,
+    'metodo do ctx que lanca vale sem desenho');
+  const ctxSetter=ctxCompleto();
+  Object.defineProperty(ctxSetter,'fillStyle',
+    {set(){throw new Error('boom');}});
+  assert.equal(desenharBussola(ctxSetter,base,360,48),false,
+    'setter hostil do ctx vale sem desenho');
+  assert.equal(comCanvas({clientWidth:360,clientHeight:48,width:0,
+    height:0,getContext:()=>ctxLanca}).enabled,true,
+    'ctx que lanca no desenho nao derruba o update');
+});
+ok('posicao do jogador hostil/mutante nao derruba a bussola',()=>{
+  // Copia local de xz lia p[0]/p[2] crus: hostil derrubava o
+  // estado e mutante validava um ponto e media distancia de outro.
+  const hostil=[];Object.defineProperty(hostil,'0',
+    {get(){throw new Error('boom');}});
+  hostil[1]=0;hostil[2]=0;
+  const e=estadoBussola(corredor,{jogador:hostil,headingRad:0});
+  assert.equal(e.enabled,false);
+  assert.equal(e.motivo,'sem posição do jogador');
+  let leituras=0;const mutante=[];
+  Object.defineProperty(mutante,'0',
+    {get(){leituras++;return leituras===1?config.spawn[0]:99999;}});
+  mutante[1]=config.spawn[1];mutante[2]=config.spawn[2];
+  assert.equal(estadoBussola(corredor,{jogador:mutante,headingRad:0})
+    .enabled,true,'ponto validado e o usado');
+  assert.equal(leituras,1,'indice lido uma unica vez');
 });
 console.log(`${n}/${n} testes da bussola verdes`);

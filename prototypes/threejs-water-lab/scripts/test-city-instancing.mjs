@@ -46,6 +46,82 @@ check('agregado lista nao-array vazia',
   aggregateInstancingStats(42).sectors === 0 &&
   aggregateInstancingStats('abc').sectors === 0 &&
   aggregateInstancingStats(null).callsSavedEstimate === 0);
+// Lista revogada/length ou indice hostil lancava na checagem/
+// iterador; ilegivel vale vazia/ausente e o stats sao soma.
+{
+  const revogada = () => {
+    const r = Proxy.revocable([], {}); r.revoke(); return r.proxy;
+  };
+  const indiceHostil = [{ ...statsSao }];
+  Object.defineProperty(indiceHostil, '1',
+    { get() { throw new Error('boom'); } });
+  indiceHostil.length = 2;
+  const agregadoIndice = aggregateInstancingStats(indiceHostil);
+  check('agregado lista revogada/indice hostil nao lanca',
+    aggregateInstancingStats(revogada()).sectors === 0 &&
+    agregadoIndice.sectors === 1 &&
+    agregadoIndice.callsSavedEstimate === 6);
+  // Material revogado fica mesh comum sem derrubar o merge dos saos.
+  const cenaRevogada = new THREE.Group();
+  const materialRevogado = new THREE.MeshStandardMaterial({ name: 'reboco' });
+  const geoRevogada = new THREE.BoxGeometry(14, 15, 10);
+  geoRevogada.translate(0, 7.5, 0);
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(geoRevogada, materialRevogado);
+    m.name = 'predio'; m.position.x = i * 30;
+    cenaRevogada.add(m);
+  }
+  Object.defineProperty(cenaRevogada.children[2], 'material',
+    { get: revogada });
+  const statsRevogado = optimizeSectorScene(cenaRevogada,
+    { id: 'revogado', role: 'visual-cell' });
+  check('merge material revogado contido, saos instanciam',
+    statsRevogado.enabled === true &&
+    statsRevogado.instancedGroups === 1 &&
+    statsRevogado.meshesAfter === 2);
+  // Parent mutante (raiz nas primeiras leituras, o proprio mesh
+  // depois) travava o passe p/ sempre nos lacos de ancestral que
+  // reliam parent cru; ciclo estatico idem. Cadeia fotografada uma
+  // vez: mutante instancia pela foto, ciclico fica solto e os saos
+  // ao lado instanciam nos dois casos.
+  const cenaMutante = new THREE.Group();
+  const materialMutante = new THREE.MeshStandardMaterial({ name: 'reboco' });
+  const geoMutante = new THREE.BoxGeometry(14, 15, 10);
+  geoMutante.translate(0, 7.5, 0);
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(geoMutante, materialMutante);
+    m.name = 'predio'; m.position.x = i * 30;
+    cenaMutante.add(m);
+  }
+  const mutante = cenaMutante.children[2];
+  mutante.updateWorldMatrix = () => {};
+  mutante.matrixWorld.makeTranslation(60, 0, 0);
+  let leiturasParent = 0;
+  Object.defineProperty(mutante, 'parent', {
+    get() { leiturasParent++; return leiturasParent <= 2 ? cenaMutante : mutante; },
+    set() {},
+  });
+  const statsMutante = optimizeSectorScene(cenaMutante,
+    { id: 'parent-mutante', role: 'visual-cell' });
+  check('merge parent mutante nao trava, instancia pela foto',
+    statsMutante.instancedMeshes === 3 && statsMutante.meshesAfter === 1);
+  const cenaCiclo = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(geoMutante, materialMutante);
+    m.name = 'predio'; m.position.x = i * 30;
+    cenaCiclo.add(m);
+  }
+  const grupoCiclo = new THREE.Group();
+  const ciclico = cenaCiclo.children[2];
+  ciclico.updateWorldMatrix = () => {};
+  ciclico.matrixWorld.makeTranslation(60, 0, 0);
+  ciclico.parent = grupoCiclo;
+  grupoCiclo.parent = ciclico;
+  const statsCiclo = optimizeSectorScene(cenaCiclo,
+    { id: 'parent-ciclo', role: 'visual-cell' });
+  check('merge parent ciclico contido, saos instanciam',
+    statsCiclo.instancedMeshes === 2 && statsCiclo.meshesAfter === 2);
+}
 // r11: volumes OSM estaticos fundem; outro game_role segue protegido.
 const osmScene = new THREE.Group();
 const osmMaterial = new THREE.MeshStandardMaterial({ name: 'MVP | volumes OSM existentes' });
@@ -185,6 +261,25 @@ for (let i = 0; i < 4; i++) {
 const sombraStats = optimizeSectorScene(sombraScene, { id: 'city-cell-0-0', role: 'visual-cell' });
 check('C7 sombra nao fragmenta grupo 4 -> 1', sombraStats.meshesAfter === 1 &&
   sombraScene.children[0].castShadow === false);
+// Callback de sombra é estado do mesh como o de render: fundir
+// descartava onBeforeShadow/onAfterShadow no substituto sem
+// declarar. Quem tem callback fica mesh comum; são ao lado funde.
+const callbackSombraScene = new THREE.Group();
+for (let i = 0; i < 5; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(6 + i * 0.1, 9, 6),
+    espelhoMaterial);
+  m.name = `callback sombra ${i}`; m.position.set(i * 10, 4, 60);
+  if (i === 3) m.onBeforeShadow = () => {};
+  if (i === 4) m.onAfterShadow = () => {};
+  callbackSombraScene.add(m);
+}
+const callbackSombraStats = optimizeSectorScene(callbackSombraScene,
+  { id: 'city-cell-0-0', role: 'visual-cell' });
+check('callback de sombra preservado, sao funde 5 -> 3',
+  callbackSombraStats.meshesAfter === 3 &&
+  callbackSombraScene.children.filter((o) =>
+    Object.hasOwn(o, 'onBeforeShadow') ||
+    Object.hasOwn(o, 'onAfterShadow')).length === 2);
 // C5: setor sintetico de 4000 meshes removiveis sem crescimento
 // quadratico no descarte (stats exatos; tempo com folga larga, so
 // reprova regressao O(R^2) grosseira).
@@ -950,8 +1045,11 @@ for (const [nome, montar, funde] of [
   // < 1, ou Infinity — o padrão — sem atributo instanciado que o
   // limite) não desenha instância nenhuma, mas o merge
   // ressuscitava o volume inteiro no substituto. Fica mesh solto
-  // (defeito contido); contagem finita >= 1 segue
-  // fundindo/instanciando.
+  // (defeito contido); primcount exatamente 1 segue
+  // fundindo/instanciando. Primcount > 1 idem: o mesh comum
+  // desenha instanceCount cópias sobrepostas, mas o substituto
+  // (merge regular ou InstancedMesh, que ignora
+  // geometry.instanceCount) desenharia 1 por volume.
   const cenaInstanciada = (instanceCount) => {
     const base = new THREE.BoxGeometry(14, 15, 10);
     const geo = new THREE.InstancedBufferGeometry();
@@ -984,6 +1082,42 @@ for (const [nome, montar, funde] of [
     { id: 'city-cell-0-0', role: 'visual-cell' });
   check('instanceCount < 1 nao ressuscita no merge',
     ok && statsSa.meshesAfter === 1 && statsSa.instancedGroups === 1);
+  // instanceCount 3: 2 meshes x 3 cópias desenhadas (72 triângulos
+  // nos stats, não 24) e nenhum substituto apagando cópias — nem
+  // instanciando a geometria idêntica nem fundindo geometrias
+  // distintas do mesmo material/balde.
+  const cenaTres = cenaInstanciada(3);
+  const statsTres = optimizeSectorScene(cenaTres,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  const cenaTresMerge = new THREE.Group();
+  const matVidro = new THREE.MeshStandardMaterial(
+    { name: 'vidro esquadria', transparent: true, opacity: 0.4 });
+  for (let i = 0; i < 2; i++) {
+    const base = new THREE.BoxGeometry(14 + i, 15, 10);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = base.index;
+    for (const nome of ['position', 'normal', 'uv']) {
+      geo.setAttribute(nome, base.attributes[nome]);
+    }
+    geo.instanceCount = 3;
+    const m = new THREE.Mesh(geo, matVidro);
+    m.name = `vidro ${i}`;
+    m.position.set(i * 20, 7.5, 0);
+    cenaTresMerge.add(m);
+  }
+  const statsTresMerge = optimizeSectorScene(cenaTresMerge,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  check('instanceCount > 1 nao apaga copias no merge/instancing',
+    statsTres.meshesAfter === 2 && statsTres.instancedGroups === 0 &&
+    statsTres.mergedGroups === 0 &&
+    statsTres.trianglesBefore === 72 &&
+    statsTres.trianglesAfter === 72 &&
+    cenaTres.children.every((o) => !o.userData?.boasRuntimeMerged) &&
+    statsTresMerge.meshesAfter === 2 &&
+    statsTresMerge.mergedGroups === 0 &&
+    statsTresMerge.trianglesBefore === 72 &&
+    cenaTresMerge.children.every(
+      (o) => !o.userData?.boasRuntimeMerged));
 }
 {
   // Atributo instanciado interleaved não tem a flag do regular
@@ -1160,20 +1294,30 @@ for (const [nome, montar, funde] of [
     marcado?.userData.sourceNames.join() === 'volume 0,volume 1' &&
     livre?.userData.sourceNames.join() === 'volume 2,volume 3');
 }
-// entry/options null = padrão declarado (não lança ao ler
-// id/minGroup); merge válido segue exato.
+// options null = padrão declarado (não lança ao ler minGroup) e
+// visual-cell funde exato; entry null não prova visual-cell e
+// não funde (só visual-cell otimiza, ver bloco do role abaixo).
 {
-  const cena = new THREE.Group(); cena.name = 'city-cell-0-0';
-  const geo = new THREE.BoxGeometry(1, 2, 1);
-  for (let i = 0; i < 3; i++) {
-    const m = new THREE.Mesh(geo, otherMaterial);
-    m.name = `volume ${i}`; m.position.set(i * 2, 1, 0); cena.add(m);
-  }
-  const stats = optimizeSectorScene(cena, null, null);
-  check('entry/options null caem no padrão e fundem',
-    stats.sector === 'city-cell-0-0' && stats.role === null &&
+  const cenaRole = () => {
+    const cena = new THREE.Group(); cena.name = 'city-cell-0-0';
+    const geo = new THREE.BoxGeometry(1, 2, 1);
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(geo, otherMaterial);
+      m.name = `volume ${i}`; m.position.set(i * 2, 1, 0); cena.add(m);
+    }
+    return cena;
+  };
+  const stats = optimizeSectorScene(cenaRole(),
+    { id: 'city-cell-0-0', role: 'visual-cell' }, null);
+  check('options null cai no padrão e visual-cell funde',
+    stats.sector === 'city-cell-0-0' && stats.role === 'visual-cell' &&
     stats.instancedGroups === 1 && stats.meshesBefore === 3 &&
     stats.meshesAfter === 1);
+  const semEntry = optimizeSectorScene(cenaRole(), null, null);
+  check('entry null sem prova de visual-cell nao funde',
+    semEntry.sector === 'city-cell-0-0' && semEntry.role === null &&
+    semEntry.enabled === false && semEntry.skipped === 'role-ausente' &&
+    semEntry.meshesAfter === 3);
 }
 // Opções fora do contrato caem no padrão declarado: minGroup
 // NaN/0/1/texto não instancia mesh solitário e bucketM
@@ -1329,6 +1473,231 @@ for (const [nome, montar, funde] of [
         Math.abs(caixa.footprintRatio - 1) < 1e-6);
   }
   check('predio denso fundido/instanciado preserva canto e beiral', ok);
+}
+// Count de atributo divergente da capacidade do array: todos os
+// atributos com count truncado passavam na igualdade de contagens e
+// o mergeAttributes estourava RangeError, derrubando o passe do
+// setor inteiro. Mesh quebrado fica solto; o par saudável funde.
+// Idem spike referenciado só além de index.count: o renderer não o
+// submete e a caixa-fonte do fundido não pode incluí-lo.
+{
+  const cena = new THREE.Group();
+  for (let i = 0; i < 2; i++) {
+    const geo = new THREE.BoxGeometry(10, 15, 10).toNonIndexed();
+    for (const nome of Object.keys(geo.attributes)) {
+      geo.attributes[nome].count = 12;
+    }
+    const m = new THREE.Mesh(geo, otherMaterial);
+    m.name = `predio count truncado ${i}`;
+    m.position.set(i * 30, 7.5, 0);
+    cena.add(m);
+  }
+  for (let i = 0; i < 2; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(10, 15, 10),
+      otherMaterial);
+    m.name = `predio sao ${i}`;
+    m.position.set(100 + i * 20, 7.5, 0);
+    cena.add(m);
+  }
+  const stats = optimizeSectorScene(cena,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  check('count divergente do array nao derruba o passe nem funde',
+    stats.mergedGroups === 1 && stats.removedMeshes === 2 &&
+    cena.children.filter((o) =>
+      o.name.startsWith('predio count truncado')).length === 2);
+  const cenaSpike = new THREE.Group();
+  for (let i = 0; i < 2; i++) {
+    const geo = new THREE.BoxGeometry(10, 15, 10);
+    const pos = geo.attributes.position;
+    const posNovo = new Float32Array(pos.array.length + 3);
+    posNovo.set(pos.array);
+    posNovo.set([100, 0, 0], pos.array.length);
+    geo.setAttribute('position',
+      new THREE.BufferAttribute(posNovo, 3));
+    for (const nome of ['normal', 'uv']) {
+      const attr = geo.attributes[nome];
+      const arr = new Float32Array(attr.array.length + attr.itemSize);
+      arr.set(attr.array);
+      geo.setAttribute(nome,
+        new THREE.BufferAttribute(arr, attr.itemSize));
+    }
+    const idx = new Uint16Array(geo.index.array.length + 3);
+    idx.set(geo.index.array);
+    idx.set([24, 0, 1], geo.index.array.length);
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.index.count = 36;
+    const m = new THREE.Mesh(geo, otherMaterial);
+    m.name = `predio spike fora do count ${i}`;
+    m.position.set(i * 30, 7.5, 0);
+    cenaSpike.add(m);
+  }
+  optimizeSectorScene(cenaSpike,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  const caixasSpike = collectBuildingBoxes(cenaSpike);
+  check('spike alem de index.count fora da caixa-fonte',
+    caixasSpike.length === 2 &&
+    caixasSpike.every((caixa, i) =>
+      Math.abs(caixa.max.x - (i * 30 + 5)) < 1e-6 &&
+      Math.abs(caixa.center.x - i * 30) < 1e-6 &&
+      caixa.footprintRatio > 0.99));
+  // index.count acima da capacidade do array (360 num array de
+  // 36): o draw do mesh solto submete intervalo fora do buffer e
+  // o WebGL rejeita, mas o merge concatenava o array real e
+  // ressuscitava o prédio no substituto, com stats declarando
+  // 240 triângulos. Fica solto; stats contam a capacidade real.
+  const cenaInflada = new THREE.Group();
+  for (let i = 0; i < 2; i++) {
+    const geo = new THREE.BoxGeometry(10, 15, 10);
+    geo.index.count = 360;
+    const m = new THREE.Mesh(geo, otherMaterial);
+    m.name = `predio count inflado ${i}`;
+    m.position.set(i * 20, 7.5, 0);
+    cenaInflada.add(m);
+  }
+  const statsInflada = optimizeSectorScene(cenaInflada,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  check('index.count acima do array nao funde nem infla stats',
+    statsInflada.mergedGroups === 0 &&
+    statsInflada.instancedGroups === 0 &&
+    statsInflada.removedMeshes === 0 &&
+    statsInflada.trianglesBefore === 24 &&
+    statsInflada.trianglesAfter === 24 &&
+    cenaInflada.children.length === 2);
+}
+// Nome Symbol/getter hostil de mesh/material lançava TypeError na
+// interpolação/RegExp e derrubava merge e coleta do setor inteiro;
+// ilegível vale sem nome, o são ao lado funde/coleta igual.
+{
+  const cenaNome = (nomeMesh, nomeMaterial) => {
+    const cena = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial();
+    mat.name = nomeMaterial;
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 8), mat);
+      m.name = i === 0 ? nomeMesh : `predio ${i}`;
+      m.position.set(i * 12, 6, 0);
+      cena.add(m);
+    }
+    return cena;
+  };
+  const cenaSymbolMesh = cenaNome(Symbol('x'), 'reboco');
+  const statsSymbolMesh = optimizeSectorScene(cenaSymbolMesh,
+    { id: 'city-cell-0-0', role: 'visual-cell' });
+  check('nome Symbol de mesh nao derruba merge nem coleta',
+    statsSymbolMesh.meshesAfter === 1 &&
+    cenaSymbolMesh.children[0].userData.sourceNames[0] === '(sem nome)' &&
+    collectBuildingBoxes(cenaSymbolMesh).length === 3);
+  const cenaSymbolMat = cenaNome('predio 0', Symbol('y'));
+  const statsSymbolMat = optimizeSectorScene(cenaSymbolMat,
+    { id: Symbol('setor'), role: 'visual-cell' });
+  check('nome Symbol de material/setor nao derruba merge nem coleta',
+    statsSymbolMat.meshesAfter === 1 && statsSymbolMat.sector === null &&
+    cenaSymbolMat.children[0].userData.materialName === null &&
+    collectBuildingBoxes(cenaSymbolMat).length === 3);
+  const cenaHostil = cenaNome('predio 0', 'reboco');
+  Object.defineProperty(cenaHostil.children[0], 'name',
+    { get() { throw new Error('boom'); } });
+  check('getter hostil de nome nao derruba merge nem coleta',
+    optimizeSectorScene(cenaHostil,
+      { id: 'city-cell-0-0', role: 'visual-cell' }).meshesAfter === 1 &&
+    collectBuildingBoxes(cenaHostil).length === 3);
+}
+// Só visual-cell otimiza: role ausente/vazio/não-texto fundia igual
+// (3 -> 1) e o manifesto não valida role na carga — setor de chão
+// com role faltando perdia a identidade no merge. Getter hostil em
+// id/role/opções e role Symbol lançavam e derrubavam a carga do
+// setor inteiro. Ilegível vale ausente/padrão, sem fundir sem prova.
+{
+  const cenaRole = () => {
+    const cena = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ name: 'concreto' });
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(8, 12, 8), mat);
+      m.name = `volume ${i}`;
+      m.position.set(i * 12, 6, 0);
+      cena.add(m);
+    }
+    return cena;
+  };
+  const semProva = [
+    { id: 'c' }, { id: 'c', role: '' }, { id: 'c', role: null },
+    { id: 'c', role: 0 }, { id: 'c', role: Symbol('x') },
+    { id: 'c', get role() { throw new Error('boom'); } }, null, {},
+  ];
+  check('role sem prova de visual-cell nao funde nem lanca',
+    semProva.every((entry) => {
+      const stats = optimizeSectorScene(cenaRole(), entry);
+      return stats.enabled === false && stats.skipped === 'role-ausente' &&
+        stats.role === null && stats.meshesAfter === 3;
+    }));
+  let leiturasRole = 0;
+  const statsMutante = optimizeSectorScene(cenaRole(), {
+    id: 'c',
+    get role() { return ++leiturasRole === 1 ? 'ground-cell' : 'visual-cell'; },
+  });
+  check('role mutante lido 1x e o conferido e o usado',
+    leiturasRole === 1 && statsMutante.enabled === false &&
+    statsMutante.skipped === 'role-ground-cell' &&
+    statsMutante.meshesAfter === 3);
+  const statsHostil = optimizeSectorScene(cenaRole(),
+    { get id() { throw new Error('boom'); }, role: 'visual-cell' },
+    { get minGroup() { throw new Error('boom'); },
+      get bucketM() { throw new Error('boom'); } });
+  check('id/opcoes hostis caem no padrao e visual-cell funde',
+    statsHostil.enabled === true && statsHostil.sector === null &&
+    statsHostil.meshesAfter === 1);
+}
+// Mesh hostil nao derruba o passe: isMesh/geometry/userData/
+// renderOrder/layers/visible/material/matrixWorld com getter que
+// lanca derrubavam o merge do setor inteiro na pre-passagem/
+// agrupamento, inclusive os predios saos ao lado. Ilegivel fica
+// solto so nele; os saos instanciam e os stats contam 3 -> 2.
+{
+  const camposHostis = ['isMesh', 'geometry', 'userData',
+    'renderOrder', 'layers', 'visible', 'material', 'matrixWorld'];
+  check('mesh hostil contido, saos instanciam', camposHostis.every(
+    (campo) => {
+      const cena = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ name: 'reboco' });
+      const geo = new THREE.BoxGeometry(14, 15, 10);
+      geo.translate(0, 7.5, 0);
+      for (let i = 0; i < 3; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        m.name = 'predio'; m.position.x = i * 30;
+        cena.add(m);
+      }
+      Object.defineProperty(cena.children[2], campo,
+        { get() { throw new Error('boom'); } });
+      const stats = optimizeSectorScene(cena,
+        { id: 'hostil', role: 'visual-cell' });
+      return stats.enabled === true && stats.instancedGroups === 1 &&
+        stats.meshesBefore === 3 && stats.meshesAfter === 2 &&
+        cena.children.length === 2;
+    }));
+  // Grupo que lanca (geometria congelada) fica solto inteiro sem
+  // derrubar o grupo sao nem contar substituto que nao nasceu.
+  const cenaGrupos = new THREE.Group();
+  const matA = new THREE.MeshStandardMaterial({ name: 'reboco' });
+  const geoA = new THREE.BoxGeometry(14, 15, 10);
+  geoA.translate(0, 7.5, 0);
+  Object.freeze(geoA);
+  const matB = new THREE.MeshStandardMaterial({ name: 'concreto' });
+  const geoB = new THREE.BoxGeometry(10, 12, 10);
+  geoB.translate(0, 6, 0);
+  for (let i = 0; i < 2; i++) {
+    const a = new THREE.Mesh(geoA, matA);
+    a.name = 'predio a'; a.position.x = i * 30;
+    cenaGrupos.add(a);
+    const b = new THREE.Mesh(geoB, matB);
+    b.name = 'predio b'; b.position.x = 200 + i * 30;
+    cenaGrupos.add(b);
+  }
+  const statsGrupos = optimizeSectorScene(cenaGrupos,
+    { id: 'grupos', role: 'visual-cell' });
+  check('grupo hostil contido, grupo sao instancia',
+    statsGrupos.instancedGroups === 1 &&
+    statsGrupos.meshesBefore === 4 && statsGrupos.meshesAfter === 3 &&
+    cenaGrupos.children.length === 3);
 }
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

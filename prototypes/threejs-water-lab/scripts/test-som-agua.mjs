@@ -255,6 +255,20 @@ await testAsync('mix absurdo satura na régua do núcleo, sem estourar o AudioPa
   assert.equal(valido.pan, mix.pan);
   assert.equal(valido.source, mix.source);
   assert.equal(made.filters[0].frequency.value, mix.filters.shoreHz);
+  // Mix não-objeto vale zero declarado e APLICA o zero: antes o
+  // update pulava a aplicação e o ganho válido anterior seguia
+  // soando com o snapshot declarando gains null/source 'none'.
+  for (const quebrado of [null, 'false']) {
+    const zerado = audio.update(quebrado);
+    assert.deepEqual(zerado.gains, {
+      master: 0, shore: 0, shoreFar: 0, openWater: 0, underwater: 0, boat: 0,
+    });
+    assert.equal(zerado.pan, 0);
+    assert.equal(zerado.source, 'none');
+    assert.equal(made.gains[1].gain.value, 0); // master da água
+    assert.ok(made.panners.every((p) => p.pan.value === 0));
+    audio.update(mix); // válido de novo p/ o próximo quebrado zerar
+  }
   audio.dispose();
 });
 
@@ -316,6 +330,101 @@ test('opções null caem no padrão declarado (mix/construtor)', () => {
   audio.dispose();
 });
 
+test('getter hostil nas opções vale o padrão do campo (mix/construtor)', () => {
+  const hostil = (campo, extra = {}) => ({
+    ...extra, get [campo]() { throw new Error(campo); },
+  });
+  // Mix: campo ilegível vale o padrão, são ao lado segue falando.
+  assert.equal(ambientWaterMix(hostil('distanceToWaterM', { overWater: true })).source, 'over-water');
+  assert.equal(ambientWaterMix(hostil('volume', { overWater: true })).master,
+    ambientWaterMix({ overWater: true }).master);
+  assert.equal(ambientWaterMix(hostil('quality', { overWater: true })).source, 'over-water');
+  // Getter mutante é lido uma única vez.
+  let leituras = 0;
+  const mutante = { overWater: true, get volume() { return ++leituras === 1 ? 1 : 0; } };
+  assert.equal(ambientWaterMix(mutante).master, ambientWaterMix({ overWater: true }).master);
+  assert.equal(leituras, 1);
+  // Construtor: idem, sem apagar o campo são.
+  const audio = createWaterAmbientAudio(hostil('quality'));
+  assert.equal(audio.snapshot.quality, 'medium');
+  assert.equal(audio.snapshot.enabled, true);
+  audio.dispose();
+  const audio2 = createWaterAmbientAudio(hostil('config', { quality: 'low' }));
+  assert.equal(audio2.snapshot.quality, 'low');
+  assert.equal(audio2.snapshot.approved, false);
+  audio2.dispose();
+  const audio3 = createWaterAmbientAudio(hostil('bus', { quality: 'high' }));
+  assert.equal(audio3.snapshot.quality, 'high');
+  audio3.dispose();
+});
+
+test('getter hostil no mix vale ausente sem derrubar o update', () => {
+  // Antes: master/filters/source hostis lançavam no frame e
+  // apagavam os ganhos sãos ao lado.
+  const audio = createWaterAmbientAudio({ AudioContextCtor: null });
+  const hostil = (campo, extra = {}) => ({
+    ...extra, get [campo]() { throw new Error(campo); },
+  });
+  const snap = audio.update(hostil('master', { shore: 0.5, source: 'distance' }));
+  assert.equal(snap.gains.master, 0);
+  assert.equal(snap.gains.shore, 0.5);
+  assert.equal(snap.source, 'distance');
+  assert.equal(audio.update(hostil('filters', { master: 0.4 })).gains.master, 0.4);
+  assert.equal(audio.update(hostil('source', { master: 0.4 })).source, 'none');
+  const filtro = audio.update({
+    master: 0.4,
+    filters: hostil('shoreHz', { openWaterHz: 500 }),
+  });
+  assert.equal(filtro.gains.master, 0.4);
+  // Getter mutante é lido uma única vez: o validado é o publicado.
+  let leituras = 0;
+  const mutante = { get master() { return ++leituras === 1 ? 0.5 : 0; }, shore: 0.2 };
+  assert.equal(audio.update(mutante).gains.master, 0.5);
+  assert.equal(leituras, 1);
+  audio.dispose();
+});
+
+test('getter hostil na config reprova nomeado sem derrubar mix/criação', () => {
+  // Antes: masterGain/approved hostis lançavam boom no validador, no
+  // mix e na criação; quality BigInt/circular quebrava o JSON do
+  // snapshot e toString hostil lançava no preset.
+  const hostil = {
+    ...CANDIDATE_WATER_AMBIENT_AUDIO,
+    get masterGain() { throw new Error('boom'); },
+  };
+  const veredito = validateWaterAmbientAudio(hostil);
+  assert.equal(veredito.ok, false);
+  assert.ok(veredito.errors.some((e) => e.includes('masterGain')));
+  assert.equal(ambientWaterMix({ mode: 'NADANDO', config: hostil }).master, 0);
+  const audio = createWaterAmbientAudio({ config: hostil, AudioContextCtor: null });
+  assert.equal(audio.snapshot.state, 'disabled');
+  assert.equal(audio.snapshot.approved, false);
+  audio.dispose();
+  // Getter mutante é lido uma única vez: o validado é o usado.
+  let leituras = 0;
+  const mutante = {
+    ...CANDIDATE_WATER_AMBIENT_AUDIO,
+    get masterGain() { return ++leituras === 1 ? 0.55 : 1e308; },
+  };
+  assert.equal(ambientWaterMix({ mode: 'NADANDO', config: mutante }).master,
+    ambientWaterMix({ mode: 'NADANDO' }).master);
+  assert.equal(leituras, 1);
+  assert.equal(audioQualityPreset({ toString() { throw new Error('boom'); } }), null);
+  for (const quality of [10n, { self: null }, Symbol('x')]) {
+    if (quality && typeof quality === 'object') quality.self = quality;
+    const a = createWaterAmbientAudio({ quality, AudioContextCtor: null });
+    assert.equal(a.snapshot.quality, '(nao-texto)');
+    assert.doesNotThrow(() => JSON.stringify(a.snapshot));
+    a.dispose();
+  }
+  // Quality/source texto gigante não incham o snapshot: teto 160.
+  const gigante = 'z'.repeat(100000);
+  const a = createWaterAmbientAudio({ quality: gigante, AudioContextCtor: null });
+  assert.equal(a.snapshot.quality.length, 160);
+  assert.equal(a.update({ master: 0.5, source: gigante }).source.length, 160);
+  a.dispose();
+});
+
 await testAsync('valor lançado ilegível no unlock vira erro declarado', async () => {
   // createBuffer lançando Object.create(null): o catch lançava de
   // novo no String(e?.message ?? e) e o unlock rejeitava.
@@ -338,6 +447,54 @@ await testAsync('valor lançado ilegível no unlock vira erro declarado', async 
   assert.equal(snap.state, 'erro');
   assert.match(snap.erro, /erro sem mensagem/);
   assert.deepEqual(snap.layers, []);
+  audio.dispose();
+});
+
+
+await testAsync('falha no meio da camada nao deixa fonte iniciada orfa', async () => {
+  // Regressão: lfo.start da 2ª camada lançando após source.start
+  // deixava a fonte fora do mapa de camadas — desmontar/dispose
+  // nunca a paravam nem desconectavam (loop órfão no bus).
+  const { FakeAudioContext, made } = fakeContextClass();
+  let oscs = 0;
+  class CtxFalhaLfo extends FakeAudioContext {
+    createOscillator() {
+      const n = super.createOscillator();
+      if (++oscs === 2) n.start = () => { throw new Error('boom-lfo'); };
+      return n;
+    }
+  }
+  const audio = createWaterAmbientAudio({ AudioContextCtor: CtxFalhaLfo });
+  const snap = await audio.unlock();
+  assert.equal(snap.state, 'erro');
+  assert.deepEqual(snap.layers, []);
+  assert.equal(made.sources.length, 2);
+  assert.ok(made.sources.every((s) => s.started && s.stopped
+    && s.connections.length === 0), 'toda fonte iniciada parou e desconectou');
+  assert.ok(made.oscs.every((o) => o.stopped && o.connections.length === 0));
+  audio.dispose();
+  assert.ok(made.sources.every((s) => s.stopped && s.connections.length === 0));
+});
+
+await testAsync('parametro/contexto que quebra apos unlock nao lanca no update/snapshot', async () => {
+  // Regressão: setTargetAtTime que só quebra depois do unlock (e
+  // state/currentTime hostis) lançava o erro cru no update() do
+  // frame e no snapshot; agora cai na escrita direta declarada e
+  // estado ilegível vale 'desconhecido', nunca 'running' fingido.
+  const { FakeAudioContext, made } = fakeContextClass();
+  const audio = createWaterAmbientAudio({ AudioContextCtor: FakeAudioContext, quality: 'low' });
+  await audio.unlock();
+  for (const g of made.gains) {
+    g.gain.setTargetAtTime = () => { throw new Error('boom-param'); };
+  }
+  const ctx = audio.bus.contexto;
+  Object.defineProperty(ctx, 'currentTime', { get() { throw new Error('boom-tempo'); } });
+  const snap = audio.update({ master: 0.5, shore: 0.4, filters: { shoreHz: 800 } });
+  assert.equal(snap.gains.master, 0.5);
+  assert.ok(made.gains.some((g) => g.gain.value === 0.5), 'escrita direta aplicou');
+  Object.defineProperty(ctx, 'state', { get() { throw new Error('boom-state'); } });
+  assert.equal(audio.snapshot.state, 'desconhecido');
+  assert.doesNotThrow(() => JSON.stringify(audio.snapshot));
   audio.dispose();
 });
 

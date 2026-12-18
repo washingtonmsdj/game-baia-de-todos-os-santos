@@ -58,6 +58,17 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
   });
   ok(estourada.avisos.length === 4, 'estouro de teto não calibrado = aviso nomeado');
   ok(ORCAMENTO_STREAMING.approved === false, 'orçamento não aprova candidata');
+  // Freeze fundo: teto mutável afrouxava o orçamento em silêncio
+  // (bytesBootCostaMax.valor = 1e308 aprovava boot de 999 MB).
+  for (const [nome, t] of Object.entries(ORCAMENTO_STREAMING)) {
+    if (t && typeof t === 'object') {
+      ok(Object.isFrozen(t), `teto ${nome} congelado`);
+    }
+  }
+  let lancou = false;
+  try { ORCAMENTO_STREAMING.bytesBootCostaMax.valor = 1e308; } catch { lancou = true; }
+  ok(lancou && ORCAMENTO_STREAMING.bytesBootCostaMax.valor === 1_200_000,
+    'mutar teto da costa lança e valor declarado segue exato');
 }
 
 // medicaoDeStats não inventa: draws sem PC = null e reprova nomeado.
@@ -83,6 +94,30 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
     'bytes/montagem negativos reprovam nomeados: ' + neg.falhas.join('; '));
   ok(!neg.falhas.some(f => f.includes('drawsExtras')),
     'drawsExtras negativo nao reprova (ganho real)');
+  // drawsExtras é diferença de contagens: negativo absurdo ou
+  // fracionário é medição impossível, não ganho — na direção 'max'
+  // ele nunca estourava e aprovava ok:true em silêncio.
+  const boa = () => ({
+    ruas: { bytesBoot: 10_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 9_000_000, drawsExtras: 20, montagemMsP95: 4 },
+    costa: { bytesBoot: 915_000, bytesResidentes: 400_000,
+      drawsExtras: 6, montagemMsP95: 2 },
+  });
+  const absurdo = boa();
+  absurdo.ruas.drawsExtras = -1e308;
+  absurdo.costa.drawsExtras = -1_000_001;
+  const va = avaliarOrcamentoStreaming(absurdo);
+  ok(!va.ok && va.falhas.filter((f) => f.includes('drawsExtras: medição impossível')).length === 2,
+    'drawsExtras negativo absurdo reprova nomeado nos dois lados: ' + va.falhas.join('; '));
+  const frac = boa();
+  frac.ruas.drawsExtras = 20.5;
+  const vf = avaliarOrcamentoStreaming(frac);
+  ok(!vf.ok && vf.falhas.some((f) => f.includes('ruas drawsExtras: medição impossível')),
+    'drawsExtras fracionário reprova nomeado');
+  const piso = boa();
+  piso.ruas.drawsExtras = -1_000_000;
+  ok(avaliarOrcamentoStreaming(piso).ok,
+    'drawsExtras no piso do domínio segue ganho válido');
 }
 
 // Redução negativa (boot pior que o baseline) é medição legítima:
@@ -125,6 +160,10 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
     (v) => ({ ...v, valor: NaN, calibrado: true }),
     (v) => ({ ...v, valor: '999999999999', calibrado: true }),
     (v) => ({ ...v, valor: -1, calibrado: true }),
+    // Teto finito absurdo calibrado anulava o gate: 1e308 em
+    // bytes/draws/montagem aprovava medição péssima em silêncio
+    // (domínio físico por campo, mesma régua do orçamento runtime).
+    (v) => ({ ...v, valor: 1e308, calibrado: true }),
     (v) => ({ ...v, calibrado: 'false' }),
     () => null,
   ]) {
@@ -151,6 +190,54 @@ const setor = (id, x, bytes) => ({ id, bounds_xz: [x, 0, x + 256, 256], ...(byte
     'drawsExtras null = sem medição declarada');
   ok(!avaliarOrcamentoStreaming(medNull).ok,
     'medição do padrão null reprova nomeada');
+}
+
+// Getter hostil/mutante: teto calibrado mutante validava 0 e
+// comparava com valor enorme — estouro real saía ok:true; campo
+// ilegível de medição/orçamento/stats lançava em vez de reprovar
+// nomeado com o campo são ao lado valendo.
+{
+  const boa = {
+    ruas: { bytesBoot: 10_000_000, bytesBootBaseline: 45_000_000,
+      bytesResidentes: 9_000_000, drawsExtras: 20, montagemMsP95: 4 },
+    costa: { bytesBoot: 915_000, bytesResidentes: 400_000,
+      drawsExtras: 6, montagemMsP95: 2 },
+  };
+  let leituras = 0;
+  const tetoMutante = {
+    get valor() { leituras++; return leituras === 1 ? 0 : 1e12; },
+    origem: 'sonda', calibrado: true,
+  };
+  const rMut = avaliarOrcamentoStreaming(boa,
+    { ...ORCAMENTO_STREAMING, bytesResidentesRuasMax: tetoMutante });
+  ok(!rMut.ok && leituras === 1 &&
+    rMut.falhas.some((f) => f.includes('bytesResidentes: 9000000 > teto 0')),
+    'teto mutante lido 1x, fotografia comparada: ' + JSON.stringify(rMut));
+  const rHostil = avaliarOrcamentoStreaming({
+    ruas: { ...boa.ruas, get bytesResidentes() { throw new Error('boom'); } },
+    costa: boa.costa,
+  }, { ...ORCAMENTO_STREAMING,
+    get drawsExtrasCostaMax() { throw new Error('boom'); } });
+  ok(!rHostil.ok &&
+    rHostil.falhas.some((f) => f.includes('ruas bytesResidentes: sem medição')) &&
+    rHostil.falhas.some((f) => f.includes('costa drawsExtras: teto inválido')) &&
+    !rHostil.falhas.some((f) => f.includes('costa bytesBoot')),
+    'hostil reprova nomeado, são ao lado vale: ' + JSON.stringify(rHostil));
+  let leiturasBoot = 0;
+  const med = medicaoDeStats({
+    ruas: { stats: { bytesResidentes: 1, montagemMs: { p95: 1 },
+        boot: { get bytesBaixadosTotal() {
+          leiturasBoot++; return leiturasBoot === 1 ? 5 : 999; } } },
+      resumo: { get bytesBoot() { throw new Error('boom'); },
+        bytesBootBaseline: 45_000_000 } },
+    costa: { stats: { bytesResidentes: 1, montagemMs: { p95: 1 } },
+      resumo: { bytesBoot: 915_000 } },
+    drawsExtras: { ruas: 20, get costa() { throw new Error('boom'); } },
+  });
+  ok(med.ruas.bytesBoot === 5 && leiturasBoot === 1 &&
+    med.ruas.drawsExtras === 20 && med.costa.drawsExtras === null &&
+    med.costa.bytesBoot === 915_000,
+    'stats hostil/mutante: fallback são, ilegível null: ' + JSON.stringify(med));
 }
 
 console.log(`test-streaming-orcamento: ${n} OK`);

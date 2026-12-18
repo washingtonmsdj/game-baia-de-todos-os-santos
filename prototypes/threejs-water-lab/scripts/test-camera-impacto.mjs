@@ -723,5 +723,55 @@ try {
 check('opções null = padrão', JSON.stringify(passoImpacto(criarEstadoImpacto(), null))
   === JSON.stringify(passoImpacto(criarEstadoImpacto(), {})));
 
+// Getter hostil em opções/parâmetros/evento e estado
+// nulo/primitivo/congelado valem o neutro declarado sem lançar,
+// mesma régua do chase/lean/bob/FOV.
+{
+  const hostil = (campo) => Object.defineProperty({}, campo,
+    { get() { throw new Error('boom'); } });
+  const comHostil = (base, campo) => Object.assign(hostil(campo), base);
+  const neutro = passoImpacto(criarEstadoImpacto(),
+    { alvo: [0, 0, 0], dt, contexto: 'veiculo' });
+  const formas = [
+    passoImpacto(criarEstadoImpacto(),
+      comHostil({ alvo: [0, 0, 0], contexto: 'veiculo' }, 'dt')),
+    passoImpacto(criarEstadoImpacto(),
+      { alvo: [0, 0, 0], dt, contexto: 'veiculo', parametros: hostil('rollMax') }),
+    passoImpacto(null, { alvo: [0, 0, 0], dt, contexto: 'veiculo' }),
+    passoImpacto('false', { alvo: [0, 0, 0], dt, contexto: 'veiculo' }),
+    passoImpacto(Object.freeze(criarEstadoImpacto()),
+      { alvo: [0, 0, 0], dt, contexto: 'veiculo' }),
+  ];
+  // dt ilegível vale passo 0 (desde* não avança); as demais formas
+  // são o neutro exato do passo são.
+  check('hostil/nulo/congelado neutro sem lançar',
+    formas[0].trauma === 0 && formas[0].impactos === 0
+    && formas.slice(1).every((r) => JSON.stringify(r) === JSON.stringify(neutro)));
+  const e = criarEstadoImpacto();
+  passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape' });
+  const rEvento = passoImpacto(e, { alvo: [0, 0, 0], dt, contexto: 'ape',
+    batidaRecebida: comHostil({ velocidade: 5 }, 'idadeMs') });
+  check('evento hostil descartado sem lançar',
+    rEvento.trauma === 0 && rEvento.impactosRecebidosPedestre === 0);
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  const eRev = criarEstadoImpacto();
+  eRev.ultimoAlvo = revogado([0, 0, 0]);
+  eRev.ultimaDirecao = revogado([1, 0]);
+  eRev.direcaoImpacto = revogado([1, 0]);
+  const rRev = passoImpacto(eRev, { alvo: [0, 0, 0], dt, contexto: 'veiculo' });
+  check('alvo/ultimoAlvo/direção revogados valem neutro sem lançar',
+    passoImpacto(criarEstadoImpacto(),
+      { alvo: revogado([0, 0, 0]), dt, contexto: 'veiculo' }).trauma === 0
+      && rRev.trauma === 0 && rRev.direcaoImpacto === null
+      && JSON.stringify(eRev.ultimoAlvo) === '[0,0,0]');
+  let leituras = 0;
+  passoImpacto(criarEstadoImpacto(), { alvo: [0, 0, 0], contexto: 'veiculo',
+    get dt() { leituras++; return dt; } });
+  check('getter mutante lido 1x', leituras === 1, `leituras=${leituras}`);
+  check('reiniciar ausente devolve neutro novo',
+    reiniciarImpacto(null).trauma === 0
+    && reiniciarImpacto(Object.freeze(criarEstadoImpacto())) !== null);
+}
+
 console.log(`test-camera-impacto ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

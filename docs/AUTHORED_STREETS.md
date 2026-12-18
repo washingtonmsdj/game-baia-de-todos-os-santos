@@ -24,7 +24,7 @@ Uma ressalva ao diagnóstico de partida: **não há fitas sobrepostas no runtime
 python tools/world/authored_streets.py --root . --write   # gera (só grava se todos os gates passarem)
 python tools/world/authored_streets.py --root . --check   # regenera em memória; exige igualdade byte a byte + gates
 python tools/world/audit_street_sections.py --root . --output docs/reports/streets/chile_ajuda_vassouras_before_after.json
-python -m unittest tests.test_authored_streets -v
+python -P -m unittest discover -s tests -p "test_authored_streets.py" -v
 ```
 
 Saídas: `world/areas/mvp-centro-lacerda/authored-streets/chile-ajuda-vassouras.json` (`boas/authored-streets-v1`) e a cópia idêntica servida pelo runtime em `prototypes/threejs-water-lab/public/data/authored-streets/`. Somente biblioteca padrão, determinístico e engine-neutro (runtime X, Y altura, Z = −Y Blender, metros).

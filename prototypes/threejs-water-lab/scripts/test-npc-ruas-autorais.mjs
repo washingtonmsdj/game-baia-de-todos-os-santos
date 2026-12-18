@@ -337,6 +337,18 @@ ok('groundY: teto de correcao, null fora de cobertura, contadores',()=>{
   assert.equal(tardio.groundY([0,9,0]),null);
   cobertura=true;
   assert.equal(tardio.groundY([0,9,0]),9.3);
+  // Getter hostil nas opcoes/posicao vale padrao/null sem lancar no
+  // update; mutante e lido 1x e a celula validada e a amostrada.
+  const hostil=criarGroundYNPC((x,z)=>x<100?10:null,
+    {get tetoCorrecaoM(){throw new Error('boom');}});
+  assert.equal(hostil.stats.tetoCorrecaoM,0.3);
+  const pHostil=[0,9,0];
+  Object.defineProperty(pHostil,'0',{get(){throw new Error('boom');}});
+  assert.equal(hostil.groundY(pHostil),null);
+  let leituras=0;const pMutante=[0,9,0];
+  Object.defineProperty(pMutante,'0',{get(){return leituras++===0?0:500;}});
+  assert.equal(hostil.groundY(pMutante),9.3);
+  assert.equal(leituras,1);
 });
 ok('quantidade NPC inválida recusa nomeada (não fonte com 0 pares)',()=>{
   for(const quantidade of [NaN,0,-1,2.5]){
@@ -424,5 +436,94 @@ ok('opções null = padrão declarado na fonte autoral',()=>{
   assert.deepEqual(grafoNPCDaRedeAutoral(null,null),grafoNPCDaRedeAutoral(null,{}));
   assert.deepEqual(prepararFontePedonalAutoral(null),prepararFontePedonalAutoral({}));
   assert.equal(criarGroundYNPC(()=>10,null).stats.tetoCorrecaoM,0.3);
+});
+ok('getter hostil nas opções recusa nomeado sem derrubar a decisão',()=>{
+  const hostil=(obj,campo)=>Object.defineProperty(obj,campo,
+    {get(){throw new Error('boom');}});
+  assert.equal(prepararFontePedonalAutoral(hostil({quantidade:6},'ruasDoc')).motivo,
+    'ruas-sem-rede-global:ausente');
+  assert.equal(prepararFontePedonalAutoral(hostil({},'quantidade')).motivo,
+    'ruas-sem-rede-global:ausente');
+  assert.equal(prepararFontePedonalAutoral({quantidade:Symbol('x')}).motivo,
+    'quantidade-npc-autoral-invalida:symbol');
+  const rev=Proxy.revocable({},{});rev.revoke();
+  assert.equal(prepararFontePedonalAutoral(rev.proxy).motivo,
+    'ruas-sem-rede-global:ausente');
+  assert.equal(prepararFontePedonalAutoral(
+    {ruasDoc:hostil({},'navigation')}).motivo,'ruas-sem-rede-global:ausente');
+  const comFallback=prepararFontePedonalAutoral({quantidade:0,
+    fallback:hostil({fonte:'slice',resumo:{ok:1}},'pares')});
+  assert.match(comFallback.motivo,/fallback slice/);
+  assert.equal(comFallback.resumo.ok,1);
+  let leituras=0;const op={};
+  Object.defineProperty(op,'quantidade',{get:()=>{leituras++;return 0;}});
+  assert.equal(prepararFontePedonalAutoral(op).motivo,
+    'quantidade-npc-autoral-invalida:0');
+  assert.equal(leituras,1);
+});
+
+ok('getter hostil no doc/nav/no/aresta recusa nomeado sem lancar',()=>{
+  // Exportacao direta lia tudo cru: nav/no/aresta hostis lancavam o
+  // erro do getter, Symbol lancava na interpolacao do motivo e
+  // posicao mutante validava uma e publicava outra.
+  const hostil=(obj,campo)=>Object.defineProperty(obj,campo,
+    {get(){throw new Error('boom');}});
+  const docBase=()=>docSintetico([
+    {id:'e1',from:'a',to:'b',kind:'sidewalk'},
+    {id:'e2',from:'b',to:'c',kind:'sidewalk'}]);
+  assert.equal(grafoNPCDaRedeAutoral(docBase(),{ruasFonte:'rede'}).ok,true);
+  let doc=docBase();hostil(doc,'navigation');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'ruas-sem-rede-global:ausente');
+  doc=docBase();hostil(doc.navigation,'nodes');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'ruas-sem-rede-global:ausente');
+  doc=docBase();hostil(doc.navigation.nodes[0],'id');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'no-autoral-invalido:ilegivel');
+  doc=docBase();hostil(doc.navigation.nodes[0],'position');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'no-autoral-invalido:a');
+  doc=docBase();hostil(doc.navigation.nodes[0].position,'0');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'no-autoral-invalido:a');
+  doc=docBase();hostil(doc.navigation.edges[0],'kind');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'aresta-autoral-kind-invalido:e1:ilegivel');
+  doc=docBase();hostil(doc.navigation.edges[0],'from');
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'aresta-autoral-sem-no:e1');
+  doc=docBase();doc.navigation.edges[0].id=Symbol('x');
+  doc.navigation.edges[0].kind='road';
+  assert.equal(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    'aresta-autoral-kind-invalido:a>b:road');
+  doc=docBase();hostil(doc.navigation.edges[0],'bidirectional');
+  assert.match(grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'}).motivo,
+    /bidirectional inválido/);
+  const rev=Proxy.revocable(docBase(),{});rev.revoke();
+  assert.equal(grafoNPCDaRedeAutoral(rev.proxy,{ruasFonte:'rede'}).motivo,
+    'ruas-sem-rede-global:ausente');
+  // Opcoes hostis/revogadas valem o padrao (ruasFonte ausente):
+  // doc sintetico pequeno recusa pela escala, sem lancar.
+  assert.match(grafoNPCDaRedeAutoral(docBase(),hostil({},'ruasFonte')).motivo,
+    /-escala-3-nos$/);
+  const revOp=Proxy.revocable({},{});revOp.revoke();
+  assert.match(grafoNPCDaRedeAutoral(docBase(),revOp.proxy).motivo,
+    /-escala-3-nos$/);
+  // Mutante lido 1x: a posicao conferida e a publicada.
+  let leituras=0;doc=docBase();
+  Object.defineProperty(doc.navigation.nodes[0],'position',
+    {get:()=>{leituras++;return leituras===1?[0,0,0]:[99999,0,0];}});
+  const adaptado=grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'});
+  assert.equal(adaptado.ok,true,adaptado.motivo);
+  assert.deepEqual(adaptado.grafo.nodes[0].position,[0,0,0]);
+  assert.equal(leituras,1);
+  // Laco com id Symbol descarta declarado e o resumo serializa.
+  doc=docBase();
+  doc.navigation.edges.push({id:Symbol('laco'),from:'b',to:'b',kind:'sidewalk'});
+  const comLaco=grafoNPCDaRedeAutoral(doc,{ruasFonte:'rede'});
+  assert.equal(comLaco.ok,true,comLaco.motivo);
+  assert.deepEqual(comLaco.resumo.lacosDescartadosIds,['nav:sidewalk:b>b']);
+  assert.doesNotThrow(()=>JSON.stringify(comLaco.resumo));
 });
 console.log(`${n}/${n} verdes`);

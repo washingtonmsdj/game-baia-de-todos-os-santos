@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createBootScreen, classificarErroBoot, BootTimeoutError, ETAPAS_BOOT } from '../src/bootScreen.js';
+import { createBootScreen, classificarErroBoot, BootTimeoutError, ETAPAS_BOOT, criarRelogioSeguro, escaparHtml } from '../src/bootScreen.js';
 
 let passou = 0;
 const testes = [];
@@ -64,6 +64,11 @@ teste('etapas nomeadas com cidade como etapa pesada', () => {
   assert.ok(ids.includes('cidade') && ids.at(-1) === 'pronto');
   const cidade = ETAPAS_BOOT.find((e) => e.id === 'cidade');
   assert.ok(ETAPAS_BOOT.every((e) => e.id === 'cidade' || e.peso < cidade.peso));
+  // Congelado fundo: mutar etapa apagava o prazo sem progresso.
+  assert.ok(Object.isFrozen(ETAPAS_BOOT)
+    && ETAPAS_BOOT.every((e) => Object.isFrozen(e)));
+  assert.throws(() => { cidade.timeoutMs = null; }, TypeError);
+  assert.equal(cidade.timeoutMs, 120000);
 });
 
 teste('progresso ponderado sobe e nunca anda para tras', () => {
@@ -312,6 +317,151 @@ teste('progresso invalido ou repetido nao renova o prazo nem mente o detalhe', a
   } finally {
     restaurar();
   }
+});
+
+teste('etapa repetida sem avanco nao renova prazo nem reseta atraso', async () => {
+  const relogio = relogioFalso();
+  const restaurar = relogio.instalar();
+  try {
+    const boot = createBootScreen(elementoFalso(),
+      { timer: false, timeoutMs: 90, avisoAposMs: 50, agora: relogio.agora });
+    const promessa = boot.executar('cidade', () => new Promise(() => {}),
+      { detalhe: '0/25 setores' });
+    // Repetir a mesma declaracao em loop nao e progresso: o atraso
+    // declara e o prazo original segue correndo.
+    relogio.avancar(80);
+    boot.etapa('cidade', '0/25 setores', 0);
+    assert.equal(boot.verificarAtraso(), true, 'repeticao nao reseta o atraso');
+    // Fracao maior e avanco de verdade: renova o prazo e o atraso.
+    boot.etapa('cidade', '0/25 setores', 0.5);
+    assert.equal(boot.verificarAtraso(), false, 'avanco real reseta o atraso');
+    relogio.avancar(80);
+    boot.etapa('cidade', '0/25 setores', 0.5);
+    boot.etapa('cidade', '0/25 setores', 0.25);
+    relogio.avancar(10);
+    await assert.rejects(promessa,
+      (error) => error instanceof BootTimeoutError && error.etapa === 'cidade');
+    boot.dispose();
+  } finally {
+    restaurar();
+  }
+});
+
+teste('alternar declaracoes ja vistas nao renova prazo nem reseta atraso', async () => {
+  const relogio = relogioFalso();
+  const restaurar = relogio.instalar();
+  try {
+    const boot = createBootScreen(elementoFalso(),
+      { timer: false, timeoutMs: 90, avisoAposMs: 50, agora: relogio.agora });
+    boot.etapa('cidade', 'aguardando B', 0);
+    boot.etapa('costa', 'aguardando costa', 0);
+    const promessa = boot.executar('cidade', () => new Promise(() => {}),
+      { detalhe: 'aguardando A' });
+    // Alternar detalhe A/B (e etapa cidade/costa) ja vistos nao e
+    // progresso: olhando so a ultima declaracao, cada alternancia
+    // renovava o prazo de 90 ms e resetava o atraso p/ sempre.
+    for (let i = 0; i < 4; i++) {
+      relogio.avancar(20);
+      boot.etapa('cidade', i % 2 ? 'aguardando A' : 'aguardando B', 0);
+      boot.etapa('costa', 'aguardando costa', 0);
+      boot.etapa('cidade', i % 2 ? 'aguardando B' : 'aguardando A', 0);
+    }
+    assert.equal(boot.verificarAtraso(), true, 'alternancia nao reseta o atraso');
+    assert.equal(boot.snapshot().etapa, 'cidade', 'rotulo vigente segue a ultima declaracao');
+    relogio.avancar(10);
+    await assert.rejects(promessa,
+      (error) => error instanceof BootTimeoutError && error.etapa === 'cidade');
+    boot.dispose();
+    // Reexecutar a mesma etapa/detalhe e atividade nova: o aviso de
+    // atraso ancora na admissao, nao na declaracao antiga.
+    const boot2 = createBootScreen(elementoFalso(),
+      { timer: false, timeoutMs: 90, avisoAposMs: 50, agora: relogio.agora });
+    assert.equal(await boot2.executar('cidade', () => 'ok',
+      { detalhe: 'aguardando A' }), 'ok');
+    relogio.avancar(80);
+    let concluir;
+    const promessa2 = boot2.executar('cidade',
+      () => new Promise((resolve) => { concluir = resolve; }),
+      { detalhe: 'aguardando A' });
+    assert.equal(boot2.verificarAtraso(), false,
+      'reexecucao nao nasce atrasada pela declaracao antiga');
+    concluir('ok2');
+    assert.equal(await promessa2, 'ok2');
+    boot2.dispose();
+  } finally {
+    restaurar();
+  }
+});
+
+teste('relogio seguro sem injecao avanca pelo fallback; injetado quebrado congela', () => {
+  // Caminho real do main (sem agora injetado): o fallback e o
+  // relogio vivo. Cachear o primeiro valor congelava boot/menu na
+  // criacao — atraso/ETA/dica parados e duracao 0 p/ sempre.
+  let agoraReal = 1000;
+  const semInjecao = criarRelogioSeguro(null, () => agoraReal);
+  assert.equal(semInjecao(), 1000);
+  agoraReal = 61000;
+  assert.equal(semInjecao(), 61000, 'fallback vivo avanca');
+  const malformado = criarRelogioSeguro(() => Number.NaN, () => agoraReal);
+  assert.equal(malformado(), 61000);
+  agoraReal = 62000;
+  assert.equal(malformado(), 62000, 'injetado que nunca valeu nao congela o fallback');
+  // Injetado que valeu e quebrou congela no ultimo valido, sem
+  // saltar p/ o relogio real no meio da sessao.
+  let quebrado = false;
+  const injetado = criarRelogioSeguro(
+    () => { if (quebrado) throw new Error('boom'); return 5000; },
+    () => agoraReal);
+  assert.equal(injetado(), 5000);
+  quebrado = true;
+  assert.equal(injetado(), 5000, 'quebrou depois de valer: congela');
+  assert.equal(criarRelogioSeguro(null, null)(), null, 'sem relogio nenhum: null');
+});
+
+teste('relogio seguro nao anda p/ tras (ajuste de relogio/NTP)', () => {
+  // O fallback real e Date.now(): salto p/ tras zerava o decorrido,
+  // suprimia o atraso e fazia o restante passar do timeoutMs.
+  let agoraReal = 100000;
+  const semInjecao = criarRelogioSeguro(null, () => agoraReal);
+  assert.equal(semInjecao(), 100000);
+  agoraReal = 40000;
+  assert.equal(semInjecao(), 100000, 'fallback nao volta');
+  agoraReal = 101000;
+  assert.equal(semInjecao(), 101000, 'alcancou: avanco vivo segue');
+  // Injetado idem, e injetado que so vale depois do fallback
+  // ancora no instante ja publicado (epoca diferente nao salta).
+  let t = 5000;
+  const injetado = criarRelogioSeguro(() => t, () => agoraReal);
+  assert.equal(injetado(), 5000);
+  t = 1000;
+  assert.equal(injetado(), 5000, 'injetado nao volta');
+  t = 6000;
+  assert.equal(injetado(), 6000);
+  let valido = false;
+  let perf = 10;
+  const tardio = criarRelogioSeguro(
+    () => (valido ? perf : Number.NaN), () => agoraReal);
+  assert.equal(tardio(), 101000);
+  valido = true;
+  assert.equal(tardio(), 101000, 'ancora no fallback, sem salto de epoca');
+  perf = 2010;
+  assert.equal(tardio(), 103000, 'avanca pelo injetado a partir da ancora');
+  // Consequencia no boot: restante nunca passa do prazo.
+  let relogio = 100000;
+  const boot = createBootScreen(elementoFalso(), {
+    timer: false, capturarErrosGlobais: false,
+    timeoutMs: 30000, avisoAposMs: 20000, agora: () => relogio,
+  });
+  const pendente = boot.executar('manifest', () => new Promise(() => {}));
+  pendente.catch(() => {});
+  assert.equal(boot.snapshot().timeout.restanteMs, 30000);
+  relogio = 110000;
+  assert.equal(boot.snapshot().timeout.restanteMs, 20000);
+  relogio = 40000;
+  assert.equal(boot.snapshot().timeout.restanteMs, 20000,
+    'restante nao passa do timeoutMs apos o salto');
+  assert.equal(boot.snapshot().decorridoMs, 10000, 'decorrido nao volta');
+  boot.dispose();
 });
 
 teste('classificacao de timeout nao vira rede mesmo citando fetch', () => {
@@ -574,6 +724,59 @@ teste('prefetch combina o signal do Request com o do prefetch (loader)', async (
     boot.falhar(new Error('limpeza do teste'));
     assert.ok(sinalPendente?.aborted,
       'falhar aborta o fetch via Request do prefetch');
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+});
+
+teste('fetch com signal ilegivel/falso vale sem dono, sem derrubar a etapa', async () => {
+  // Getter hostil em init.signal/entrada.signal, signal falso
+  // (objeto com aborted/addEventListener) no AbortSignal.any e
+  // spread do init com getter hostil em outra chave lancavam o
+  // erro cru sincrono dentro do wrapper/fetchComSinal e a etapa
+  // morria sem fetch nenhum. Ilegivel/falso vale sem dono: o
+  // signal da etapa/prefetch governa, e o resto do init so quem
+  // le e o fetch original.
+  const fetchOriginal = globalThis.fetch;
+  try {
+    const inits = [];
+    globalThis.fetch = (entrada, init) => {
+      inits.push(init);
+      return Promise.resolve({ ok: true });
+    };
+    const boot = createBootScreen(elementoFalso(), { timer: false });
+    await boot.executar('manifest', async () => {
+      await fetch('/a.json', { get signal() { throw new Error('boom-init'); } });
+      await fetch({ get signal() { throw new Error('boom-entrada'); } });
+      await fetch({ signal: { aborted: false, addEventListener() {} } });
+      // Signal falso no init tambem nao e dono: desviar do wrapper
+      // por qualquer truthy deixava esse fetch fora do abort do
+      // prazo da etapa (a corrida rejeitava, o download seguia).
+      await fetch('/f.json', { signal: { aborted: false, addEventListener() {} } });
+      await fetch('/g.json', { signal: 'false' });
+      await fetch('/b.json', {
+        get method() { throw new Error('boom-method'); },
+        headers: { a: '1' },
+      });
+      const revogado = Proxy.revocable({}, {});
+      revogado.revoke();
+      await fetch('/c.json', revogado.proxy);
+    });
+    assert.equal(inits.length, 7, 'nenhum fetch morreu no wrapper');
+    assert.ok(inits.every((init) => init.signal instanceof AbortSignal),
+      'signal da etapa aplicado em todos');
+    assert.deepEqual(inits[5].headers, { a: '1' }, 'campo sao do init preservado');
+    assert.throws(() => inits[5].method, /boom-method/,
+      'getter do chamador nao foi invocado pelo wrapper');
+    await boot.prefetch('npc', async (f) => {
+      await f('/d.json', { get signal() { throw new Error('boom-prefetch'); } });
+      await f({ signal: { aborted: false, addEventListener() {} } });
+      await f('/e.json', { signal: { aborted: false, addEventListener() {} } });
+    });
+    assert.equal(inits.length, 10, 'prefetch idem, sem lancar');
+    assert.ok(inits.slice(7).every((init) => init.signal instanceof AbortSignal),
+      'signal do prefetch aplicado em todos');
+    boot.dispose();
   } finally {
     globalThis.fetch = fetchOriginal;
   }
@@ -1033,6 +1236,18 @@ teste('opcoes malformadas nao ligam timer/captura nem envenenam o aviso', () => 
     { timer: false, capturarErrosGlobais: false });
   assert.equal(bootSemOuvinte.falhar(new Error('boom')).status, 'erro');
   assert.equal(bootSemOuvinte.dispose().disposed, true);
+  // Render: classList/setAttribute/removeAttribute nao-funcao
+  // ('false' truthy) lancavam no ?.() do render (carregando e
+  // erro); fora da regua vale sem classe/atributo declarado.
+  const elRender = elementoFalso();
+  elRender.classList = { toggle: 'false', add: 1, remove: {} };
+  elRender.setAttribute = 'false';
+  elRender.removeAttribute = 'false';
+  const bootRender = createBootScreen(elRender,
+    { timer: false, capturarErrosGlobais: false });
+  assert.equal(bootRender.etapa('cidade').status, 'carregando');
+  assert.equal(bootRender.falhar(new Error('boom')).status, 'erro');
+  assert.equal(bootRender.dispose().disposed, true);
   // onRetry nao-funcao ('false'/1) era chamado cru no clique e
   // lancava TypeError, matando o "Tentar de novo": cai no reload.
   let reloads = 0;
@@ -1086,6 +1301,158 @@ teste('opcoes malformadas nao ligam timer/captura nem envenenam o aviso', () => 
   instante = NaN;
   assert.equal(bootCongela.snapshot().decorridoMs, 0, 'congela no ultimo valido');
   bootCongela.dispose();
+});
+
+// Getter hostil nas opcoes derrubava a criacao na leitura crua
+// (agora/onRetry/avisoAposMs/timeoutMs/timer/capturarErrosGlobais),
+// e avisoAposMs mutante era lido varias vezes. Ilegivel vale o
+// padrao do campo, campo sao ao lado segue valendo, leitura 1x.
+teste('opcoes com getter hostil nao derrubam a criacao do boot', async () => {
+  const hostil = (chave) => Object.defineProperty(
+    { timer: false, capturarErrosGlobais: false }, chave,
+    { get() { throw new Error('boom'); } });
+  for (const chave of ['agora', 'onRetry', 'avisoAposMs', 'timeoutMs',
+    'onChange', 'timer', 'capturarErrosGlobais']) {
+    const boot = createBootScreen(elementoFalso(), hostil(chave));
+    assert.equal(boot.snapshot().status, 'carregando', `getter de ${chave}`);
+    boot.dispose();
+  }
+  let leituras = 0;
+  const mutante = { timer: false, capturarErrosGlobais: false };
+  Object.defineProperty(mutante, 'avisoAposMs', {
+    get() { leituras++; return 1000; },
+  });
+  const bootMutante = createBootScreen(elementoFalso(), mutante);
+  assert.equal(leituras, 1, 'avisoAposMs lido uma vez so');
+  bootMutante.dispose();
+  // Opcoes da etapa idem: timeoutMs/detalhe hostis nao derrubam o
+  // executar nem a tarefa.
+  const bootEtapa = createBootScreen(elementoFalso(),
+    { timer: false, capturarErrosGlobais: false });
+  const opcoesEtapa = {};
+  Object.defineProperty(opcoesEtapa, 'timeoutMs', {
+    get() { throw new Error('boom'); },
+  });
+  Object.defineProperty(opcoesEtapa, 'detalhe', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(await bootEtapa.executar('manifest', () => 'ok', opcoesEtapa), 'ok');
+  bootEtapa.dispose();
+});
+
+// Raiz congelada/setter hostil lancava no innerHTML do render e
+// derrubava a criacao; campo ilegivel vale sem DOM (escreverCampo).
+teste('raiz congelada/hostil degrada sem derrubar o boot', () => {
+  const congelado = createBootScreen(Object.freeze(elementoFalso()), { timer: false });
+  assert.equal(congelado.snapshot().status, 'carregando');
+  congelado.dispose();
+  const el = elementoFalso();
+  Object.defineProperty(el, 'innerHTML',
+    { get() { return ''; }, set() { throw new Error('boom'); } });
+  const hostil = createBootScreen(el, { timer: false });
+  assert.equal(hostil.snapshot().status, 'carregando');
+  hostil.dispose();
+});
+
+// Escape/construtor com entrada ilegivel lancavam na conversao
+// (Object.create(null), toString que lanca, Symbol) ou publicavam
+// prazo mentiroso (string/NaN/absurdo); vale ausente/declarado.
+teste('escaparHtml e BootTimeoutError degradam entrada ilegivel', () => {
+  assert.equal(escaparHtml('<a>"q"</a>'), '&lt;a&gt;&quot;q&quot;&lt;/a&gt;');
+  assert.equal(escaparHtml(42), '42');
+  for (const valor of [Object.create(null), { toString() { throw new Error('boom'); } },
+    Symbol('x'), null, undefined, { x: 1 }]) {
+    assert.equal(escaparHtml(valor), '');
+  }
+  const valido = new BootTimeoutError('cidade', 'Cidade', 45000);
+  assert.match(valido.message, /sem progresso por 45s/);
+  assert.equal(valido.etapa, 'cidade');
+  assert.equal(valido.timeoutMs, 45000);
+  for (const [etapaId, rotulo, timeoutMs] of [
+    ['cidade', Symbol('x'), Symbol('x')], ['cidade', 'Cidade', '45000'],
+    [{ x: 1 }, 'Cidade', 45000], ['cidade', 'Cidade', Number.NaN],
+    ['cidade', 'Cidade', 1e308], [null, null, null]]) {
+    const erro = new BootTimeoutError(etapaId, rotulo, timeoutMs);
+    assert.equal(typeof erro.etapa, 'string');
+    assert.ok(erro.timeoutMs === null || erro.timeoutMs === 45000);
+    assert.doesNotMatch(erro.message, /NaN|object Object|Symbol/);
+    assert.equal(classificarErroBoot(erro).tipo, 'tempo-esgotado');
+  }
+});
+
+// Id ilegivel lancava TypeError/boom cru na interpolacao da
+// mensagem (executar desconhecido e prefetch/executar no terminal,
+// antes da validacao do id); vale o erro nomeado com 'ilegivel'.
+teste('id ilegivel reprova nomeado sem conversao do chamador', async () => {
+  const revogado = Proxy.revocable(() => {}, {});
+  revogado.revoke();
+  const ids = [Symbol('x'), Object.create(null),
+    { toString() { throw new Error('boom'); } }, revogado.proxy];
+  for (const id of ids) {
+    const boot = createBootScreen(elementoFalso(),
+      { timer: false, capturarErrosGlobais: false });
+    let rodou = 0;
+    await assert.rejects(boot.executar(id, async () => { rodou++; }),
+      /etapa desconhecida "ilegivel" \(fora de ETAPAS_BOOT\)/);
+    boot.pronto();
+    await assert.rejects(boot.executar(id, async () => { rodou++; }),
+      /etapa "ilegivel" nao executada: boot ja pronto/);
+    await assert.rejects(boot.prefetch(id, async () => { rodou++; }),
+      /prefetch "ilegivel" nao iniciado: boot ja pronto/);
+    assert.equal(rodou, 0);
+    boot.dispose();
+  }
+  // Id texto/primitivo segue ecoado exato na mensagem.
+  const boot = createBootScreen(elementoFalso(), { timer: false });
+  await assert.rejects(boot.executar('typo-etapa', async () => 1),
+    /etapa desconhecida "typo-etapa"/);
+  await assert.rejects(boot.executar(123, async () => 1),
+    /etapa desconhecida "123"/);
+  boot.dispose();
+});
+
+// Getter hostil em target/error/message/reason lancava dentro dos
+// handlers do boot (retry e rede de seguranca global): o clique
+// quebrava em vez de valer sem retry e o erro original se perdia
+// sem registro. Ilegivel vale ausente; o campo sao ao lado vale.
+teste('evento hostil no retry e no erro global degrada sem lancar', () => {
+  const hostil = (chave, extras = {}) => Object.defineProperty(
+    { ...extras }, chave, { get() { throw new Error(`boom-${chave}`); } });
+  const ouvintes = {};
+  const el = elementoFalso();
+  el.addEventListener = (tipo, fn) => { ouvintes[tipo] = fn; };
+  let retries = 0;
+  const boot = createBootScreen(el,
+    { timer: false, capturarErrosGlobais: false, onRetry: () => retries++ });
+  boot.falhar(new Error('fetch status 404'));
+  ouvintes.click(hostil('target'));
+  assert.equal(retries, 0, 'target ilegivel nao recarrega nem lanca');
+  ouvintes.click({ target: { dataset: { bootRetry: '1' } } });
+  assert.equal(retries, 1, 'clique sao segue recarregando');
+  boot.dispose();
+
+  const globais = {};
+  const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  globalThis.addEventListener = (tipo, fn) => { globais[tipo] = fn; };
+  globalThis.removeEventListener = (tipo) => { delete globais[tipo]; };
+  try {
+    const bootErro = createBootScreen(elementoFalso(), { timer: false });
+    globais.error(hostil('error', { message: 'rede caiu' }));
+    assert.equal(bootErro.snapshot().status, 'erro',
+      'error ilegivel cai p/ a message sa e registra');
+    assert.match(bootErro.snapshot().erro.mensagem, /rede caiu/);
+    bootErro.dispose();
+
+    const bootRejeicao = createBootScreen(elementoFalso(), { timer: false });
+    globais.unhandledrejection(hostil('reason'));
+    assert.equal(bootRejeicao.snapshot().status, 'erro',
+      'reason ilegivel registra o generico declarado, sem sumir');
+    bootRejeicao.dispose();
+  } finally {
+    globalThis.addEventListener = addOriginal;
+    globalThis.removeEventListener = removeOriginal;
+  }
 });
 
 for (const [nome, fn] of testes) { await fn(); passou++; console.log(`ok - ${nome}`); }

@@ -111,6 +111,13 @@ ok('bloqueio com duracao/agora invalido recusa sem bloquear para sempre', () => 
   // (duracao=null) fica, e ativo/idsAtivos concordam sempre.
   reg.bloquear('e-0', { agora: 0, duracao: 60, motivo: 'obra' });
   assert.ok(reg.ativo('e-0', 59) && reg.idsAtivos(59).has('e-0'));
+  // Relógio inválido divergia: ativo() dizia inativo (NaN<ate falso,
+  // '5' coagido) e idsAtivos() mantinha o bloqueio p/ o NPC. Sem
+  // relógio provado, os dois concordam fail-closed e nada expira.
+  for (const relogio of [NaN, Infinity, -1, '5', true, null])
+    assert.ok(reg.ativo('e-0', relogio) && reg.idsAtivos(relogio).has('e-0')
+      && reg.limparExpirados(relogio) === false, String(relogio));
+  assert.equal(reg.ativo('sem-bloqueio', NaN), false);
   assert.ok(!reg.ativo('e-0', 60) && !reg.idsAtivos(60).has('e-0'));
   reg.bloquear('e-1', { agora: 0 });
   assert.ok(reg.ativo('e-1', 1e9) && reg.idsAtivos(1e9).has('e-1'));

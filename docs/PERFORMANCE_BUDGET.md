@@ -15,6 +15,33 @@ hardware, foco de janela e cache declarados não entra no orçamento.
 Trocar teto = nova versão (v2) com justificativa aqui — nunca editar
 teto para uma medição passar.
 
+## Escalabilidade e tiers (decisão de Ordax, 18/12/2026)
+
+O jogo é **para todos os jogadores**, não só para o PC de Ordax: ele é
+escalável, com controle de qualidade por tiers adaptativos (e escolha
+manual), e a **GTX 750 é o piso de referência, não o teto**. A régua de
+tiers no código é `TIERS_CEU`/`NIVEIS_QUALIDADE` em
+`prototypes/threejs-water-lab/src/qualidadeAdaptativa.js`
+(`alta`/`media-alta`/`media`); este documento não duplica essa tabela.
+
+Consequências para ler o resto deste orçamento:
+
+- As condições e tetos v1 abaixo (GTX 750, 1920×1080, pixelRatio
+  ≤ 1,25, sombras desligadas, alvo D5 de 30 FPS) valem para a
+  **medição no piso**. Não são limite universal de qualidade: em
+  hardware mais forte, os tiers altos devem entregar o máximo do
+  motor (água/céu/reflexo/sombras, pixelRatio e FPS acima dos do
+  piso), e em hardware fraco a qualidade reduz de forma automática
+  ou manual — sem que a redução do piso vire o padrão de todos.
+- Efeito rejeitado **no piso** por custo (ex.: FFT, refração planar e
+  clipmap na água, registrados em `PROJECT_STATUS.md`) está rejeitado
+  naquele tier, não no jogo inteiro: pode voltar como candidato de
+  tier alto, com medição própria declarada, sem promover nenhuma
+  candidata (`approved=false` continua valendo).
+- Tier ou limiar novo só entra com medição declarada (hardware, URL,
+  configuração, foco e cache, pela regra-mãe); número de tier alto
+  sem medição é pendência, não teto nem promessa.
+
 ## Condições de medição (fazem parte do teto)
 
 - Hardware-alvo (piso, D5 pendente): **GTX 750, 1920×1080, pixelRatio
@@ -121,9 +148,11 @@ snapshot hoje).
 
 ## Decisões pendentes (⭐ recomendada)
 
-- **D5 — alvo:** ⭐ 30 FPS sustentados na GTX 750, 1080p, pixelRatio
-  ≤ 1,25, chuva e reflexo ligados, sombras desligadas; 60 FPS só
-  aspiracional registrado.
+- **D5 — alvo do piso:** ⭐ 30 FPS sustentados na GTX 750, 1080p,
+  pixelRatio ≤ 1,25, chuva e reflexo ligados, sombras desligadas;
+  60 FPS só aspiracional **no piso** — tiers altos miram acima disso
+  conforme o hardware (seção de escalabilidade acima), sem número
+  fechado até medição declarada.
 - **D2 — v0:** ⭐ aprovar como candidata oficial de medição (não promove
   ruas/costa/performance).
 - **D1/D8 — pacote de runtime e rev. 8–10:** ⭐ materializar/sincronizar

@@ -79,6 +79,18 @@ export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
     if (!info || typeof info !== 'object') {
       throw new Error(`entrada de lock inválida: ${caminho}`);
     }
+    // Alias npm ("three": "npm:evil-pkg@1.0.0") instala outro pacote
+    // no caminho node_modules/three e o lock registra o nome real em
+    // info.name. Sem conferir, o pacote alheio herdava nome, copyright
+    // e texto de licença do three nos notices distribuídos. Nome
+    // divergente do caminho reprova até o copyright do pacote real
+    // ser registrado pelo nome dele.
+    if ('name' in info && info.name !== nome) {
+      const real = typeof info.name === 'string' ? info.name : typeof info.name;
+      throw new Error(
+        `pacote alias no lock: ${caminho} é ${real}, `
+        + `não ${nome} — notices não atribuem copyright pelo caminho`);
+    }
     const licenca = info.license ?? null;
     if (!licenca || !LICENCAS_PERMITIDAS.has(licenca)) {
       throw new Error(`licença não permitida/ausente: ${nome}@${info.version ?? '?'} = ${licenca}`);
@@ -88,6 +100,24 @@ export function gerarNotices(lock, vendor = VENDOR_RAPIER) {
     }
     if ('dev' in info && typeof info.dev !== 'boolean') {
       throw new Error(`pacote com dev não-booleano no lock: ${nome} (${caminho})`);
+    }
+    // Proveniência também é identidade: "three": "file:../evil" (ou
+    // link:/git+) instala código alheio em node_modules/three sem
+    // info.name divergente — e herdava nome, copyright e texto MIT
+    // do three nos notices, igual ao alias npm acima. Pacote de
+    // runtime só atribui copyright com o tarball do registry para
+    // este nome+versão; resolved presente fora disso (file/link/git/
+    // outro nome) reprova em qualquer pacote. Registry espelho novo
+    // exige declarar a proveniência aqui, não passar em silêncio.
+    const tarball = `https://registry.npmjs.org/${nome}/-/`
+      + `${nome.split('/').pop()}-${info.version}.tgz`;
+    if (info.link || ('resolved' in info && info.resolved !== tarball)
+        || (info.dev !== true && info.resolved !== tarball)) {
+      const origem = typeof info.resolved === 'string' ? info.resolved : 'ausente';
+      throw new Error(
+        `pacote sem proveniência do registry no lock: ${caminho} `
+        + `(resolved=${origem}, esperado ${tarball}) — `
+        + 'notices não atribuem copyright pelo caminho');
     }
     pacotes.push({ nome, versao: info.version, licenca, dev: info.dev === true });
   }
@@ -230,6 +260,73 @@ export function validarLockContraPackage(lock, pkg) {
         }
         if (resolvido) fila.push([resolvido, filho]);
       }
+    }
+    // Peer obrigatória também é runtime: o pai não funciona sem ela,
+    // o npm a instala ao lado e o bundle a carrega, mas ela não
+    // aparece em dependencies — marcada dev:true, saía nos notices
+    // como "só build, não distribuída", sem copyright (sonda 18/12).
+    // Peer opcional declarada (peerDependenciesMeta.optional) não
+    // prova distribuição: presente só para build/teste segue build.
+    const pares = info.peerDependencies ?? {};
+    if (!pares || typeof pares !== 'object' || Array.isArray(pares)
+        || Object.values(pares).some((v) => typeof v !== 'string' || !v.trim())) {
+      throw new Error(`peerDependencies de ${caminho} deve ser objeto nome->spec textual`);
+    }
+    const paresMeta = info.peerDependenciesMeta ?? {};
+    if (!paresMeta || typeof paresMeta !== 'object' || Array.isArray(paresMeta)) {
+      throw new Error(`peerDependenciesMeta de ${caminho} deve ser objeto`);
+    }
+    for (const filho of Object.keys(pares)) {
+      const meta = paresMeta[filho];
+      if (meta != null && (typeof meta !== 'object' || Array.isArray(meta)
+          || ('optional' in meta && typeof meta.optional !== 'boolean'))) {
+        throw new Error(
+          `peerDependenciesMeta.${filho} de ${caminho} deve ser objeto com optional booleano`);
+      }
+      if (meta?.optional === true) continue;
+      const resolvido = resolver(caminho, filho);
+      if (!resolvido) {
+        throw new Error(
+          `${caminho} exige peer ${filho} sem entrada no lockfile`);
+      }
+      fila.push([resolvido, filho]);
+    }
+    // Bundled também é runtime: pacote dentro do tarball do pai
+    // (bundleDependencies/bundledDependencies, entrada inBundle no
+    // lock) viaja com ele, mas não aparece em dependencies — marcado
+    // dev:true, saía nos notices como "só build, não distribuída",
+    // sem copyright, embora distribuído dentro do pai (sonda 18/12).
+    // Declaração nas duas grafias do npm (lista de nomes, mapa ou
+    // true = todas as dependencies, já seguidas acima) e entrada
+    // inBundle aninhada direta mesmo sem declaração do pai.
+    const empacotados = new Set();
+    for (const campo of ['bundleDependencies', 'bundledDependencies']) {
+      const declarado = info[campo];
+      if (declarado == null || declarado === false || declarado === true) continue;
+      const nomes = Array.isArray(declarado) ? declarado
+        : (typeof declarado === 'object' ? Object.keys(declarado) : null);
+      if (!nomes || nomes.some((n) => typeof n !== 'string' || !n.trim())) {
+        throw new Error(`${campo} de ${caminho} deve ser lista/mapa de nomes`);
+      }
+      for (const filho of nomes) empacotados.add(filho);
+    }
+    const prefixo = `${caminho}/node_modules/`;
+    for (const outro of Object.keys(lock.packages)) {
+      if (!outro.startsWith(prefixo)) continue;
+      const resto = outro.slice(prefixo.length);
+      if (resto.includes('/node_modules/')) continue;
+      const filhoInfo = lock.packages[outro];
+      if (filhoInfo && typeof filhoInfo === 'object' && filhoInfo.inBundle === true) {
+        empacotados.add(resto);
+      }
+    }
+    for (const filho of empacotados) {
+      const resolvido = resolver(caminho, filho);
+      if (!resolvido) {
+        throw new Error(
+          `${caminho} empacota (bundle) ${filho} sem entrada no lockfile`);
+      }
+      fila.push([resolvido, filho]);
     }
   }
 }

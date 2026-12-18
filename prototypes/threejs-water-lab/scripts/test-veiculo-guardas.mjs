@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {criarVeiculo,podeEntrar,entrar,sair,pontoSaidaVeiculo,
   segmentoCruzaObstaculo,passoVeiculo,cameraChase,resetVeiculo,
-  resolverContatoVeiculo,VEICULO_PADRAO} from '../src/veiculoCore.js';
+  resolverContatoVeiculo,VEICULO_PADRAO,VEICULO_LIMITES} from '../src/veiculoCore.js';
 
 const DIM={comprimento:5,largura:2,altura:1.5}; // fixture declarada
 let n=0;const ok=(nome,fn)=>{fn();n++;console.log('ok',n,nome);};
@@ -21,6 +21,18 @@ ok('criarVeiculo sem dimensoes lanca',()=>{
     cameraChase(vNull,8.5,3.2,{}).pos);
   assert.equal('comprimento' in VEICULO_PADRAO,false);
   assert.equal('largura' in VEICULO_PADRAO,false);
+  // Padrao/faixas congelados: mutar VEICULO_PADRAO mudava a dinamica
+  // de todo veiculo novo (chave nova derrubava criarVeiculo com
+  // TypeError) e config.velMax[1]=1e308 derrotava o teto de sanidade.
+  assert.equal(Object.isFrozen(VEICULO_PADRAO),true);
+  assert.throws(()=>{VEICULO_PADRAO.velMax=79;},TypeError);
+  assert.throws(()=>{VEICULO_PADRAO.novo=1;},TypeError);
+  for(const faixa of Object.values(VEICULO_LIMITES.config))
+    assert.equal(Object.isFrozen(faixa),true);
+  assert.throws(()=>{VEICULO_LIMITES.config.velMax[1]=1e308;},TypeError);
+  assert.equal(criarVeiculo({...DIM}).config.velMax,28,'padrao intacto');
+  assert.throws(()=>criarVeiculo({...DIM,velMax:1e307}),
+    /exige config\.velMax/,'teto intacto');
 });
 
 // V5: deltaY na entrada
@@ -133,8 +145,10 @@ ok('reset limpa teclas/overlap/batida pendente',()=>{
 ok('dispose terminal: listeners/mesh fora, entradas viram no-op',()=>{
   // Sem dispose, cada HMR empilhava instancia fantasma ouvindo E/WASD
   // e chamando placePlayer/controls.unlock da instancia velha.
-  for(const trecho of ['function dispose()','removeEventListener(\'keydown\',aoKeyDown)',
-    'removeEventListener(\'keyup\',aoKeyUp)','removeEventListener(\'blur\',aoBlur)',
+  for(const trecho of ['function dispose()',
+    "desligarOuvinte(globalThis,'keydown',aoKeyDown)",
+    "desligarOuvinte(globalThis,'keyup',aoKeyUp)",
+    "desligarOuvinte(globalThis,'blur',aoBlur)",
     'scene.remove(mesh)','reset,dispose,snapshot'])
     assert.ok(fonte.includes(trecho),trecho);
   assert.equal((fonte.match(/motivo:'descartado'/g)||[]).length,3,
@@ -217,6 +231,13 @@ ok('entrada invalida nao envenena veiculo/camera',()=>{
   for(const boundsQuebrado of [{},42,true])
    assert.equal(segmentoCruzaObstaculo([0,0,0],[6,0,0],boundsQuebrado),true,
     'bounds nao-lista fail-closed sem lancar');
+  // Bounds/spawn revogados: Array.isArray cru lancava no segmento/reset.
+  const revogado=o=>{const r=Proxy.revocable(o,{});r.revoke();return r.proxy;};
+  assert.equal(segmentoCruzaObstaculo([0,0,0],[6,0,0],revogado([])),true,
+   'bounds revogado fail-closed sem lancar');
+  const posAntesSpawnRev={...v.pos};
+  resetVeiculo(v,revogado([9,9,9,9]));
+  assert.deepEqual(v.pos,posAntesSpawnRev,'spawn revogado mantem posicao');
   resetVeiculo(v,[NaN,0,NaN,NaN]);
   assert.ok([v.pos.x,v.pos.z,v.heading].every(Number.isFinite),'reset nao envenena');
   const antesReset={...v.pos};
@@ -464,6 +485,33 @@ ok('velocidade fora do dominio vale parado, nao satura no teto',()=>{
   ku(ev('KeyW'));v.state.velocidade=0;
   kd(ev('KeyE',{shiftKey:true}));
   assert.equal(v.occupied,false,'Shift+E sai');
+  // Fronteira de evento (SSOT dialogoFoco, mesma regua do jogador):
+  // getter hostil em modificador/target/code/repeat/tagName lancava
+  // o erro cru no handler global, flag coagida ('false' truthy)
+  // bloqueava a tecla sa e keyup hostil idem. Ilegivel nao inventa
+  // comando; coagido nao bloqueia; soltura ilegivel limpa tudo.
+  const hostil=campo=>{
+    const e=ev('KeyE');
+    Object.defineProperty(e,campo,{get(){throw new Error('boom');}});
+    return e;
+  };
+  for(const campo of ['ctrlKey','target','code','repeat']){
+    kd(hostil(campo));
+    assert.equal(v.occupied,false,'hostil em '+campo+' nao entra nem lanca');
+  }
+  kd(ev('KeyE',{target:Object.defineProperty({},
+    'tagName',{get(){throw new Error('boom');}})}));
+  assert.equal(v.occupied,false,'tagName hostil nao entra nem lanca');
+  kd(ev('KeyE',{ctrlKey:'false'}));
+  assert.equal(v.occupied,true,"ctrlKey 'false' coagido nao bloqueia o E");
+  kd(ev('Space',{preventDefault:'false'}));
+  ku(ev('Space'));
+  kd(ev('KeyW'));
+  ku(hostil('code'));
+  for(let i=0;i<10;i++)v.update(0.05);
+  assert.equal(v.state.velocidade,0,'keyup ilegivel limpa o W preso');
+  kd(ev('KeyE'));
+  assert.equal(v.occupied,false,'E limpo segue saindo');
   v.dispose();
   globalThis.addEventListener=()=>{};
   delete globalThis.document;
@@ -575,5 +623,137 @@ ok('velocidade fora do dominio vale parado, nao satura no teto',()=>{
     'speed real (re) segue exata');
   legitimo.dispose();
   n++;console.log('ok',n,'batida recebida usa a identidade do contato (sem-id/duplicado)');
+}
+// Getter hostil/mutante e estado ausente/congelado: mesma regua dos
+// nucleos irmaos de camera — campo ilegivevel vale ausente/padrao,
+// fotografia unica manda, transicao sem veiculo reprova nomeada.
+ok('getter hostil nao derruba o nucleo do veiculo',()=>{
+  const hostil=(base,campo)=>Object.defineProperty({...base},campo,
+    {get(){throw new Error('boom');}});
+  assert.deepEqual(criarVeiculo(hostil(DIM,'x')).pos,{x:0,y:0,z:0});
+  assert.equal(criarVeiculo(hostil(DIM,'desconhecido')).config.velMax,28);
+  assert.equal(criarVeiculo(hostil(DIM,'velMax')).config.velMax,28);
+  const v=criarVeiculo({...DIM});entrar(v);
+  assert.equal(passoVeiculo(v,hostil({},'acelerar'),0.016,()=>0).ok,true);
+  assert.equal(passoVeiculo(hostil({ocupado:true,
+    config:v.config,heading:0,velocidade:0,esterco:0},'pos'),
+    {},0.016,()=>0).motivo,
+    'estado-invalido');
+  assert.equal(podeEntrar(hostil({ocupado:false},'pos'),[0,0,0]),false);
+  assert.deepEqual(cameraChase(v,8.5,3.2,hostil({},'dt')).pos,
+    cameraChase(v,8.5,3.2,{}).pos);
+  assert.equal(cameraChase(hostil({
+    pos:{x:0,y:0,z:0},heading:0,esterco:0},'velocidade'))
+    .pos.every(Number.isFinite),true);
+  assert.deepEqual(resolverContatoVeiculo({a:1},hostil({},'a')),
+    {permitido:true,bloqueios:[],penetracaoAntes:1,penetracaoDepois:0});
+  assert.deepEqual(entrar(null),{ok:false,motivo:'sem-veiculo'});
+  assert.deepEqual(sair(null),{ok:false,motivo:'sem-veiculo',posicao:null});
+  assert.deepEqual(pontoSaidaVeiculo(null),[0,0,0]);
+  resetVeiculo(null,[0,0,0,0]); // sem veiculo: no-op, nao lanca
+  let leituras=0;
+  const mutante={ocupado:true,config:v.config,heading:0,velocidade:5,
+    esterco:0,get pos(){leituras++;
+      return leituras===1?{x:0,y:0,z:0}:{x:1e308,y:0,z:0};}};
+  assert.equal(passoVeiculo(mutante,{acelerar:true},0.016,()=>0).ok,true);
+  assert.equal(leituras,1,'pos lida uma vez');
+  const congelado=Object.freeze({...criarVeiculo({...DIM}),ocupado:true});
+  assert.equal(passoVeiculo(congelado,{acelerar:true},0.016,()=>0).ok,true);
+});
+// Spawn do dado na criacao do adaptador: o resumo era lido cru —
+// loaded 'false' coagido ligava o spawn, position ausente/curta/
+// absurda e getter hostil lancavam (ou spawn com undefined no
+// snapshot) em vez de cair na projecao declarada da rota chile.
+// So loaded===true + spawnVeiculoDoDado (SSOT do produtor) vale;
+// mutante e lido uma vez e o fotografado e o spawn usado.
+{
+  globalThis.addEventListener=()=>{};
+  const {createDrivableVehicle}=await import('../src/veiculoDirigivel.js');
+  const montar=roadNetwork=>createDrivableVehicle({add(){},remove(){}},{
+    config:{spawn:[0,0,0],obstacles:[]},
+    simulation:{routes:[{id:'chile',project:()=>({s:0}),
+      at:()=>({p:[10,0,20],direction:[0,0,1]})}],cars:[],pedestrians:[],
+      definirVeiculoJogador(){}},
+    player:{feet:[11,0,20],velocityY:0,supported:()=>true,syncCamera(){},
+      physics:{body:{setTranslation(){},setNextKinematicTranslation(){}}}},
+    camera:{position:{set(){}},lookAt(){}},controls:{unlock(){}},
+    dimensions:[2,1.5,5],sampleGround:()=>0,podeInteragir:()=>true,
+    roadNetwork});
+  const spawnValido={position:[100,0,100],heading:0,edge_id:'e1',lane_id:'l1'};
+  const bom=montar({resumo:{loaded:true,vehicleSpawn:spawnValido}});
+  assert.deepEqual(bom.snapshot().spawn,[100,0,100,0],'spawn do dado exato');
+  assert.equal(bom.snapshot().spawnSource,'road-network');
+  assert.equal(bom.snapshot().spawnEdge,'e1');
+  bom.dispose();
+  for(const [nome,rn] of [
+    ['loaded coagido',{resumo:{loaded:'false',vehicleSpawn:spawnValido}}],
+    ['sem position',{resumo:{loaded:true,vehicleSpawn:{heading:0}}}],
+    ['position curta',{resumo:{loaded:true,
+      vehicleSpawn:{position:[100],heading:0}}}],
+    ['heading NaN',{resumo:{loaded:true,
+      vehicleSpawn:{position:[100,0,100],heading:NaN}}}],
+    ['position absurda',{resumo:{loaded:true,
+      vehicleSpawn:{position:[60000,0,0],heading:0}}}],
+    ['y acima do teto',{resumo:{loaded:true,
+      vehicleSpawn:{position:[100,6000,100],heading:0}}}],
+    ['edge Symbol',{resumo:{loaded:true,
+      vehicleSpawn:{...spawnValido,edge_id:Symbol('e')}}}],
+    ['resumo hostil',{get resumo(){throw new Error('boom');}}],
+    ['position hostil',{resumo:{loaded:true,vehicleSpawn:{
+      get position(){throw new Error('boom');},heading:0}}}],
+  ]){
+    const v=montar(rn);
+    assert.deepEqual(v.snapshot().spawn,[10,0,20,0],
+      nome+' cai na projecao declarada');
+    assert.equal(v.snapshot().spawnSource,'projecao-rota-chile',nome);
+    assert.equal(v.snapshot().spawnEdge,null,nome);
+    v.dispose();
+  }
+  let leituras=0;
+  const posMutante=[100,0,100];
+  Object.defineProperty(posMutante,'0',{get(){leituras++;
+    return leituras===1?100:99999;}});
+  const mutante=montar({resumo:{loaded:true,
+    vehicleSpawn:{position:posMutante,heading:0,edge_id:'e1',lane_id:'l1'}}});
+  assert.equal(leituras,1,'position do spawn lida uma vez');
+  assert.deepEqual(mutante.snapshot().spawn,[100,0,100,0],
+    'mutante publica o fotografado');
+  mutante.dispose();
+  n++;console.log('ok',n,'spawn do dado malformado cai na projecao, sem lancar');
+}
+// Sampler que devolve altura quebrada (NaN/absurda/texto) em vez de
+// lancar/null: so o null era tratado e o spawn derrubava a criacao
+// no criarVeiculo, em vez de cair no Y declarado do dado/rota —
+// mesma semantica do sampler que lanca, na regua unica amostrarChao.
+{
+  globalThis.addEventListener=()=>{};
+  const {createDrivableVehicle}=await import('../src/veiculoDirigivel.js');
+  const montar=(sampleGround,roadNetwork=null)=>createDrivableVehicle(
+    {add(){},remove(){}},{
+    config:{spawn:[0,7,0],obstacles:[]},
+    simulation:{routes:[{id:'chile',project:()=>({s:0}),
+      at:()=>({p:[0,7,0],direction:[0,0,1]})}],cars:[],pedestrians:[],
+      definirVeiculoJogador(){}},
+    player:{feet:[1,7,0],velocityY:0,supported:()=>true,syncCamera(){},
+      physics:{body:{setTranslation(){},setNextKinematicTranslation(){}}}},
+    camera:{position:{set(){}},lookAt(){}},controls:{unlock(){}},dimensions:[2,1.5,5],sampleGround,roadNetwork,podeInteragir:()=>true});
+  for(const [nome,sg] of [['NaN',()=>NaN],['absurda',()=>1e308],
+      ['texto',()=>'3'],['infinita',()=>Infinity]]){
+    const v=montar(sg);
+    assert.deepEqual(v.snapshot().spawn,[0,7,0,0],
+      nome+' cai no Y da rota');
+    v.dispose();
+  }
+  const rn={resumo:{loaded:true,vehicleSpawn:
+    {position:[10,9,10],heading:0,edge_id:'e',lane_id:'l'}}};
+  const dado=montar(()=>NaN,rn);
+  assert.deepEqual(dado.snapshot().spawn,[10,9,10,0],
+    'dado com sampler quebrado cai no Y do dado');
+  dado.dispose();
+  const sao=montar(()=>3);
+  assert.deepEqual(sao.snapshot().spawn,[0,3,0,0],
+    'amostra sa segue mandando no Y do spawn');
+  sao.dispose();
+  n++;console.log('ok',n,'sampler com retorno quebrado nao derruba o spawn');
 }
 console.log(`${n}/${n} verdes (guardas V3-V5/V7/V8)`);

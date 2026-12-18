@@ -219,5 +219,42 @@ check('mesh nula/meshes não-array reprovam sem lançar',
     erroDup?.message);
 }
 
+{
+  // Getter hostil/mutante: schema/meshes/id/quad que lançam derrubavam
+  // o validador com o erro cru; quad mutante validava y=0 e entregava
+  // y=999 ao colisor. Fotografia única: ilegível reprova nomeado,
+  // mutante lido 1x com o validado aplicado, são ao lado preservado.
+  const hostil = (obj, chave) => Object.defineProperty(obj, chave,
+    {get() { throw new Error('boom'); }});
+  const casos = [
+    hostil({meshes: structuredClone(sintetico.meshes)}, 'schema'),
+    hostil({schema: sintetico.schema}, 'meshes'),
+    {schema: sintetico.schema, meshes: [hostil(
+      {role: 'walkable', collision: 'ground',
+       quad: sintetico.meshes[1].quad}, 'id')]},
+    {schema: sintetico.schema, meshes: [hostil(
+      {id: 'a', role: 'walkable', collision: 'ground'}, 'quad')]},
+  ];
+  const rev = Proxy.revocable(structuredClone(sintetico.meshes), {});
+  rev.revoke();
+  casos.push({schema: sintetico.schema, meshes: rev.proxy});
+  check('getter hostil/revogado reprova nomeado sem lançar',
+    casos.every((d) => { try { return !validarCurbAuthoring(d).ok; }
+      catch { return false; } }));
+  let leituras = 0;
+  const quadMutante = sintetico.meshes[1].quad.map((p) => [...p]);
+  Object.defineProperty(quadMutante[0], '1',
+    {get() { leituras++; return leituras <= 1 ? .15 : 999; }});
+  const aplicado = aplicarCurbCollision({surfaces: []},
+    {...sintetico, meshes: [{...sintetico.meshes[1], quad: quadMutante}]});
+  check('quad mutante lido 1x, aplicado é o validado',
+    leituras === 1 && aplicado.ground[0].positions[1] === .15,
+    `leituras=${leituras} y=${aplicado.ground[0].positions[1]}`);
+  const cfgHostil = {surfaces: [{id: 'terrain'}]};
+  hostil(cfgHostil, 'desconhecida');
+  check('config com getter hostil não derruba aplicar',
+    aplicarCurbCollision(cfgHostil, sintetico).config.surfaces.length === 3);
+}
+
 console.log(`${ok}/${ok + fail} testes`);
 process.exit(fail ? 1 : 0);

@@ -44,7 +44,7 @@ import {
   PESADOS, VERMELHOS_CONHECIDOS, BLOQUEADOS_DADO, MARCADOR_PULADO,
   categorizar, selecionarTestes, montarRelatorio, declaracoesOrfas,
   analisarArgsAgregador, planoEtapasCheckAll, enoentDeclaradoNaLinha,
-  ehTesteAgregador,
+  ehTesteAgregador, ARGS_ETAPA_PYTHON, vereditoEtapaPython,
 } from './run-tests-core.mjs';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
@@ -160,8 +160,15 @@ export function executar(comando, args, { cwd, timeoutS, gracaMorteMs = 5000 }) 
     const arquivosDeclarados = [...BLOQUEADOS_DADO.values()].map((d) => d.arquivoAusente);
     const trechosObrigatorios = [...VERMELHOS_CONHECIDOS.values()]
       .map((d) => d.trechoObrigatorio).filter(Boolean);
-    const tetos = { pulado: 5, vermelho: 5, trecho: 5, enoentDeclarado: 5, enoent: 20 };
-    const contagens = { pulado: 0, vermelho: 0, trecho: 0, enoentDeclarado: 0, enoent: 0 };
+    // O trechoPuladoDado (skip sem BOAS-PULADO, ex.: 'rede inteira
+    // pulada') era a forma de declaração sem balde: emitido no início
+    // e seguido de log gigante, caía no truncamento e o exit 0 virava
+    // "verde" provado (sonda 18/12: controle pulado-dado, com log
+    // gigante verde). Balde próprio, mesma régua includes do categorizar.
+    const trechosPulados = [...VERMELHOS_CONHECIDOS.values()]
+      .map((d) => d.trechoPuladoDado).filter(Boolean);
+    const tetos = { pulado: 5, vermelho: 5, trecho: 5, trechoPulado: 5, enoentDeclarado: 5, enoent: 20 };
+    const contagens = { pulado: 0, vermelho: 0, trecho: 0, trechoPulado: 0, enoentDeclarado: 0, enoent: 0 };
     const guardar = (tipo, linha) => {
       if (contagens[tipo] < tetos[tipo]) { contagens[tipo]++; declaracoes.push(linha); }
     };
@@ -172,11 +179,20 @@ export function executar(comando, args, { cwd, timeoutS, gracaMorteMs = 5000 }) 
     // "verde" provado (sonda 18/12). Idem marcador de vermelho
     // conhecido fora do formato e ENOENT de 'official_surfaces.json.bak'
     // enchendo os baldes e derrubando a declaração real p/ falha.
-    const marcadoresVermelho = [...VERMELHOS_CONHECIDOS.values()].map((d) => d.marcador);
+    // Marcador abaixo do msMinimo não é a assinatura: guardá-lo enchia
+    // o balde e o marcador real caía no truncamento (sonda 18/12:
+    // 5× ms=1 + ms=25000 + log gigante -> falha, não vermelho
+    // conhecido). Coleta com a mesma régua da assinaturaConfere.
+    const declaracoesVermelho = [...VERMELHOS_CONHECIDOS.values()];
+    const marcadorVermelhoValido = (linha) => declaracoesVermelho.some((d) => {
+      const m = d.marcador.exec(linha);
+      return m && Number(m[1]) >= d.msMinimo;
+    });
     const analisarLinha = (linha) => {
       if (MARCADOR_PULADO.test(linha)) guardar('pulado', linha);
-      else if (marcadoresVermelho.some((m) => m.test(linha))) guardar('vermelho', linha);
+      else if (marcadorVermelhoValido(linha)) guardar('vermelho', linha);
       else if (trechosObrigatorios.some((t) => linha.includes(t))) guardar('trecho', linha);
+      else if (trechosPulados.some((t) => linha.includes(t))) guardar('trechoPulado', linha);
       else if (arquivosDeclarados.some((a) => enoentDeclaradoNaLinha(linha, a))) {
         guardar('enoentDeclarado', linha);
       } else if (linha.includes('ENOENT')) guardar('enoent', linha);
@@ -448,18 +464,24 @@ async function rodarTestesJs(opcoes, rotuloEtapa = null) {
 
 async function rodarEtapaPython(opcoes) {
   console.log('');
-  console.log('Etapa Python: python -m unittest discover -s tests -p "test_*.py" (cwd = raiz do repo)');
-  const args = ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_*.py'];
+  console.log('Etapa Python: python -P -m unittest discover -s tests -p "test_*.py" (cwd = raiz do repo)');
+  const args = [...ARGS_ETAPA_PYTHON];
   // python3 na VM/Linux; python no PC/Windows. Só cai para o segundo se o
   // primeiro nem existir (ENOENT), nunca para esconder falha de teste.
   let resultado = await executar('python3', args, { cwd: raizRepo, timeoutS: opcoes.timeoutPythonS });
   if (resultado.erroSpawn?.code === 'ENOENT') {
     resultado = await executar('python', args, { cwd: raizRepo, timeoutS: opcoes.timeoutPythonS });
   }
-  const ok = !resultado.timeout && !resultado.erroSpawn && resultado.codigo === 0;
+  // Exit 0 mudo/Ran 0/todos pulados não aprova (vereditoEtapaPython,
+  // mesma régua do "vazio" JS): a etapa só é verde com o sumário real
+  // do unittest provando que teste rodou.
+  const veredito = vereditoEtapaPython(resultado);
+  const ok = veredito.ok;
   console.log(
     `[${ok ? 'ok      ' : resultado.timeout ? 'TIMEOUT ' : 'FALHA   '}] testes Python — ${formatarDuracao(resultado.ms)}` +
-      (ok ? '' : ` (exit ${resultado.codigo ?? '—'}${resultado.erroSpawn ? `, ${resultado.erroSpawn.message}` : ''})`),
+      (ok
+        ? ` (${veredito.rodados} teste(s)${veredito.pulados ? `, ${veredito.pulados} pulado(s) declarado(s)` : ''})`
+        : ` (${veredito.motivo})`),
   );
   if (resultado.saida.trim()) console.log(raboDaSaida(resultado.saida, ok ? 5 : 40));
   return { nome: 'Python (unittest)', ok, ms: resultado.ms };

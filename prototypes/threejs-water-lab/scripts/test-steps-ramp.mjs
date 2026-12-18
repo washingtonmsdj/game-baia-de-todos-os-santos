@@ -1,5 +1,6 @@
 import assert from 'node:assert';
-import { stepsToRamp, collisionSurfaces } from '../src/stepsRamp.js';
+import { stepsToRamp, collisionSurfaces, STEPS_ROLES }
+  from '../src/stepsRamp.js';
 
 // Escada sintética: pisos horizontais + espelhos verticais, largura 2 m.
 function staircase(steps, rise, run, width = 2) {
@@ -116,6 +117,76 @@ check('triângulo inválido não envenena a rampa nem finge subível', () => {
   const ingreme = staircase(8, 0.25, 0.20);
   assert.equal(stepsToRamp(ingreme, { maxSlopeDeg: Infinity }).report.climbable, false);
   assert.equal(stepsToRamp(ingreme, { maxSlopeDeg: NaN }).report.climbable, false);
+});
+
+check('fronteira hostil/mutante degrada sem derrubar a escada sã', () => {
+  const base = staircase(4, 0.18, 0.28);
+  const limpa = stepsToRamp(base);
+  // Opções null/hostis valem o padrão declarado; mutante lido 1×.
+  assert.equal(stepsToRamp(base, null).report.climbable, true);
+  assert.equal(stepsToRamp(base,
+    { get maxSlopeDeg() { throw new Error('boom'); } }).report.climbable,
+    true);
+  let leituras = 0;
+  const mutante = stepsToRamp(base, {
+    get maxSlopeDeg() { return ++leituras === 1 ? 45 : 0; },
+  });
+  assert.equal(leituras, 1);
+  assert.equal(mutante.report.climbable, true);
+  // positions/indices hostis: sem rampa fingida, sem lançar.
+  const semPos = stepsToRamp({ id: 'x', role: 'steps',
+    get positions() { throw new Error('boom'); }, indices: base.indices });
+  assert.equal(semPos.mesh, null);
+  assert.equal(semPos.report.climbable, false);
+  assert.equal(semPos.report.id, 'x');
+  // positions mutante: a fotografia validada é a usada.
+  let leiturasPos = 0;
+  const posMutante = stepsToRamp({ ...base,
+    get positions() {
+      return ++leiturasPos === 1
+        ? base.positions
+        : base.positions.map(() => 999);
+    } });
+  assert.equal(leiturasPos, 1);
+  assert.deepEqual(posMutante.mesh.positions, limpa.mesh.positions);
+  // Typed arrays seguem válidos (mesma régua do dado real).
+  const tipada = stepsToRamp({ ...base,
+    positions: new Float32Array(base.positions),
+    indices: new Uint32Array(base.indices) });
+  assert.equal(tipada.report.rampTriangles, limpa.report.rampTriangles);
+  // surfaces string não inventa superfície por caractere; elemento
+  // hostil vale ausente e a escada sã ao lado segue virando rampa.
+  assert.deepEqual(collisionSurfaces('abc'), { surfaces: [], reports: [] });
+  const lista = [{ get role() { throw new Error('boom'); } }, base];
+  Object.defineProperty(lista, '2',
+    { get() { throw new Error('boom'); } });
+  lista.length = 3;
+  const mista = collisionSurfaces(lista);
+  assert.equal(mista.surfaces.length, 1);
+  assert.equal(mista.surfaces.at(-1).role, 'steps-ramp');
+  assert.equal(mista.reports.length, 2);
+  assert.equal(mista.reports[0].error, 'role-ilegivel');
+  assert.equal(mista.reports[0].climbable, false);
+  assert.doesNotThrow(() => JSON.stringify(mista));
+  const { proxy, revoke } = Proxy.revocable([base], {});
+  revoke();
+  assert.deepEqual(collisionSurfaces(proxy), { surfaces: [], reports: [] });
+});
+
+check('vocabulário de escada congelado não inverte a conversão', () => {
+  // Set mutável exportado: apagar 'steps' e somar 'terrain' fazia a
+  // escada passar crua e o terreno virar rampa p/ todo consumidor.
+  assert.ok(Object.isFrozen(STEPS_ROLES));
+  assert.deepEqual([...STEPS_ROLES], ['steps', 'escada', 'stairs']);
+  assert.throws(() => STEPS_ROLES.push('terrain'), TypeError);
+  assert.throws(() => { STEPS_ROLES[0] = 'terrain'; }, TypeError);
+  const terreno = { role: 'terrain',
+    positions: [0, 0, 0, 1, 0, 0, 1, 0, 1], indices: [0, 1, 2] };
+  const { surfaces, reports } = collisionSurfaces(
+    [terreno, staircase(5, 0.17, 0.3)]);
+  assert.equal(surfaces[0], terreno); // terreno segue intacto
+  assert.equal(surfaces[1].role, 'steps-ramp'); // escada segue rampa
+  assert.equal(reports.length, 1);
 });
 
 console.log(`${passed} verdes`);

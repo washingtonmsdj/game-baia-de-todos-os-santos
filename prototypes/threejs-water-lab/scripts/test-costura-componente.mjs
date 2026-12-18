@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import {aplicarOverlayCostura,carregarGrafoPedonalReal,componentesPedonais,
   prepararFontePedonal,escolherParesReais}
   from '../src/simulation/pedestrianSource.js';
-import {GrafoNPC} from '../src/simulation/npcGrafo.js';
+import {GrafoNPC,posicaoValida} from '../src/simulation/npcGrafo.js';
 
 const no=(id,x)=>({id,position:[x,66,0],kind:'sidewalk'});
 const grafo={schema:'boas/pedestrian-runtime-v1',coordinate_space:'X,Z,-Y',approved:false,nodes:[no('a',0),no('b',10),no('c',70),no('d',80)],
@@ -29,7 +29,7 @@ r=aplicarOverlayCostura(grafo,{...overlay,edges:[{...overlay.edges[0],to:'zzz'}]
 assert.equal(r.resumo.aplicada,false);
 
 // 4. loader busca overlay ao lado do grafo e declara no resumo
-const fetchFn=async url=>({ok:true,json:async()=>url.includes('overlay')?overlay:grafo});
+const fetchFn=async url=>({ok:true,text:async()=>JSON.stringify(url.includes('overlay')?overlay:grafo)});
 const carregado=await carregarGrafoPedonalReal(fetchFn);
 assert.equal(carregado.resumo.costura.aplicada,true);
 assert.equal(carregado.doc.edges.length,3);
@@ -37,7 +37,7 @@ assert.equal(componentesPedonais(carregado.doc).length,1);
 
 // 5. sem overlay (404), grafo entra como exportado, motivo declarado
 const semOverlay=await carregarGrafoPedonalReal(async url=>
-  url.includes('overlay')?{ok:false,status:404}:{ok:true,json:async()=>grafo});
+  url.includes('overlay')?{ok:false,status:404}:{ok:true,text:async()=>JSON.stringify(grafo)});
 assert.equal(semOverlay.resumo.costura.aplicada,false);
 assert.equal(semOverlay.doc.edges.length,2);
 
@@ -212,4 +212,43 @@ assert.deepEqual(componentesPedonais({nodes:[{id:2},{id:1},{id:'a'}],
   edges:[]}),[['a']]);
 assert.deepEqual(componentesPedonais({nodes:[{id:'a'},{id:'a'},{id:'b'}],
   edges:[{from:'a',to:'b',kind:'sidewalk'}]}),[['b']]);
-console.log('16/16');
+// 17. getter hostil nas opcoes derrubava a decisao inteira com o erro
+// cru; ilegivel vale o padrao declarado, sao ao lado segue valendo e
+// mutante e lido 1x.
+const configHostil={crossing:{points:[[0,0,0],[10,0,0]]}};
+for(const chave of ['real','quantidade','minComponente','minCostM']){
+  const f=prepararFontePedonal({config:configHostil,quantidade:4,
+    get [chave](){throw new Error('boom');}});
+  assert.equal(f.fonte,'slice-urbano',chave);
+  assert.equal(f.pares.length,chave==='quantidade'?6:4,chave);}
+assert.throws(()=>prepararFontePedonal(
+  {get config(){throw new Error('boom');},quantidade:4}),
+  /config\.crossing\.points inválido/);
+const revogado=Proxy.revocable({config:configHostil},{});revogado.revoke();
+assert.throws(()=>prepararFontePedonal(revogado.proxy),
+  /config\.crossing\.points inválido/);
+let leiturasQ=0;
+const mutanteQ=prepararFontePedonal({config:configHostil,
+  get quantidade(){return ++leiturasQ===1?2:99;}});
+assert.equal(mutanteQ.pares.length,2);assert.equal(leiturasQ,1);
+// 18. getter hostil/revogado na posicao e no grafo derrubava a regua
+// SSOT com o erro cru; ilegivel vale invalido/ausente, vizinho sao
+// segue ligando e mutante e lido 1x.
+const hostil=(obj,campo)=>Object.defineProperty(obj,campo,
+  {get(){throw new Error('boom');}});
+assert.equal(posicaoValida(hostil([0,0,0],'0')),false);
+assert.equal(posicaoValida([0,0,0]),true);
+assert.equal(posicaoValida([1e308,0,0]),false);
+const revPos=Proxy.revocable([0,0,0],{});revPos.revoke();
+assert.equal(posicaoValida(revPos.proxy),false);
+let leiturasPos=0;const posMut=[0,0,0];
+Object.defineProperty(posMut,'0',{get:()=>++leiturasPos===1?0:1e308});
+assert.equal(posicaoValida(posMut),true);assert.equal(leiturasPos,1);
+assert.deepEqual(componentesPedonais({nodes:[{id:'a'},{id:'b'},hostil({},'id')],
+  edges:[{from:'a',to:'b',kind:'sidewalk'},
+    hostil({to:'b',kind:'sidewalk'},'from'),
+    hostil({from:'a',to:'b',kind:'sidewalk'},'access')]}),[['a','b']]);
+assert.deepEqual(componentesPedonais(hostil({edges:[]},'nodes')),[]);
+const revGrafo=Proxy.revocable({},{});revGrafo.revoke();
+assert.deepEqual(componentesPedonais(revGrafo.proxy),[]);
+console.log('18/18');

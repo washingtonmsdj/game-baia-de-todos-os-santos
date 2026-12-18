@@ -2,7 +2,7 @@
 import assert from 'node:assert';
 import {criarEstadoObjetivo,avancarObjetivo,criarObjetivoTutorial,
   lerRecorde,gravarRecorde,
-  RECORDE_KEY,RECORDE_CURTA_KEY} from '../src/objetivoTutorial.js';
+  RECORDE_KEY,RECORDE_CURTA_KEY,RESUMO_KEY} from '../src/objetivoTutorial.js';
 import {montarSaveMissao,validarSaveMissao} from '../src/saveMissao.js';
 let n=0;const ok=(c,m)=>{assert(c,m);n++;console.log('ok',m);};
 const corredor={marcos:[
@@ -72,6 +72,47 @@ ok(lerRecorde(storage,'false')===null&&lerRecorde(storage,1)===null,
   ok(gravarRecorde(storage,{pontos:935,duracaoMs:1000,completa:true})===true
     &&lerRecorde(storage,true).pontos===935,
     'gravarRecorde valido segue gravando');
+  // Escrita conferida por releitura (mesma regua do save):
+  // setItem que engole sem lancar, grava outra coisa ou storage
+  // sem getItem nao declara recorde gravado com o velho no disco.
+  const velho=JSON.stringify({pontos:100,duracaoMs:5000,completa:true});
+  let disco=velho;
+  ok(gravarRecorde({getItem:()=>disco,setItem:()=>{}},
+      {pontos:935,duracaoMs:1000,completa:true})===false
+    &&gravarRecorde({getItem:()=>disco,
+        setItem:()=>{disco=velho;}},
+      {pontos:935,duracaoMs:1000,completa:true})===false
+    &&gravarRecorde({setItem:()=>{}},
+      {pontos:935,duracaoMs:1000,completa:true})===false
+    &&disco===velho,
+    'recorde nao gravado de verdade nao declara sucesso');
+  // O painel nao pode anunciar o que gravarRecorde nao provou:
+  // storage que engole so a chave do recorde (resumo grava)
+  // anunciava novoRecorde no snapshot/resumo com o disco sem
+  // recorde nenhum, e o fantasma em memoria bloqueava a sessao.
+  const concluirCurta=(storage)=>{
+    const painel=criarObjetivoTutorial(null,{corredor,storage});
+    let t2=0,s2;
+    for(const [x,h] of [[0,0],[0,1],[20,1],[30,1],[0,1]])
+      s2=painel.update({jogador:[x,0,0],headingRad:h,agoraMs:t2+=100,
+        trafego:true,sinalPedestre:true});
+    return s2;};
+  const memEngole=new Map();
+  const engoleRecorde={getItem:k=>memEngole.get(k)??null,
+    setItem:(k,v)=>{if(k!==RECORDE_CURTA_KEY)memEngole.set(k,v);}};
+  const sEngole=concluirCurta(engoleRecorde);
+  ok(sEngole.concluido&&sEngole.missao.novoRecorde===false
+    &&sEngole.missao.recorde===null
+    &&lerRecorde(engoleRecorde,false)===null
+    &&JSON.parse(memEngole.get(RESUMO_KEY)).novoRecorde===false,
+    'recorde engolido pelo storage nao e anunciado nem vira fantasma');
+  const memSao=new Map();
+  const sSao=concluirCurta({getItem:k=>memSao.get(k)??null,
+    setItem:(k,v)=>memSao.set(k,v)});
+  ok(sSao.missao.novoRecorde===true
+    &&sSao.missao.recorde.pontos===310
+    &&JSON.parse(memSao.get(RESUMO_KEY)).novoRecorde===true,
+    'recorde gravado de verdade segue anunciado');
 }
 {
   const trocado=new Map([[RECORDE_KEY,
@@ -102,6 +143,36 @@ ok(lerRecorde(storage,'false')===null&&lerRecorde(storage,1)===null,
     'save com esse checkpoint valida');
   const ruim={getItem:()=>JSON.stringify({pontos:1e12,duracaoMs:-5})};
   ok(lerRecorde(ruim)===null,'recorde absurdo descartado');
+  // Chave duplicada no storage nao lava o recorde (parser estrito):
+  // a ultima pontos vencia e fabricava 9999.
+  const dup={getItem:()=>'{"pontos":10,"pontos":9999,"duracaoMs":1000,"completa":true}'};
+  ok(lerRecorde(dup,true)===null,'recorde com pontos duplicado e descartado');
+  // Pontos do produtor sao inteiros com maximo por modo (completa
+  // 1035, curta 310): fracionario ou acima do maximo passava no
+  // teto generico e nenhum recorde real jamais o batia.
+  const stRec=(chave,v)=>({getItem:k=>k===chave?JSON.stringify(v):null});
+  ok(lerRecorde(stRec(RECORDE_KEY,{pontos:935.5,duracaoMs:1000,
+      completa:true}),true)===null
+    &&lerRecorde(stRec(RECORDE_KEY,{pontos:1036,duracaoMs:1000,
+      completa:true}),true)===null
+    &&lerRecorde(stRec(RECORDE_CURTA_KEY,{pontos:310.5,duracaoMs:1000,
+      completa:false}),false)===null
+    &&lerRecorde(stRec(RECORDE_CURTA_KEY,{pontos:311,duracaoMs:1000,
+      completa:false}),false)===null,
+    'recorde fracionario/acima do maximo do modo e descartado');
+  ok(lerRecorde(stRec(RECORDE_KEY,{pontos:1035,duracaoMs:1000,
+      completa:true}),true).pontos===1035
+    &&lerRecorde(stRec(RECORDE_CURTA_KEY,{pontos:310,duracaoMs:1000,
+      completa:false}),false).pontos===310,
+    'maximo real de cada modo segue valendo exato');
+  let gravado=null;
+  ok(gravarRecorde({setItem:(k,v)=>{gravado=v;}},
+      {pontos:99999,duracaoMs:1000,completa:false})===false
+    &&gravado===null
+    &&gravarRecorde(storage,{pontos:310,duracaoMs:1000,
+      completa:false})===true
+    &&lerRecorde(storage,false).pontos===310,
+    'gravarRecorde nao grava acima do maximo do modo');
 }
 // Checkpoint fora da regua do save (y finito absurdo, y acima do
 // teto, XZ alem de 5 km) nascia assim mesmo e o autosave voltava
@@ -164,5 +235,232 @@ ok(lerRecorde(storage,'false')===null&&lerRecorde(storage,1)===null,
     duracaoMs:60000,distanciaPercorridaM:123,sinal:null},1000);
   ok(s3.duracaoMs===60000&&s3.distanciaPercorridaM===123
     &&s3.missao.eventos.batidas===2,'valores validos do restore intactos');
+}
+// Save direto com getter hostil derrubava restaurar/pontosDoSave, e
+// checkpoint.posicao mutante validava [0,0,0] e restaurava
+// [9999,0,0] no spread (fora da regua: autosave seguinte null).
+// Fotografia campo a campo, uma unica vez: ilegivel vale ausente,
+// o validado e o restaurado, campo sao ao lado segue valendo.
+{
+  const painel=criarObjetivoTutorial(null,{corredor,rota,storage:null});
+  const boom=()=>{throw new Error('boom');};
+  ok(painel.pontosDoSave({get concluidas(){boom();}})===null
+    &&painel.restaurar({get concluidas(){boom();}})===null,
+    'concluidas hostil nao derruba pontosDoSave/restaurar');
+  const s2=painel.restaurar({concluidas:['olhar'],
+    get eventos(){boom();},get checkpoint(){boom();},
+    get duracaoMs(){boom();}},1000);
+  ok(s2.concluidas.includes('olhar')&&s2.missao.eventos.batidas===0
+    &&s2.missao.checkpoint===null&&s2.duracaoMs===0,
+    'eventos/checkpoint/duracao hostis valem ausentes no restore');
+  let leituras=0;
+  const s3=painel.restaurar({concluidas:['olhar'],
+    checkpoint:{etapaId:'juncao',
+      get posicao(){leituras++;return leituras===1?[0,0,0]:[9999,0,0];}}},
+    1000);
+  ok(leituras===1&&s3.missao.checkpoint.posicao[0]===0,
+    'checkpoint mutante lido 1x, restaurado e o validado');
+  ok(montarSaveMissao({concluidas:['olhar'],posicao:[0,0,0],
+    checkpoint:s3.missao.checkpoint})!==null,
+    'autosave apos restore mutante valida');
+  ok(painel.restaurar({concluidas:['olhar']},Symbol('agora'))
+    .etapa.id==='juncao','relogio invalido do restore nao lanca');
+  const s4=painel.restaurar({concluidas:['olhar'],
+    eventos:{batidas:1,quedas:0,vermelhos:0},duracaoMs:60000,
+    checkpoint:{etapaId:'juncao',posicao:[0,0,0]}},100000);
+  ok(s4.duracaoMs===60000&&s4.missao.eventos.batidas===1
+    &&s4.missao.checkpoint.posicao[0]===0,
+    'save valido segue restaurando exato');
+}
+// Fronteira crua restante do objetivo: recorde mutante validava
+// 935 e gravava 999999 por cima do bom (ilegivel na leitura),
+// campo desconhecido hostil derrubava a gravacao, getter hostil
+// em eventos derrubava o update da completa e ruaAtual hostil do
+// corredor derrubava update/restaurar. Fotografia campo a campo,
+// uma unica vez: o validado e o gravado/usado, ilegivel vale
+// ausente e o sao ao lado segue valendo.
+{
+  let leituras=0;
+  const mutante={duracaoMs:1000,completa:true,
+    get pontos(){leituras++;return leituras===1?935:999999;}};
+  ok(gravarRecorde(storage,mutante)===true&&leituras===1
+    &&lerRecorde(storage,true).pontos===935,
+    'recorde mutante lido 1x, gravado e o validado');
+  const circular={pontos:935,duracaoMs:1000,completa:true,
+    distanciaPercorridaM:123,extraConcluida:false};
+  circular.eu=circular;
+  ok(gravarRecorde(storage,{...circular,
+      get extra(){throw new Error('boom');}})===true
+    &&lerRecorde(storage,true).pontos===935
+    &&lerRecorde(storage,true).distanciaPercorridaM===123,
+    'campo desconhecido hostil nao derruba nem viaja no recorde');
+  ok(gravarRecorde(storage,{pontos:935,duracaoMs:1000,
+      completa:null})===false
+    &&lerRecorde(storage,true).pontos===935,
+    'completa null explicito segue sem gravar');
+  const est=criarEstadoObjetivo(corredor,rota);
+  const s2=avancarObjetivo(est,{jogador:[0,0,0],headingRad:0,
+    agoraMs:100,eventos:{get batidas(){throw new Error('boom');},
+      quedas:2}});
+  ok(s2.etapa.id==='olhar'&&s2.missao.eventos.batidas===0,
+    'eventos hostil nao derruba o update da completa');
+  const corredorHostil={...corredor,
+    get ruaAtual(){throw new Error('boom');}};
+  const painel=criarObjetivoTutorial(null,
+    {corredor:corredorHostil,rota,storage:null});
+  ok(painel.update({jogador:[0,0,0],headingRad:0,agoraMs:100})
+      .ruaAtual===null
+    &&painel.restaurar({concluidas:['olhar']},1000).ruaAtual===null,
+    'ruaAtual hostil vale ausente no update/restaurar');
+  const painelSao=criarObjetivoTutorial(null,
+    {corredor:{...corredor,ruaAtual:{nome:'Rua Chile'}},rota,
+     storage:null});
+  ok(painelSao.update({jogador:[0,0,0],headingRad:0,agoraMs:100})
+      .ruaAtual.nome==='Rua Chile',
+    'ruaAtual sa segue publicada exata');
+}
+// Coerencia de modo no restore/pontosDoSave diretos (sem passar
+// por validarSaveMissao): completa ja na descida com sinal
+// vermelho sem o evento escapava da penalidade de -20, e retorno
+// do tutorial curto com batidas penalizava missao sem conflito.
+// Incoerente vale incompativel (null) sem mutar o painel; formas
+// legitimas (vermelho com evento na completa, vermelho sem
+// evento na curta) seguem exatas.
+{
+  const painel=criarObjetivoTutorial(null,{corredor,rota,storage:null});
+  const base={concluidas:['olhar','juncao','sinal'],duracaoMs:60000};
+  const semEvento={...base,sinal:'vermelho',
+    eventos:{batidas:0,quedas:0,vermelhos:0}};
+  ok(painel.pontosDoSave(semEvento)===null
+    &&painel.restaurar(semEvento,100000)===null
+    &&painel.snapshot().etapa.id==='olhar',
+    'descida vermelha sem evento nao restaura nem pontua');
+  const comEvento={...base,sinal:'vermelho',
+    eventos:{batidas:0,quedas:0,vermelhos:1}};
+  ok(painel.pontosDoSave(comEvento)===90,
+    'descida vermelha com evento pontua com penalidade');
+  const r=painel.restaurar(comEvento,100000);
+  ok(r.etapa.id==='lacerda'&&r.missao.pontos===90
+    &&r.missao.penalidades.vermelho===20,
+    'restore vermelho com evento aplica a penalidade');
+  ok(painel.pontosDoSave({...base,sinal:'verde',
+      eventos:{batidas:0,quedas:0,vermelhos:1}})===null
+    &&painel.pontosDoSave({...base,sinal:'vermelho',
+      eventos:{batidas:0,quedas:0,vermelhos:2}})===null,
+    'verde com vermelho e vermelho dobrado nao pontuam');
+  const curta=criarObjetivoTutorial(null,{corredor,storage:null});
+  const curtaBatida={...base,sinal:'verde',
+    eventos:{batidas:6,quedas:0,vermelhos:0}};
+  ok(curta.pontosDoSave(curtaBatida)===null
+    &&curta.restaurar(curtaBatida,100000)===null
+    &&curta.snapshot().etapa.id==='olhar',
+    'retorno curto com batida nao restaura nem penaliza');
+  const curtaVermelha={...base,sinal:'vermelho',
+    eventos:{batidas:0,quedas:0,vermelhos:0}};
+  ok(curta.pontosDoSave(curtaVermelha)===110,
+    'vermelho sem evento na curta segue legitimo');
+  const r2=curta.restaurar(curtaVermelha,100000);
+  ok(r2.etapa.id==='retorno'&&r2.missao.pontos===110
+    &&r2.missao.penalidades.total===0,
+    'restore curto vermelho sem penalidade fantasma');
+}
+// Sinal/entrega/eventos fora da etapa/modo no restore direto
+// envenenavam o autosave seguinte (montarSaveMissao null inteiro):
+// avaliacao antes do sinal, entrega antes do mercado, sinal
+// concluido sem avaliacao e evento na curta entravam crus.
+// Degrada p/ o ausente/nao-avaliado declarado; mercado sem
+// entrega valida e incompativel (null), como validarSaveMissao.
+{
+  const painel=criarObjetivoTutorial(null,{corredor,rota,storage:null});
+  const autosave=s=>montarSaveMissao({concluidas:s.concluidas,
+    posicao:[0,0,0],duracaoMs:s.duracaoMs??0,
+    waypointIndice:s.waypointIndice,eventos:s.missao.eventos,
+    distanciaPercorridaM:s.distanciaPercorridaM,
+    entregaAtivaMs:s.missao.prazo?.entregaAtivaMs??null,
+    sinal:s.missao.sinalAvaliacao,checkpoint:s.missao.checkpoint});
+  const antecipado=painel.restaurar({concluidas:['olhar'],
+    sinal:'verde',entregaAtivaMs:1000,duracaoMs:60000},100000);
+  ok(antecipado.missao.sinalAvaliacao===null
+    &&antecipado.missao.prazo.entregaAtivaMs===null
+    &&autosave(antecipado)!==null,
+    'sinal/entrega antecipados degradam e o autosave valida');
+  const semAvaliacao=painel.restaurar(
+    {concluidas:['olhar','juncao','sinal'],sinal:null,
+     duracaoMs:60000},100000);
+  ok(semAvaliacao.missao.sinalAvaliacao==='nao-avaliado'
+    &&autosave(semAvaliacao)!==null,
+    'sinal concluido sem avaliacao vira nao-avaliado e salva');
+  const vermelhoCedo=painel.restaurar({concluidas:['olhar'],
+    sinal:'vermelho',eventos:{batidas:0,quedas:0,vermelhos:1},
+    duracaoMs:60000},100000);
+  ok(vermelhoCedo.missao.eventos.vermelhos===0
+    &&vermelhoCedo.missao.penalidades.total===0
+    &&autosave(vermelhoCedo)!==null,
+    'vermelho antes do sinal nao penaliza nem envenena o save');
+  const semEntrega={concluidas:['olhar','juncao','sinal','lacerda',
+    'mercado'],sinal:'verde',duracaoMs:60000,entregaAtivaMs:null};
+  ok(painel.restaurar(semEntrega,100000)===null
+    &&painel.pontosDoSave(semEntrega)===null
+    &&painel.pontosDoSave({...semEntrega,entregaAtivaMs:70000})===null,
+    'mercado sem entrega valida nao restaura nem pontua');
+  const comEntrega=painel.restaurar({...semEntrega,
+    entregaAtivaMs:30000},100000);
+  ok(comEntrega.etapa.id==='retorno'
+    &&comEntrega.missao.prazo.entregaAtivaMs===30000
+    &&autosave(comEntrega)!==null,
+    'mercado com entrega valida segue restaurando exato');
+  const curta=criarObjetivoTutorial(null,{corredor,storage:null});
+  const curtaCedo=curta.restaurar({concluidas:['olhar'],
+    eventos:{batidas:6,quedas:2,vermelhos:0},duracaoMs:60000},100000);
+  ok(curtaCedo.missao.eventos.batidas===0
+    &&curtaCedo.missao.penalidades.total===0
+    &&curta.pontosDoSave({concluidas:['olhar'],
+      eventos:{batidas:6,quedas:2,vermelhos:0}})===10,
+    'evento na curta antes do retorno nao penaliza missao sem conflito');
+}
+// Salto anti-travamento (atalho perto de waypoint posterior)
+// avancava o indice sem acompanhar o checkpoint: o R/reset
+// teleportava p/ o checkpoint antigo (inicio do trecho) com o
+// indice ja saltado, e a guia apontava o waypoint posterior em
+// linha reta, pulando o trecho da rota. Checkpoint nasce na
+// posicao do atalho, com o indice saltado, e o R mantem a guia.
+{
+  const corredorLongo={marcos:corredor.marcos,marcosDistantes:[
+    {id:'elevador-lacerda',label:'Elevador Lacerda',x:300,z:0},
+    {id:'mercado-modelo',label:'Mercado Modelo',x:400,z:0,
+      bbox:[390,410,-10,10]}]};
+  const wps=[];for(let x=30;x<=300;x+=30)wps.push([x,0,0]);
+  const rotaLonga={schema:'boas/missao-rota-v1',status:'candidate',
+    approved:false,trechos:{
+      lacerda:{de:'sinal-1',para:'elevador-lacerda',distanciaM:270,
+        waypoints:wps},
+      mercado:{de:'elevador-lacerda',para:'mercado-modelo',
+        distanciaM:100,waypoints:[[300,0,0],[350,0,0],[400,0,0]]},
+      retorno:{de:'mercado-modelo',para:'spawn',distanciaM:400,
+        waypoints:[[400,0,0],[350,0,0],[300,0,0],[250,0,0],
+          [200,0,0],[150,0,0],[100,0,0],[50,0,0],[0,0,0]]}}};
+  const est=criarEstadoObjetivo(corredorLongo,rotaLonga);
+  let tt=0;const passoL=(x,h=1)=>avancarObjetivo(est,
+    {jogador:[x,0,0],headingRad:h,agoraMs:tt+=100,
+     trafego:true,sinalPedestre:true});
+  passoL(0,0);passoL(0);passoL(20);passoL(30); // olhar, juncao, sinal
+  // Atalho: longe do waypoint atual (30) e perto de posterior.
+  const atalho=passoL(180);
+  ok(atalho.waypointIndice>0
+    &&atalho.missao.checkpoint.posicao[0]===180
+    &&atalho.missao.checkpoint.waypointIndice===atalho.waypointIndice
+    &&atalho.missao.checkpoint.etapaId==='lacerda',
+    'checkpoint acompanha o salto anti-travamento');
+  ok(montarSaveMissao({concluidas:atalho.concluidas,
+      posicao:[180,0,0],sinal:'verde',
+      waypointIndice:atalho.waypointIndice,
+      checkpoint:atalho.missao.checkpoint})!==null,
+    'autosave apos o atalho valida com o checkpoint novo');
+  // R: teleporta p/ o checkpoint e a guia segue no mesmo waypoint.
+  const posR=atalho.missao.checkpoint.posicao;
+  const depoisR=passoL(posR[0]);
+  ok(depoisR.waypointIndice===atalho.waypointIndice
+    &&depoisR.etapa.x===atalho.etapa.x,
+    'R no checkpoint do atalho mantem a guia no waypoint saltado');
 }
 console.log(`test-missao-checkpoint: ${n} OK`);

@@ -9,8 +9,8 @@ import {
   decodificarVetorCorrente, anelChuva, correntesVisuaisGLSL,
 } from '../src/correntes-visuais-core.mjs';
 import {
-  CANDIDATE_CURRENTS, CURRENT_SCHEMA, sampleCurrent,
-  validateCurrents, driftForMode,
+  CANDIDATE_CURRENTS, CURRENT_SCHEMA, CORRENTE_LIMITES, sampleCurrent,
+  validateCurrents, driftForMode, tideFactor, mareValida,
 } from '../src/correntes-core.mjs';
 
 let passed = 0;
@@ -30,6 +30,21 @@ test('candidato válido, approved:false, amplitude da spec', () => {
   assert.equal(validateCurrents({ ...CANDIDATE_CURRENTS, approved: 'false' }).ok, false);
   const { approved, ...semApproved } = CANDIDATE_CURRENTS;
   assert.ok(validateCurrents(semApproved).ok);
+  // Candidato congelado fundo: mutar approved/zona/bounds/direção/
+  // maré promovia a candidata e mudava a corrente de todo
+  // consumidor em silêncio, com o validador ainda verde.
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS));
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS.zones));
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS.zones[0]));
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS.zones[0].bounds));
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS.zones[0].direction));
+  assert.ok(Object.isFrozen(CANDIDATE_CURRENTS.zones[0].tide));
+  assert.throws(() => { CANDIDATE_CURRENTS.approved = true; }, TypeError);
+  assert.throws(() => { CANDIDATE_CURRENTS.zones[0].speed_m_s = 3; }, TypeError);
+  assert.throws(() => { CANDIDATE_CURRENTS.zones[0].bounds[0] = 0; }, TypeError);
+  assert.equal(CANDIDATE_CURRENTS.approved, false);
+  assert.equal(CANDIDATE_CURRENTS.zones[0].speed_m_s, 0.55);
+  assert.ok(validateCurrents(CANDIDATE_CURRENTS).ok);
 });
 
 test('vetor base = sampleCurrent com maré=1 (mesma fonte do gameplay)', () => {
@@ -403,6 +418,140 @@ test('maré malformada: fator 0, nível neutro, nunca NaN nem lança', () => {
 
 test('anelChuva com opcoes null = padrao declarado', () => {
   assert.deepEqual(anelChuva(0.3, 0.4, 2.7, null), anelChuva(0.3, 0.4, 2.7, {}));
+});
+
+test('getter hostil/mutante nas correntes degrada sem lançar', () => {
+  const hostil = (chave) => ({ get [chave]() { throw new Error('boom'); } });
+  // Validador/sampler/maré reprovam/zeram nomeados, sem derrubar.
+  assert.equal(validateCurrents(hostil('zones')).ok, false);
+  assert.equal(validateCurrents({ schema: CURRENT_SCHEMA,
+    zones: [hostil('id')] }).ok, false);
+  assert.deepEqual(sampleCurrent(hostil('zones'), 0, 0, 0),
+    { vx: 0, vz: 0, speed: 0 });
+  assert.equal(mareValida(hostil('period_s')), false);
+  assert.equal(tideFactor(hostil('period_s'), 0), 0);
+  assert.deepEqual(driftForMode('boat', hostil('vx'), 0.1),
+    { dx: 0, dz: 0, factor: 0.85 });
+  // Zona hostil ao lado da válida não apaga a corrente sã.
+  const misto = { ...CANDIDATE_CURRENTS,
+    zones: [hostil('direction'), ...CANDIDATE_CURRENTS.zones] };
+  perto(sampleCurrent(misto, -440, 80, 5400).speed, 0.55, 0.01,
+    'zona válida sobrevive à hostil');
+  // Maré mutante é fotografada 1x: o validado é o usado.
+  let leituras = 0;
+  const mutante = { get period_s() { leituras += 1; return leituras === 1 ? 21600 : 60; },
+    phase0: 0, reverse: true };
+  perto(tideFactor(mutante, 5400), 1, 1e-9, 'maré fotografada');
+  assert.equal(leituras, 1);
+});
+
+test('getter hostil/mutante nas correntes VISUAIS degrada sem lançar', () => {
+  const hostil = (chave) => ({ get [chave]() { throw new Error('boom'); } });
+  const comHostil = (base, chave) => Object.defineProperty({ ...base }, chave,
+    { get() { throw new Error('boom'); } });
+  // Config hostil reprova nomeada e cai no candidato, sem derrubar
+  // codificação/GLSL/chuva/maré nem apagar o campo são ao lado.
+  const cfgHostil = comHostil(CANDIDATE_CORRENTES_VISUAIS, 'capCorrenteMS');
+  assert.deepEqual(validateCorrentesVisuais(cfgHostil).errors,
+    ['capCorrenteMS fora 0.1..3']);
+  assert.deepEqual(codificarVetorCorrente(2.5, 0, cfgHostil), [1, 0.5]);
+  assert.ok(correntesVisuaisGLSL(hostil('schema')).includes('2.5'));
+  assert.deepEqual(anelChuva(0.3, 0.4, 2.7, { config: hostil('schema') }),
+    anelChuva(0.3, 0.4, 2.7, {}));
+  // Mutante lido 1x: o cap validado é o que codifica (antes validava
+  // 2,5 e codificava com 1e308, zerando o canal).
+  let leituras = 0;
+  const mutante = { ...CANDIDATE_CORRENTES_VISUAIS,
+    get capCorrenteMS() { leituras += 1; return leituras === 1 ? 2.5 : 1e308; } };
+  assert.deepEqual(codificarVetorCorrente(2.5, 0, mutante), [1, 0.5]);
+  assert.equal(leituras, 1);
+  // Doc/zona/opções hostis: vetor/maré/anel degradam declarados e a
+  // zona sã ao lado segue assando; maré ilegível vale fator 0.
+  const zona = { id: 'a', shape: 'circle', center: [0, 0], radius_m: 100,
+    direction: [1, 0], speed_m_s: 1,
+    tide: { period_s: 21600, phase0: 0, reverse: true } };
+  assert.deepEqual(vetorBaseCorrente(hostil('zones'), 0, 0),
+    { vx: 0, vz: 0, speed: 0 });
+  perto(vetorBaseCorrente(comHostil(
+    { zones: [comHostil(zona, 'tide')] }, 'lixo'), 0, 0).speed, 1, 1e-9, 'zona sã assa sem spread cru');
+  assert.deepEqual(estadoMare(hostil('zones'), 0),
+    { fator: 1, nivelM: 0, zonaId: null, approved: false });
+  assert.equal(estadoMare({ zones: [comHostil(zona, 'tide')] }, 5400).fator, 0);
+  perto(estadoMare({ zones: [zona] }, 5400, hostil('schema')).fator, 1, 1e-9,
+    'config hostil cai no candidato e a maré sã vale');
+  assert.deepEqual(anelChuva(0.3, 0.4, 2.7, hostil('distCameraM')),
+    { slopeX: 0, slopeZ: 0, mascara: 0 });
+});
+
+test('proxy revogado/length hostil nas correntes degrada sem lançar', () => {
+  // Array.isArray cru lança em proxy revogado: zones/zona/bounds/
+  // direction/tide revogados derrubavam validador, sampler, maré
+  // visual e bake com TypeError; length hostil idem no laço.
+  const revogado = (v) => {
+    const p = Proxy.revocable(v, {}); p.revoke(); return p.proxy;
+  };
+  const zona = { id: 'a', shape: 'rect', bounds: [-10, -10, 10, 10],
+    direction: [1, 0], speed_m_s: 1, feather_m: 2,
+    tide: { period_s: 21600, phase0: 0, reverse: true } };
+  const zero = { vx: 0, vz: 0, speed: 0 };
+  assert.deepEqual(sampleCurrent({ zones: revogado([]) }, 0, 0, 0), zero);
+  assert.deepEqual(sampleCurrent(
+    { zones: [{ ...zona, bounds: revogado(zona.bounds) }] }, 0, 0, 0), zero);
+  assert.deepEqual(sampleCurrent(
+    { zones: [{ ...zona, direction: revogado([1, 0]) }] }, 0, 0, 0), zero);
+  assert.deepEqual(sampleCurrent(
+    { zones: [{ ...zona, tide: revogado(zona.tide) }] }, 0, 0, 0), zero);
+  assert.equal(mareValida(revogado({})), false);
+  assert.equal(tideFactor(revogado({}), 0), 0);
+  assert.deepEqual(validateCurrents(
+    { schema: CURRENT_SCHEMA, zones: revogado([]) }).errors, ['zones']);
+  const lengthHostil = (lista) => new Proxy(lista, {
+    get(t, k) { if (k === 'length') throw new Error('boom'); return t[k]; },
+  });
+  assert.deepEqual(sampleCurrent({ zones: lengthHostil([zona]) }, 0, 0, 0), zero);
+  assert.deepEqual(sampleCurrent(
+    { zones: [{ ...zona, bounds: lengthHostil(zona.bounds) }] }, 0, 0, 0), zero);
+  // Zona revogada ao lado da sã não apaga a corrente/bake válidos.
+  perto(sampleCurrent({ zones: [revogado(zona), zona] }, 0, 0, 5400).speed,
+    1, 1e-9, 'zona sã sobrevive à revogada');
+  perto(vetorBaseCorrente({ zones: [revogado(zona), zona] }, 0, 0).speed,
+    1, 1e-9, 'bake são sobrevive à revogada');
+  assert.deepEqual(estadoMare({ zones: revogado([]) }, 0),
+    { fator: 1, nivelM: 0, zonaId: null, approved: false });
+  // zones sem teto de contagem: length esparso/proxy de dezenas de
+  // milhões travava validador (boot), sampler (frame), maré e bake
+  // do vetor base (por texel) no laço — sonda >10 s sem retornar.
+  // Validador reprova acima do teto SSOT; consumidores diretos
+  // param nele, com a zona sã dentro do teto seguindo exata.
+  let leiturasIndice = 0;
+  const zonesAbsurdas = new Proxy([zona], {
+    get(t, k) {
+      if (k === 'length') return 50000000;
+      leiturasIndice++;
+      return t[k];
+    },
+  });
+  const docAbsurdo = { schema: CURRENT_SCHEMA, zones: zonesAbsurdas };
+  const vAbsurdo = validateCurrents(docAbsurdo);
+  assert.equal(vAbsurdo.ok, false);
+  assert.ok(vAbsurdo.errors.includes(
+    `zones acima do teto de ${CORRENTE_LIMITES.zonasMax}`));
+  // t=5400: meia-maré da zona (fator 1); em t=0 a reversível zera.
+  perto(sampleCurrent(docAbsurdo, 0, 0, 5400).speed, 1, 1e-9,
+    'sampler para no teto e soma a zona sã');
+  perto(vetorBaseCorrente(docAbsurdo, 0, 0).speed, 1, 1e-9,
+    'bake para no teto e assa a zona sã');
+  assert.equal(estadoMare(docAbsurdo, 5400).fator, 1,
+    'maré para no teto sem travar');
+  assert.ok(leiturasIndice <= CORRENTE_LIMITES.zonasMax * 4,
+    `índices lidos limitados: ${leiturasIndice}`);
+  // No teto exato segue válido; um acima reprova nomeado.
+  const zonasNoTeto = Array.from({ length: CORRENTE_LIMITES.zonasMax },
+    (_, i) => ({ ...zona, id: `z${i}` }));
+  assert.ok(validateCurrents(
+    { schema: CURRENT_SCHEMA, zones: zonasNoTeto }).ok);
+  assert.equal(validateCurrents({ schema: CURRENT_SCHEMA,
+    zones: [...zonasNoTeto, { ...zona, id: 'extra' }] }).ok, false);
 });
 
 console.log(`\n${passed} testes de correntes visuais OK`);

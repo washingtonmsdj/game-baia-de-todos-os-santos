@@ -139,7 +139,14 @@ ok('bearing p/ pan vem da fonte escolhida', () => {
 
 ok('snapshot declara fonte, segmentos e proveniência', () => {
   const m = createShoreMargin({ coastlineDoc: foundation, shoreEdgeDoc: shoreDoc });
-  m.distanceAt(-267.43, 303.8);
+  const d = m.distanceAt(-267.43, 303.8);
+  // Regressão: retorno vazava o estado interno por referência —
+  // mutar o devolvido falsificava o snapshot sem consulta nova.
+  const distanciaSao = d.distanceM;
+  const nearestSao = { ...d.nearest };
+  d.distanceM = 8888; d.nearest.z = 8888;
+  assert.equal(m.snapshot.distanceM, distanciaSao);
+  assert.deepEqual(m.snapshot.nearest, nearestSao);
   const s = m.snapshot;
   assert.equal(s.source, 'shore-edge');
   assert.equal(s.approved, false);
@@ -191,6 +198,33 @@ ok('fonte preferida inválida não sombreia a complementar válida', () => {
   assert.equal(aninhado.shoreEdgeSource, 'shore_edge');
   assert.equal(aninhado.distanceAt(5, 1).distanceM, 1);
   assert.equal(aninhado.declared.provenance.kind, 'aninhado');
+  // Alias/chave vazia ou hostil não sombreia o válido ao lado:
+  // shore_edge [] escondia shoreEdge, city.cais [] escondia quay e
+  // polylines [] do nó aninhado escondia o lines do mesmo nó.
+  // Proxy revogado idem: Array.isArray cru lançava TypeError na
+  // extração (nó e proveniência) em vez de valer fonte ausente.
+  const revogado = () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  };
+  for (const [doc, fonte] of [
+    [{ shore_edge: [], shoreEdge: cais }, 'shore_edge'],
+    [{ get shore_edge() { throw new Error('boom'); }, shoreEdge: cais },
+      'shore_edge'],
+    [{ shore_edge: revogado(), shoreEdge: cais }, 'shore_edge'],
+    [{ shore_edge: { polylines: revogado(), lines: cais } }, 'shore_edge'],
+    [{ city: { shore_edge: [], shoreEdge: cais } }, 'city.shore_edge'],
+    [{ city: { cais: [], quay: cais } }, 'city.cais'],
+    [{ shore_edge: { polylines: [], lines: cais } }, 'shore_edge'],
+    [{ shore_edge: { polylines: [[['x', 'y']]], segments: cais } },
+      'shore_edge'],
+  ]) {
+    const m = createShoreMargin({ shoreEdgeDoc: doc });
+    assert.equal(m.ok, true, fonte);
+    assert.equal(m.shoreEdgeSource, fonte);
+    assert.equal(m.distanceAt(5, 1).distanceM, 1);
+  }
 });
 
 
@@ -219,6 +253,99 @@ ok('espaço declarado ancorado: runtime que menciona Blender não espelha', () =
     polylines: [[[0, 10], [100, 10]]],
   });
   assert.equal(blender.coordinateSpace, 'blender');
+});
+
+ok('getter hostil/mutante não derruba nem troca o valor validado', () => {
+  // Regressão: preferência mutante validava 2 m e entregava 1e308 no
+  // uso — borda a ~5 km vencia a coastline a 1 m. Getter hostil em
+  // approved/shore_edge/config derrubava validador/extrator/criador.
+  let leituras = 0;
+  const m = createShoreMargin({
+    coastlineDoc: { coastline: [[[0, 0], [0, 100]]] },
+    shoreEdgeDoc: {
+      schema: 'boas/shore-edge-v1', approved: false,
+      coordinate_space: 'runtime_xz', polylines: [[[5000, 0], [5000, 100]]],
+    },
+    config: {
+      audibleDistanceM: 90,
+      get preferShoreEdgeWithinM() { leituras += 1; return leituras === 1 ? 2 : 1e308; },
+    },
+  });
+  assert.equal(m.distanceAt(1, 50).source, 'coastline');
+  assert.equal(leituras, 1);
+  assert.equal(validateShoreEdge({
+    get approved() { throw new Error('boom'); },
+  }).ok, false);
+  const complementar = extractShoreEdge({
+    get shore_edge() { throw new Error('boom'); },
+    city: { cais: [[[0, 0], [10, 0]]] },
+  });
+  assert.equal(complementar.source, 'city.cais');
+  const semConfig = createShoreMargin({
+    get config() { throw new Error('boom'); },
+    coastlineDoc: { coastline: [[[0, 0], [0, 100]]] },
+  });
+  assert.equal(semConfig.distanceAt(1, 50).source, 'coastline');
+});
+
+ok('declared publicado é fotografado e serializável', () => {
+  // Regressão: declared cru publicava approved:'false' (truthy) e
+  // source 123n/circular derrubava JSON.stringify do snapshot;
+  // mutar o documento depois mudava o já extraído.
+  const cais = [[[0, 0], [10, 0]]];
+  const invalido = extractShoreEdge({
+    schema: 'boas/shore-edge-v1', approved: 'false', source: 123n,
+    polylines: cais,
+  });
+  assert.deepEqual(invalido.declared, {
+    schema: 'boas/shore-edge-v1', approved: null, provenance: null,
+  });
+  const circular = { kind: 'x' };
+  circular.self = circular;
+  const m = createShoreMargin({
+    shoreEdgeDoc: {
+      schema: 'boas/shore-edge-v1', approved: false,
+      source: circular, polylines: cais,
+    },
+  });
+  assert.equal(
+    JSON.parse(JSON.stringify(m.snapshot)).shoreEdge.declared
+      .provenance.kind,
+    'x',
+  );
+  // Inválido no nó aninhado não sombreia o declarado válido do doc.
+  const aninhado = extractShoreEdge({
+    shore_edge: { schema: 123, approved: 'true', polylines: cais },
+    schema: 'doc-schema', approved: false, source: { kind: 'doc' },
+  });
+  assert.deepEqual(aninhado.declared, {
+    schema: 'doc-schema', approved: false, provenance: { kind: 'doc' },
+  });
+  // Proveniência revogada vale não declarada e cai p/ a do documento,
+  // sem lançar na fotografia.
+  const { proxy: fonteRevogada, revoke: revogarFonte } =
+    Proxy.revocable({}, {});
+  revogarFonte();
+  const comRevogada = extractShoreEdge({
+    shore_edge: { polylines: cais, source: fonteRevogada },
+    source: { kind: 'doc' },
+  });
+  assert.deepEqual(comRevogada.declared.provenance, { kind: 'doc' });
+  // Fotografia: campo hostil omitido, mutação posterior não entra
+  // e o formato real do produtor segue exato.
+  const doc = {
+    schema: 'boas/shore-edge-v1', approved: false,
+    source: {
+      kind: 'coast-authored', file: 'a.json', bytes: 10,
+      get boom() { throw new Error('boom'); },
+    },
+    polylines: cais,
+  };
+  const e = extractShoreEdge(doc);
+  doc.source.kind = 'depois';
+  assert.deepEqual(e.declared.provenance, {
+    kind: 'coast-authored', file: 'a.json', bytes: 10,
+  });
 });
 
 console.log(`\n${n}/${n} verdes`);

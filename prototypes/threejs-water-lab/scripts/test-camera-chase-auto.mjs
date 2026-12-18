@@ -129,9 +129,70 @@ try {
   check('passo valido depois do NaN segue finito',
     [r2.fatorZoom, r2.ombroExtra, r2.velocidade].every(Number.isFinite),
     JSON.stringify(r2));
+  // Yaw absurdo dos dois sinais: a diferença crua transbordava p/
+  // Infinity e yawRate/ombroExtra saíam NaN correndo; normalizado
+  // em [-π, π) na entrada e no estado, a saída segue finita e o
+  // ultimoYaw gravado fica na faixa.
+  r2 = passoChaseAuto(e2, { alvo: [e2.ultimoAlvo[0] + 5 * dt, 0, 0],
+    yaw: 1e308, dt });
+  r2 = passoChaseAuto(e2, { alvo: [e2.ultimoAlvo[0] + 5 * dt, 0, 0],
+    yaw: -1e308, dt });
+  check('yaw absurdo oposto não gera NaN',
+    [r2.fatorZoom, r2.ombroExtra, r2.velocidade, r2.yawRate]
+      .every(Number.isFinite)
+      && e2.ultimoYaw >= -Math.PI && e2.ultimoYaw < Math.PI,
+    JSON.stringify({ r2, ultimoYaw: e2.ultimoYaw }));
+  // Yaw acumulado além de uma volta equivale ao ângulo curto:
+  // 2π + 0,1 a partir de 0,1 não é curva nenhuma.
+  const e4 = criarEstadoChaseAuto(); reta(e4, 5, 2, 0.1);
+  const r4 = passoChaseAuto(e4, { alvo: [e4.ultimoAlvo[0] + 5 * dt, 0, 0],
+    yaw: Math.PI * 2 + 0.1, dt });
+  check('yaw acumulado de volta inteira não inventa curva',
+    Math.abs(r4.yawRate) < 1e-9 && Math.abs(e4.ultimoYaw - 0.1) < 1e-9,
+    JSON.stringify({ r4, ultimoYaw: e4.ultimoYaw }));
 }
 check('opções null = padrão', JSON.stringify(passoChaseAuto(criarEstadoChaseAuto(), null))
   === JSON.stringify(passoChaseAuto(criarEstadoChaseAuto(), {})));
+
+// 11) getter hostil em opções/parâmetros/alvo/estado não derruba o
+// passo: campo ilegível vale o padrão/neutro declarado, campo são ao
+// lado segue valendo e estado congelado devolve a saída sem lançar.
+{
+  const neutro = { fatorZoom: 1, ombroExtra: 0, velocidade: 0, yawRate: 0 };
+  const alvoHostil = [0, 0, 0];
+  Object.defineProperty(alvoHostil, '0', { get() { throw new Error('boom'); } });
+  const casos = [
+    passoChaseAuto(criarEstadoChaseAuto(), { alvo: [0, 0, 0], yaw: 0, dt,
+      parametros: { get tauAfasta() { throw new Error('boom'); }, ganhoMax: 0 } }),
+    passoChaseAuto(criarEstadoChaseAuto(),
+      { get alvo() { throw new Error('boom'); }, yaw: 0, dt }),
+    passoChaseAuto(criarEstadoChaseAuto(), { alvo: alvoHostil, yaw: 0, dt }),
+    passoChaseAuto(null, { alvo: [0, 0, 0], yaw: 0, dt }),
+    passoChaseAuto(Object.freeze(criarEstadoChaseAuto()),
+      { alvo: [0, 0, 0], yaw: 0, dt }),
+  ];
+  check('getter hostil vale neutro sem lançar',
+    casos.every((r) => JSON.stringify(r) === JSON.stringify(neutro)),
+    JSON.stringify(casos));
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  const eRev = criarEstadoChaseAuto(); eRev.ultimoAlvo = revogado([0, 0, 0]);
+  check('alvo/ultimoAlvo revogados valem neutro sem lançar',
+    JSON.stringify(passoChaseAuto(criarEstadoChaseAuto(),
+      { alvo: revogado([0, 0, 0]), yaw: 0, dt })) === JSON.stringify(neutro)
+      && JSON.stringify(passoChaseAuto(eRev,
+        { alvo: [0, 0, 0], yaw: 0, dt })) === JSON.stringify(neutro)
+      && JSON.stringify(eRev.ultimoAlvo) === '[0,0,0]');
+  check('reiniciar estado ausente devolve neutro',
+    JSON.stringify(reiniciarChaseAuto(null))
+      === JSON.stringify(criarEstadoChaseAuto()));
+  let leituras = 0;
+  const e3 = criarEstadoChaseAuto();
+  passoChaseAuto(e3, { alvo: [0, 0, 0], yaw: 0, dt });
+  const r3 = passoChaseAuto(e3, { alvo: [5 * dt, 0, 0], yaw: 0, dt,
+    parametros: { get ganhoMax() { leituras++; return leituras === 1 ? 0 : 2; } } });
+  check('parâmetro mutante lido uma vez', leituras === 1 && r3.fatorZoom === 1,
+    `leituras=${leituras} fator=${r3.fatorZoom}`);
+}
 
 console.log(`test-camera-chase-auto ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

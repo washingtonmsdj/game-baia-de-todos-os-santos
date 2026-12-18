@@ -275,5 +275,71 @@ try {
 check('opções null = padrão', JSON.stringify(passoLean(criarEstadoLean(), null))
   === JSON.stringify(passoLean(criarEstadoLean(), {})));
 
+// getter hostil em opções/parâmetros/alvo/estado não derruba o
+// passo: campo ilegível vale o padrão/neutro declarado, campo são
+// ao lado segue valendo e estado congelado devolve a saída sem
+// lançar (mesma régua do chase auto; o lean tinha ficado).
+{
+  const neutro = { roll: 0, deslocLateral: 0, ombroExtra: 0, lean: 0,
+    velLateral: 0, dipVeiculo: 0, transicoes: 0, ultimoEvento: null };
+  const alvoHostil = [0, 0, 0];
+  Object.defineProperty(alvoHostil, '0',
+    { get() { throw new Error('boom'); } });
+  const casos = [
+    passoLean(criarEstadoLean(), { alvo: [0, 0, 0], dt,
+      parametros: { get rollMax() { throw new Error('boom'); } } }),
+    passoLean(criarEstadoLean(),
+      { get alvo() { throw new Error('boom'); }, dt }),
+    passoLean(criarEstadoLean(), { alvo: alvoHostil, dt }),
+    passoLean(criarEstadoLean(), { alvo: [0, 0, 0], dt,
+      get contexto() { throw new Error('boom'); } }),
+    passoLean({ get lean() { throw new Error('boom'); },
+      get ultimoAlvo() { throw new Error('boom'); } },
+      { alvo: [0, 0, 0], dt }),
+    passoLean(null, { alvo: [0, 0, 0], dt }),
+    passoLean(Object.freeze(criarEstadoLean()),
+      { alvo: [0, 0, 0], dt }),
+  ];
+  check('getter hostil vale neutro sem lançar',
+    casos.every((r) => JSON.stringify(r) === JSON.stringify(neutro)),
+    JSON.stringify(casos));
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  const eRev = criarEstadoLean(); eRev.ultimoAlvo = revogado([0, 0, 0]);
+  check('alvo/ultimoAlvo revogados valem neutro sem lançar',
+    JSON.stringify(passoLean(criarEstadoLean(),
+      { alvo: revogado([0, 0, 0]), dt })) === JSON.stringify(neutro)
+      && JSON.stringify(passoLean(eRev, { alvo: [0, 0, 0], dt }))
+        === JSON.stringify(neutro)
+      && JSON.stringify(eRev.ultimoAlvo) === '[0,0,0]');
+  check('reiniciar estado ausente/congelado sem lançar',
+    JSON.stringify(reiniciarLean(null))
+      === JSON.stringify(criarEstadoLean())
+      && JSON.stringify(reiniciarLean(Object.freeze(criarEstadoLean())))
+        === JSON.stringify(criarEstadoLean()));
+  // contador/evento envenenados não vazam: 'x'++ virava NaN no
+  // snapshot e ultimoEvento objeto ia cru.
+  const eEnv = criarEstadoLean();
+  eEnv.transicoes = 'x'; eEnv.ultimoEvento = {};
+  passoLean(eEnv, { alvo: [0, 0, 0], dt, veiculoOcupado: false });
+  const rEnv = passoLean(eEnv,
+    { alvo: [0, 0, 0], dt, veiculoOcupado: true });
+  check('transicoes/ultimoEvento envenenados saneiam',
+    rEnv.transicoes === 1 && rEnv.ultimoEvento === 'entrar'
+      && eEnv.transicoes === 1,
+    `transicoes=${rEnv.transicoes} evento=${rEnv.ultimoEvento}`);
+  // parâmetro mutante é lido uma única vez: a 1ª leitura (0) manda
+  // no roll mesmo com lean cheio de strafe sustentado.
+  const eMut = criarEstadoLean();
+  mover(eMut, 3.8, 0, 2);
+  let leituras = 0;
+  const rMut = passoLean(eMut,
+    { alvo: [eMut.ultimoAlvo[0] + 3.8 * dt, 0, 0], dt, contexto: 'pe',
+      parametros: { get rollMax() {
+        leituras++; return leituras === 1 ? 0 : 0.5; } } });
+  check('parâmetro mutante lido uma vez',
+    leituras === 1 && rMut.roll === 0 && rMut.lean > 0.9,
+    `leituras=${leituras} roll=${rMut.roll} lean=${rMut.lean}`);
+}
+
 console.log(`test-camera-lean ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

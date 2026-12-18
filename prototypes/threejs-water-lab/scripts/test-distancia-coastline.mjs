@@ -29,6 +29,15 @@ check('distância perpendicular exata + nearest', () => {
   near(d.distanceM, 30);
   near(d.nearest.x, 0); near(d.nearest.z, 10);
   assert.equal(d.audible, true);
+  // Regressão: retorno/snapshot vazavam o estado interno por
+  // referência — mutar o devolvido falsificava o snapshot
+  // declarado (distanceM/nearest) sem consulta nova.
+  d.distanceM = 9999; d.nearest.x = 9999;
+  near(reta.snapshot.distanceM, 30);
+  near(reta.snapshot.nearest.x, 0);
+  const snap = reta.snapshot;
+  snap.nearest.z = 7777;
+  near(reta.snapshot.nearest.z, 10);
 });
 
 check('além da ponta clampa no endpoint', () => {
@@ -255,4 +264,95 @@ check('espaço declarado ancorado: runtime que menciona Blender não espelha', (
   assert.equal(blender.segments[0].az, -10);
 });
 
-console.log(`\n${passed}/18 testes verdes`);
+check('fronteira hostil/mutante degrada sem lançar nem reabrir o teto', () => {
+  // Regressão: getter hostil em schema/config/opcoes/cameraForward
+  // lançava o erro cru no boot/update do som, e config mutante
+  // validava audibleDistanceM 90 e declarava audível margem a 5 km.
+  assert.equal(validateCoastlineDistance(
+    { get schema() { throw new Error('boom'); } }).ok, false);
+  const hostil = createCoastlineDistance(
+    { get coastline() { throw new Error('boom'); } },
+    { get config() { throw new Error('boom'); } });
+  assert.equal(hostil.ok, false);
+  assert.equal(hostil.distanceAt(0, 0), null);
+  const semForward = reta.distanceAt(30, 0,
+    { cameraForward: { get x() { throw new Error('boom'); }, z: 0 } });
+  assert.equal(semForward.distanceM, 30);
+  assert.equal(semForward.bearingRad, null);
+  assert.equal(reta.distanceAt(30, 0,
+    { get cameraForward() { throw new Error('boom'); } }).bearingRad, null);
+  let leituras = 0;
+  const mutante = createCoastlineDistance([[[0, -50], [0, 50]]], {
+    config: {
+      schema: CANDIDATE_COASTLINE_DISTANCE.schema,
+      approved: false,
+      get audibleDistanceM() { leituras += 1; return leituras === 1 ? 90 : 1e308; },
+    },
+  });
+  assert.equal(mutante.distanceAt(5000, 0).audible, false);
+  assert.equal(mutante.distanceAt(30, 0).audible, true);
+  assert.equal(leituras, 1);
+});
+
+check('dado hostil dentro da polilinha degrada sem lançar', () => {
+  // Regressão: collectPolylines lia o dado cru por dentro — getter
+  // hostil em type/coordinates/points/segments/ponto e proxy
+  // revogado lançavam o erro cru na criação do campo, e lista
+  // esparsa com length absurdo travava a coleta.
+  const boom = () => { throw new Error('boom'); };
+  const revogado = () => {
+    const r = Proxy.revocable({}, {});
+    r.revoke();
+    return r.proxy;
+  };
+  for (const coastline of [
+    Object.defineProperty({}, 'type', { get: boom }),
+    { type: 'LineString', get coordinates() { throw new Error('boom'); } },
+    Object.defineProperty({}, 'points', { get: boom }),
+    Object.defineProperty({}, 'segments', { get: boom }),
+    { segments: [Object.defineProperty({}, 'a', { get: boom })] },
+    revogado(),
+    Object.assign(new Array(50_000_000), { 0: [0, 0], 1: [10, 0] }),
+  ]) {
+    const campo = createCoastlineDistance({ coastline });
+    assert.equal(campo.ok, false);
+    assert.equal(campo.distanceAt(0, 0), null);
+  }
+  // Ponto hostil no meio quebra o trecho, sem ponte inventada e
+  // sem derrubar o trecho são seguinte.
+  const quebrado = createCoastlineDistance({
+    coastline: [[0, 0], Object.defineProperty({}, 'x', { get: boom }),
+      [10, 0], [20, 0]],
+  });
+  assert.equal(quebrado.ok, true);
+  assert.equal(quebrado.segmentCount, 1);
+  near(quebrado.distanceAt(15, 3).distanceM, 3);
+  // Caminho válido GeoJSON/segments inalterado.
+  assert.equal(extractCoastlineSegments({
+    coastline: { type: 'LineString', coordinates: [[0, 0], [10, 0]] },
+  }).segments.length, 1);
+  assert.equal(extractCoastlineSegments({
+    coastline: { segments: [[[0, 0], [10, 0]], { a: [0, 5], b: [10, 5] }] },
+  }).segments.length, 2);
+});
+
+check('segmentos/bounds/retorno expostos não envenenam o campo', () => {
+  // Regressão: segments/bounds eram as referências internas — mutar
+  // coordenada movia a margem (30 -> 9970 m), truncar a lista
+  // derrubava distanceAt no update do som e mutar o retorno (o
+  // próprio `last`) fazia o snapshot declarar distância inventada.
+  const campo = createCoastlineDistance([[[0, 0], [0, 100]]]);
+  const d = campo.distanceAt(30, 10);
+  d.distanceM = 999; d.nearest.x = 999;
+  assert.equal(campo.snapshot.distanceM, 30);
+  assert.equal(campo.snapshot.nearest.x, 0);
+  campo.snapshot.nearest.x = 888;
+  assert.equal(campo.snapshot.nearest.x, 0);
+  assert.throws(() => { campo.segments[0].ax = 10000; }, TypeError);
+  assert.throws(() => { campo.segments.length = 0; }, TypeError);
+  assert.throws(() => { campo.bounds.minX = 999; }, TypeError);
+  assert.equal(campo.distanceAt(30, 10).distanceM, 30);
+  assert.deepEqual(campo.bounds, { minX: 0, maxX: 0, minZ: 0, maxZ: 100 });
+});
+
+console.log(`\n${passed}/21 testes verdes`);

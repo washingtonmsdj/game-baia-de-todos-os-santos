@@ -59,6 +59,35 @@ ok(r.ok && r.usouFallback && r.posicao.x === 0, 'fallback declarado');
 // Posição inválida nunca chama controlador.
 r = await contrato.preparar({ x: NaN, z: 0 });
 ok(!r.ok && r.motivo === 'posicao-invalida', 'posicao invalida');
+// Finita absurda (fora do teto de 50 km da régua única do streaming)
+// idem: antes declarava ok chamando os controladores em x=1e308.
+{
+  let chamouAbsurdo = 0;
+  const cAbsurdo = criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () => { chamouAbsurdo++; } },
+  ]);
+  r = await cAbsurdo.preparar({ x: 1e308, z: 0 });
+  ok(!r.ok && r.motivo === 'posicao-invalida' && chamouAbsurdo === 0,
+     'posição absurda reprova sem chamar controlador');
+  r = await cAbsurdo.preparar([0, 0, -1e308]);
+  ok(!r.ok && r.motivo === 'posicao-invalida' && chamouAbsurdo === 0,
+     'posição absurda em array reprova idem');
+  // Getter hostil/mutante: ilegível reprova nomeado sem lançar, e o
+  // controlador recebe a fotografia validada, lida uma única vez.
+  r = await cAbsurdo.preparar({ get x() { throw new Error('boom'); }, z: 0 });
+  ok(!r.ok && r.motivo === 'posicao-invalida' && chamouAbsurdo === 0,
+     'posição ilegível reprova sem lançar');
+  let leituras = 0; const recebidas = [];
+  const cFoto = criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async (p) => recebidas.push(p) },
+  ]);
+  r = await cFoto.preparar({ get x() { return leituras++ === 0 ? 10 : 1e308; }, z: 20 });
+  ok(r.ok && leituras === 1 && recebidas[0].x === 10 && recebidas[0].z === 20,
+     'controlador recebe a posição fotografada validada');
+  // Teto exato segue válido.
+  r = await cFoto.preparar({ x: 50000, z: -50000 });
+  ok(r.ok && recebidas.at(-1).x === 50000, 'teto de 50 km exato segue válido');
+}
 
 // N1: runtime da água sem 57 hardcoded e consumindo ceu-core.
 const runtime = readFileSync(new URL('../src/agua-nado-barco-runtime.js', import.meta.url), 'utf8');
@@ -177,6 +206,62 @@ for (const lancado of [Object.create(null),
   ok(!r.ok && r.ausentes.includes('esperado-0') &&
      r.ausentes.includes('cidade'),
      'esperados esparso reprova nomeado: ' + r.ausentes.join(','));
+}
+
+// Fronteira crua: getter hostil em nome/ensureReadyAt/opts/prova e
+// lista revogada lançavam o erro cru em vez do fail-closed nomeado;
+// nome Symbol entrava em prontos e prepararComFallback devolvia a
+// posição crua (mutante provava um ponto, chamador relia outro).
+{
+  r = await criarContratoRestore([
+    { get nome() { throw new Error('boom'); }, ensureReadyAt: async () => {} },
+  ]).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.ausentes.includes('controlador-0'),
+     'nome ilegível reprova nomeado sem lançar');
+  r = await criarContratoRestore([
+    { nome: 'ruas', get ensureReadyAt() { throw new Error('boom'); } },
+  ]).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.ausentes.includes('ruas'),
+     'ensureReadyAt ilegível reprova nomeado sem lançar');
+  assert.throws(
+    () => criarContratoRestore([], { get esperados() { throw new Error('boom'); } }),
+    /esperados deve ser array/); n++;
+  r = await criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () => {} },
+  ]).preparar({ x: 0, z: 0 }, { get timeoutMs() { throw new Error('boom'); } });
+  ok(!r.ok && r.motivo === 'timeout-invalido',
+     'opts ilegível reprova nomeado sem lançar');
+  r = await criarContratoRestore([
+    { nome: 'cidade', dispensavelEm: ['agua'], ensureReadyAt: async () => {} },
+  ], { classificarDestino: async () => ({ get ok() { throw new Error('boom'); } }) })
+    .preparar({ x: -300, z: -300 }, { contexto: 'agua' });
+  ok(!r.ok && r.motivo === 'destino-agua-nao-provado',
+     'prova ilegível não dispensa sem lançar');
+  const revogada = Proxy.revocable(
+    [{ nome: 'ruas', ensureReadyAt: async () => {} }], {});
+  revogada.revoke();
+  r = await criarContratoRestore(revogada.proxy).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.motivo === 'sem-controlador',
+     'lista revogada reprova nomeada sem lançar');
+  r = await criarContratoRestore([
+    { nome: Symbol('ruas'), ensureReadyAt: async () => {} },
+  ]).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.ausentes.includes('controlador-0') && !r.prontos.length,
+     'nome Symbol não registra nem entra em prontos');
+  r = await criarContratoRestore(
+    [{ nome: 'ruas', ensureReadyAt: async () => {} }],
+    { esperados: [Symbol('cidade')] }).preparar({ x: 0, z: 0 });
+  ok(!r.ok && r.ausentes.includes('esperado-0'),
+     'esperado Symbol reprova nomeado');
+  let leiturasPos = 0;
+  r = await criarContratoRestore([
+    { nome: 'ruas', ensureReadyAt: async () => {} },
+  ]).prepararComFallback(
+    { get x() { return leiturasPos++ === 0 ? 10 : 9999; }, y: 5, z: 20 },
+    { x: 0, z: 0 });
+  ok(r.ok && leiturasPos === 1 && r.posicao.x === 10 &&
+     r.posicao.y === 5 && r.posicao.z === 20,
+     'posição devolvida é a fotografada provada, lida 1x');
 }
 
 console.log(`test-restore-streaming: ${n} OK`);

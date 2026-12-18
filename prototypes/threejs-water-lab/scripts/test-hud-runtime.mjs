@@ -69,6 +69,18 @@ teste('chão não pronto = atenção, sem fingir pronto', () => {
   const hud = formatarHudRuntime({...base, streaming: {...base.streaming, groundReady: false, ready: false}});
   assert.equal(hud.nivel, 'atencao');
   assert.match(hud.linhas[0], /chão pronto não · pronto não/);
+  // Chao pronto mas streaming nao pronto (setor visual/residente
+  // faltando: ready = chao + residente + visual no produtor)
+  // tambem e atencao — a linha dizia "pronto nao" com nivel ok.
+  const visual = formatarHudRuntime({...base,
+    streaming: {...base.streaming, groundReady: true, ready: false}});
+  assert.equal(visual.nivel, 'atencao');
+  assert.match(visual.linhas[0], /chão pronto sim · pronto não/);
+  // Pronto de verdade segue ok exato (base) e 'false' em string
+  // nao e o booleano do produtor (simNao ja declara '—').
+  assert.equal(formatarHudRuntime(base).nivel, 'ok');
+  assert.equal(formatarHudRuntime({...base,
+    streaming: {...base.streaming, ready: 'false'}}).nivel, 'ok');
 });
 
 teste('snapshot vazio/ausente não quebra nem inventa número', () => {
@@ -163,6 +175,31 @@ teste('contagem fracionaria/enorme e lista longa nao quebram o painel', () => {
   // mesmo contrato do elemento ausente).
   for (const el of ['false', 1, true])
     assert.equal(aplicarHudRuntime(el, base), null);
+  // Elemento objeto com textContent/dataset hostil (getter/setter
+  // que lanca, congelado) derrubava o aplicar 1x/s no loop:
+  // escrita que lanca vale sem DOM e o HUD volta igual.
+  const hostis = [
+    {get textContent() { throw new Error('boom'); }, dataset: {}},
+    {get textContent() { return ''; },
+      set textContent(v) { throw new Error('boom'); }, dataset: {}},
+    {textContent: '',
+      dataset: Object.defineProperty({}, 'nivel',
+        {set() { throw new Error('boom'); }})},
+    Object.freeze({textContent: '', dataset: Object.freeze({})}),
+  ];
+  for (const el of hostis)
+    assert.equal(aplicarHudRuntime(el, base).nivel, 'ok');
+  // Campo sao ao lado do hostil segue escrito: dataset ilegivel
+  // nao apaga o texto, texto ilegivel nao apaga o nivel.
+  const soTexto = {textContent: '',
+    dataset: Object.defineProperty({}, 'nivel',
+      {set() { throw new Error('boom'); }})};
+  aplicarHudRuntime(soTexto, base);
+  assert.match(soTexto.textContent, /Estado do runtime/);
+  const soNivel = {get textContent() { throw new Error('boom'); },
+    dataset: {}};
+  aplicarHudRuntime(soNivel, base);
+  assert.equal(soNivel.dataset.nivel, 'ok');
 });
 
 teste('rotulo numerico nao-finito nao imprime Infinity/NaN', () => {
@@ -198,6 +235,17 @@ teste('rotulo em branco/objeto e snapshot contraditorio nao fingem estado', () =
     streaming: {...base.streaming, loaded: 60, total: 50}});
   assert.match(setores.linhas[0], /setores 60\/50 \(inconsistente\)/);
   assert.equal(setores.nivel, 'atencao');
+  // Pending e subconjunto dos nao-carregados (getStats): 999
+  // carregando em 11/50 e contraditorio igual, nao nivel ok.
+  // No limite exato (11+39=50) segue sao, sem inconsistente.
+  const pendente = formatarHudRuntime({...base,
+    streaming: {...base.streaming, loaded: 11, total: 50, pending: 999}});
+  assert.match(pendente.linhas[0], /setores 11\/50 \(inconsistente\)/);
+  assert.equal(pendente.nivel, 'atencao');
+  const noLimite = formatarHudRuntime({...base,
+    streaming: {...base.streaming, loaded: 11, total: 50, pending: 39}});
+  assert.doesNotMatch(noLimite.linhas[0], /inconsistente/);
+  assert.equal(noLimite.nivel, 'ok');
 });
 teste('booleano em string nao inverte o painel', () => {
   // Sonda: 'false' e truthy — terrain_review/trafego/FALLBACK/
@@ -273,5 +321,30 @@ teste('campo ilegivel nao derruba o painel e mutante e lido uma vez', () => {
     bussola: {ruaAtual: {nome: 'Rua Chile'}}});
   assert.match(rua.linhas.join('\n'), /rua Rua Chile \(nome candidato\)/,
     'rua ilegivel nao bloqueia a valida do irmao');
+});
+teste('lista revogada/length hostil nao derruba o painel', () => {
+  const rev = (v) => { const {proxy, revoke} = Proxy.revocable(v, {});
+    revoke(); return proxy; };
+  const lengthHostil = new Proxy(['x'],
+    {get(t, prop, r) { if (prop === 'length') throw new Error('boom');
+      return Reflect.get(t, prop, r); }});
+  const hud = formatarHudRuntime({...base,
+    omittedAssets: lengthHostil,
+    streaming: {...base.streaming, errors: lengthHostil,
+      hookErrors: rev([{fase: 'x', erro: 'y'}])}});
+  assert.equal(hud.nivel, 'ok', 'lista ilegivel vale ausente, resto sao');
+  const erroSao = formatarHudRuntime({...base,
+    streaming: {...base.streaming, errors: [['a', 'erro']]}});
+  assert.equal(erroSao.nivel, 'erro', 'caminho valido segue exato');
+  // Lista esparsa absurda travava a fotografia indice a indice
+  // por segundos no painel 1x/s; acima do teto nao trava e nao
+  // vira "ok" silencioso: snapshot quebrado declarado.
+  const absurda = []; absurda.length = 20000000; absurda[0] = 'x.glb';
+  const hudAbsurdo = formatarHudRuntime({...base,
+    omittedAssets: absurda,
+    streaming: {...base.streaming, errors: absurda}});
+  assert.equal(hudAbsurdo.nivel, 'erro');
+  assert.match(hudAbsurdo.linhas.join('\n'),
+    /ERRO: lista do snapshot com tamanho absurdo: 2/);
 });
 console.log(`${ok}/${ok} testes do HUD de runtime verdes`);

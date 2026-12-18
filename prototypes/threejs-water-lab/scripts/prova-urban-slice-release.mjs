@@ -3,8 +3,11 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {carregarUrbanSliceRelease} from '../src/urbanSliceRelease.js';
+import {parseJsonEstrito} from '../src/runtime/jsonEstrito.mjs';
 const pub=new URL('../public/',import.meta.url);
-const manifest=JSON.parse(readFileSync(new URL('world/runtime.json',pub),'utf8'));
+// Parser estrito SSOT, como o runtime: release/sha256 duplicados no
+// runtime.json não lavam o manifesto com a última chave vencendo.
+const manifest=parseJsonEstrito(readFileSync(new URL('world/runtime.json',pub),'utf8'));
 const fetchDisco=async url=>{
   try{const texto=readFileSync(new URL('.'+url,pub),'utf8');return {ok:true,status:200,text:async()=>texto};}
   catch{return {ok:false,status:404,text:async()=>''};}

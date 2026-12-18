@@ -77,13 +77,19 @@ ok('foco ped do mesmo lado reprova',()=>{
   assert.equal(validarSignalNodes(d,config).ok,false);
 });
 {
-  const gate=await carregarSignalNodes(async()=>({ok:true,json:async()=>doc}),{config});
+  const gate=await carregarSignalNodes(async()=>({ok:true,text:async()=>JSON.stringify(doc)}),{config});
   assert.equal(gate.fonte,'signal-nodes');n++;console.log(`ok ${n} - carregarSignalNodes fetch ok`);
   const falta=await carregarSignalNodes(async()=>({ok:false,status:404}),{config});
   assert.equal(falta.fonte,'fallback-slice');n++;console.log(`ok ${n} - carregarSignalNodes 404 = fallback`);
+  // Chave duplicada nao lava ped_phase_ok (parser estrito SSOT):
+  // false seguido de true cai p/ fallback nomeando a duplicada.
+  const texto=JSON.stringify(doc).replace('"ped_phase_ok":true','"ped_phase_ok":false,"ped_phase_ok":true');
+  const dup=await carregarSignalNodes(async()=>({ok:true,text:async()=>texto}),{config});
+  assert.equal(dup.fonte,'fallback-slice');assert.match(dup.motivo,/duplicada.*"ped_phase_ok"/);
+  n++;console.log(`ok ${n} - carregarSignalNodes ped_phase_ok duplicado = fallback`);
   // ok coagido ('false'/1/[], truthy) nao abre gate de HTTP de erro.
   for(const okCoagido of ['false',1,[]]){
-    const r=await carregarSignalNodes(async()=>({ok:okCoagido,status:404,json:async()=>doc}),{config});
+    const r=await carregarSignalNodes(async()=>({ok:okCoagido,status:404,text:async()=>JSON.stringify(doc)}),{config});
     assert.equal(r.fonte,'fallback-slice');assert.match(r.motivo,/404/);
   }
   n++;console.log(`ok ${n} - carregarSignalNodes ok coagido = fallback`);

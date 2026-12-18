@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   CANDIDATE_COAST_FIELD, validateCoastField, createCoastField,
-  sampleCoastField, opticaProfundidade, campoCostaGLSL,
+  sampleCoastField, opticaProfundidade, campoCostaGLSL, campoCostaValido,
   criarTexturaCampoCosta,
 } from '../src/campo-costa-core.mjs';
 
@@ -26,6 +26,10 @@ test('candidato válido, approved:false, extinção r>=g>=b', () => {
   assert.equal(validateCoastField({ ...CANDIDATE_COAST_FIELD, approved: 'false' }).ok, false);
   const { approved, ...semApproved } = CANDIDATE_COAST_FIELD;
   assert.ok(validateCoastField(semApproved).ok);
+  // Freeze fundo: extincao mutável invalidava/mudava a candidata.
+  assert.ok(Object.isFrozen(CANDIDATE_COAST_FIELD.extincao));
+  assert.throws(() => { CANDIDATE_COAST_FIELD.extincao[0] = 0; }, TypeError);
+  assert.deepEqual([...CANDIDATE_COAST_FIELD.extincao], [0.55, 0.28, 0.16]);
 });
 
 test('campo RGBA8: resolução/célula/tetos e cobertura declarada', () => {
@@ -165,6 +169,21 @@ test('segmento absurdo não envenena bounds nem desliga a margem válida', () =>
   const noTeto = createCoastField(
     [{ ax: 50000, az: -100, bx: 50000, bz: 100 }], { depthAt: () => 0.2 });
   assert.equal(noTeto.segmentCount, 1);
+  assert.equal(noTeto.segmentosTruncados, false);
+  // Regressão: sem teto de contagem, lista esparsa com length de
+  // 50 milhões travava o boot ~13 s fotografando buraco no .map
+  // (elo restante do teto de segmentos de water.js). A leitura
+  // para no teto, o são dentro dele segue exato e o truncamento
+  // é declarado; contagem manual acima do teto vale 0 no válido.
+  const esparsa = new Array(50_000_000);
+  esparsa[0] = segmentos[0];
+  const comEsparsa = createCoastField(esparsa, { depthAt: () => 0.2 });
+  assert.equal(comEsparsa.segmentCount, 1);
+  assert.equal(comEsparsa.segmentosTruncados, true);
+  assert.deepEqual(comEsparsa.bounds, campo.bounds);
+  assert.equal(campoCostaValido(comEsparsa).segmentosTruncados, true);
+  assert.equal(campoCostaValido(
+    { ...campo, segmentCount: 50_000_000 }).segmentCount, 0);
 });
 
 
@@ -237,6 +256,51 @@ test('padding zero + margem reta/ponto gera campo amostrável, nao degenerado', 
       && Number.isFinite(amostra.depthM), `amostra=${JSON.stringify(amostra)}`);
   }
   // Campo normal (padding candidato) segue com os bounds de sempre.
+  assert.deepEqual(campo.bounds, { minX: -44, minZ: -144, maxX: 44, maxZ: 144 });
+});
+
+test('getter hostil/mutante na config nao derruba nem troca o validado', () => {
+  // Regressão: config relida crua entre validar e usar — hostil
+  // lançava boom em validador/óptica/GLSL/criador; mutante validava
+  // alphaRaso 0,38 e publicava alpha 1e308, e softEdgeM mutante
+  // gerava literal GLSL inválido (1e+308.0). Fotografia única:
+  // o validado é o usado, ilegível cai no candidato/reprova nomeado.
+  const hostil = { ...CANDIDATE_COAST_FIELD,
+    get capDistM() { throw new Error('boom'); } };
+  assert.equal(validateCoastField(hostil).ok, false);
+  assert.ok(validateCoastField(hostil).errors.some((e) => e.includes('capDistM')));
+  perto(opticaProfundidade(0, hostil).alpha,
+    CANDIDATE_COAST_FIELD.alphaRaso, 1e-9, 'hostil cai no candidato');
+  assert.ok(campoCostaGLSL(hostil).includes('smoothstep(0.0, 0.15, depthM)'));
+  let leituras = 0;
+  const mutante = { ...CANDIDATE_COAST_FIELD,
+    get alphaRaso() { leituras++; return leituras === 1 ? 0.38 : 1e308; } };
+  perto(opticaProfundidade(0, mutante).alpha, 0.38, 1e-9,
+    'mutante publica o validado');
+  assert.equal(leituras, 1, 'alphaRaso lido uma vez');
+  let leiturasSoft = 0;
+  const mutanteSoft = { ...CANDIDATE_COAST_FIELD,
+    get softEdgeM() { leiturasSoft++; return leiturasSoft === 1 ? 0.15 : 1e308; } };
+  const glsl = campoCostaGLSL(mutanteSoft);
+  assert.ok(glsl.includes('smoothstep(0.0, 0.15, depthM)'), glsl);
+  assert.ok(!glsl.includes('1e+308'), glsl);
+  assert.equal(leiturasSoft, 1, 'softEdgeM lido uma vez');
+  // Extinção com índice hostil reprova nomeada, sem lançar.
+  const extincao = [0.55, 0.28, 0.16];
+  Object.defineProperty(extincao, '2', { get() { throw new Error('boom'); } });
+  const extincaoHostil = { ...CANDIDATE_COAST_FIELD, extincao };
+  assert.ok(opticaProfundidade(1, extincaoHostil).transmitancia.every(Number.isFinite));
+  // Criador: opções/segmento hostis degradam, são ao lado segue.
+  const comHostil = createCoastField(
+    [{ get ax() { throw new Error('boom'); }, az: 0, bx: 0, bz: 10 },
+      ...segmentos],
+    { get depthAt() { throw new Error('boom'); },
+      correnteAt: () => ({ get vx() { throw new Error('boom'); }, vz: 1 }) });
+  assert.equal(comHostil.segmentCount, 1);
+  assert.equal(comHostil.hasDepth, false);
+  assert.equal(comHostil.hasCurrent, false);
+  // Caminho válido inalterado.
+  assert.ok(validateCoastField(CANDIDATE_COAST_FIELD).ok);
   assert.deepEqual(campo.bounds, { minX: -44, minZ: -144, maxX: 44, maxZ: 144 });
 });
 

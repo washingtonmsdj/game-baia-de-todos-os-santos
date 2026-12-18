@@ -81,7 +81,7 @@ Flags do céu (tabela completa no README do protótipo):
 | `ceu` | ligado (`ceu=0` desliga) | Sky Preetham + fog direcional; `ceu=0` volta ao gradiente legado (A/B, fora do canônico) |
 | `ibl` | ligado (`ibl=0` desliga) | IBL/PMREM do domo; tier médio da qualidade adaptativa também desliga |
 | `nuvens` | ligado (`nuvens=0` desliga) | nuvens fbm 2D por clima |
-| `hora` | ausente (hora do clima `dia`) | hora inicial do céu/ciclo |
+| `hora` | ausente (dia 16h30 jogável; menu/vitrine 17h10 dourada — decisão Ordax 2026-12-18, candidata) | hora inicial do céu/ciclo; `?hora=` explícito vence os padrões |
 | `ciclo` | desligado (`ciclo=1` liga) | ciclo do dia jogável; fora do canônico até decisão de duração/início |
 | `velocidade` | `1` (só com `ciclo=1`) | velocidade do ciclo |
 | `tonemap` | `aces` | curva `aces`/`agx`/`neutro` (A/B) |

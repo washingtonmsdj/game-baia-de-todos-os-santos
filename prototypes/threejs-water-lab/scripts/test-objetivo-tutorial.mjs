@@ -182,6 +182,34 @@ ok('restaurar nao reaplica entrada pre-restore no setVisible/toggle',()=>{
   assert.equal(s.etapa.id,'sinal');
   assert.deepEqual(s.concluidas,['olhar','juncao']);
 });
+ok('alternar visibilidade nao avanca a missao sem update real',()=>{
+  // jogador e a referencia viva player.feet do main (muta no
+  // lugar): toggle/setVisible reaplicavam a ultima entrada no
+  // avancarObjetivo e concluiam a etapa seguinte — ate avaliando
+  // o sinal — fora do frame da missao. Visibilidade so
+  // re-renderiza o ultimo snapshot.
+  const o=criarObjetivoTutorial(null,{corredor});
+  const feet=[...config.spawn];
+  o.update({jogador:feet,headingRad:0,agoraMs:0});
+  let s=o.update({jogador:feet,headingRad:1,agoraMs:100});
+  assert.equal(s.etapa.id,'juncao');
+  // Anda ate a Juncao sem update do objetivo (feet muta no lugar).
+  feet.splice(0,3,...pos('juncao'));
+  s=o.toggle();
+  assert.equal(s.visible,false);
+  assert.equal(s.etapa.id,'juncao');
+  assert.deepEqual(s.concluidas,['olhar']);
+  feet.splice(0,3,...pos('sinal-main'));
+  s=o.setVisible(true);
+  assert.equal(s.visible,true);
+  assert.equal(s.etapa.id,'juncao');
+  assert.equal(s.missao.sinalAvaliacao,null);
+  // Update real na Juncao segue concluindo normalmente.
+  feet.splice(0,3,...pos('juncao'));
+  s=o.update({jogador:feet,headingRad:1,agoraMs:200});
+  assert.equal(s.etapa.id,'sinal');
+  assert.deepEqual(s.concluidas,['olhar','juncao']);
+});
 ok('rua atual malformada no corredor nao vira [object Object] no painel',()=>{
   const els={titulo:{textContent:''},texto:{textContent:''},dica:{textContent:''},
     barra:{style:{}}};
@@ -371,6 +399,20 @@ ok('entrada nula e painel sem dataset degradam, nao lancam',()=>{
   assert.equal(criarObjetivoTutorial({querySelector:()=>'false',
     hidden:false,dataset:{},setAttribute(){}},{corredor})
     .update({jogador:pos('spawn')}).enabled,true);
+  // Metodo DOM presente mas nao-funcao idem: querySelector/
+  // setAttribute 'false' passavam no ?. e lancavam TypeError na
+  // criacao/update; barra sem style lancava no width e linha da
+  // rua com style primitivo no display. Vale sem sub-elemento/
+  // atributo/barra, snapshot segue.
+  assert.equal(criarObjetivoTutorial({querySelector:'false',
+    hidden:false,dataset:{},setAttribute:'false'},{corredor})
+    .update({jogador:pos('spawn')}).enabled,true);
+  assert.equal(criarObjetivoTutorial({hidden:false,dataset:{},
+    setAttribute:'false',
+    querySelector:s=>s.includes('barra')?{}
+      :s.includes('trilho')?{setAttribute:'false'}
+      :s.includes('rua')?{style:'false',setAttribute:'false'}:null},
+    {corredor}).update({jogador:pos('spawn')}).enabled,true);
 });
 ok('bbox gigante/longe do centro nao fabrica chegada no Mercado',()=>{
   // Bbox [-1e308,1e308] fazia distancia a caixa = 0 em qualquer
@@ -421,6 +463,27 @@ ok('bbox gigante/longe do centro nao fabrica chegada no Mercado',()=>{
   assert.equal(pmEspacos.titulo,'Extra opcional: Palácio');
   assert.equal(proximaMissaoDe({marcosDistantes:
     [{id:{x:1},label:'X',x:1,z:2}]}),null);
+  // Distante que colide com marco do circuito nao vira proxima
+  // missao (mesma regua de extrairCorredor/minimapa/bussola):
+  // 'missao-spawn' prometia etapa ja usada, invisivel nos paineis.
+  // Circuito sem coordenada nao ocupa o id; duplicado, o primeiro
+  // valido vence.
+  const corredorColisao={marcos:[
+    {id:'spawn',label:'Início',x:0,z:0},
+    {id:'juncao',label:'Junção',x:10,z:0},
+    {id:'sinal-main',label:'Sinal sem coord'}],
+    marcosDistantes:[
+      {id:' spawn ',label:'Spawn distante',x:30,z:30},
+      {id:'juncao',label:'Junção distante',x:35,z:35},
+      {id:'sinal-main',label:'Sinal distante',x:20,z:0},
+      {id:'sinal-main',label:'Sinal duplicado',x:99,z:99}]};
+  const pmColisao=proximaMissaoDe(corredorColisao);
+  assert.equal(pmColisao.marcoId,'sinal-main');
+  assert.equal(pmColisao.label,'Sinal distante');
+  assert.deepEqual([pmColisao.x,pmColisao.z],[20,0]);
+  assert.equal(proximaMissaoDe({marcos:corredorColisao.marcos,
+    marcosDistantes:corredorColisao.marcosDistantes.slice(0,2)}),null,
+    'so colisao com circuito: nenhuma proxima missao prometida');
 });
 ok('jogador absurdo nao conclui nem envenena; id herdado nao vira NaN',()=>{
   // Coordenada finita absurda passava no xz local (so finito):
@@ -479,6 +542,17 @@ ok('jogador absurdo nao conclui nem envenena; id herdado nao vira NaN',()=>{
     etapas:[null,,{id:'olhar',pontos:10}]}),10);
   assert.equal(pontosRestauradosDe({concluidas:['olhar'],
     etapas:[{id:'olhar',pontos:10.5}]}),10);
+  // Pontos de etapa acima do canonico (mas abaixo do teto
+  // generico antigo) nao fabricam pontos: so o valor que
+  // extrairEtapas monta vale, incl. o retorno curto de 100.
+  assert.equal(pontosRestauradosDe({concluidas:['olhar'],
+    etapas:[{id:'olhar',pontos:999}]}),10);
+  assert.equal(pontosRestauradosDe({concluidas:['retorno'],
+    etapas:[{id:'retorno',pontos:100000}]}),250);
+  assert.equal(pontosRestauradosDe({concluidas:['retorno'],
+    etapas:[{id:'retorno',pontos:100}]}),200);
+  assert.equal(pontosRestauradosDe({concluidas:['retorno'],
+    etapas:[{id:'retorno',pontos:150}]}),250);
   // completa coagida ('false' truthy) nao paga bonus variavel da
   // missao completa no recalculo da curta; true de verdade paga.
   const base={concluidas:['retorno'],
@@ -534,5 +608,96 @@ ok('painel sem etapas declara o motivo, nao lanca no update',()=>{
     {corredor:{marcos:[{id:'spawn',label:'Início',x:0,z:0}],marcosDistantes:[]}});
   assert.equal(o2.update({jogador:[0,0,0],agoraMs:0}).enabled,false);
   assert.match(els.texto.textContent,/sem Junção nem Sinal no dado/);
+});
+ok('getter hostil nas opcoes/entrada nao derruba o objetivo',()=>{
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const est=criarEstadoObjetivo(corredor);
+  assert.equal(avancarObjetivo(est,hostil('jogador',{headingRad:0})).enabled,false);
+  const s=avancarObjetivo(est,hostil('trafego',
+    {jogador:config.spawn,headingRad:0,agoraMs:0}));
+  assert.equal(s.enabled,true,'campo sao ao lado segue valendo');
+  const o=criarObjetivoTutorial(null,hostil('corredor',{config,rede}));
+  assert.equal(o.update(hostil('jogador',{headingRad:0,agoraMs:0})).enabled,false);
+  assert.equal(o.update({jogador:config.spawn,headingRad:0,agoraMs:100}).enabled,true,
+    'update sao segue exato');
+  // Spread cru da entrada lancava ate em chave que o painel nem le.
+  assert.equal(o.update(hostil('lixo',
+    {jogador:config.spawn,headingRad:0,agoraMs:200})).enabled,true);
+});
+ok('getter hostil no dado do corredor nao derruba o objetivo',()=>{
+  const hostil=(campo,extra={})=>({get [campo](){throw new Error('boom');},...extra});
+  const comHostil=(base,campo)=>{const o={...base};
+    Object.defineProperty(o,campo,{get(){throw new Error('boom');}});return o;};
+  assert.deepEqual(extrairEtapas(comHostil(corredor,'marcos')).etapas,[]);
+  const marcoHostil=extrairEtapas({...corredor,
+    marcos:[hostil('id',{x:0,z:0}),...corredor.marcos]});
+  assert.ok(marcoHostil.etapas.length>0,'vizinhos saos seguem valendo');
+  assert.equal(proximaMissaoDe(comHostil(corredor,'marcosDistantes')),null);
+  assert.equal(criarEstadoObjetivo(comHostil(corredor,'marcosDistantes')).etapas.length>0,true);
+});
+ok('setter hostil/congelado no DOM nao derruba o objetivo',()=>{
+  const hostil=campo=>{const el={dataset:{},querySelector:()=>null,
+    setAttribute(){}};
+    Object.defineProperty(el,campo,
+      {set(){throw new Error('boom');},get(){return false;}});return el;};
+  const entrada={jogador:config.spawn,headingRad:0,agoraMs:1000};
+  const p=criarObjetivoTutorial(hostil('hidden'),{config,rede});
+  assert.equal(p.update(entrada).enabled,true);
+  const congelado=criarObjetivoTutorial(
+    {dataset:Object.freeze({}),querySelector:()=>null,setAttribute(){}},
+    {config,rede});
+  assert.equal(congelado.update(entrada).enabled,true);
+  const texto={};Object.defineProperty(texto,'textContent',
+    {set(){throw new Error('boom');}});
+  const el={dataset:{},setAttribute(){},
+    querySelector:s=>s.includes('texto')?texto:null};
+  const q=criarObjetivoTutorial(el,{config,rede});
+  assert.equal(q.update(entrada).enabled,true);
+  assert.ok(el.dataset.etapa,'campo sao do dataset segue escrito');
+});
+ok('posicao/altura do jogador hostil/mutante nao derruba o objetivo',()=>{
+  // xz local e jogador[1] crus: hostil derrubava o update e
+  // mutante validava um ponto/nivel e avancava com outro.
+  const hostil=[];Object.defineProperty(hostil,'0',
+    {get(){throw new Error('boom');}});
+  hostil[1]=0;hostil[2]=0;
+  assert.equal(avancarObjetivo(criarEstadoObjetivo(corredor),
+    {jogador:hostil,headingRad:0,agoraMs:0}).enabled,false);
+  const yHostil=[...config.spawn];
+  Object.defineProperty(yHostil,'1',
+    {get(){throw new Error('boom');}});
+  assert.equal(avancarObjetivo(criarEstadoObjetivo(corredor),
+    {jogador:yHostil,headingRad:0,agoraMs:0}).enabled,true,
+    'y ilegivel vale sem nivel, XZ sao segue valendo');
+  let leituras=0;const mutante=[];
+  Object.defineProperty(mutante,'0',
+    {get(){leituras++;return leituras===1?config.spawn[0]:99999;}});
+  mutante[1]=config.spawn[1];mutante[2]=config.spawn[2];
+  assert.equal(avancarObjetivo(criarEstadoObjetivo(corredor),
+    {jogador:mutante,headingRad:0,agoraMs:0}).enabled,true,
+    'ponto validado e o usado');
+  assert.equal(leituras,1,'indice lido uma unica vez');
+});
+ok('listas revogadas/hostis no recalculo e no restore degradam',()=>{
+  // Checagem/.length/find crus: entrada/etapas/concluidas
+  // revogadas e evento hostil derrubavam pontosRestauradosDe e
+  // o Continuar (fotografarSaveObjetivo) em vez de degradar.
+  const rev=v=>{const q=Proxy.revocable(v,{});q.revoke();return q.proxy;};
+  assert.equal(pontosRestauradosDe(rev({concluidas:['olhar']})),0);
+  assert.equal(pontosRestauradosDe({concluidas:rev(['olhar'])}),0);
+  assert.equal(pontosRestauradosDe({concluidas:['olhar'],
+    etapas:rev([{id:'olhar',pontos:10}])}),10,'canonico sem etapas');
+  assert.equal(pontosRestauradosDe({concluidas:['olhar'],
+    etapas:[rev({id:'x'}),{id:'olhar',pontos:10}]}),10,
+    'etapa sa ao lado da revogada segue pagando');
+  assert.equal(pontosRestauradosDe({concluidas:['olhar'],
+    eventos:{get batidas(){throw new Error('boom');},quedas:1}}),-5,
+    'evento ilegivel vale ausente, sao ao lado penaliza');
+  const o=criarObjetivoTutorial(null,{corredor});
+  assert.equal(o.pontosDoSave({concluidas:rev(['olhar'])}),null);
+  assert.equal(o.pontosDoSave(rev({concluidas:['olhar']})),null);
+  assert.equal(o.restaurar({concluidas:rev(['olhar'])}),null);
+  assert.equal(o.pontosDoSave({concluidas:['olhar'],
+    eventos:{batidas:0,quedas:0,vermelhos:0}}),10,'save sao exato');
 });
 console.log(`${n}/${n} testes do objetivo/tutorial verdes`);

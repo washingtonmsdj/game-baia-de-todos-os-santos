@@ -165,6 +165,10 @@ await test('C11: flag sombra padrão desligada, inválida recusada declarada', (
   const invalida = resolverFlagSombra('?sombra=talvez');
   assert.equal(invalida.optIn, false);
   assert.match(invalida.erro, /sombra-invalida/);
+  // Valor gigante ecoa com o teto de 160 do snapshot saneado.
+  const gigante = resolverFlagSombra(`?sombra=${'x'.repeat(100000)}`);
+  assert.equal(gigante.optIn, false);
+  assert.equal(gigante.erro, `sombra-invalida:${'x'.repeat(160)}`);
   // Busca não-string não inventa opt-in por coerção nem lança.
   assert.deepEqual(resolverFlagSombra({ toString: () => '?sombra=1' }),
     { optIn: false, erro: null });

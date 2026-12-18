@@ -81,6 +81,26 @@ ok('brecha: ETA ao corredor >= crossing_time_min_s',()=>{
   }
   assert.equal(brechaAceitavelTravessia(a,b,
     [{p:[20,0,5],speed:NaN,heading:[1,0,0]}],tempo),true);
+  // Posicao desconhecida nao e carro longe: sem p, p NaN/esparsa,
+  // item null/primitivo e buraco esparso sumiam da conta (continue)
+  // e o NPC entrava na faixa. Lista nao-lista lancava no for-of ou
+  // iterava caractere a caractere. Sem provar longe, bloqueia;
+  // lista ausente/vazia e parado provado seguem livres.
+  for(const cars of [[{p:[NaN,0,5],speed:9}],[{speed:9}],[null],['x'],
+      [{p:[1,,5],speed:9}],[,,],{},'abc',42]){
+    assert.equal(travessiaLivreDeCarros(a,b,cars),false,
+      `cars=${JSON.stringify(cars)}`);
+    assert.equal(brechaAceitavelTravessia(a,b,cars,tempo),false,
+      `cars=${JSON.stringify(cars)}`);
+  }
+  assert.equal(travessiaLivreDeCarros(a,b,null),true);
+  assert.equal(travessiaLivreDeCarros(a,b,[{p:[1,0,5],speed:0}]),true);
+  // Getter hostil nao lanca no update: p ilegivel bloqueia e heading
+  // ilegivel vale sem rumo provado (conservador no raio imediato).
+  assert.equal(travessiaLivreDeCarros(a,b,
+    [{speed:9,get p(){throw new Error('boom');}}]),false);
+  assert.equal(brechaAceitavelTravessia(a,b,
+    [{p:[-20,0,5],speed:9,get heading(){throw new Error('boom');}}],tempo),false);
   assert.equal(travessiaLivreDeCarros(null,b,[]),false);
 });
 
@@ -305,5 +325,53 @@ ok('opções null = padrão declarado no grafo NPC',()=>{
   const npc=new NPCGrafo(grafoGap(),{origem:'a',destino:'d'});
   assert.equal(npc.replanejar('a',null),true); // padrão sem forcar, sem lançar
   assert.ok(npc.update(0.1,null).position.every(Number.isFinite));
+});
+
+ok('getter hostil/mutante no grafo reprova nomeado sem lançar',()=>{
+  // Fotografia SSOT: schema/no/aresta/control hostis lancavam o erro
+  // cru no gate e na regra; id/kind Symbol lancavam na interpolacao.
+  const boom=()=>{throw new Error('boom');};
+  const hostil=(mut)=>{const g=grafoGap();mut(g);return validarGrafoNPC(g);};
+  for(const [mut,padrao] of [
+    [g=>Object.defineProperty(g,'schema',{get:boom}),/schema .* ausente/],
+    [g=>Object.defineProperty(g,'nodes',{get:boom}),/nodes não é lista/],
+    [g=>Object.defineProperty(g.nodes[0],'id',{get:boom}),/nó inválido\/duplicado: ilegivel/],
+    [g=>Object.defineProperty(g.edges[0],'kind',{get:boom}),/kind inválido: calc-a:ilegivel/],
+    [g=>{g.nodes[0].id=Symbol('a');},/nó inválido\/duplicado: ilegivel/],
+    [g=>{g.edges[0].kind=Symbol('x');},/kind inválido: calc-a:ilegivel/],
+  ]){
+    const v=hostil(mut);
+    assert.equal(v.ok,false,JSON.stringify(v));
+    assert.match(v.erros.join(';'),padrao);
+  }
+  const {p:revogado,revoke}=Proxy.revocable(grafoGap(),{});revoke();
+  assert.equal(validarGrafoNPC(revogado).ok,false);
+  // Regra direta: signal/control hostis fecham do_not_cross invalido,
+  // sem vazar sentinela no snapshot; kind mutante e lido 1x.
+  const sinal=edge({});Object.defineProperty(sinal,'signal_group',{get:boom});
+  const regraSinal=regraControleTravessia(sinal);
+  assert.equal(regraSinal.rule,'do_not_cross');
+  assert.equal(regraSinal.motivo,'signal-group-invalido');
+  const controle=edge({signal_group:'ped',
+    control:ctl('wait_signal_phase',{signal_group:'ped'})});
+  Object.defineProperty(controle.control,'npc_rule',{get:boom});
+  const regraControle=regraControleTravessia(controle);
+  assert.equal(regraControle.rule,'do_not_cross');
+  assert.equal(regraControle.valido,false);
+  assert.doesNotThrow(()=>JSON.stringify(regraControle));
+  let leiturasKind=0;const mutante={signal_group:'ped'};
+  Object.defineProperty(mutante,'kind',
+    {get:()=>++leiturasKind===1?'crossing':'sidewalk'});
+  assert.equal(regraControleTravessia(mutante).rule,'wait_signal_phase');
+  assert.equal(leiturasKind,1);
+  // GrafoNPC: a fotografia validada e a roteada (cost_m mutante
+  // lido 1x, custo conferido e o da rota).
+  const g=grafoGap();let leiturasCusto=0;
+  Object.defineProperty(g.edges[0],'cost_m',
+    {get:()=>++leiturasCusto===1?5:1e308});
+  const rota=new GrafoNPC(g).rota('a','d');
+  assert.equal(leiturasCusto,1);
+  assert.ok(rota.cost_m<100,`custo ${rota.cost_m}`);
+  assert.equal(validarGrafoNPC(grafoGap()).ok,true);
 });
 console.log(`${n}/${n} verdes`);

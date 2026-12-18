@@ -263,6 +263,58 @@ check('rumo atual NaN adota o alvo', Number.isFinite(atualizarRumo(NaN, 0.5, dt)
     Number.isFinite(snapshotAnimacaoAvatar(p, 1e308, 14).rumoGraus));
 }
 
+// getter hostil/estado quebrado: mesma régua dos núcleos irmãos —
+// campo ilegível vale o padrão dele, são ao lado segue valendo,
+// estado null/primitivo vale neutro e congelado devolve a pose.
+{
+  const boom = () => { throw new Error('boom'); };
+  check('dt hostil não derruba a pose',
+    passoAnimacaoAvatar(criarEstadoAnimacaoAvatar(),
+      { get dt() { boom(); }, velocidade: 5 }).estado === 'idle');
+  check('parâmetro hostil cai no padrão e corrida sã segue',
+    passoAnimacaoAvatar(criarEstadoAnimacaoAvatar(),
+      { dt: 0.25, velocidade: 5,
+        parametros: { get velAndar() { boom(); } } }).amplitude > 0.8);
+  check('estado null/primitivo vale neutro',
+    passoAnimacaoAvatar(null, { dt }).estado === 'idle'
+    && passoAnimacaoAvatar('false', { dt }).estado === 'idle');
+  // Sem groundedAnterior provado não há pouso: neutro é true, então
+  // estado ausente/vazio/hostil/coagido não nasce com dip de pouso;
+  // false de verdade (ar anterior) segue pousando.
+  const semPouso = (e) => {
+    const p = passoAnimacaoAvatar(e, { dt, velocidade: 0, grounded: true });
+    return p.estado === 'idle' && p.joelhoE === 0 && p.quadrilY === 0;
+  };
+  check('sem ar anterior provado não pousa no 1º quadro',
+    semPouso(null) && semPouso({}) && semPouso({ groundedAnterior: 'false' })
+    && semPouso({ get groundedAnterior() { boom(); } }));
+  const eAr = { ...criarEstadoAnimacaoAvatar(), groundedAnterior: false, ar: 1 };
+  const pAr = passoAnimacaoAvatar(eAr, { dt, velocidade: 0, grounded: true });
+  check('false de verdade segue pousando',
+    eAr.pouso > 0.8 && pAr.quadrilY < -0.04);
+  check('estado congelado devolve a pose correndo',
+    passoAnimacaoAvatar(Object.freeze(criarEstadoAnimacaoAvatar()),
+      { dt: 0.25, velocidade: 5 }).amplitude > 0.8);
+  check('decidirYaw hostil vale padrão, são ao lado preservado',
+    decidirYawForcado({ get yawCamera() { boom(); }, velocidade: 5 }) === 0
+    && decidirYawForcado({ get miraBlend() { boom(); },
+      yawCamera: 2, velocidade: 5 }) === 2);
+  let leituras = 0;
+  const pMut = passoAnimacaoAvatar(criarEstadoAnimacaoAvatar(),
+    { get dt() { leituras++; return 0.25; }, velocidade: 5 });
+  check('getter mutante de dt lido 1×', leituras === 1 && pMut.amplitude > 0.8);
+}
+// snapshot saneado: vocabulário/contagem/velocidade/fase crus não vazam
+{
+  const s = snapshotAnimacaoAvatar(
+    { estado: { x: 1 }, velocidade: 1e308, fase: 1e308 }, 90, 'false');
+  check('snapshot estado/meshes/velocidade/fase saneados',
+    s.estado === 'idle' && s.meshes === 0 && s.velocidade === 12
+    && s.fase >= 0 && s.fase < 1000);
+  check('snapshot válido segue exato',
+    snapshotAnimacaoAvatar({ estado: 'correr', velocidade: 5, fase: 0.5 }, 0, 14)
+      .estado === 'correr');
+}
 check('opções null = padrão', decidirYawForcado(null) === decidirYawForcado({})
   && JSON.stringify(passoAnimacaoAvatar(criarEstadoAnimacaoAvatar(), null))
     === JSON.stringify(passoAnimacaoAvatar(criarEstadoAnimacaoAvatar(), {})));

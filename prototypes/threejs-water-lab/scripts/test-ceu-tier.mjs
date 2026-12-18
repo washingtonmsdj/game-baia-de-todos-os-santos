@@ -131,9 +131,51 @@ check('tier forjado/invalido recusado sem envenenar estado', () => {
   assert.equal(ceu.snapshot().tier.nivel, 'media');
   assert.equal(ceu.snapshot().tier.mapaSombra, 512);
   assert.equal(ceu.snapshot().tier.ruido.oitavas, 2);
+  // Recusa/dispose devolvem fotografia, não o tierAtual vivo:
+  // mutar o retorno não pode furar o media (pmrem:false) nem
+  // declarar fog/mapa fora da tabela SSOT com uniforme media.
+  const recusado = ceu.aplicarTierCeu({ nivel: 'inexistente' });
+  recusado.nivel = 'alta';
+  recusado.pmrem = true;
+  recusado.fogAltura = 99;
+  recusado.mapaSombra = 9999;
+  assert.equal(ceu.snapshot().tier.nivel, 'media');
+  assert.equal(ceu.snapshot().tier.pmrem, false);
+  assert.equal(ceu.snapshot().tier.fogAltura, TIERS_CEU.media.fogAltura);
+  assert.equal(ceu.snapshot().tier.mapaSombra, 512);
+  assert.equal(ceu.snapshot().fog.forcaAltura, TIERS_CEU.media.fogAltura);
+  assert.equal(ceu.definirIBLHabilitado(true), false);
+  assert.equal(ceu.snapshot().ibl.ativo, false);
+  ceu.dispose();
+  const morto = ceu.aplicarTierCeu(TIERS_CEU.alta);
+  morto.nivel = 'alta';
+  morto.mapaSombra = 9999;
+  assert.equal(ceu.snapshot().tier.nivel, 'media');
+  assert.equal(ceu.snapshot().tier.mapaSombra, 512);
   const invalido = montar({ tier: { nivel: 'inexistente', pmrem: false } });
   assert.equal(invalido.ceu.snapshot().tier, null); // padroes declarados
   assert.equal(invalido.ceu.snapshot().ibl.habilitado, true);
+});
+
+check('efeitos Reddit 1-4 escalam por tier (GTX 750 é piso)', () => {
+  // Dither cheio em todos (custo ~0, banding pior em resolução
+  // baixa); fog de altura/bandas/SSS reduzem sem sumir no media.
+  for (const nivel of ['alta', 'media-alta', 'media']) {
+    assert.equal(TIERS_CEU[nivel].dither, 1);
+    for (const campo of ['fogAltura', 'espumaBandas', 'sssCrista']) {
+      assert.ok(TIERS_CEU[nivel][campo] > 0 && TIERS_CEU[nivel][campo] <= 1);
+    }
+  }
+  assert.ok(TIERS_CEU.alta.fogAltura > TIERS_CEU.media.fogAltura);
+  assert.ok(TIERS_CEU.alta.espumaBandas > TIERS_CEU.media.espumaBandas);
+  assert.ok(TIERS_CEU.alta.sssCrista > TIERS_CEU.media.sssCrista);
+  const { ceu } = montar();
+  assert.equal(ceu.snapshot().dither.ativo, true);
+  ceu.aplicarTierCeu(TIERS_CEU.media);
+  assert.equal(ceu.snapshot().fog.forcaAltura, TIERS_CEU.media.fogAltura);
+  assert.equal(ceu.snapshot().dither.forca, 1);
+  ceu.aplicarTierCeu(TIERS_CEU.alta);
+  assert.equal(ceu.snapshot().fog.forcaAltura, 1);
 });
 
 console.log(`test-ceu-tier: ${passou} ok`);

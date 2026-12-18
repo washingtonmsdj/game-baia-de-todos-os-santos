@@ -21,7 +21,18 @@
 const teto = (valor, origem, calibrado, nota = null) =>
   ({ valor, origem, calibrado, ...(nota ? { nota } : {}) });
 
-export const ORCAMENTO_V1 = Object.freeze({
+// Congelamento profundo: freeze raso deixava tetosCena/cenas
+// mutáveis por qualquer importador — afrouxar o teto em runtime
+// dessincronizava o gate do JSON SSOT em silêncio.
+const congelarProfundo = (valor) => {
+  if (valor && typeof valor === 'object') {
+    for (const filho of Object.values(valor)) congelarProfundo(filho);
+    Object.freeze(valor);
+  }
+  return valor;
+};
+
+export const ORCAMENTO_V1 = congelarProfundo({
   schema: 'boas/perf-budget-v1',
   versao: 1,
   data: '2026-12-17',
@@ -74,18 +85,116 @@ export const ORCAMENTO_V1 = Object.freeze({
   },
 });
 
-export function tetosGateD(orcamento = ORCAMENTO_V1) {
-  const g = orcamento.gateD;
+const finito = (v) => typeof v === 'number' && Number.isFinite(v);
+
+// Fotografia protegida, uma leitura por campo (mesma régua dos
+// orçamentos irmãos de streaming/sombra): getter hostil/mutante ou
+// proxy revogado na medição/orçamento/amostra derrubava o gate com
+// o erro cru — ou validava um valor e comparava outro — em vez de
+// reprovar nomeado fail-closed. Ilegível vale a sentinela, que não
+// casa com nenhum valor válido e só ecoa como '<ilegivel>'.
+const ILEGIVEL = Symbol('ilegivel');
+const ler = (objeto, campo) => {
+  try { return objeto?.[campo]; } catch { return ILEGIVEL; }
+};
+// Teto de 160 no texto ecoado (mesma régua do snapshot saneado
+// do bus/céu): modo/buildCanonico/cache/origem/fallback de 1 MB
+// saíam crus nas falhas/avisos e inchavam o veredito serializado
+// inteiro (sonda: 6 campos de 1 MB = 6 MB de falhas). Valor real
+// (modo, 'v0', origem do teto, nome de fallback) é curto e segue
+// exato; acima do teto trunca declarado no eco, sem mudar a
+// decisão — é sanidade do diagnóstico, não teto de qualidade.
+const textoSeguro = (valor) => {
+  if (valor === null || valor === undefined) return '<ausente>';
+  if (typeof valor === 'string') return valor.slice(0, 160);
+  if (typeof valor === 'number' || typeof valor === 'boolean') return String(valor);
+  return '<ilegivel>';
+};
+// Lista fotografada por índice: não-lista/revogada vale null,
+// buraco/índice ilegível vale a sentinela naquela posição.
+// Teto de contagem (mesma família do teto de heights do gate E):
+// sem ele, lista esparsa/proxy com length de 50 milhões travava
+// percentil/agregação/gate por >5 s iterando buraco a buraco —
+// cenas/fallback/amostras reais são ordens de magnitude menores
+// (amostra do bench a ~10 Hz: 100 mil = quase 3 h de cena).
+// Acima do teto vale null, e cada chamador já reprova fail-closed
+// com null (orçamento malformado, fallback ilegível, percentil
+// null, agregação sem amostras) — nunca truncar em silêncio,
+// que aprovaria medição pela metade.
+const LISTA_MAX = 100_000;
+// Cenas da medição são vistas nomeadas do bench (4 hoje): teto
+// generoso p/ vistas futuras em qualquer tier/hardware. Sem ele,
+// medição com 200 mil cenas extras fotografava 10 campos de cada
+// uma e gerava 200 mil avisos (3,8 s em sonda) — o elo restante
+// da régua de teto de contagem das listas irmãs. Acima do teto
+// reprova nomeado fail-closed, sem truncar em silêncio. O mesmo
+// teto vale p/ as cenas do orçamento: sem ele, orçamento com
+// 100 mil cenas gerava 100 mil falhas/porCena (1,3 s em sonda) e
+// cena acima do teto nem poderia ser medida (a medição reprova).
+const CENAS_MEDICAO_MAX = 1_000;
+const fotografarLista = (valor) => {
+  let ehLista = false;
+  try { ehLista = Array.isArray(valor); } catch { return null; }
+  if (!ehLista) return null;
+  const total = ler(valor, 'length');
+  if (!Number.isSafeInteger(total) || total < 0 || total > LISTA_MAX) return null;
+  const itens = [];
+  for (let i = 0; i < total; i += 1) itens.push(ler(valor, i));
+  return itens;
+};
+const fotografarTeto = (bruto) => {
+  if (!bruto || typeof bruto !== 'object') return null;
   return {
-    minFpsMedian: g.minFpsMedian.valor,
-    maxCalls: g.maxCalls.valor,
-    maxTriangles: g.maxTriangles.valor,
-    maxFrameMsP95: g.maxFrameMsP95.valor,
-    minSamples: g.minSamples,
+    valor: ler(bruto, 'valor'),
+    origem: textoSeguro(ler(bruto, 'origem')),
+    calibrado: ler(bruto, 'calibrado'),
+  };
+};
+
+// Domínio físico de cada teto (mesma família dos tetos de sanidade
+// do qualidadeAdaptativa/pixelRatioAtual: FPS <= 1000, pixelRatio
+// <= 4): teto finito fora do domínio é régua quebrada — fpsMedianoMin
+// negativo, frameMsP95Max 1e308 ou escalaQualidadeMin -1 aprovavam
+// medição péssima em aceite, e maxCalls 1e308 no gate D anulava o
+// teto. [min, max, minExclusivo]; tetos generosos p/ v2 calibrar,
+// absurdo reprova/cai no v1 em vez de afrouxar em silêncio.
+const DOMINIO_TETO = {
+  fps: [0, 1000, true],
+  ms: [0, 10_000, true],
+  calls: [0, 1_000_000, true],
+  triangulos: [0, 1_000_000_000, true],
+  pct: [0, 100, false],
+  escala: [0, 1, true],
+  bytes: [0, 1e12, true],
+  bootMs: [0, 600_000, true],
+  pixelRatio: [0, 4, true],
+};
+const valorNoDominio = (valor, [min, max, minExclusivo]) => finito(valor)
+  && valor <= max && (minExclusivo ? valor > min : valor >= min);
+
+export function tetosGateD(orcamento = ORCAMENTO_V1) {
+  const g = ler(orcamento, 'gateD');
+  const padrao = ORCAMENTO_V1.gateD;
+  // Campo ilegível/fora do domínio vale o teto v1 declarado —
+  // nunca lança nem inventa teto mais frouxo que o SSOT.
+  const tetoGate = (campo, dominio) => {
+    const valor = ler(ler(g, campo), 'valor');
+    return valorNoDominio(valor, DOMINIO_TETO[dominio])
+      ? valor : padrao[campo].valor;
+  };
+  const minSamples = ler(g, 'minSamples');
+  return {
+    minFpsMedian: tetoGate('minFpsMedian', 'fps'),
+    maxCalls: tetoGate('maxCalls', 'calls'),
+    maxTriangles: tetoGate('maxTriangles', 'triangulos'),
+    maxFrameMsP95: tetoGate('maxFrameMsP95', 'ms'),
+    // 0 amostras não prova nada e teto absurdo nunca fecha: fora
+    // de 1..3600 (capacidade do perfSnapshot) vale o v1 declarado.
+    minSamples: Number.isSafeInteger(minSamples)
+      && minSamples >= 1 && minSamples <= 3600
+      ? minSamples : padrao.minSamples,
   };
 }
-
-const finito = (v) => typeof v === 'number' && Number.isFinite(v);
 
 // Compara um valor com um teto; devolve null se dentro, senão a mensagem.
 // direcao: 'max' (valor <= teto) ou 'min' (valor >= teto).
@@ -93,6 +202,121 @@ function violar(rotulo, valor, t, direcao) {
   if (!t || t.valor === null || t.valor === undefined) return null;
   const estourou = direcao === 'max' ? valor > t.valor : valor < t.valor;
   return estourou ? `${rotulo}: ${valor} ${direcao === 'max' ? '>' : '<'} teto ${t.valor} (origem ${t.origem})` : null;
+}
+
+// Orçamento fotografado e conferido na forma: teto sem objeto,
+// calibrado não-booleano, valor não-finito (exceto null declarado
+// de "sem teto"), cena sem nome/duplicada, canonica não-booleana
+// ou pixelRatioMax inválido é orçamento malformado — reprova
+// nomeado, nunca vira aviso nem teto frouxo silencioso. Sem a
+// régua do canonica, 'true' coagido rebaixava a cena canônica a
+// variante e buildCanonico errado por cena virava só aviso:
+// aceite ok:true medindo outro build.
+function fotografarOrcamento(bruto) {
+  const tetosDe = (objeto, campos) => Object.fromEntries(
+    campos.map((campo) => [campo, fotografarTeto(ler(objeto, campo))]));
+  // Valor no domínio físico do campo; null ("sem teto") só onde
+  // declarado — bytesAteJogavelMax pendente. Null nos demais virava
+  // aviso e o aceite passava sem aquele gate (fps sem teto nenhum).
+  const tetoValido = (t, dominio, aceitaNull = false) => t !== null
+    && ((aceitaNull && t.valor === null)
+      || valorNoDominio(t.valor, DOMINIO_TETO[dominio]))
+    && (t.calibrado === true || t.calibrado === false);
+  const cenasBrutas = fotografarLista(ler(bruto, 'cenas'));
+  const cenas = (cenasBrutas ?? []).map((cena) => ({
+    nome: ler(cena, 'nome'),
+    canonica: ler(cena, 'canonica'),
+    callsMax: fotografarTeto(ler(cena, 'callsMax')),
+  }));
+  const foto = {
+    buildCanonico: ler(bruto, 'buildCanonico'),
+    cenas,
+    tetosCena: tetosDe(ler(bruto, 'tetosCena'),
+      ['fpsMedianoMin', 'frameMsP95Max', 'cpuMsP95Max', 'triangulosMax',
+        'longFramesPctMax', 'escalaQualidadeMin']),
+    boot: tetosDe(ler(bruto, 'boot'), ['duracaoMsMax', 'bytesAteJogavelMax']),
+    chunk: tetosDe(ler(bruto, 'chunk'), ['inicialGzipBytesMax', 'rapierGzipBytesMax']),
+    pixelRatioMax: ler(ler(bruto, 'hardwareAlvo'), 'pixelRatioMax'),
+  };
+  const nomes = cenas.map((c) => c.nome);
+  const dominiosCena = {
+    fpsMedianoMin: 'fps', frameMsP95Max: 'ms', cpuMsP95Max: 'ms',
+    triangulosMax: 'triangulos', longFramesPctMax: 'pct',
+    escalaQualidadeMin: 'escala',
+  };
+  foto.malformado = typeof foto.buildCanonico !== 'string' || !foto.buildCanonico
+    || cenasBrutas === null || cenas.length === 0
+    || cenas.length > CENAS_MEDICAO_MAX
+    || nomes.some((nome) => typeof nome !== 'string' || !nome)
+    || new Set(nomes).size !== nomes.length
+    || cenas.some((c) => typeof c.canonica !== 'boolean')
+    || cenas.some((c) => !tetoValido(c.callsMax, 'calls'))
+    || Object.entries(dominiosCena)
+      .some(([campo, dominio]) => !tetoValido(foto.tetosCena[campo], dominio))
+    || !tetoValido(foto.boot.duracaoMsMax, 'bootMs')
+    || !tetoValido(foto.boot.bytesAteJogavelMax, 'bytes', true)
+    || !tetoValido(foto.chunk.inicialGzipBytesMax, 'bytes')
+    || !tetoValido(foto.chunk.rapierGzipBytesMax, 'bytes')
+    || !valorNoDominio(foto.pixelRatioMax, DOMINIO_TETO.pixelRatio);
+  return foto;
+}
+
+// Medição fotografada campo a campo: o conferido é o fotografado,
+// ilegível reprova no nome do campo sem apagar o são ao lado.
+function fotografarMedicao(bruta) {
+  const camposCena = ['naoMedida', 'buildCanonico', 'fpsMediano', 'frameMsP95',
+    'cpuMsP95', 'callsMax', 'triangulosMax', 'longFramesPct',
+    'escalaQualidadeFinal', 'pixelRatioFinal'];
+  const cenasBrutas = ler(bruta, 'cenas');
+  let nomesCenas = [];
+  try {
+    if (cenasBrutas && typeof cenasBrutas === 'object') {
+      nomesCenas = Object.keys(cenasBrutas);
+    }
+  } catch { nomesCenas = []; }
+  const cenasExcedentes = nomesCenas.length > CENAS_MEDICAO_MAX;
+  if (cenasExcedentes) nomesCenas = nomesCenas.slice(0, CENAS_MEDICAO_MAX);
+  const cenas = {};
+  for (const nome of nomesCenas) {
+    const cena = ler(cenasBrutas, nome);
+    cenas[nome] = cena && typeof cena === 'object'
+      ? Object.fromEntries(camposCena.map((campo) => [campo, ler(cena, campo)]))
+      : null;
+  }
+  const fallbackBruto = ler(bruta, 'fallback');
+  let ehLista = false;
+  try { ehLista = Array.isArray(fallbackBruto); } catch { ehLista = false; }
+  const listaFallback = ehLista ? fotografarLista(fallbackBruto) : null;
+  const fallbacks = ehLista
+    ? (listaFallback ?? [ILEGIVEL]).map(textoSeguro)
+    : (fallbackBruto ? [textoSeguro(fallbackBruto)] : []);
+  const foco = ler(bruta, 'foco');
+  const boot = ler(bruta, 'boot');
+  const chunk = ler(bruta, 'chunk');
+  return {
+    modo: ler(bruta, 'modo'),
+    buildCanonico: ler(bruta, 'buildCanonico'),
+    approved: ler(bruta, 'approved'),
+    contextLost: ler(bruta, 'contextLost'),
+    fallbacks,
+    cache: ler(bruta, 'cache'),
+    foco: {
+      hasFocus: ler(foco, 'hasFocus'),
+      visibilityState: ler(foco, 'visibilityState'),
+    },
+    boot: {
+      naoMedido: ler(boot, 'naoMedido'),
+      duracaoMs: ler(boot, 'duracaoMs'),
+      bytesAteJogavel: ler(boot, 'bytesAteJogavel'),
+    },
+    chunk: {
+      inicialGzipBytes: ler(chunk, 'inicialGzipBytes'),
+      rapierGzipBytes: ler(chunk, 'rapierGzipBytes'),
+    },
+    cenas,
+    nomesCenas,
+    cenasExcedentes,
+  };
 }
 
 // medicao: { modo:'registro'|'aceite', buildCanonico, approved,
@@ -108,23 +332,41 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
   const falhas = [];
   const avisos = [];
   const porCena = {};
-  const m = medicao ?? {};
+  const orc = fotografarOrcamento(orcamento);
+  const m = fotografarMedicao(medicao ?? {});
+  if (orc.malformado) {
+    falhas.push('orçamento malformado: teto/cena/hardware fora do contrato (gate não decide com régua quebrada)');
+    return {
+      ok: false, falhas, avisos, porCena,
+      modo: typeof m.modo === 'string' ? m.modo : null,
+    };
+  }
   const registro = m.modo === 'registro';
   if (m.modo !== 'registro' && m.modo !== 'aceite')
-    falhas.push(`modo ausente/inválido: ${m.modo ?? '<ausente>'} (esperado registro|aceite)`);
-  if (m.buildCanonico !== orcamento.buildCanonico)
-    falhas.push(`buildCanonico: ${m.buildCanonico ?? '<ausente>'} != ${orcamento.buildCanonico} (pré-condição do bench)`);
+    falhas.push(`modo ausente/inválido: ${textoSeguro(m.modo)} (esperado registro|aceite)`);
+  if (m.buildCanonico !== orc.buildCanonico)
+    falhas.push(`buildCanonico: ${textoSeguro(m.buildCanonico)} != ${textoSeguro(orc.buildCanonico)} (pré-condição do bench)`);
   if (m.approved !== false)
-    falhas.push(`approved: ${m.approved ?? '<ausente>'} != false (bench nunca aprova candidata)`);
+    falhas.push(`approved: ${textoSeguro(m.approved)} != false (bench nunca aprova candidata)`);
   if (m.contextLost !== false)
-    falhas.push(`contextLost: ${m.contextLost ?? '<ausente>'} != false (contexto WebGL perdido/omito invalida a medição)`);
-  const fallbacks = Array.isArray(m.fallback) ? m.fallback : (m.fallback ? [String(m.fallback)] : []);
-  if (fallbacks.length) falhas.push(`fallback declarado reprova: ${fallbacks.join(', ')}`);
+    falhas.push(`contextLost: ${textoSeguro(m.contextLost)} != false (contexto WebGL perdido/omito invalida a medição)`);
+  if (m.fallbacks.length) {
+    // Eco limitado: a lista fotografada vai até LISTA_MAX itens e
+    // o join cru gerava uma falha de dezenas de MB; os primeiros
+    // nomeiam o fallback e o resto conta declarado, sem esconder
+    // que houve mais (reprovação é a mesma).
+    const exibidos = m.fallbacks.slice(0, 20).join(', ');
+    const resto = m.fallbacks.length > 20
+      ? ` (+${m.fallbacks.length - 20} outros)` : '';
+    falhas.push(`fallback declarado reprova: ${exibidos}${resto}`);
+  }
+  if (m.cenasExcedentes)
+    falhas.push(`cenas da medição acima do teto de ${CENAS_MEDICAO_MAX}: medição malformada`);
   if (m.cache !== 'frio' && m.cache !== 'quente')
-    falhas.push(`cache não declarado: ${m.cache ?? '<ausente>'} (frio|quente faz parte da medição)`);
-  const focoOk = m.foco?.hasFocus === true && m.foco?.visibilityState === 'visible';
+    falhas.push(`cache não declarado: ${textoSeguro(m.cache)} (frio|quente faz parte da medição)`);
+  const focoOk = m.foco.hasFocus === true && m.foco.visibilityState === 'visible';
   if (!focoOk) {
-    const msg = `janela sem foco/oculta (hasFocus=${m.foco?.hasFocus ?? '<ausente>'}, visibilityState=${m.foco?.visibilityState ?? '<ausente>'})`;
+    const msg = `janela sem foco/oculta (hasFocus=${textoSeguro(m.foco.hasFocus)}, visibilityState=${textoSeguro(m.foco.visibilityState)})`;
     if (registro) avisos.push(`${msg} — registro headless, FPS não vale como aceite`);
     else falhas.push(`${msg} — execução de aceite inválida, não "FPS baixo"`);
   }
@@ -155,12 +397,13 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
     else falhas.push(msg);
   };
 
-  for (const cenaDef of orcamento.cenas) {
+  for (const cenaDef of orc.cenas) {
     const nome = cenaDef.nome;
-    const cena = m.cenas?.[nome];
+    const nomeEco = textoSeguro(nome); // eco no teto de 160, chave/lookup exatos
+    const cena = m.cenas[nome];
     const falhasAntes = falhas.length;
-    if (!cena || typeof cena !== 'object') {
-      falhas.push(`cena ${nome}: ausente na medição`);
+    if (!cena) {
+      falhas.push(`cena ${nomeEco}: ausente na medição`);
       porCena[nome] = { ok: false };
       continue;
     }
@@ -168,52 +411,67 @@ export function avaliarOrcamento(medicao, orcamento = ORCAMENTO_V1) {
     // uma falha nomeada de incompletude, não spam de campo ausente nem
     // número inventado. Aceite incompleto não passa.
     if (cena.naoMedida) {
-      falhas.push(`cena ${nome}: não medida (${cena.naoMedida}) — medição incompleta`);
-      porCena[nome] = { ok: false, naoMedida: cena.naoMedida };
+      falhas.push(`cena ${nomeEco}: não medida (${textoSeguro(cena.naoMedida)}) — medição incompleta`);
+      porCena[nome] = { ok: false, naoMedida: textoSeguro(cena.naoMedida) };
       continue;
     }
-    if (cenaDef.canonica && cena.buildCanonico !== undefined && cena.buildCanonico !== orcamento.buildCanonico)
-      falhas.push(`cena ${nome}: buildCanonico ${cena.buildCanonico} != ${orcamento.buildCanonico}`);
-    if (!cenaDef.canonica && cena.buildCanonico !== undefined && cena.buildCanonico !== null)
-      avisos.push(`cena ${nome}: variante declarada com buildCanonico=${cena.buildCanonico} (esperado null)`);
-    const t = orcamento.tetosCena;
-    conferir(`cena ${nome} fpsMediano`, cena.fpsMediano, t.fpsMedianoMin, 'min', 'fpsMedianoMin', { min: 0, max: Infinity });
-    conferir(`cena ${nome} frameMsP95`, cena.frameMsP95, t.frameMsP95Max, 'max', 'frameMsP95Max', { min: 0, max: Infinity });
-    conferir(`cena ${nome} cpuMsP95`, cena.cpuMsP95, t.cpuMsP95Max, 'max', 'cpuMsP95Max', { min: 0, max: Infinity });
-    conferir(`cena ${nome} callsMax`, cena.callsMax, cenaDef.callsMax, 'max', 'callsMax', { min: 0, max: Infinity });
-    conferir(`cena ${nome} triangulosMax`, cena.triangulosMax, t.triangulosMax, 'max', 'triangulosMax', { min: 0, max: Infinity });
-    conferir(`cena ${nome} longFramesPct`, cena.longFramesPct, t.longFramesPctMax, 'max', 'longFramesPctMax', { min: 0, max: 100 });
-    conferir(`cena ${nome} escalaQualidadeFinal`, cena.escalaQualidadeFinal, t.escalaQualidadeMin, 'min', 'escalaQualidadeMin', { min: 0, max: 1, minExclusivo: true });
-    conferir(`cena ${nome} pixelRatioFinal`, cena.pixelRatioFinal,
-      { valor: orcamento.hardwareAlvo.pixelRatioMax, origem: 'hardware-alvo', calibrado: true },
-      'max', 'pixelRatioFinal', { min: 0, max: Infinity, minExclusivo: true });
+    if (cenaDef.canonica === true && cena.buildCanonico !== undefined && cena.buildCanonico !== orc.buildCanonico)
+      falhas.push(`cena ${nomeEco}: buildCanonico ${textoSeguro(cena.buildCanonico)} != ${textoSeguro(orc.buildCanonico)}`);
+    if (cenaDef.canonica !== true && cena.buildCanonico !== undefined && cena.buildCanonico !== null)
+      avisos.push(`cena ${nomeEco}: variante declarada com buildCanonico=${textoSeguro(cena.buildCanonico)} (esperado null)`);
+    const t = orc.tetosCena;
+    // Medição acima do domínio físico (DOMINIO_TETO, a mesma
+    // régua dos tetos) é impossível, não só estouro de teto:
+    // FPS 1e308 aprovava pelo "min", e frame/cpu/boot/chunk/
+    // bytes/calls 1e308 aprovavam o aceite com teto não
+    // calibrado/sem teto (só aviso). Domínios generosos p/
+    // qualquer jogador/hardware (escalável; GTX 750 é piso,
+    // não teto) — valor são acima do teto segue aviso/falha
+    // conforme calibração, como antes.
+    conferir(`cena ${nomeEco} fpsMediano`, cena.fpsMediano, t.fpsMedianoMin, 'min', 'fpsMedianoMin', { min: 0, max: DOMINIO_TETO.fps[1] });
+    conferir(`cena ${nomeEco} frameMsP95`, cena.frameMsP95, t.frameMsP95Max, 'max', 'frameMsP95Max', { min: 0, max: DOMINIO_TETO.ms[1] });
+    conferir(`cena ${nomeEco} cpuMsP95`, cena.cpuMsP95, t.cpuMsP95Max, 'max', 'cpuMsP95Max', { min: 0, max: DOMINIO_TETO.ms[1] });
+    conferir(`cena ${nomeEco} callsMax`, cena.callsMax, cenaDef.callsMax, 'max', 'callsMax', { min: 0, max: DOMINIO_TETO.calls[1] });
+    conferir(`cena ${nomeEco} triangulosMax`, cena.triangulosMax, t.triangulosMax, 'max', 'triangulosMax', { min: 0, max: DOMINIO_TETO.triangulos[1] });
+    conferir(`cena ${nomeEco} longFramesPct`, cena.longFramesPct, t.longFramesPctMax, 'max', 'longFramesPctMax', { min: 0, max: 100 });
+    conferir(`cena ${nomeEco} escalaQualidadeFinal`, cena.escalaQualidadeFinal, t.escalaQualidadeMin, 'min', 'escalaQualidadeMin', { min: 0, max: 1, minExclusivo: true });
+    conferir(`cena ${nomeEco} pixelRatioFinal`, cena.pixelRatioFinal,
+      { valor: orc.pixelRatioMax, origem: 'hardware-alvo', calibrado: true },
+      'max', 'pixelRatioFinal', { min: 0, max: DOMINIO_TETO.pixelRatio[1], minExclusivo: true });
     porCena[nome] = { ok: falhas.length === falhasAntes };
   }
-  for (const nome of Object.keys(m.cenas ?? {})) {
-    if (!orcamento.cenas.some((c) => c.nome === nome))
-      avisos.push(`cena ${nome}: fora do orçamento v1 (vista nova = linha nova na tabela)`);
+  for (const nome of m.nomesCenas) {
+    if (!orc.cenas.some((c) => c.nome === nome))
+      avisos.push(`cena ${textoSeguro(nome)}: fora do orçamento v1 (vista nova = linha nova na tabela)`);
   }
 
-  if (m.boot?.naoMedido) {
-    falhas.push(`boot: não medido (${m.boot.naoMedido}) — medição incompleta`);
+  if (m.boot.naoMedido) {
+    falhas.push(`boot: não medido (${textoSeguro(m.boot.naoMedido)}) — medição incompleta`);
   } else {
     // duracaoMs da medição é o p95 das repetições (teto é p95); p50 vai
     // registrado à parte no relatório do bench.
-    conferir('boot duracaoMs (p95)', m.boot?.duracaoMs, orcamento.boot.duracaoMsMax, 'max', 'bootDuracao', { min: 0, max: Infinity });
-    conferir('boot bytesAteJogavel', m.boot?.bytesAteJogavel, orcamento.boot.bytesAteJogavelMax, 'max', 'bootBytes', { min: 0, max: Infinity });
+    conferir('boot duracaoMs (p95)', m.boot.duracaoMs, orc.boot.duracaoMsMax, 'max', 'bootDuracao', { min: 0, max: DOMINIO_TETO.bootMs[1] });
+    conferir('boot bytesAteJogavel', m.boot.bytesAteJogavel, orc.boot.bytesAteJogavelMax, 'max', 'bootBytes', { min: 0, max: DOMINIO_TETO.bytes[1] });
   }
-  conferir('chunk inicialGzipBytes', m.chunk?.inicialGzipBytes, orcamento.chunk.inicialGzipBytesMax, 'max', 'chunkInicial', { min: 0, max: Infinity });
+  conferir('chunk inicialGzipBytes', m.chunk.inicialGzipBytes, orc.chunk.inicialGzipBytesMax, 'max', 'chunkInicial', { min: 0, max: DOMINIO_TETO.bytes[1] });
   // Rapier sem chunk próprio (pré-Fase C) é registro honesto, não falha:
   // null declarado vira aviso; número acima do teto segue a regra normal.
-  if (m.chunk?.rapierGzipBytes === null || m.chunk?.rapierGzipBytes === undefined)
+  if (m.chunk.rapierGzipBytes === null || m.chunk.rapierGzipBytes === undefined)
     avisos.push('chunk rapierGzipBytes: sem chunk próprio ainda (Fase C pendente), só registro');
-  else conferir('chunk rapierGzipBytes', m.chunk.rapierGzipBytes, orcamento.chunk.rapierGzipBytesMax, 'max', 'chunkRapier', { min: 0, max: Infinity });
+  else conferir('chunk rapierGzipBytes', m.chunk.rapierGzipBytes, orc.chunk.rapierGzipBytesMax, 'max', 'chunkRapier', { min: 0, max: DOMINIO_TETO.bytes[1] });
 
-  return { ok: falhas.length === 0, falhas, avisos, porCena, modo: m.modo ?? null };
+  return {
+    ok: falhas.length === 0, falhas, avisos, porCena,
+    modo: typeof m.modo === 'string' ? m.modo : null,
+  };
 }
 
 export function percentil(valores, p) {
-  const s = valores.filter(finito).sort((a, b) => a - b);
+  // Lista ilegível/não-lista e p fora de [0,1] valem null declarado:
+  // null lançava no filter e p NaN/negativo devolvia undefined, que
+  // rio abaixo virava campo ausente sem nome.
+  if (!finito(p) || p < 0 || p > 1) return null;
+  const s = (fotografarLista(valores) ?? []).filter(finito).sort((a, b) => a - b);
   if (!s.length) return null;
   return s[Math.min(s.length - 1, Math.floor(s.length * p))];
 }
@@ -224,9 +482,24 @@ export const mediana = (valores) => percentil(valores, 0.5);
 // perfSnapshot (240 frames) — p50/p99 por frame exigem hook no jogo
 // (main.js, integrador), registrado como pendência, não inventado aqui.
 export function agregarAmostras(amostras) {
-  const a = Array.isArray(amostras) ? amostras : [];
-  const campo = (k) => a.map((s) => s?.[k]).filter(finito);
-  const max = (k) => { const v = campo(k); return v.length ? Math.max(...v) : null; };
+  // Amostras fotografadas campo a campo, uma leitura por campo:
+  // getter hostil derrubava a agregação inteira e mutante entrava
+  // com um valor na mediana e outro no máximo. Ilegível vale
+  // ausente naquela amostra, a sã ao lado segue contando.
+  const campos = ['fps', 'calls', 'triangles', 'frameMsP95', 'cpuMsP95',
+    'geometries', 'textures', 'programs', 'longFrames', 'samples',
+    'totalSamples', 'escala', 'pixelRatio', 'contextLost', 'foco',
+    'visibilityState'];
+  const a = (fotografarLista(amostras) ?? []).map((amostra) => (
+    amostra && typeof amostra === 'object'
+      ? Object.fromEntries(campos.map((campo) => [campo, ler(amostra, campo)]))
+      : {}));
+  const campo = (k) => a.map((s) => s[k]).filter(finito);
+  // Sem spread: Math.max(...v) estoura a pilha com amostra longa.
+  const max = (k) => {
+    const v = campo(k);
+    return v.length ? v.reduce((maior, x) => Math.max(maior, x)) : null;
+  };
   const primeira = a[0] ?? {};
   const ultima = a[a.length - 1] ?? {};
   const dLong = finito(ultima.longFrames) && finito(primeira.longFrames)
@@ -242,7 +515,8 @@ export function agregarAmostras(amostras) {
   return {
     amostras: a.length,
     fpsMediano: mediana(campo('fps')),
-    fpsMin: campo('fps').length ? Math.min(...campo('fps')) : null,
+    fpsMin: campo('fps').length
+      ? campo('fps').reduce((menor, x) => Math.min(menor, x)) : null,
     frameMsP95: max('frameMsP95'),
     cpuMsP95: max('cpuMsP95'),
     callsMax: max('calls'),

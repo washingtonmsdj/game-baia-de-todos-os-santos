@@ -84,5 +84,35 @@ check('marco com posicao absurda conta ausente, nao POI a 1e308',
 check('POI absurdo rejeita nomeado sem distancia Infinity',
   resolverPoisRotina(graph,[{id:'x',label:'x',position:[1e308,0,0]}])
     .rejeitados[0]?.motivo==='poi-posicao-invalida');
+// Entrada malformada/hostil rejeita nomeado, sem lancar nem publicar
+// posicao diferente da validada (getter mutante publicava 1e308).
+check('POI/grafo/componente malformados rejeitam sem lancar',
+  resolverPoisRotina(graph,[null]).rejeitados[0]?.motivo==='poi-invalido'&&
+  resolverPoisRotina(graph,null).rejeitados[0]?.motivo==='pois-invalidos'&&
+  resolverPoisRotina(null).rejeitados.every(r=>r.motivo==='sem-no-do-grafo-perto-do-marco')&&
+  resolverPoisRotina(graph,undefined,40,{componente:['x']})
+    .rejeitados.every(r=>r.motivo==='componente-invalida')&&
+  resolverPoisRotina(graph,undefined,40,{get componente(){throw new Error('boom');}})
+    .pois.length===3);
+{
+  let leituras=0;const pos=[0,0,0];
+  Object.defineProperty(pos,'0',{get(){return leituras++===0?-110.74:1e308;}});
+  const r=poisRotinaDeMarcos({marcos:[
+    {id:'praca-cairu',label:{x:1},position:pos},...marcosValidos.slice(1)]});
+  check('posicao mutante publica a fotografia validada, label objeto cai no padrao',
+    r.pois[0]?.position[0]===-110.74&&r.pois[0]?.label==='Praça Cairu'&&leituras===1,
+    JSON.stringify(r.pois[0]));
+  check('marcosDoc com getter hostil vira invalido nomeado, sem lancar',
+    /marcosDoc invalido/.test(poisRotinaDeMarcos(
+      {get marcos(){throw new Error('boom');}}).motivo??''));
+  const nodesFake=new Map([
+    ['n0',{id:'n0',position:[-110.74,8.711,-103.22]}],
+    ['n1',{id:'n1',position:[-115.563,16.826,-174.234]}],
+    ['n2',{id:'n2',position:[-47.192,62.787,-50.104]}]]);
+  const rotaQuebrada=criarRotinasNPC(
+    {nodes:nodesFake,rota:()=>({nodes:['n0'],edges:[{kind:'sidewalk'}],cost_m:10})},1);
+  check('rota malformada vira sem-rota nomeado, sem lancar',
+    !rotaQuebrada.ok&&/sem-rota-entre-pois/.test(rotaQuebrada.motivo??''));
+}
 console.log(`\n${ok}/${ok+fail} checks`);
 process.exit(fail?1:0);

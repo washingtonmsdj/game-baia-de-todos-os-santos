@@ -2,7 +2,9 @@
 // Dimensoes explicitas de fixture declarada; heading 0 = frente +z.
 import { criarDetectorAtropelamento, passoDetectorAtropelamento,
   snapshotDetectorAtropelamento, criarDetectorBatidaPedestre,
-  passoDetectorBatidaPedestre } from '../src/batidaPedestreCore.js';
+  passoDetectorBatidaPedestre, snapshotDetectorBatidaPedestre,
+  contatoCarroPedestre, resolverDespenetracaoJogador }
+  from '../src/batidaPedestreCore.js';
 let ok = 0, bad = 0; const check = (n, c) => { c ? ok++ : bad++; console.log(c ? 'ok' : 'FAIL', n); };
 const DIM = { comprimento: 5.125, largura: 2.05 };
 const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
@@ -93,10 +95,18 @@ const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
 {
   let lancou = 0;
   for (const parametros of [{ velMinAtropelamento: -1 },
-    { velMinAtropelamento: NaN }, { raioJogador: 0 }, { alturaMax: -2 }]) {
+    { velMinAtropelamento: NaN }, { raioJogador: 0 }, { alturaMax: -2 },
+    // Limiar acima da velocidade maxima SSOT nunca dispara: detector
+    // morto em silencio (batida a 20 m/s sem evento).
+    { velMinAtropelamento: 1e308 }]) {
     try { criarDetectorAtropelamento({ ...DIM, parametros }); } catch { lancou++; }
   }
-  check('velMin/raio/alturaMax invalidos lancam', lancou === 4);
+  try { criarDetectorBatidaPedestre({ ...DIM,
+    parametros: { velMinDisparo: 81 } }); } catch { lancou++; }
+  check('velMin/raio/alturaMax invalidos lancam', lancou === 6);
+  check('velMin no teto SSOT (80) segue aceito',
+    criarDetectorBatidaPedestre({ ...DIM,
+      parametros: { velMinDisparo: 80 } }).parametros.velMinDisparo === 80);
 }
 // 10. batida recebida: carros IA sem id nao fundem; posicao NaN nao dispara
 {
@@ -161,5 +171,62 @@ const carro = (velocidade) => ({ p: [0, 0, 0], heading: 0, velocidade });
     passoDetectorAtropelamento(detP, { carro: carro(10),
       pedestres: {} }) === null && detP.eventos === 0);
 }
+// 12. getter hostil/mutante na fronteira: campo ilegivevel vale
+// ausente/padrao dele sem derrubar o vizinho sao nem vazar o erro;
+// dimensao ilegivevel reprova nomeado; mutante e lido 1x.
+{
+  const boom = () => { throw new Error('boom'); };
+  let erro = null;
+  try {
+    criarDetectorBatidaPedestre({ get comprimento() { boom(); },
+      largura: DIM.largura });
+  } catch (e) { erro = e; }
+  check('comprimento hostil: reprova nomeado, sem vazar boom',
+    /exige comprimento\/largura/.test(erro?.message ?? ''));
+  const detP = criarDetectorBatidaPedestre({ ...DIM, parametros: {
+    get velMinDisparo() { boom(); }, get desconhecido() { boom(); },
+    raioJogador: 0.5 } });
+  check('parametro hostil/desconhecido: padrao + sao preservado',
+    detP.parametros.velMinDisparo === 1.5
+    && detP.parametros.raioJogador === 0.5
+    && !('desconhecido' in detP.parametros));
+  check('contato com p hostil: sem contato provado',
+    contatoCarroPedestre({ get p() { boom(); }, direction: [1, 0, 0],
+      ...DIM }, [0, 0, 0]) === null);
+  const empurrao = resolverDespenetracaoJogador({
+    carros: [{ get id() { boom(); }, p: [0, 0, 0], direction: [1, 0, 0] }],
+    posJogador: [0, 0, 0], ...DIM });
+  check('despenetracao com id hostil: empurra, carroId null',
+    empurrao !== null && empurrao.carroId === null);
+  const det = criarDetectorBatidaPedestre(DIM);
+  const ev = passoDetectorBatidaPedestre(det, { carros: [
+    { id: 1, p: [0, 0, 0], direction: [0, 0, 1],
+      get speed() { boom(); } },
+    { id: 2, p: [0, 0, 0], direction: [0, 0, 1], speed: 10 }],
+    posJogador: [0, 0, 2], dt: 1 / 60 });
+  check('speed hostil nao derruba o carro sao ao lado',
+    ev?.carroId === 2 && ev.velocidade === 10
+    && snapshotDetectorBatidaPedestre(det).eventos === 1);
+  check('passo/snapshot com estado null: null/zeros sem lancar',
+    passoDetectorBatidaPedestre(null, {}) === null
+    && passoDetectorAtropelamento(null, {}) === null
+    && snapshotDetectorBatidaPedestre(null).eventos === 0
+    && snapshotDetectorAtropelamento(null).pedestresEmContato === 0);
+  let leituras = 0;
+  const carroMutante = { p: [0, 0, 0], heading: 0 };
+  Object.defineProperty(carroMutante, 'velocidade',
+    { get() { leituras++; return leituras === 1 ? 10 : 1e308; } });
+  const detA = criarDetectorAtropelamento(DIM);
+  const evA = passoDetectorAtropelamento(detA, { carro: carroMutante,
+    pedestres: [{ id: 'npc-12', p: [0, 0, 2] }] });
+  check('velocidade mutante lida 1x: evento com o valor conferido',
+    evA?.velocidade === 10 && leituras === 1);
+  const detC = Object.freeze(criarDetectorBatidaPedestre(DIM));
+  check('estado congelado: passo devolve evento sem lancar',
+    passoDetectorBatidaPedestre(detC, {
+      carros: [{ id: 3, p: [0, 0, 0], direction: [0, 0, 1], speed: 10 }],
+      posJogador: [0, 0, 2], dt: 1 / 60 })?.velocidade === 10);
+}
+
 console.log(`${ok}/${ok + bad} checks`);
 process.exit(bad ? 1 : 0);

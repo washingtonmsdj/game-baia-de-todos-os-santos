@@ -140,4 +140,114 @@ test('textura: opcoes null caem no padrao declarado', () => {
   assert.equal(textura.anisotropy, 8);
 });
 
+test('getter hostil/mutante nas opções degrada sem apagar o são', () => {
+  const boom = () => { throw new Error('boom'); };
+  // Hostil vale ausente (padrão dele); tamanho são ao lado segue.
+  const hostil = gerarSlopeMap({
+    tamanho: 16, get semente() { boom(); }, get desconhecida() { boom(); },
+  });
+  assert.equal(hostil.tamanho, 16);
+  assert.deepEqual(hostil.dados, gerarSlopeMap({ tamanho: 16 }).dados);
+  // Proxy revogado idem, sem lançar no ownKeys do spread.
+  const revogado = Proxy.revocable({}, {}); revogado.revoke();
+  assert.equal(gerarSlopeMap(revogado.proxy).tamanho, SLOPE_MAP_PADRAO.tamanho);
+  // Mutante lido 1×: o validado é o gerado.
+  let leituras = 0;
+  const mutante = gerarSlopeMap({
+    get tamanho() { leituras += 1; return leituras === 1 ? 16 : 512; },
+  });
+  assert.equal(mutante.tamanho, 16);
+  assert.equal(leituras, 1);
+  // Explícito inválido segue nomeado, sem conversão do chamador.
+  assert.throws(() => gerarSlopeMap({ tamanho: null }),
+    /slope-map: tamanho.*object/);
+  assert.throws(() => gerarSlopeMap({ tamanho: Symbol('x') }),
+    /slope-map: tamanho.*symbol/);
+  assert.throws(() => gerarSlopeMap({
+    tamanho: 16, semente: { toString() { boom(); } },
+  }), /slope-map: semente.*object/);
+  // Textura: anisotropia/desconhecida hostis não derrubam o são.
+  class DataTexture { constructor(dados, w, h, formato) { this.dados = dados; this.userData = {}; } }
+  const THREE = { DataTexture, RGBAFormat: 1, RepeatWrapping: 2,
+    LinearFilter: 3, LinearMipmapLinearFilter: 4, NoColorSpace: 5 };
+  const textura = criarTexturaSlopeMap(THREE, {
+    tamanho: 16, get anisotropia() { boom(); }, get x() { boom(); },
+  });
+  assert.equal(textura.userData.slopeMap.tamanho, 16);
+  assert.equal(textura.anisotropy, 8);
+  // Decodificar: tamanho mutante fotografado 1× (validado = indexado)
+  // e hostil vale o zero declarado.
+  const base = gerarSlopeMap({ tamanho: 16 });
+  let leiturasMapa = 0;
+  const mapaMutante = {
+    get tamanho() { leiturasMapa += 1; return leiturasMapa === 1 ? 16 : 512; },
+    dados: base.dados, escalaSlope: base.escalaSlope,
+    escalaVariancia: base.escalaVariancia,
+  };
+  assert.deepEqual(decodificarTexel(mapaMutante, 3, 4),
+    decodificarTexel(base, 3, 4));
+  assert.equal(leiturasMapa, 1);
+  assert.deepEqual(decodificarTexel(
+    { get tamanho() { boom(); }, dados: base.dados,
+      escalaSlope: 1, escalaVariancia: 1 }, 0, 0),
+  { slopeX: 0, slopeZ: 0, quebra: 0, variancia: 0 });
+  // dados proxy/revogado: instanceof passa (ou lança) e length/índice
+  // lançam sem slot interno — zero declarado, nunca o erro cru.
+  const zeroTexel = { slopeX: 0, slopeZ: 0, quebra: 0, variancia: 0 };
+  assert.deepEqual(decodificarTexel(
+    { ...base, dados: new Proxy(base.dados, {}) }, 1, 1), zeroTexel);
+  const dadosRevogados = Proxy.revocable(base.dados, {});
+  dadosRevogados.revoke();
+  assert.deepEqual(decodificarTexel(
+    { ...base, dados: dadosRevogados.proxy }, 1, 1), zeroTexel);
+  // Mapa são ao lado segue decodificando exato.
+  assert.deepEqual(decodificarTexel(base, 3, 4),
+    decodificarTexel({ ...base }, 3, 4));
+});
+
+test('textura: fronteira do adaptador hostil/congelada degrada sem derrubar', () => {
+  const boom = () => { throw new Error('boom'); };
+  const constantes = { RGBAFormat: 1, RepeatWrapping: 2,
+    LinearFilter: 3, LinearMipmapLinearFilter: 4, NoColorSpace: 5 };
+  // Setter hostil num campo não apaga os sãos ao lado.
+  class SetterHostil {
+    constructor() {
+      this.userData = {};
+      Object.defineProperty(this, 'wrapS', { set: boom });
+    }
+  }
+  const t1 = criarTexturaSlopeMap(
+    { ...constantes, DataTexture: SetterHostil }, { tamanho: 16 });
+  assert.equal(t1.wrapT, 2);
+  assert.equal(t1.anisotropy, 8);
+  assert.equal(t1.userData.slopeMap.tamanho, 16);
+  // Textura congelada e userData nulo seguem devolvendo a textura.
+  class Congelada { constructor() { this.userData = {}; Object.freeze(this); } }
+  assert.ok(criarTexturaSlopeMap(
+    { ...constantes, DataTexture: Congelada }, { tamanho: 16 }));
+  class SemUserData { constructor() { this.userData = null; } }
+  const t2 = criarTexturaSlopeMap(
+    { ...constantes, DataTexture: SemUserData }, { tamanho: 16 });
+  assert.equal(t2.userData.slopeMap.tamanho, 16);
+  assert.equal(t2.wrapS, 2);
+  // Constante hostil vale ausente; as sãs seguem exatas.
+  class DataTexture { constructor(d, w, h, f) { this.formato = f; this.userData = {}; } }
+  const t3 = criarTexturaSlopeMap({
+    ...constantes, DataTexture, get RepeatWrapping() { boom(); },
+  }, { tamanho: 16 });
+  assert.equal(t3.formato, 1);
+  assert.equal(t3.wrapS, undefined);
+  assert.equal(t3.minFilter, 4);
+  // Sem DataTexture utilizável reprova nomeado, nunca boom cru.
+  assert.throws(() => criarTexturaSlopeMap(null, { tamanho: 16 }),
+    /slope-map: THREE\.DataTexture indisponível/);
+  assert.throws(() => criarTexturaSlopeMap(
+    { ...constantes, get DataTexture() { boom(); } }, { tamanho: 16 }),
+  /slope-map: THREE\.DataTexture indisponível/);
+  class Quebrada { constructor() { boom(); } }
+  assert.throws(() => criarTexturaSlopeMap(
+    { ...constantes, DataTexture: Quebrada }, { tamanho: 16 }),
+  /slope-map: THREE\.DataTexture falhou/);
+});
+
 console.log(`\n${passed} testes de slope map OK`);

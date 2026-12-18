@@ -7,7 +7,9 @@ import {
   stepReflectionTimeGate,
   sunGlitter, validateWaterReflection,
 } from '../src/reflexo-core.mjs';
-import { applyPlanarReflection, createPlanarReflection } from '../src/reflexo-three.mjs';
+import {
+  applyPlanarReflection, createPlanarReflection, markExcludedFromReflection,
+} from '../src/reflexo-three.mjs';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log(`ok ${passed} - ${name}`); };
@@ -33,6 +35,12 @@ test('candidato valida; dado inválido reprova', () => {
     { ...CANDIDATE_WATER_REFLECTION, skyZenith: new Array(3) }).ok, false);
   assert.equal(validateWaterReflection(
     { ...CANDIDATE_WATER_REFLECTION, sunColor: [1, , 0.8] }).ok, false);
+  // Freeze fundo: cores mutáveis invalidavam/mudavam a candidata.
+  for (const chave of ['skyZenith', 'skyHorizon', 'sunColor']) {
+    assert.ok(Object.isFrozen(CANDIDATE_WATER_REFLECTION[chave]), chave);
+    assert.throws(() => { CANDIDATE_WATER_REFLECTION[chave][0] = 99; }, TypeError);
+  }
+  assert.deepEqual([...CANDIDATE_WATER_REFLECTION.sunColor], [1.0, 0.95, 0.81]);
 });
 
 test('Fresnel: rasante reflete muito, de cima quase nada', () => {
@@ -171,6 +179,26 @@ test('patch do shader: injeta, é idempotente, recusa sem âncora', () => {
   const foreign = { ...waterMaterial(), fragmentShader: 'void main(){}' };
   assert.equal(applyPlanarReflection(foreign, uniforms), false);
   assert.equal(foreign.fragmentShader, 'void main(){}');
+  // userData não-gravável: recusa desfaz o patch — reaplicar não
+  // duplica declaração de uniforme (GLSL que não compila).
+  const semRegistro = waterMaterial();
+  Object.defineProperty(semRegistro, 'userData', {
+    value: Object.freeze({ outro: 1 }), writable: false,
+  });
+  const original = semRegistro.fragmentShader;
+  assert.equal(applyPlanarReflection(semRegistro, uniforms), false);
+  assert.equal(semRegistro.fragmentShader, original, 'patch desfeito sem registro');
+  assert.equal(applyPlanarReflection(semRegistro, uniforms), false);
+  assert.equal(semRegistro.fragmentShader, original, 'reaplicação não duplica');
+  // Chave hostil no userData não apaga as flags sãs ao lado.
+  const comHostil = waterMaterial();
+  comHostil.userData = { outroSistema: true };
+  Object.defineProperty(comHostil.userData, 'hostil', {
+    enumerable: true, get() { throw new Error('boom'); },
+  });
+  assert.equal(applyPlanarReflection(comHostil, uniforms), true);
+  assert.equal(comHostil.userData.boasReflection, true);
+  assert.equal(comHostil.userData.outroSistema, true, 'flag vizinha preservada');
 });
 
 test('passe planar: espelha câmera, esconde água, restaura alvo', () => {
@@ -300,6 +328,24 @@ test('sem renderer/qualidade off: desligado declarado, sem fingir', () => {
 test('onda nova: preset herdado do Object e NaN não viram peso/cor', () => {
   assert.equal(qualityPreset('constructor'), null);
   assert.equal(qualityPreset('__proto__'), null);
+  // Só texto do vocabulário (régua espuma/cáusticas): toString
+  // hostil lançava e objeto coagido escolhia o high mais caro.
+  assert.equal(qualityPreset({ toString() { throw new Error('hostil'); } }), null);
+  assert.equal(qualityPreset({ toString: () => 'high' }), null);
+  assert.equal(qualityPreset(10n), null);
+  assert.equal(qualityPreset(Symbol('high')), null);
+  assert.equal(qualityPreset('high').resolution, 1024);
+  assert.deepEqual(
+    reflectionWeights({ quality: { toString() { throw new Error('hostil'); } } }),
+    { fresnel: 0, planarWeight: 0, skyWeight: 0, distortion: 0 });
+  // Snapshot não ecoa qualidade crua: BigInt quebrava o JSON do
+  // diagnóstico e texto gigante inchava; inválida declara truncada.
+  const qBig = createPlanarReflection({ quality: 10n });
+  assert.equal(qBig.enabled, false);
+  assert.equal(qBig.snapshot.quality, null);
+  assert.ok(JSON.stringify(qBig.snapshot));
+  const qGigante = createPlanarReflection({ quality: 'x'.repeat(100000) });
+  assert.equal(qGigante.snapshot.quality.length, 160);
   const pesos = reflectionWeights({ underwaterBlend: Number.NaN });
   assert.deepEqual([pesos.planarWeight, pesos.skyWeight], [0, 0]);
   assert.ok(skyReflectionColor([0, 1, 0],
@@ -319,6 +365,29 @@ test('adaptativo do reflexo: estado/cfg corrompidos nao travam nem quebram', () 
   const invertido = stepAdaptiveReflection({ nivel: 1, streakAlto: 9 }, 10,
     { desceAbaixoFps: 29, sobeAcimaFps: 24 }); // limiares voltam ao padrao
   assert.equal(invertido.state.streakBaixo, 1);
+  // Absurdo finito também trava: cooldown 1e308 nunca expira
+  // (1e308-1 === 1e308), cfg com avaliações/limiar 1e308 nunca
+  // desce/sobe e FPS 1e308 subia sem medição. Tetos de sanidade
+  // saneiam p/ o padrão/cap e a adaptação volta a andar.
+  let travado = { nivel: 1, cooldown: 1e308, trocas: 1e308 };
+  for (let i = 0; i < 5; i++) travado = stepAdaptiveReflection(travado, 10).state;
+  assert.ok(travado.cooldown < 10000 && travado.trocas <= 10000);
+  let cfgAbsurda = { nivel: 2 };
+  for (let i = 0; i < 2; i++) {
+    cfgAbsurda = stepAdaptiveReflection(cfgAbsurda, 5,
+      { avaliacoesPDescer: 1e308, cooldownAvaliacoes: 1e308 }).state;
+  }
+  assert.equal(cfgAbsurda.nivel, 1); // padrão 2 avaliações desce
+  let limiarAbsurdo = { nivel: 0 };
+  for (let i = 0; i < 3; i++) {
+    limiarAbsurdo = stepAdaptiveReflection(limiarAbsurdo, 60,
+      { sobeAcimaFps: 1e308 }).state;
+  }
+  assert.equal(limiarAbsurdo.nivel, 1); // limiar volta ao padrão 29
+  let fpsAbsurdo = { nivel: 1 };
+  for (let i = 0; i < 3; i++) fpsAbsurdo = stepAdaptiveReflection(fpsAbsurdo, 1e308).state;
+  assert.equal(fpsAbsurdo.nivel, 1); // amostra inválida não sobe
+  assert.equal(fpsAbsurdo.streakAlto, 0);
 });
 
 test('gate temporal: Hz inválido não rende due nem NaN; overflow sem rajada', () => {
@@ -369,6 +438,103 @@ test('opcoes null caem no padrao declarado, sem lancar', () => {
   assert.equal(shouldRenderReflection(null), shouldRenderReflection({}));
   assert.deepEqual(sampleAnalyticReflection(null), sampleAnalyticReflection({}));
   assert.equal(createPlanarReflection(null).enabled, false);
+});
+
+test('getter hostil/mutante na entrada vale o padrão do campo, sem lançar', () => {
+  const hostil = (k) => ({ get [k]() { throw new Error('boom'); } });
+  // Ilegível = padrão declarado; campo são ao lado segue valendo.
+  assert.equal(reflectionMipBias(hostil('distanciaM')), 0);
+  assert.ok(reflectionMipBias({ get distanciaM() { throw new Error('boom'); }, rugosidade: 1 }) > 0);
+  assert.equal(sunGlitter({ normal: [0, 1, 0], get viewDir() { throw new Error('boom'); } }), 0);
+  assert.equal(shouldRenderReflection(hostil('frame')), shouldRenderReflection({}));
+  assert.deepEqual(reflectionWeights(hostil('normal')), reflectionWeights({}));
+  assert.deepEqual(skyReflectionColor([0, 1, 0], hostil('config')),
+    skyReflectionColor([0, 1, 0], {}));
+  assert.deepEqual(sampleAnalyticReflection(hostil('normal')), sampleAnalyticReflection({}));
+  assert.equal(validateWaterReflection(hostil('schema')).ok, false);
+  // Mutante lido 1×: valida e usa a mesma fotografia.
+  let leituras = 0;
+  const mutante = { get distanciaM() { leituras++; return leituras === 1 ? 100 : 0; } };
+  assert.equal(reflectionMipBias(mutante), reflectionMipBias({ distanciaM: 100 }));
+  assert.equal(leituras, 1);
+  // Índice hostil no vec3 não lança.
+  const vecHostil = [0, 1, 0];
+  Object.defineProperty(vecHostil, '1', { get() { throw new Error('boom'); } });
+  assert.equal(sunGlitter({ normal: vecHostil, viewDir: [0, 1, 0] }), 0);
+  assert.deepEqual(skyReflectionColor(vecHostil, {}), [0, 0, 0]);
+});
+
+test('adaptador: fronteira hostil/mutante degrada, são ao lado segue', () => {
+  const hostil = (obj, k) => Object.defineProperty(obj, k, {
+    get() { throw new Error('boom'); },
+  });
+  const criar = (extra = {}) => {
+    const waterMesh = { visible: true, material: waterMaterial() };
+    const entrada = {
+      THREE: fakeTHREE,
+      renderer: { getRenderTarget: () => null, setRenderTarget() {}, render() {} },
+      scene: {}, camera: fakeCamera(), waterMesh, quality: 'high', ...extra,
+    };
+    return { waterMesh, entrada, controller: createPlanarReflection(entrada) };
+  };
+  // Entrada com getter hostil vale o padrão do campo (medium).
+  const e1 = criar();
+  hostil(e1.entrada, 'quality');
+  const c1 = createPlanarReflection(e1.entrada);
+  assert.equal(c1.enabled, true);
+  assert.equal(c1.snapshot.quality, 'medium');
+  // Config mutante: a fotografia validada é a usada nos uniformes.
+  let leituras = 0;
+  let leiturasDist = 0;
+  const config = {
+    ...CANDIDATE_WATER_REFLECTION,
+    get strength() { leituras++; return leituras === 1 ? 0.85 : 1e308; },
+    get distortion() { leiturasDist++; return leiturasDist === 1 ? 0.035 : 99; },
+  };
+  const { controller: c2 } = criar({ config });
+  assert.equal(c2.update(0), true);
+  assert.equal(c2.uniforms.uReflectionStrength.value, 0.85);
+  assert.equal(c2.uniforms.uReflectionDistortion.value, 0.035);
+  // hideObjects/autoExcludeNames não-array valem o padrão, sem lançar.
+  assert.equal(criar({ hideObjects: 'abc' }).controller.update(0), true);
+  assert.equal(criar({ autoExcludeNames: 'passaros' }).controller.update(0), true);
+  // Objeto da cena hostil não derruba o passe nem o são ao lado:
+  // passaros segue excluído, fachada segue visível, hostis seguem.
+  for (const campoHostil of ['name', 'userData', 'visible', 'material']) {
+    const passaros = { name: 'passaros', visible: true, material: { name: 'pena' } };
+    const fachada = { name: 'predio', visible: true, material: { name: 'reboco' } };
+    const mau = { name: 'x', visible: true, material: { name: 'reboco' } };
+    hostil(mau, campoHostil);
+    const objetos = [passaros, fachada, mau];
+    let durante = null;
+    const { entrada, waterMesh } = criar();
+    entrada.scene = { traverse: (fn) => [waterMesh, ...objetos].forEach(fn) };
+    entrada.renderer.render = () => {
+      durante = objetos.map((o) => {
+        try { return o.visible; } catch { return 'ilegivel'; }
+      });
+    };
+    const c = createPlanarReflection(entrada);
+    assert.equal(c.update(0), true, campoHostil);
+    assert.equal(durante[0], false, `passaros fora (${campoHostil})`);
+    assert.equal(durante[1], true, `fachada fica (${campoHostil})`);
+    assert.equal(c.snapshot.excludedObjects, 1, campoHostil);
+  }
+  // Opções do update hostis valem o padrão do campo.
+  const { controller: c3 } = criar();
+  assert.equal(c3.update(0, hostil({}, 'cameraY')), true);
+  // Apply/mark hostis recusam/degradam sem lançar nem fingir.
+  assert.equal(applyPlanarReflection(
+    hostil({}, 'isShaderMaterial'), { uReflectionMap: { value: {} } }), false);
+  const material = waterMaterial();
+  assert.equal(applyPlanarReflection(material, hostil({}, 'uReflectionMap')), false);
+  assert.ok(!material.fragmentShader.includes('uReflectionMatrix'));
+  let marcadas = 0;
+  const alvo = { layers: { set() { marcadas++; } } };
+  assert.equal(markExcludedFromReflection(alvo, hostil({}, 'camera')), 1);
+  assert.equal(marcadas, 1);
+  assert.equal(markExcludedFromReflection(
+    { traverse() { throw new Error('boom'); }, layers: { set() { marcadas++; } } }), 1);
 });
 
 console.log(`\n${passed} testes verdes`);

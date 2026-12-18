@@ -1,7 +1,8 @@
 import assert from 'node:assert';
 import * as THREE from 'three';
 import { ORCAMENTO_JANELAS, tetoJanelasPorDistancia, distanciaBoundsXZ,
-  ordenarPorDistancia, deveTrocarOrcamento } from '../src/janelasOrcamentoCore.mjs';
+  ordenarPorDistancia, deveTrocarOrcamento, comprimentoLista,
+  LISTA_MAX_TEMA_JANELAS } from '../src/janelasOrcamentoCore.mjs';
 import { createVisualLife } from '../src/visualLife.js';
 
 // Orçamento de janelas por distância ao jogador: teto cheio no raio de
@@ -226,4 +227,111 @@ check('orçamento null cai no padrão declarado', () => {
   assert.equal(deveTrocarOrcamento(400, 450, null), false);
 });
 
-console.log(`${passed}/10`);
+// Orçamento malformado não inventa teto/troca: campo fora do
+// domínio vale o padrão declarado dele, sem apagar os demais.
+check('orçamento malformado cai no padrão por campo', () => {
+  const minimo = Math.round(ORCAMENTO_JANELAS.porSetor *
+    ORCAMENTO_JANELAS.fracaoMinima);
+  for (const orcamento of [42, { porSetor: Infinity },
+    { porSetor: '900' }, { porSetor: -900 }]) {
+    assert.equal(tetoJanelasPorDistancia(0, orcamento),
+      ORCAMENTO_JANELAS.porSetor);
+    assert.equal(tetoJanelasPorDistancia(5000, orcamento), minimo);
+  }
+  // Fração fora de [0,1]: longe nunca passa de perto nem negativiza.
+  assert.equal(tetoJanelasPorDistancia(5000, { fracaoMinima: 2 }), minimo);
+  assert.equal(tetoJanelasPorDistancia(5000, { fracaoMinima: -1 }), minimo);
+  // Raios invertidos voltam ao par declarado (rampa do padrão).
+  assert.equal(tetoJanelasPorDistancia(400,
+    { raioCheioM: 640, raioMinimoM: 160 }), tetoJanelasPorDistancia(400));
+  // Histerese negativa/coagida não provoca troca fora da régua.
+  assert.equal(deveTrocarOrcamento(500, 400,
+    { histereseTrocaM: -1000 }), false);
+  assert.equal(deveTrocarOrcamento(0, 50,
+    { histereseTrocaM: '10' }), false);
+  // Getter hostil vale o padrão do campo; o são ao lado segue.
+  assert.equal(tetoJanelasPorDistancia(5000, {
+    get porSetor() { throw new Error('boom'); }, fracaoMinima: 0.5,
+  }), Math.round(ORCAMENTO_JANELAS.porSetor * 0.5));
+  assert.equal(deveTrocarOrcamento(0, 500, {
+    get histereseTrocaM() { throw new Error('boom'); },
+  }), true);
+  // Orçamento válido customizado segue exato.
+  const custom = { porSetor: 100, fracaoMinima: 0.5, raioCheioM: 10,
+    raioMinimoM: 110, histereseTrocaM: 10 };
+  assert.equal(tetoJanelasPorDistancia(0, custom), 100);
+  assert.equal(tetoJanelasPorDistancia(60, custom), 75);
+  assert.equal(tetoJanelasPorDistancia(1000, custom), 50);
+  assert.equal(deveTrocarOrcamento(0, 11, custom), true);
+  assert.equal(deveTrocarOrcamento(0, 10, custom), false);
+});
+
+// Ponto/bounds/item malformados não derrubam nem invertem o
+// rateio: getter hostil vale distância desconhecida, mutante é
+// fotografado uma vez e lista que não é array vale vazia.
+check('distância e fila com getter hostil/mutante não inventam proximidade', () => {
+  const bounds = { minX: 100, maxX: 200, minZ: -50, maxZ: 50 };
+  assert.equal(distanciaBoundsXZ(
+    { get x() { throw new Error('boom'); }, z: 0 }, bounds), null);
+  assert.equal(distanciaBoundsXZ({ x: 0, z: 0 },
+    { ...bounds, get minX() { throw new Error('boom'); } }), null);
+  // Mutante: validava minX=100 e calculava com -10000, devolvendo
+  // 0 (dentro) p/ ponto a 100 m dos bounds declarados.
+  let leituras = 0;
+  const mutante = { ...bounds,
+    get minX() { return leituras++ === 0 ? 100 : -10000; } };
+  assert.equal(distanciaBoundsXZ({ x: 0, z: 0 }, mutante), 100);
+  assert.equal(leituras, 1);
+  // Distância que transborda p/ Infinity é desconhecida, não infinita.
+  assert.equal(distanciaBoundsXZ({ x: 1.7e308, z: 1.7e308 }, bounds), null);
+  const fila = ordenarPorDistancia([
+    { id: 'hostil', get distanciaM() { throw new Error('boom'); } },
+    { id: 'longe', distanciaM: 800 },
+    { id: 'perto', distanciaM: 10 }]);
+  assert.deepEqual(fila.map((f) => f.id), ['perto', 'longe', 'hostil']);
+  // Mutante lido uma vez: a primeira leitura manda na ordem.
+  let leiturasItem = 0;
+  const itemMutante = { id: 'mutante',
+    get distanciaM() { return leiturasItem++ === 0 ? 0 : 9999; } };
+  assert.deepEqual(ordenarPorDistancia(
+    [itemMutante, { id: 'meio', distanciaM: 10 }]).map((f) => f.id),
+  ['mutante', 'meio']);
+  assert.equal(leiturasItem, 1);
+  assert.deepEqual(ordenarPorDistancia('ab'), []);
+  assert.deepEqual(ordenarPorDistancia({}), []);
+  assert.deepEqual(ordenarPorDistancia(
+    [, { id: 'a', distanciaM: 1 }]).map((f) => f.id), ['a']);
+});
+
+check('lista revogada/hostil vale vazia sem derrubar a fila sã', () => {
+  const revogada = () => {
+    const r = Proxy.revocable([], {}); r.revoke(); return r.proxy;
+  };
+  assert.deepEqual(ordenarPorDistancia(revogada()), []);
+  const lengthHostil = new Proxy([{ id: 'a', distanciaM: 1 }], {
+    get(t, p, r) {
+      if (p === 'length') throw new Error('boom');
+      return Reflect.get(t, p, r);
+    } });
+  assert.deepEqual(ordenarPorDistancia(lengthHostil), []);
+  const indiceHostil = [{ id: 'perto', distanciaM: 1 }];
+  Object.defineProperty(indiceHostil, '1',
+    { get() { throw new Error('boom'); } });
+  indiceHostil.length = 2;
+  assert.deepEqual(ordenarPorDistancia(indiceHostil).map((f) => f.id),
+    ['perto']);
+  // Lista esparsa absurda não trava fotografando buraco: acima do
+  // teto do tema vale ilegível (fila vazia declarada); no teto
+  // exato o item são segue valendo.
+  const absurda = new Array(50_000_000);
+  absurda[0] = { id: 'perto', distanciaM: 1 };
+  assert.equal(comprimentoLista(absurda), null);
+  assert.deepEqual(ordenarPorDistancia(absurda), []);
+  const noTeto = new Array(LISTA_MAX_TEMA_JANELAS);
+  noTeto[LISTA_MAX_TEMA_JANELAS - 1] = { id: 'ultimo', distanciaM: 1 };
+  assert.equal(comprimentoLista(noTeto), LISTA_MAX_TEMA_JANELAS);
+  assert.deepEqual(ordenarPorDistancia(noTeto).map((f) => f.id),
+    ['ultimo']);
+});
+
+console.log(`${passed}/13`);

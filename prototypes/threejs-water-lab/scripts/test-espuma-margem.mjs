@@ -6,6 +6,7 @@ import {
 } from '../src/espuma-core.mjs';
 import {
   applyShoreFoam, collectFoamMaterials, createShoreFoamController,
+  materiaisDesenhados, MATERIAIS_MESH_MAX,
 } from '../src/espuma-margem.mjs';
 
 let passed = 0;
@@ -20,6 +21,10 @@ test('candidato valida; dado inválido reprova', () => {
   // p/ o uniforme do halo.
   assert.equal(validateShoreFoam({ ...CANDIDATE_SHORE_FOAM, color: new Array(3) }).ok, false);
   assert.equal(validateShoreFoam({ ...CANDIDATE_SHORE_FOAM, color: [0.9, , 0.9] }).ok, false);
+  // Freeze fundo: color mutável invalidava/mudava a candidata.
+  assert.ok(Object.isFrozen(CANDIDATE_SHORE_FOAM.color));
+  assert.throws(() => { CANDIDATE_SHORE_FOAM.color[0] = 99; }, TypeError);
+  assert.deepEqual([...CANDIDATE_SHORE_FOAM.color], [0.96, 0.99, 1.0]);
 });
 
 test('margem espuma, longe/seco/fundo não', () => {
@@ -325,6 +330,16 @@ test('seleção: halo que não desenha não conta como cobertura', () => {
     ...[Infinity, 'Infinity', 2 ** 31, 2 ** 32].map((count) => (
       { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count,
         geometry: geo([]) })),
+    // Capacidade alocada do instanceMatrix 0/ausente/ilegível:
+    // count 2 sem matriz p/ instância nenhuma colapsa na origem,
+    // sem halo na margem — mas era coletado como cobertura.
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 2,
+      instanceMatrix: { count: 0 }, geometry: geo([]) },
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 2,
+      geometry: geo([]) },
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 2,
+      instanceMatrix: { get count() { throw new Error('boom'); } },
+      geometry: geo([]) },
     { ...mesh('halo', mat('halo costeiro')),
       geometry: geo([], { start: Infinity, count: Infinity }) },
   ]) {
@@ -345,10 +360,14 @@ test('seleção: halo que não desenha não conta como cobertura', () => {
       { ...mesh('halo', mat('halo costeiro')),
         geometry: { ...geo([]), isInstancedBufferGeometry: true, instanceCount } })),
     { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 2,
-      geometry: geo([]) },
+      instanceMatrix: { count: 2 }, geometry: geo([]) },
+    // count acima da capacidade com capacidade >= 1: as
+    // instâncias com matriz desenham e a cobertura vale.
+    { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count: 3,
+      instanceMatrix: { count: 2 }, geometry: geo([]) },
     ...[1.5, '2', true].map((count) => (
       { ...mesh('halo', mat('halo costeiro')), isInstancedMesh: true, count,
-        geometry: geo([]) })),
+        instanceMatrix: { count: 2 }, geometry: geo([]) })),
     { ...mesh('halo', mat('halo costeiro')),
       geometry: geo([], { start: 6, count: Infinity }) },
   ]) {
@@ -530,4 +549,160 @@ test('opcoes null caem no padrao declarado, sem lancar', () => {
   assert.ok(shoreFoamIntensity({ distanceToShoreM: 0.5, time: 0 }) > 0);
 });
 
-console.log(`\n${passed}/15 verdes`);
+test('getter hostil/mutante nao derruba nucleo da espuma', () => {
+  // Regressão: entrada/config com getter que lança derrubava
+  // intensidade/amostra/validador na leitura crua, e getter mutante
+  // trocava o fato entre validar e usar. Campo ilegível vale
+  // ausente/padrão dele; o são ao lado segue valendo.
+  const hostil = (chave, resto = {}) => ({
+    ...resto,
+    get [chave]() { throw new Error('getter'); },
+  });
+  // Distância ilegível não apaga o proxy de profundidade válido.
+  assert.equal(
+    shoreFoamIntensity(hostil('distanceToShoreM', { depthM: 0.12, time: 2 })),
+    shoreFoamIntensity({ depthM: 0.12, time: 2 }));
+  assert.equal(shoreFoamIntensity(hostil('time', { distanceToShoreM: 0.3 })),
+    shoreFoamIntensity({ distanceToShoreM: 0.3, time: 0 }));
+  // Config presente com campo ilegível reprova nomeada, sem lançar.
+  assert.equal(validateShoreFoam(hostil('schema', {
+    ...CANDIDATE_SHORE_FOAM,
+  })).ok, false);
+  assert.equal(shoreFoamIntensity({
+    distanceToShoreM: 0.3, time: 2, config: hostil('schema', {
+      ...CANDIDATE_SHORE_FOAM,
+    }),
+  }), 0);
+  // Cor com elemento ilegível reprova; cor válida segue aprovando.
+  const corHostil = [0.9, 0.9, 0.9];
+  Object.defineProperty(corHostil, '1', {
+    get() { throw new Error('getter'); },
+  });
+  assert.equal(validateShoreFoam({
+    ...CANDIDATE_SHORE_FOAM, color: corHostil,
+  }).ok, false);
+  assert.equal(validateShoreFoam(CANDIDATE_SHORE_FOAM).ok, true);
+  // Mutante lido 1x: largura validada é a largura usada.
+  let leituras = 0;
+  const mutante = {
+    ...CANDIDATE_SHORE_FOAM,
+    get widthM() { leituras++; return leituras === 1 ? 2.4 : 1e308; },
+  };
+  assert.equal(
+    shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2, config: mutante }),
+    shoreFoamIntensity({ distanceToShoreM: 0.3, time: 2 }));
+  assert.equal(leituras, 1);
+  // Amostra: x ilegível vale o padrão declarado; nível hostil idem,
+  // sem lançar na subtração do fundo.
+  assert.equal(
+    sampleShoreFoam(hostil('x', { z: 5, distanceToShoreM: 0.3, time: 2 })),
+    sampleShoreFoam({ x: 0, z: 5, distanceToShoreM: 0.3, time: 2 }));
+  assert.equal(
+    sampleShoreFoam({ x: 5, z: 5, y: 0.25, time: 2, waterLevel: Symbol('nivel') }),
+    sampleShoreFoam({ x: 5, z: 5, y: 0.25, time: 2 }));
+  // Qualidade não-texto hostil vale off, sem converter p/ chave.
+  assert.equal(shoreFoamQuality(10n), 'off');
+  assert.equal(shoreFoamQuality({
+    toString() { throw new Error('getter'); },
+  }), 'off');
+});
+
+test('getter hostil/Symbol nao derruba coleta nem adaptador da espuma', () => {
+  const boom = () => { throw new Error('boom'); };
+  const mat = (name) => ({ isMeshBasicMaterial: true, name, visible: true });
+  const mesh = (name, material) => ({
+    isMesh: true, name, material, visible: true,
+  });
+  const root = (objs) => ({ traverse(cb) { objs.forEach(cb); } });
+  const entry = { id: 's', role: 'water-core' };
+  // Nome Symbol/hostil vale sem nome; o halo são ao lado coleta.
+  assert.equal(collectFoamMaterials(root([
+    mesh(Symbol('x'), mat('foam')), mesh('foam halo', mat('foam')),
+  ]), entry).meshes, 2);
+  assert.equal(collectFoamMaterials(root([
+    mesh('foam', { isMeshBasicMaterial: true, get name() { boom(); } }),
+    mesh('foam halo', mat('foam')),
+  ]), entry).meshes, 2);
+  // Flag coagida não prova mesh/material: 'false'/1 coletavam halo
+  // sem os chunks como cobertura; só o são ao lado conta.
+  assert.equal(collectFoamMaterials(root([
+    { isMesh: 'false', name: 'foam', material: mat('foam'), visible: true },
+    mesh('foam', { isMeshBasicMaterial: 'false', name: 'foam', visible: true }),
+    mesh('foam', { isMeshBasicMaterial: 1, name: 'foam', visible: true }),
+    mesh('foam halo', mat('foam')),
+  ]), entry).meshes, 1);
+  // Opções hostis valem o padrão declarado; material congelado
+  // não lança nem finge injeção.
+  assert.ok(applyShoreFoam({}, { get quality() { boom(); } })
+    .userData.boasShoreFoam);
+  assert.equal(applyShoreFoam(Object.freeze({})).userData, undefined);
+  // Congelado com userData gravável: sem injeção não há registro
+  // nem contagem no controlador (espuma fingida), e o halo são ao
+  // lado segue registrando exato.
+  const congelado = Object.freeze({ userData: {}, transparent: false });
+  applyShoreFoam(congelado);
+  assert.equal(congelado.userData.boasShoreFoam, undefined);
+  assert.equal(congelado.onBeforeCompile, undefined);
+  assert.equal(congelado.transparent, false);
+  const ctrlCongelado = createShoreFoamController({});
+  ctrlCongelado.register(congelado);
+  assert.equal(ctrlCongelado.snapshot.materials, 0);
+  ctrlCongelado.register({});
+  assert.equal(ctrlCongelado.snapshot.materials, 1);
+  // Callback/chave ilegíveis: recusa sem tocar (injetar por cima
+  // perdia o callback alheio sem declaração); setter nunca chama
+  // e transparent/depthWrite ficam como estavam.
+  for (const chave of ['onBeforeCompile', 'customProgramCacheKey']) {
+    let gravado = 'intacto';
+    const ilegivel = { userData: {}, transparent: false, depthWrite: true };
+    Object.defineProperty(ilegivel, chave, {
+      configurable: true, get: boom, set(v) { gravado = v; },
+    });
+    applyShoreFoam(ilegivel);
+    applyShoreFoam(ilegivel);
+    assert.equal(ilegivel.userData.boasShoreFoam, undefined, chave);
+    assert.equal(gravado, 'intacto', chave);
+    assert.equal(ilegivel.transparent, false, chave);
+    assert.equal(ilegivel.depthWrite, true, chave);
+  }
+  const ctrl = createShoreFoamController({ get quality() { boom(); } });
+  assert.equal(ctrl.snapshot.quality, 'medium');
+  assert.ok(Number.isFinite(ctrl.update({ get time() { boom(); } }).intensity));
+  // Config mutante lida 1x: scale validada é a do uniforme.
+  let leituras = 0;
+  const cfg = { ...CANDIDATE_SHORE_FOAM };
+  Object.defineProperty(cfg, 'scale', {
+    enumerable: true,
+    get() { leituras++; return leituras === 1 ? 0.55 : 1e308; },
+  });
+  const aplicado = applyShoreFoam({}, { config: cfg });
+  assert.equal(aplicado.userData.boasShoreFoam.uniforms.uFoamScale.value, 0.55);
+  assert.equal(leituras, 1);
+});
+
+test('teto de materiais/grupos do mesh: length absurdo não trava a coleta', () => {
+  const foam = mat('foam costeiro');
+  // Esparsa de 50 milhões: sem teto fotografava buraco por segundos
+  // e devolvia lista do mesmo tamanho; acima do teto vale
+  // malformado declarado (sem desenho provado).
+  const absurda = []; absurda.length = 50_000_000; absurda[0] = foam;
+  assert.deepEqual(materiaisDesenhados({ material: absurda }), []);
+  const gruposAbsurdos = []; gruposAbsurdos.length = 50_000_000;
+  gruposAbsurdos[0] = { start: 0, count: 3, materialIndex: 0 };
+  assert.deepEqual(materiaisDesenhados({
+    material: [foam],
+    geometry: { index: { count: 3 }, groups: gruposAbsurdos },
+  }), []);
+  // No teto exato o caminho válido segue exato dos dois lados.
+  const noTeto = []; noTeto.length = MATERIAIS_MESH_MAX; noTeto[0] = foam;
+  assert.equal(materiaisDesenhados({ material: noTeto }).length,
+    MATERIAIS_MESH_MAX);
+  const gruposNoTeto = []; gruposNoTeto.length = MATERIAIS_MESH_MAX;
+  gruposNoTeto[0] = { start: 0, count: 3, materialIndex: 0 };
+  assert.deepEqual(materiaisDesenhados({
+    material: [foam],
+    geometry: { index: { count: 3 }, groups: gruposNoTeto },
+  }), [foam]);
+});
+
+console.log(`\n${passed}/18 verdes`);

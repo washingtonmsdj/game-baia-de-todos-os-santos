@@ -194,7 +194,10 @@ s = rodar(e, 0.5, { pressionado: true });
 const snapMirando = snapshotOmbroMira(e, s, p1);
 s = rodar(e, 0.5, { pressionado: false });
 const snapFora = snapshotOmbroMira(e, s, p1);
-check('snapshot: ponto só mirando', snapMirando.mira.ponto === p1 && snapFora.mira.ponto === null
+check('snapshot: ponto só mirando', snapMirando.mira.ponto !== p1
+  && snapMirando.mira.ponto.acertou === true
+  && Math.abs(snapMirando.mira.ponto.ponto[2] + 10) < 0.05
+  && snapFora.mira.ponto === null
   && snapMirando.ladoOmbro === 1 && typeof snapMirando.ombroEfetivo === 'number');
 
 // 11) parede atrás mirando: resolver encurta abaixo de 1,8 m
@@ -383,6 +386,52 @@ check('parede a 1,0 m atrás encurta a mira', rParede.distancia <= 1.0 - 0.28 + 
   check("update veiculoOcupado 'false' segue a pe posicionando",
     posicionou === true && cam.miraBlend === 0);
   cam.dispose();
+}
+// getter hostil/estado quebrado: mesma régua dos núcleos irmãos —
+// campo ilegível vale o padrão dele, são ao lado segue valendo,
+// estado null/primitivo vale neutro e congelado devolve a saída.
+{
+  const boom = () => { throw new Error('boom'); };
+  check('dt hostil não derruba nem mira sozinho',
+    passoOmbroMira(criarEstadoOmbroMira(),
+      { get dt() { boom(); }, pressionado: true, contexto: CTX }).miraBlend === 0);
+  check('parâmetro hostil cai no padrão e mira são segue',
+    passoOmbroMira(criarEstadoOmbroMira(),
+      { dt: 0.25, pressionado: true, contexto: CTX,
+        parametros: { get ombro() { boom(); } } }).miraBlend > 0.9);
+  check('contexto hostil cancela a mira sem lançar',
+    passoOmbroMira(criarEstadoOmbroMira(),
+      { dt: 0.25, pressionado: true,
+        contexto: { get modo() { boom(); } } }).miraBlend === 0);
+  check('estado null/primitivo vale neutro',
+    passoOmbroMira(null, { dt }).ladoOmbro === 1
+    && passoOmbroMira('false', { dt }).ladoOmbro === 1
+    && setLadoOmbro(null, -1) === -1);
+  check('estado congelado devolve a saída mirando',
+    passoOmbroMira(Object.freeze(criarEstadoOmbroMira()),
+      { dt: 0.25, pressionado: true, contexto: CTX }).miraBlend > 0.9);
+  check('criar/trocar com getter hostil não lançam',
+    criarEstadoOmbroMira({ get ladoOmbro() { boom(); } }).ladoOmbro === 1
+    && trocarOmbro(criarEstadoOmbroMira(), { get modo() { boom(); } }) === 1);
+  let leituras = 0;
+  const sMut = passoOmbroMira(criarEstadoOmbroMira(),
+    { get dt() { leituras++; return 0.25; }, pressionado: true, contexto: CTX });
+  check('getter mutante de dt lido 1×', leituras === 1 && sMut.miraBlend > 0.9);
+}
+// snapshot saneado: ponto absurdo/coagido não vaza nem aliasa o cru
+{
+  const eSnap = criarEstadoOmbroMira();
+  const sSnap = rodar(eSnap, 0.5, { pressionado: true });
+  const cru = { ponto: [1e308, 0, 0], distancia: 'x', acertou: 'false' };
+  const snap = snapshotOmbroMira(eSnap, sSnap, cru);
+  check('snapshot ponto absurdo vale sem acerto declarado',
+    snap.mira.ponto.acertou === false && snap.mira.ponto.distancia === 0
+    && snap.mira.ponto.ponto.every((v) => v === 0));
+  const bom = { ponto: [0, 1.55, -10], distancia: 10, acertou: true };
+  const snapBom = snapshotOmbroMira(eSnap, sSnap, bom);
+  bom.ponto[2] = 999;
+  check('snapshot ponto válido copiado, mutação posterior não reescreve',
+    snapBom.mira.ponto.ponto[2] === -10 && snapBom.mira.ponto.acertou === true);
 }
 check('opções null = padrão', JSON.stringify(criarEstadoOmbroMira(null))
     === JSON.stringify(criarEstadoOmbroMira({}))

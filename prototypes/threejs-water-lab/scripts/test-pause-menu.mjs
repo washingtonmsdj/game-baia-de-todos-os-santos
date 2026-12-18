@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   SETTINGS_KEY, defaultSettings, normalizeSettings, loadSettings,
   saveSettings, htmlPausa, createPauseMenu, parametrosCameraDeSettings, formatarSensibilidade,
-  travaClimaVidaDaUrl,
+  travaClimaVidaDaUrl, QUALIDADES, LIMITES_FPS,
 } from '../src/pauseMenu.js';
 
 let passed = 0;
@@ -35,6 +35,11 @@ check('padrões: automática, FPS do manifesto, FOV 68, sensibilidade 1', () => 
     { qualidade: 'automatica', clima: 'dia', maxFps: 30, fov: 68, sensibilidade: 1, mudo: false, mostrarHud: true,
       bobCorrida: true, leanStrafe: true, shakeColisao: true, fovDinamico: true, mira: true, trocaOmbro: true, avatarSegueCameraParado: false });
   assert.equal(defaultSettings({ maxFps: 999 }).maxFps, 30);
+  // Vocabulario congelado: mutar a lista aceitava inventado.
+  assert.ok(Object.isFrozen(QUALIDADES) && Object.isFrozen(LIMITES_FPS));
+  assert.throws(() => QUALIDADES.push('ultra'), TypeError);
+  assert.throws(() => LIMITES_FPS.push(999), TypeError);
+  assert.equal(normalizeSettings({ qualidade: 'ultra' }).qualidade, 'automatica');
 });
 
 check('normalização limita faixas e recusa valor inventado', () => {
@@ -81,6 +86,12 @@ check('persistência: salva, recarrega e storage quebrado não derruba', () => {
   assert.equal(loadSettings(quebrado).fov, 68);
   assert.equal(saveSettings(quebrado, defaultSettings()), false);
   assert.equal(loadSettings(fakeStorage({ [SETTINGS_KEY]: '{lixo' })).fov, 68);
+  // Chave duplicada nao lava qualidade (parser estrito SSOT):
+  // settings corrompidas caem no padrao inteiro declarado.
+  const dupSettings = loadSettings(fakeStorage({
+    [SETTINGS_KEY]: '{"qualidade":"baixa","qualidade":"alta","mudo":true}' }));
+  assert.equal(dupSettings.qualidade, 'automatica', 'duplicada nao vence');
+  assert.equal(dupSettings.mudo, false, 'base corrompida nao preserva campo');
   // Somente-leitura (autostart C4): sem setItem, false honesto e
   // snapshot nao nasce prometendo persistencia; aplica em memoria.
   const leitura = { getItem: () => null };
@@ -110,6 +121,10 @@ check('persistência: salva, recarrega e storage quebrado não derruba', () => {
     get() { throw new Error('getter'); },
   });
   assert.equal(saveSettings(getterQueLanca, defaultSettings()), false);
+  // setItem que engole sem lancar: releitura nao prova, false
+  // declarado (rodape nao promete salvo o que nao esta no disco).
+  assert.equal(saveSettings({ getItem: () => null, setItem: () => {} },
+    defaultSettings()), false, 'setItem que engole nao declara salvo');
   const elGetter = fakeEl();
   const pausaGetter = createPauseMenu(elGetter, { storage: getterQueLanca });
   assert.equal(pausaGetter.snapshot().persisted, false);
@@ -164,6 +179,22 @@ check('rodapé não promete salvar sem persistência (somente-leitura/quebrado)'
   pausaRange.open();
   elRange.emit('input', { target: { dataset: { setting: 'fov' }, type: 'range', value: '80' } });
   assert.ok(rodape.textContent.includes('não ficam salvas'), 'input de range atualiza o rodapé');
+  // Voltar ao valor ja salvo nao reescreve: com o storage cheio,
+  // reescrever o identico falhava e o rodape declarava nao salvo
+  // com o valor no disco (mesma regua do menu inicial/camera).
+  const disco = JSON.stringify({ qualidade: 'baixa' });
+  let escritas = 0;
+  const pausaVolta = createPauseMenu(fakeEl(), {
+    storage: { getItem: () => disco,
+      setItem() { escritas++; throw new Error('cheio'); } },
+  });
+  pausaVolta.setSettings({ qualidade: 'media' });
+  assert.equal(pausaVolta.snapshot().persisted, false,
+    'valor diferente com storage cheio segue declarando a falha');
+  pausaVolta.setSettings({ qualidade: 'baixa' });
+  assert.equal(pausaVolta.snapshot().persisted, true,
+    'valor ja no disco vale salvo sem reescrever');
+  assert.equal(escritas, 1, 'so a escrita divergente foi tentada');
 });
 
 check('abrir/fechar avisa onToggle e snapshot declara estado', () => {
@@ -379,8 +410,9 @@ check('trava de clima/vida deriva da URL sem fiacao explicita (#5)', () => {
   assert.match(el.innerHTML, /data-setting="clima"[^>]*disabled/);
   assert.match(el.innerHTML, /sem vida visual nesta sessão/);
   menu.setSettings({ clima: 'nevoa' });
-  assert.equal(JSON.parse(storage.map.get(SETTINGS_KEY)).clima, 'dia',
-    'clima travado nao salva divergencia');
+  assert.equal(storage.map.has(SETTINGS_KEY), false,
+    'clima travado nao salva divergencia nem congela o padrao no disco');
+  assert.equal(loadSettings(storage).clima, 'dia', 'ausente segue o padrao de quem le');
   menu.dispose();
   // Sem trava na URL e com trava explicita invalida: seletor livre.
   const livre = createPauseMenu(fakeEl(), { storage: fakeStorage(), search: '?ruas=1' });
@@ -411,6 +443,43 @@ check('trava de clima/vida deriva da URL sem fiacao explicita (#5)', () => {
   assert.match(elReset.innerHTML, /data-setting="clima"[^>]*disabled/,
     'sessao segue travada no clima da URL');
   reset.dispose();
+});
+
+check('setSettings parcial nao congela default de campo nao mexido', () => {
+  // O aviso imediato do ligarOpcoes do menu inicial (subset dele,
+  // sem mudanca) gravava o schema inteiro via pausa: maxFps do
+  // manifesto e os demais defaults viravam "preferencia salva" ja
+  // no boot, e manifesto novo depois era ignorado p/ sempre —
+  // contra a regra do menu de nao congelar campo da pausa.
+  const storage = fakeStorage();
+  const menu = createPauseMenu(fakeEl(), {
+    storage, defaults: defaultSettings({ maxFps: 60 }),
+  });
+  menu.setSettings({ qualidade: 'automatica', clima: 'dia', fov: 68,
+    bobCorrida: true, leanStrafe: true, shakeColisao: true,
+    fovDinamico: true, mira: true, trocaOmbro: true,
+    avatarSegueCameraParado: false });
+  assert.equal(storage.map.has(SETTINGS_KEY), false,
+    'aviso sem mudanca nao escreve no disco');
+  menu.setSettings({ qualidade: 'baixa' });
+  assert.deepEqual(JSON.parse(storage.map.get(SETTINGS_KEY)),
+    { qualidade: 'baixa' }, 'so o campo alterado entra no disco');
+  menu.setSettings({ sensibilidade: 1.5 });
+  assert.deepEqual(JSON.parse(storage.map.get(SETTINGS_KEY)),
+    { qualidade: 'baixa', sensibilidade: 1.5 },
+    'campo ja salvo sobrevive, default ausente continua ausente');
+  assert.equal(loadSettings(storage, defaultSettings({ maxFps: 30 })).maxFps, 30,
+    'default novo do manifesto vale p/ campo nunca mexido');
+  menu.dispose();
+  // Campo ja salvo antes da criacao tambem sobrevive a mexida alheia.
+  const storageSalvo = fakeStorage({
+    [SETTINGS_KEY]: JSON.stringify({ maxFps: 60, clima: 'chuva' }),
+  });
+  const menuSalvo = createPauseMenu(fakeEl(), { storage: storageSalvo });
+  menuSalvo.setSettings({ fov: 80 });
+  assert.deepEqual(JSON.parse(storageSalvo.map.get(SETTINGS_KEY)),
+    { clima: 'chuva', maxFps: 60, fov: 80 });
+  menuSalvo.dispose();
 });
 
 check('sensibilidade invalida nao vira NaN no rotulo', () => {
@@ -551,6 +620,35 @@ check('opcoes malformadas nao derrubam: null cai no padrao, callback so funcao',
     { storage: fakeStorage(), button: botaoSemOuvinte });
   assert.equal(pausaSemOuvinte.open(), true);
   assert.equal(pausaSemOuvinte.dispose().disposed, true);
+  // Render: dataset primitivo ('false'/1) lancava ao gravar
+  // dataset.open e setAttribute nao-funcao lancava no
+  // aria-expanded, derrubando a criacao; getter que lanca idem.
+  // Fora da regua vale sem dataset/atributo; real segue exato.
+  for (const dataset of ['false', 1, true]) {
+    const elDataset = fakeEl(); elDataset.dataset = dataset;
+    const pausaDataset = createPauseMenu(elDataset, { storage: fakeStorage() });
+    assert.equal(pausaDataset.open(), true, String(dataset));
+    assert.equal(pausaDataset.dispose().disposed, true);
+  }
+  const elGetter = fakeEl();
+  Object.defineProperty(elGetter, 'dataset', { get() { throw new Error('boom'); } });
+  const pausaGetter = createPauseMenu(elGetter, { storage: fakeStorage() });
+  assert.equal(pausaGetter.open(), true);
+  pausaGetter.dispose();
+  const botaoAtributo = fakeEl(); botaoAtributo.setAttribute = 'false';
+  const pausaAtributo = createPauseMenu(fakeEl(),
+    { storage: fakeStorage(), button: botaoAtributo });
+  assert.equal(pausaAtributo.open(), true);
+  pausaAtributo.dispose();
+  const elReal = fakeEl(); const botaoReal = fakeEl();
+  const atributos = {};
+  botaoReal.setAttribute = (nome, valor) => { atributos[nome] = valor; };
+  const pausaReal = createPauseMenu(elReal,
+    { storage: fakeStorage(), button: botaoReal });
+  pausaReal.open();
+  assert.equal(elReal.dataset.open, 'true');
+  assert.equal(atributos['aria-expanded'], 'true');
+  pausaReal.dispose();
   // Callback real segue valendo (e o que lanca segue lancando,
   // contrato do teste acima).
   let toggles = 0;
@@ -558,6 +656,117 @@ check('opcoes malformadas nao derrubam: null cai no padrao, callback so funcao',
   real.open(); real.close();
   assert.equal(toggles, 2);
   real.dispose();
+});
+
+check('entrada da pausa fotografada: getter hostil nao derruba nem apaga o sao', () => {
+  // setSettings/handlers liam cru: getter hostil numa chave do
+  // parcial derrubava a mudanca inteira (campo sao ao lado perdido),
+  // target/type/value/checked hostis derrubavam o handler, checked
+  // coagido ('false' truthy) ligava o mudo e repeat coagido engolia
+  // o Esc. Ilegivel vale vigente/sem acao; sao ao lado segue valendo.
+  const el = fakeEl();
+  let tecla = null;
+  const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  globalThis.addEventListener = (tipo, fn) => { if (tipo === 'keydown') tecla = fn; };
+  globalThis.removeEventListener = () => {};
+  try {
+    const menu = createPauseMenu(el, { storage: fakeStorage() });
+    menu.open();
+    menu.setSettings({ qualidade: 'baixa' });
+    const parcial = { fov: 80 };
+    Object.defineProperty(parcial, 'qualidade', {
+      enumerable: true, get() { throw new Error('boom'); },
+    });
+    menu.setSettings(parcial);
+    assert.equal(menu.settings().fov, 80, 'campo sao ao lado do hostil aplica');
+    assert.equal(menu.settings().qualidade, 'baixa', 'ilegivel vale o vigente');
+    let leituras = 0;
+    const mutante = {};
+    Object.defineProperty(mutante, 'fov', {
+      enumerable: true, get() { leituras++; return leituras === 1 ? 85 : 90; },
+    });
+    menu.setSettings(mutante);
+    assert.equal(menu.settings().fov, 85);
+    assert.equal(leituras, 1, 'campo lido uma vez so');
+    for (const invalido of [null, 'fov', [85], 42]) menu.setSettings(invalido);
+    assert.equal(menu.settings().fov, 85, 'nao-objeto nao muda nada');
+    menu.setSettings({ fov: null });
+    assert.equal(menu.settings().fov, 68, 'explicito invalido segue p/ o padrao');
+    const hostil = (chave, resto = {}) => Object.defineProperty({ ...resto }, chave, {
+      get() { throw new Error('boom'); },
+    });
+    el.emit('click', hostil('target'));
+    el.emit('change', hostil('target'));
+    el.emit('input', hostil('target'));
+    el.emit('change', { target: hostil('type', { dataset: { setting: 'qualidade' }, value: 'alta' }) });
+    el.emit('change', { target: hostil('value', { dataset: { setting: 'qualidade' }, type: 'select-one' }) });
+    el.emit('change', { target: hostil('checked', { dataset: { setting: 'mudo' }, type: 'checkbox' }) });
+    el.emit('input', { target: hostil('value', { dataset: { setting: 'fov' } }) });
+    assert.equal(menu.settings().qualidade, 'baixa', 'change ilegivel nao muda');
+    assert.equal(menu.settings().mudo, false);
+    assert.equal(menu.settings().fov, 68, 'input ilegivel nao muda');
+    assert.equal(menu.isOpen(), true, 'click ilegivel nao fecha');
+    el.emit('change', { target: { dataset: { setting: 'mudo' }, type: 'checkbox', checked: true } });
+    assert.equal(menu.settings().mudo, true);
+    el.emit('change', { target: { dataset: { setting: 'mudo' }, type: 'checkbox', checked: 'false' } });
+    assert.equal(menu.settings().mudo, false, 'checked coagido nao liga o mudo');
+    el.emit('input', { target: { dataset: { setting: 'fov' }, value: '85' } });
+    assert.equal(menu.settings().fov, 85, 'input real segue valendo');
+    tecla(hostil('code'));
+    assert.equal(menu.isOpen(), true, 'code ilegivel nao alterna nem lanca');
+    tecla(hostil('repeat', { code: 'Escape' }));
+    assert.equal(menu.isOpen(), false, 'repeat ilegivel nao engole o Esc');
+    tecla({ code: 'Escape', repeat: 'false' });
+    assert.equal(menu.isOpen(), true, 'repeat coagido nao engole o Esc');
+    tecla(hostil('target', { code: 'KeyP' }));
+    assert.equal(menu.isOpen(), false, 'target ilegivel nao derruba o KeyP');
+    menu.dispose();
+  } finally {
+    globalThis.addEventListener = addOriginal;
+    globalThis.removeEventListener = removeOriginal;
+  }
+});
+
+// Raiz congelada/setter hostil lancava no innerHTML/hidden do render
+// e derrubava a criacao; campo ilegivel vale sem DOM (escreverCampo).
+check('raiz congelada/hostil degrada sem derrubar a pausa', () => {
+  const congelada = createPauseMenu(Object.freeze(fakeEl()), { storage: fakeStorage() });
+  assert.equal(congelada.snapshot().open, false);
+  congelada.dispose();
+  const el = fakeEl();
+  Object.defineProperty(el, 'innerHTML',
+    { get() { return ''; }, set() { throw new Error('boom'); } });
+  const hostil = createPauseMenu(el, { storage: fakeStorage() });
+  assert.equal(el.hidden, true, 'hidden sao ao lado segue escrito');
+  hostil.dispose();
+});
+
+
+// Proxy revogado lancava ate no Array.isArray das settings
+// (entrada e defaults) e no setSettings; ownerDocument hostil e
+// querySelector nao-funcao lancavam no render. Ilegivel vale a
+// base/sem mudanca/sem foco devolvido, sem derrubar a pausa.
+check('proxy revogado e elemento ilegivel degradam sem derrubar a pausa', () => {
+  const revogado = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+  assert.equal(normalizeSettings(revogado()).fov, 68);
+  assert.equal(normalizeSettings({}, revogado()).fov, 68);
+  const el = fakeEl();
+  el.ownerDocument = { activeElement: { dataset: { setting: 'fov' } } };
+  el.contains = () => true;
+  el.querySelector = 'false';
+  const menu = createPauseMenu(el, { storage: fakeStorage() });
+  menu.open();
+  assert.equal(menu.setSettings(revogado()).fov, 68, 'revogado vale sem mudanca');
+  assert.equal(menu.setSettings({ fov: 80 }).fov, 80, 'sao ao lado segue valendo');
+  menu.dispose();
+  const el2 = fakeEl();
+  Object.defineProperty(el2, 'ownerDocument',
+    { get() { throw new Error('boom'); } });
+  const hostil = createPauseMenu(el2, { storage: fakeStorage() });
+  hostil.open();
+  assert.equal(hostil.snapshot().open, true);
+  hostil.dispose();
 });
 
 console.log(`\n${passed}/${passed} testes do menu de pausa verdes`);

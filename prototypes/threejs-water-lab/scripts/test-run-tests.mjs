@@ -13,6 +13,7 @@ import {
   categorizar, selecionarTestes, analisarShard, declaracoesVencidas, declaracoesOrfas,
   montarRelatorio, resumoMarkdown, escaparComandoWorkflow, PESADOS,
   analisarArgsAgregador, planoEtapasCheckAll, ehTesteAgregador, ehScriptMjs,
+  ARGS_ETAPA_PYTHON, vereditoEtapaPython,
 } from './run-tests-core.mjs';
 import { executar } from './run-tests.mjs';
 
@@ -32,6 +33,10 @@ ok(categorizar(ESCALA, filho({ saida: 'SyntaxError: import quebrado' })) === 'fa
   'SyntaxError no mesmo arquivo é falha normal, não mascara');
 ok(categorizar(ESCALA, filho({ saida: SAIDA_TETO.replace('ms=33600', 'ms=15000') })) === 'falha',
   'marcador com ms abaixo do teto não casa a assinatura');
+ok(categorizar(ESCALA, filho({
+  saida: 'BOAS-VERMELHO-CONHECIDO: recorte-escala ms=1 teto-ms=20000\n' + SAIDA_TETO,
+})) === 'vermelho-conhecido',
+  'marcador precoce abaixo do teto não esconde o marcador real seguinte');
 ok(categorizar(ESCALA, filho({ saida: SAIDA_TETO.replace('teto-ms=20000', 'teto-ms=30000') })) === 'falha',
   'marcador com outro teto não casa a assinatura');
 ok(categorizar(ESCALA, filho({ saida: 'BOAS-VERMELHO-CONHECIDO: recorte-escala ms=33600 teto-ms=20000\noutro assert' })) === 'falha',
@@ -206,6 +211,36 @@ ok(JSON.stringify(planoEtapasCheckAll(analisarArgsAgregador(['--check-all'], {})
 ok(JSON.stringify(planoEtapasCheckAll(analisarArgsAgregador(['--check-all', '--rapidos'], {})))
     === JSON.stringify(['check', 'js', 'python']),
   'check:all com seleção explícita não duplica a etapa JS');
+// Sem -P, o cwd (raiz do repo) entra à frente da stdlib: um
+// unittest.py local não versionado sequestrava a etapa Python do
+// check:all e saía 0 sem rodar teste nenhum (sonda 18/12). A CI já
+// roda com -P; a etapa local usa os mesmos argumentos, congelados.
+ok(Object.isFrozen(ARGS_ETAPA_PYTHON)
+  && JSON.stringify(ARGS_ETAPA_PYTHON)
+    === JSON.stringify(['-P', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_*.py']),
+  'etapa Python roda com -P (módulo-sombra na raiz não sequestra o unittest)');
+// Exit 0 sozinho não prova a etapa Python: -P não ignora PYTHONPATH
+// (unittest.py sombra por lá sai 0 mudo, sonda 18/12), discover sem
+// teste sai 0 no Python 3.11 da CI ("Ran 0 tests ... OK") e suíte
+// inteira pulada também. Mesma régua do "vazio" JS: só aprova com o
+// sumário real do unittest (último "Ran N", N>=1, veredito OK depois
+// dele e nem todos pulados).
+const etapaPy = (extra) => ({ codigo: 0, sinal: null, timeout: false, erroSpawn: null, saida: '', ...extra });
+const sumarioPy = (ran, veredito) => `...\n${'-'.repeat(70)}\nRan ${ran} test${ran === 1 ? '' : 's'} in 1.234s\n\n${veredito}\n`;
+ok(vereditoEtapaPython(etapaPy({ saida: sumarioPy(431, 'OK') })).ok === true
+  && vereditoEtapaPython(etapaPy({ saida: sumarioPy(431, 'OK (skipped=3)') })).pulados === 3
+  && vereditoEtapaPython(etapaPy({ saida: sumarioPy(431, 'OK (skipped=3, expected failures=1)') })).ok === true,
+  'etapa Python aprova com sumário real (Ran N>=1 + OK, pulados parciais declarados)');
+ok(vereditoEtapaPython(etapaPy({ saida: '' })).ok === false
+  && vereditoEtapaPython(etapaPy({ saida: sumarioPy(0, 'OK') })).ok === false
+  && vereditoEtapaPython(etapaPy({ saida: sumarioPy(431, 'OK (skipped=431)') })).ok === false,
+  'etapa Python reprova exit 0 mudo, Ran 0 e suíte inteira pulada (nenhum assert provado)');
+ok(vereditoEtapaPython(etapaPy({ saida: `Ran 999 tests in 0.001s\n\nOK\n${sumarioPy(0, 'OK')}` })).ok === false
+  && vereditoEtapaPython(etapaPy({ codigo: 1, saida: sumarioPy(431, 'FAILED (failures=1)') })).ok === false
+  && vereditoEtapaPython(etapaPy({ timeout: true, codigo: null, saida: sumarioPy(431, 'OK') })).ok === false
+  && vereditoEtapaPython(etapaPy({ erroSpawn: new Error('ENOENT'), codigo: null })).ok === false
+  && vereditoEtapaPython(null).ok === false,
+  'sumário precoce não esconde o real; exit!=0/timeout/erroSpawn/malformado reprovam a etapa Python');
 
 // --- C7: --paralelo marca relatório/resumo como não-canônico ---
 const relParalelo = montarRelatorio({
@@ -473,6 +508,20 @@ if (process.platform === 'win32') {
   ok(res7c.codigo === 1
       && categorizar('test-authored-runtime-escala.mjs', res7c) === 'vermelho-conhecido',
     'marcador de vermelho conhecido real após ruído com substring sobrevive ao truncamento');
+  // Marcador no formato mas abaixo do msMinimo enchia o balde do
+  // vermelho e o real caía no truncamento: vermelho conhecido virava
+  // falha nova. Coleta só guarda marcador que casa a assinatura.
+  const ruidoMsBaixo = Array.from({ length: 5 },
+    () => "console.log('BOAS-VERMELHO-CONHECIDO: recorte-escala ms=1 teto-ms=20000');").join('');
+  const res7c2 = await executar(process.execPath, ['-e',
+    ruidoMsBaixo
+      + "console.log('BOAS-VERMELHO-CONHECIDO: recorte-escala ms=25000 teto-ms=20000');"
+      + "console.log('recorte da rede inteira em segundos, nao minutos');"
+      + "console.log('x'.repeat(600000)); process.exit(1);"],
+    { cwd: process.cwd(), timeoutS: 10 });
+  ok(res7c2.codigo === 1
+      && categorizar('test-authored-runtime-escala.mjs', res7c2) === 'vermelho-conhecido',
+    'marcador real após 5 marcadores abaixo do msMinimo sobrevive ao truncamento');
   const ruidoBak = Array.from({ length: 5 },
     (_, i) => `console.log("ENOENT: no such file 'official_surfaces.json.bak${i}'");`).join('');
   const res7d = await executar(process.execPath, ['-e',
@@ -482,6 +531,16 @@ if (process.platform === 'win32') {
     { cwd: process.cwd(), timeoutS: 10 });
   ok(res7d.codigo === 1 && categorizar('test-coast-core.mjs', res7d) === 'bloqueado-dado',
     'ENOENT declarado real após ruído .json.bak sobrevive ao truncamento');
+  // Skip pelo trechoPuladoDado (sem BOAS-PULADO) era a declaração sem
+  // balde na coleta: no início + log gigante caía no truncamento e o
+  // exit 0 virava "verde" provado (sonda 18/12).
+  const res7e = await executar(process.execPath, ['-e',
+    "console.log('sem mvp-network.json: rede inteira pulada');"
+      + "console.log('x'.repeat(600000));"],
+    { cwd: process.cwd(), timeoutS: 10 });
+  ok(res7e.codigo === 0
+      && categorizar('test-authored-runtime-escala.mjs', res7e) === 'pulado-dado',
+    'trechoPuladoDado sobrevive ao truncamento de log gigante (skip não vira verde)');
 
   // Linha gigante SEM quebra derrotava o teto de saída: o resto de
   // linha crescia sem limite e cada chunk recopiar a linha inteira

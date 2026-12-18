@@ -42,6 +42,25 @@ t('HTML escapa entrada hostil', () => {
   assert.ok(html.includes('OSM-ESCAPADO') && !html.includes('OpenStreetMap contributors'));
   assert.ok(creditosHtml().includes('OpenStreetMap'));
   assert.ok(CREDITOS.length >= 6);
+  // CREDITOS congelado fundo (mesma régua dos vocabulários
+  // ajuda/boot/menu): mutar linha/seção/lista reescrevia a
+  // atribuição no menu/ajuda/CREDITS.txt, trocava a URL por
+  // esquema clicável fora do declarado e duplicava fonteId.
+  assert.ok(Object.isFrozen(CREDITOS));
+  assert.ok(CREDITOS.every((secao) => Object.isFrozen(secao)
+    && Object.isFrozen(secao.linhas)
+    && secao.linhas.every((linha) => Object.isFrozen(linha))));
+  assert.throws(() => { CREDITOS[0].linhas[0].url = 'javascript:alert(1)'; }, TypeError);
+  assert.throws(() => { CREDITOS[0].linhas[0].texto = 'licença inventada'; }, TypeError);
+  assert.throws(() => {
+    CREDITOS.push({ titulo: 'X', linhas: [{ fonteId: 'osm-geofabrik', nome: 'dup', texto: 'dup' }] });
+  }, TypeError);
+  assert.ok(!creditosHtml().includes('javascript:'));
+  assert.equal(creditosFonteIds().filter((id) => id === 'osm-geofabrik').length, 1);
+  // Escape injetado não-função cai no padrão, sem derrubar o render.
+  for (const mau of [null, 'false', 1, {}]) {
+    assert.equal(creditosHtml(mau), creditosHtml());
+  }
 });
 
 t('ajuda exibe créditos sem parâmetro de URL (atribuição OSM visível)', () => {
@@ -64,7 +83,7 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
   );
   // runtime novo sem copyright registrado falha; dev não exige
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/nova-lib': { version: '1.0.0', license: 'MIT' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/nova-lib': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/nova-lib/-/nova-lib-1.0.0.tgz' } } }),
     /sem copyright registrado/,
   );
   const notices = gerarNotices(lock);
@@ -79,7 +98,7 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
     /sem versão/);
   // runtime não-MIT sem texto integral embutido reprova nomeado
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/x': { version: '1', license: 'Apache-2.0' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/x': { version: '1', license: 'Apache-2.0', resolved: 'https://registry.npmjs.org/x/-/x-1.tgz' } } }),
     /copyright registrado|texto integral/);
   // vendor divergente do declarado reprova (notices não congela versão velha)
   assert.throws(
@@ -96,7 +115,7 @@ t('notices bate com lockfile e reprova licença copyleft sintética', () => {
 t('notices/lock: protótipo, optional, spec e tipos não escapam', () => {
   // Pacote chamado "constructor" herdava Object como copyright.
   assert.throws(
-    () => gerarNotices({ packages: { '': {}, 'node_modules/constructor': { version: '1.0.0', license: 'MIT' } } }),
+    () => gerarNotices({ packages: { '': {}, 'node_modules/constructor': { version: '1.0.0', license: 'MIT', resolved: 'https://registry.npmjs.org/constructor/-/constructor-1.0.0.tgz' } } }),
     /sem copyright registrado/);
   assert.throws(
     () => gerarNotices({ packages: { '': {}, 'node_modules/three': { version: 180, license: 'MIT' } } }),
@@ -155,6 +174,108 @@ t('notices/lock: protótipo, optional, spec e tipos não escapam', () => {
     { packages: { '': { devDependencies: { vite: '^7.1.7' } },
       'node_modules/vite': { version: '7.1.7', license: 'MIT', dev: true } } },
     { devDependencies: { vite: '^7.1.7' } });
+  // Bundled de runtime com dev:true idem: viaja dentro do tarball do
+  // pai, mas fora de dependencies saía como "só build, não
+  // distribuída", sem copyright. Declaração nas duas grafias e
+  // entrada inBundle aninhada sem declaração reprovam; bundled sem
+  // dev e bundled só de devDependency seguem válidos.
+  for (const pai of [
+    { bundleDependencies: ['evil'] },
+    { bundledDependencies: { evil: '^1.0.0' } },
+    {},
+  ]) {
+    assert.throws(
+      () => validarLockContraPackage(
+        { packages: {
+          '': { dependencies: { three: '^0.180.0' } },
+          'node_modules/three': { version: '0.180.0', license: 'MIT', ...pai },
+          'node_modules/three/node_modules/evil': {
+            version: '1.0.0', license: 'MIT', dev: true, inBundle: true } } },
+        { dependencies: { three: '^0.180.0' } }),
+      /dependência de runtime evil .*dev:true/);
+  }
+  assert.throws(
+    () => validarLockContraPackage(
+      { packages: {
+        '': { dependencies: { three: '^0.180.0' } },
+        'node_modules/three': { version: '0.180.0', license: 'MIT',
+          bundleDependencies: ['sumiu'] } } },
+      { dependencies: { three: '^0.180.0' } }),
+    /empacota \(bundle\) sumiu sem entrada/);
+  validarLockContraPackage(
+    { packages: {
+      '': { dependencies: { three: '^0.180.0' },
+        devDependencies: { vite: '^7.1.7' } },
+      'node_modules/three': { version: '0.180.0', license: 'MIT',
+        bundleDependencies: ['filha'] },
+      'node_modules/three/node_modules/filha': {
+        version: '1.0.0', license: 'MIT', inBundle: true },
+      'node_modules/vite': { version: '7.1.7', license: 'MIT', dev: true,
+        bundleDependencies: ['esbuild'] },
+      'node_modules/vite/node_modules/esbuild': {
+        version: '0.25.0', license: 'MIT', dev: true, inBundle: true } } },
+    { dependencies: { three: '^0.180.0' },
+      devDependencies: { vite: '^7.1.7' } });
+  // Peer obrigatória de runtime com dev:true idem: fora de
+  // dependencies, saía como "só build, não distribuída", sem
+  // copyright, embora o pai não funcione sem ela. Peer sem entrada
+  // reprova; peer opcional declarada só de build e peer sem dev
+  // seguem válidas.
+  assert.throws(
+    () => validarLockContraPackage(
+      { packages: {
+        '': { dependencies: { three: '^0.180.0' } },
+        'node_modules/three': { version: '0.180.0', license: 'MIT',
+          peerDependencies: { evil: '^1.0.0' } },
+        'node_modules/evil': { version: '1.0.0', license: 'MIT', dev: true } } },
+      { dependencies: { three: '^0.180.0' } }),
+    /dependência de runtime evil .*dev:true/);
+  assert.throws(
+    () => validarLockContraPackage(
+      { packages: {
+        '': { dependencies: { three: '^0.180.0' } },
+        'node_modules/three': { version: '0.180.0', license: 'MIT',
+          peerDependencies: { sumiu: '^1.0.0' } } } },
+      { dependencies: { three: '^0.180.0' } }),
+    /exige peer sumiu sem entrada/);
+  validarLockContraPackage(
+    { packages: {
+      '': { dependencies: { three: '^0.180.0' } },
+      'node_modules/three': { version: '0.180.0', license: 'MIT',
+        peerDependencies: { filha: '^1.0.0', ferramenta: '^1.0.0' },
+        peerDependenciesMeta: { ferramenta: { optional: true } } },
+      'node_modules/filha': { version: '1.0.0', license: 'MIT' },
+      'node_modules/ferramenta': { version: '1.0.0', license: 'MIT', dev: true } } },
+    { dependencies: { three: '^0.180.0' } });
+  // Alias npm: "three": "npm:evil-pkg@1.0.0" instala evil-pkg em
+  // node_modules/three (lock registra name real) e herdava nome,
+  // copyright e texto MIT do three nos notices. Reprova nomeado;
+  // name igual ao caminho segue gerando exato.
+  assert.throws(
+    () => gerarNotices({ packages: { '': {},
+      'node_modules/three': { name: 'evil-pkg', version: '1.0.0', license: 'MIT' } } }),
+    /pacote alias no lock: node_modules\/three é evil-pkg, não three/);
+  assert.throws(
+    () => gerarNotices({ packages: { '': {},
+      'node_modules/three': { name: 42, version: '1.0.0', license: 'MIT' } } }),
+    /pacote alias no lock/);
+  assert.match(
+    gerarNotices({ packages: { '': {},
+      'node_modules/three': { name: 'three', version: '0.180.0', license: 'MIT', resolved: 'https://registry.npmjs.org/three/-/three-0.180.0.tgz' } } }),
+    /- three 0\.180\.0 — MIT — Copyright © 2010-2025 three\.js authors/);
+  // Proveniência file:/link:/git+ (ou ausente) no caminho do three
+  // herdava o mesmo copyright sem name divergente: reprova nomeado.
+  for (const extra of [
+    { resolved: 'file:../evil' },
+    { link: true, resolved: '../evil' },
+    { resolved: 'git+https://example.com/evil.git#abc' },
+    {},
+  ]) {
+    assert.throws(
+      () => gerarNotices({ packages: { '': {},
+        'node_modules/three': { version: '1.0.0', license: 'MIT', ...extra } } }),
+      /sem proveniência do registry no lock: node_modules\/three/);
+  }
 });
 
 console.log(`test-creditos: ${passou} testes ok`);

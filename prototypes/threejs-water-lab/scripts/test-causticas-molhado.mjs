@@ -13,6 +13,7 @@ import { sectorRecebeCausticas, collectBottomMaterials }
   from '../src/causticas-fundo.mjs';
 import { createCoastField, sampleCoastField }
   from '../src/campo-costa-core.mjs';
+import { estadoCeu, HORA_PADRAO_JOGAVEL } from '../src/ceu-core.mjs';
 
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log(`ok ${passed} - ${name}`); };
@@ -34,6 +35,12 @@ test('candidato válido, approved:false, crista+swash dentro do topo', () => {
   // Dado antigo sem os campos do item 4 segue válido (usa candidato).
   const { wetCrestM, wetTopM, normalFloor, ...antigo } = CANDIDATE_CAUSTICS;
   assert.ok(validateCaustics(antigo).ok);
+  // Freeze fundo: color/shoreBandM mutáveis invalidavam a candidata.
+  for (const chave of ['color', 'shoreBandM']) {
+    assert.ok(Object.isFrozen(CANDIDATE_CAUSTICS[chave]), chave);
+    assert.throws(() => { CANDIDATE_CAUSTICS[chave][0] = 99; }, TypeError);
+  }
+  assert.deepEqual([...CANDIDATE_CAUSTICS.shoreBandM], [8, 40]);
 });
 
 test('banda molhada: cheia na linha d\'água, zero no topo, swash move a crista', () => {
@@ -157,6 +164,26 @@ test('sampleCaustics: molhado acima da água, padrão deslocado pelo sol', () =>
   assert.equal(causticPattern(10, 20, 1e308), 0);
   const absurda = sampleCaustics(1e308, 0, -1, 0);
   assert.ok(Number.isFinite(absurda.pattern) && Number.isFinite(absurda.value));
+  // Regressão: nível/eixo/tempo não-número lançavam na aritmética
+  // crua da amostra (Symbol/BigInt/objeto hostil) e texto coagia
+  // p/ medição. Nível inválido vale o padrão 0,35; y quebrado zera
+  // intensidade/molhado; x/t quebrados zeram o padrão sem lançar.
+  const saoAmostra = sampleCaustics(0, 0, -1, 0, {});
+  for (const waterLevel of [Symbol('nivel'), 1n, '0.35',
+    { [Symbol.toPrimitive]() { throw new Error('boom'); } }]) {
+    assert.deepEqual(sampleCaustics(0, 0, -1, 0, { waterLevel }), saoAmostra);
+  }
+  assert.deepEqual(sampleCaustics(0, 0, Symbol('y'), 0, {}),
+    { pattern: 0, intensity: 0, value: 0, molhado: 0 });
+  assert.deepEqual(sampleCaustics(0, 0, '-1', 0, {}),
+    { pattern: 0, intensity: 0, value: 0, molhado: 0 });
+  for (const quebrada of [sampleCaustics(Symbol('x'), 0, -1, 0, {}),
+    sampleCaustics(0, 0, -1, Symbol('t'), {})]) {
+    assert.equal(quebrada.pattern, 0);
+    assert.equal(quebrada.value, 0);
+    assert.equal(quebrada.intensity, saoAmostra.intensity);
+    assert.ok(Number.isFinite(quebrada.molhado));
+  }
   assert.equal(fatorMolhado({ alturaM: 0.4, tempo: 1e308, faseEspacial: 1e308 }),
     fatorMolhado({ alturaM: 0.4, tempo: 0 }));
   assert.ok(Number.isFinite(shoreCausticsFactor(5,
@@ -210,10 +237,29 @@ test('injeção: albedo molhado + rugosidade + caústica por normal/sol', () => 
   assert.ok(shader.fragmentShader.includes('boasCaustics(vBoasWorldPos, vBoasWorldNormal, boasShoreDistV)'));
   assert.ok(shader.vertexShader.includes('vBoasWorldNormal = mat3(modelMatrix) * normal'));
   // Sem campo: máscara desligada declarada, sol padrão do ceu-core.
+  // Padrão jogável aprovado: 16h30 (elevação ~18,9°, sol.y ~0,32) —
+  // igualdade exata com o SSOT, sem limiar de sol alto herdado das
+  // 13h30. Sol alto segue provado com hora explícita, como no
+  // test-ceu-core.
   assert.equal(shader.uniforms.uCausticsCampoEnabled.value, 0);
   const sol = shader.uniforms.uCausticsSunDir.value;
   perto(Math.hypot(sol.x, sol.y, sol.z), 1, 1e-6, 'sol unitário');
-  assert.ok(sol.y > 0.5, 'sol de dia do ceu-core');
+  const padrao = estadoCeu();
+  assert.equal(padrao.hora, HORA_PADRAO_JOGAVEL);
+  assert.equal(HORA_PADRAO_JOGAVEL, 16.5);
+  perto(padrao.elevacaoDeg, 18.9, 1.5, 'elevação padrão 16h30');
+  perto(sol.x, padrao.direcaoSol[0], 1e-12, 'sol padrão SSOT x');
+  perto(sol.y, padrao.direcaoSol[1], 1e-12, 'sol padrão SSOT y');
+  perto(sol.z, padrao.direcaoSol[2], 1e-12, 'sol padrão SSOT z');
+  assert.ok(sol.y > 0.05, 'sol padrão acima do corte do deslocamento GLSL');
+  const solAlto = estadoCeu({ clima: 'dia', hora: 13.5 });
+  assert.ok(solAlto.direcaoSol[1] > 0.5, 'sol alto explícito 13h30');
+  const ctlSolAlto = createCausticsController({});
+  const matSolAlto = materialFake();
+  ctlSolAlto.register(matSolAlto);
+  ctlSolAlto.update({ time: 1, direcaoSol: solAlto.direcaoSol });
+  const uniformeSolAlto = matSolAlto.userData.boasCaustics.uniforms.uCausticsSunDir.value;
+  perto(uniformeSolAlto.y, solAlto.direcaoSol[1], 1e-12, 'uniforme sol alto explícito');
   assert.ok(m.customProgramCacheKey().includes('-molhado'));
   // Idempotente e quality off não injeta nada.
   assert.equal(applyCaustics(m, {}), m);
@@ -475,6 +521,166 @@ test('opcoes null caem no padrao declarado, sem lancar', () => {
   assert.equal(applyCaustics(material, null), material);
   assert.ok(material.userData.boasCaustics);
   assert.equal(createCausticsController(null).update(null).quality, 'medium');
+});
+
+test('getter hostil/mutante degrada sem lançar, são ao lado segue valendo', () => {
+  const hostil = (chave, resto = {}) => {
+    const o = { ...resto };
+    Object.defineProperty(o, chave, { enumerable: true, get() { throw new Error('boom'); } });
+    return o;
+  };
+  // Entrada ilegível vale ausente/padrão do campo, sem derrubar o núcleo.
+  assert.equal(causticsIntensity(hostil('depthM', { quality: 'high' })), 0);
+  assert.equal(fatorMolhado(hostil('alturaM')), 0);
+  assert.deepEqual(deslocamentoSolCaustica(hostil('profundidadeM')), [0, 0]);
+  // Config ilegível: obrigatório reprova nomeado no gate (intensidade
+  // 0), opcional vale o candidato (banda/normal seguem exatos).
+  assert.equal(causticsIntensity({
+    depthM: 1, quality: 'high',
+    config: hostil('strength', { ...CANDIDATE_CAUSTICS }),
+  }), 0);
+  assert.equal(fatorMolhado({
+    alturaM: 0, config: hostil('wetTopM', { ...CANDIDATE_CAUSTICS }),
+  }), 1);
+  assert.equal(shoreCausticsFactor(1,
+    hostil('shoreBandM', { ...CANDIDATE_CAUSTICS })),
+  CANDIDATE_CAUSTICS.shoreBoost);
+  assert.equal(fatorNormalCaustica(0,
+    hostil('normalFloor', { ...CANDIDATE_CAUSTICS })),
+  CANDIDATE_CAUSTICS.normalFloor);
+  const gate = validateCaustics(hostil('schema', { ...CANDIDATE_CAUSTICS }));
+  assert.equal(gate.ok, false);
+  assert.deepEqual(gate.errors, ['schema']);
+  // Amostra: chave hostil não lida e config ilegível (vale candidato)
+  // não lançam; são segue idêntico ao caminho válido.
+  const sao = sampleCaustics(0, 0, -1, 0, { quality: 'high' });
+  assert.deepEqual(sampleCaustics(0, 0, -1, 0,
+    hostil('lixo', { quality: 'high' })), sao);
+  assert.deepEqual(sampleCaustics(0, 0, -1, 0,
+    hostil('config', { quality: 'high' })), sao);
+  // Mutante lido 1×: o maxDepthM validado (18) é o usado — reler
+  // devolvia 1 e zerava a intensidade de profundidade 10 válida.
+  let leituras = 0;
+  const mutante = { ...CANDIDATE_CAUSTICS };
+  Object.defineProperty(mutante, 'maxDepthM', {
+    enumerable: true, get() { leituras++; return leituras === 1 ? 18 : 1; },
+  });
+  assert.ok(causticsIntensity({ depthM: 10, quality: 'high', config: mutante }) > 0);
+  assert.equal(leituras, 1);
+  // Qualidade não-texto hostil vale 'off', sem lançar no hasOwn.
+  assert.equal(causticsQuality({ toString() { throw new Error('boom'); } }), 'off');
+  assert.equal(causticsQuality(10n), 'off');
+});
+
+test('getter hostil nao derruba coleta de fundo', () => {
+  const boom = () => { throw new Error('boom'); };
+  assert.equal(sectorRecebeCausticas({ get role() { boom(); } }), false);
+  assert.equal(sectorRecebeCausticas({ role: 'ground-core' },
+    { get waterLevel() { boom(); } }), true);
+  const coleta = collectBottomMaterials({
+    traverse(cb) {
+      cb({
+        isMesh: true, name: 'cais', visible: true,
+        material: {
+          isMeshStandardMaterial: true, visible: true,
+          get name() { boom(); },
+        },
+      });
+      cb({
+        isMesh: true, name: Symbol('x'), visible: true,
+        material: { isMeshStandardMaterial: true, name: 'cais', visible: true },
+      });
+    },
+  }, { id: 's', role: 'ground-core' });
+  assert.equal(coleta.meshes, 2);
+  // Flag coagida não prova mesh/material: 'false'/1 coletavam fundo
+  // sem os chunks como cobertura; só o são ao lado conta.
+  const coagida = collectBottomMaterials({
+    traverse(cb) {
+      cb({ isMesh: 'false', name: 'cais', visible: true,
+        material: { isMeshStandardMaterial: true, name: 'cais', visible: true } });
+      cb({ isMesh: true, name: 'cais', visible: true,
+        material: { isMeshStandardMaterial: 'false', name: 'cais', visible: true } });
+      cb({ isMesh: true, name: 'cais', visible: true,
+        material: { isMeshStandardMaterial: 1, name: 'cais', visible: true } });
+      cb({ isMesh: true, name: 'cais', visible: true,
+        material: { isMeshStandardMaterial: true, name: 'cais', visible: true } });
+    },
+  }, { id: 's', role: 'ground-core' });
+  assert.equal(coagida.meshes, 1);
+  assert.equal(coagida.materials.length, 1);
+});
+
+test('adaptador: opcoes/material hostis degradam, mutante lido 1x', () => {
+  const boom = () => { throw new Error('boom'); };
+  const mat = () => ({ userData: {}, defines: {}, onBeforeCompile: null });
+  // Opção hostil vale o padrão, são ao lado segue injetando.
+  const m1 = mat();
+  applyCaustics(m1, { get quality() { boom(); }, waterLevel: 0.35 });
+  assert.equal(m1.userData.boasCaustics.quality, 'medium');
+  // Material ilegível/congelado não lança nem finge injeção.
+  assert.ok(applyCaustics({ get userData() { boom(); } }, {}));
+  const congelado = Object.freeze(mat());
+  applyCaustics(congelado, {});
+  assert.equal(congelado.userData.boasCaustics, undefined);
+  // userData congelado com material gravável: sem registro não há
+  // injeção (reaplicar reinjetava e duplicava varying/declaração
+  // GLSL); material e defines ficam intactos nas duas tentativas.
+  const semRegistro = {
+    userData: Object.freeze({}), defines: {}, onBeforeCompile: null,
+  };
+  applyCaustics(semRegistro, {});
+  applyCaustics(semRegistro, {});
+  assert.equal(semRegistro.userData.boasCaustics, undefined);
+  assert.equal(semRegistro.onBeforeCompile, null);
+  assert.deepEqual(semRegistro.defines, {});
+  // Callback/chave/defines ilegíveis: recusa sem tocar (injetar
+  // por cima perdia o callback alheio; com getter que lança na
+  // releitura o registro caía com a injeção instalada e a
+  // reaplicação duplicava o GLSL). Setter nunca é chamado.
+  for (const chave of ['onBeforeCompile', 'customProgramCacheKey', 'defines']) {
+    let gravado = 'intacto';
+    const ilegivel = { userData: {}, defines: { USE_X: 1 }, onBeforeCompile: null };
+    Object.defineProperty(ilegivel, chave, {
+      configurable: true, get: boom, set(v) { gravado = v; },
+    });
+    applyCaustics(ilegivel, {});
+    applyCaustics(ilegivel, {});
+    assert.equal(ilegivel.userData.boasCaustics, undefined, chave);
+    assert.equal(gravado, 'intacto', chave);
+    if (chave !== 'defines') assert.deepEqual(ilegivel.defines, { USE_X: 1 });
+  }
+  // Config mutante: a foto validada é a usada (scale/approved).
+  let leituras = 0;
+  const cfg = { ...CANDIDATE_CAUSTICS };
+  Object.defineProperty(cfg, 'scale', {
+    enumerable: true, get() { leituras++; return leituras === 1 ? 0.32 : 1e308; },
+  });
+  const m2 = mat();
+  applyCaustics(m2, { config: cfg });
+  assert.equal(leituras, 1);
+  assert.equal(m2.userData.boasCaustics.uniforms.uCausticsScale.value, 0.32);
+  let leiturasApproved = 0;
+  const cfg2 = { ...CANDIDATE_CAUSTICS };
+  Object.defineProperty(cfg2, 'approved', {
+    enumerable: true,
+    get() { leiturasApproved++; return leiturasApproved === 1 ? false : true; },
+  });
+  const m3 = mat();
+  applyCaustics(m3, { config: cfg2 });
+  assert.equal(m3.userData.boasCaustics.config.approved, false);
+  // Controlador: entrada/update hostis degradam, unregister idem.
+  const c = createCausticsController({ get quality() { boom(); } });
+  assert.equal(c.snapshot.quality, 'medium');
+  const m4 = mat();
+  c.register(m4);
+  assert.equal(c.update({ get time() { boom(); } }).time, 0);
+  c.update({ time: 1, direcaoSol: [0, { valueOf: boom }, 0] });
+  assert.ok(c.snapshot.direcaoSol.every(Number.isFinite));
+  assert.ok(c.unregister({ get userData() { boom(); } }));
+  Object.freeze(m4.userData.boasCaustics.uniforms.uCausticsStrength);
+  c.unregister(m4);
+  assert.equal(c.snapshot.materials, 0);
 });
 
 console.log(`\n${passed} testes de caústicas/cais molhado OK`);

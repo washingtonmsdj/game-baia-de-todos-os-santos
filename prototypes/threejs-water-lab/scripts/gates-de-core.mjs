@@ -15,48 +15,239 @@ export const GATE_E_DEFAULTS = Object.freeze({
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 
+// Override de cfg (env GATE_D_* dos chamadores) fora do domínio
+// vale o teto v1 declarado — mesma régua/domínios de tetosGateD
+// em orcamento-runtime-core.mjs. Sem isto, env lixo
+// (GATE_D_MIN_FPS=abc -> Number = NaN, vazio -> 0) desligava o
+// gate inteiro em silêncio: comparação com NaN é sempre falsa e
+// 5 FPS/900 calls/9M triângulos passavam verdes. Leitura
+// protegida campo a campo: getter hostil vale ausente, sem
+// apagar o override são ao lado.
+const DOMINIO_CFG_D = {
+  minFpsMedian: 1000, maxCalls: 1_000_000,
+  maxTriangles: 1_000_000_000, maxFrameMsP95: 10_000,
+};
+function cfgGateD(cfg) {
+  const c = { ...GATE_D_DEFAULTS };
+  for (const [campo, teto] of Object.entries(DOMINIO_CFG_D)) {
+    let valor;
+    try { valor = cfg?.[campo]; } catch { valor = undefined; }
+    if (typeof valor === 'number' && Number.isFinite(valor)
+      && valor > 0 && valor <= teto) c[campo] = valor;
+  }
+  let minSamples;
+  try { minSamples = cfg?.minSamples; } catch { minSamples = undefined; }
+  if (Number.isSafeInteger(minSamples) && minSamples >= 1 && minSamples <= 3600)
+    c.minSamples = minSamples;
+  return c;
+}
+
+// Amostras fotografadas campo a campo, uma leitura por campo
+// (mesma régua do orcamento-runtime-core): samples não-lista,
+// getter hostil/mutante ou proxy revogado lançava o erro cru em
+// vez de reprovar nomeado fail-closed, e valor impossível
+// (fps -100, calls 0.5, frameMsP95 -5) passava verde na mediana/
+// teto. Ilegível vale ausente naquela amostra; fora do domínio
+// físico reprova nomeado, sem apagar a amostra sã ao lado.
+const lerAmostra = (objeto, campo) => {
+  try { return objeto?.[campo]; } catch { return undefined; }
+};
+// Erro de setor no formato que o produtor publica (getStats do
+// streamingCity): errors é lista de [id, mensagem] e hookErrors
+// lista de {fase, erro} — mesma régua de contagem do hudRuntime.
+// O gate lia errors/failed/errorCount como número: erro real de
+// setor (lista) era ignorado e o gate D passava verde com setor
+// falhado. Ausente não reprova (controller sem o campo); presente
+// malformado/ilegível reprova nomeado, nunca vira zero silencioso.
+const ILEGIVEL = Symbol('ilegivel');
+const lerProtegido = (objeto, campo) => {
+  try { return objeto?.[campo]; } catch { return ILEGIVEL; }
+};
+function contarErrosStreaming(streaming) {
+  const resultado = { setor: 0, hook: 0, malformado: false };
+  const contar = (bruto, entradaValida) => {
+    if (bruto === undefined) return 0;
+    let ehLista = false;
+    try { ehLista = Array.isArray(bruto); } catch { ehLista = false; }
+    const total = ehLista ? lerProtegido(bruto, 'length') : null;
+    if (!ehLista || !Number.isSafeInteger(total) || total < 0 || total > 10000) {
+      resultado.malformado = true;
+      return 0;
+    }
+    let conta = 0;
+    for (let i = 0; i < total; i += 1) {
+      let entrada;
+      try { entrada = i in bruto ? bruto[i] : undefined; }
+      catch { entrada = ILEGIVEL; }
+      if (entrada !== undefined && entradaValida(entrada)) conta += 1;
+    }
+    return conta;
+  };
+  resultado.setor = contar(lerProtegido(streaming, 'errors'), (e) => {
+    let ehLista = false;
+    try { ehLista = Array.isArray(e); } catch { ehLista = false; }
+    if (!ehLista) return false;
+    const mensagem = lerProtegido(e, 1);
+    return lerProtegido(e, 0) != null
+      && typeof mensagem === 'string' && mensagem.trim().length > 0;
+  });
+  resultado.hook = contar(lerProtegido(streaming, 'hookErrors'), (e) => {
+    if (!e || typeof e !== 'object') return false;
+    let ehLista = false;
+    try { ehLista = Array.isArray(e); } catch { ehLista = true; }
+    if (ehLista) return false;
+    const fase = lerProtegido(e, 'fase');
+    const erro = lerProtegido(e, 'erro');
+    return typeof fase === 'string' && fase.trim().length > 0
+      && typeof erro === 'string' && erro.trim().length > 0;
+  });
+  return resultado;
+}
+// Teto de contagem (mesma régua do LISTA_MAX do
+// orcamento-runtime-core): sem ele, lista esparsa/proxy com
+// length de 50 milhões travava o gate iterando buraco a buraco
+// (sonda morta por timeout) — o smoke real coleta 8 amostras e
+// minSamples capa em 3600. Acima do teto reprova nomeado
+// fail-closed, nunca truncar em silêncio aprovando pela metade.
+const AMOSTRAS_D_MAX = 100_000;
+function fotografarAmostrasD(samples) {
+  let ehLista = false;
+  try { ehLista = Array.isArray(samples); } catch { ehLista = false; }
+  if (!ehLista) return { fotos: [], malformado: false };
+  const total = lerAmostra(samples, 'length');
+  if (!Number.isSafeInteger(total) || total < 0)
+    return { fotos: [], malformado: false };
+  if (total > AMOSTRAS_D_MAX) return { fotos: [], malformado: true };
+  const fotos = [];
+  for (let i = 0; i < total; i += 1) {
+    let presente = false, s;
+    try { presente = i in samples; if (presente) s = samples[i]; }
+    catch { presente = false; }
+    if (!presente || !s || typeof s !== 'object') { fotos.push(null); continue; }
+    const render = lerAmostra(s, 'render');
+    const streaming = lerAmostra(s, 'streaming');
+    let streamingOk = false;
+    try {
+      streamingOk = !!streaming && typeof streaming === 'object'
+        && !Array.isArray(streaming);
+    } catch { streamingOk = false; }
+    fotos.push({
+      fps: lerAmostra(render, 'fps'),
+      calls: lerAmostra(render, 'calls'),
+      triangles: lerAmostra(render, 'triangles'),
+      frameMsP95: lerAmostra(render, 'frameMsP95'),
+      cpuMsP95: lerAmostra(render, 'cpuMsP95'),
+      contextLost: lerAmostra(s, 'contextLost'),
+      streamingOk,
+      errosStreaming: streamingOk
+        ? contarErrosStreaming(streaming)
+        : { setor: 0, hook: 0, malformado: false },
+    });
+  }
+  return { fotos, malformado: false };
+}
+
 // samples: [{render:{fps,calls,triangles}, streaming:{...}, contextLost}]
 export function evaluateGateD(samples, cfg = {}) {
-  const c = { ...GATE_D_DEFAULTS, ...cfg };
+  const c = cfgGateD(cfg);
   const failures = [];
-  if (!Array.isArray(samples) || samples.length < c.minSamples)
-    failures.push(`amostras insuficientes: ${samples?.length ?? 0} < ${c.minSamples}`);
-  const fps = (samples ?? []).map((s) => s?.render?.fps).filter(Number.isFinite);
-  const calls = (samples ?? []).map((s) => s?.render?.calls).filter(Number.isFinite);
-  const tris = (samples ?? []).map((s) => s?.render?.triangles).filter(Number.isFinite);
+  const { fotos, malformado } = fotografarAmostrasD(samples);
+  if (malformado)
+    failures.push(`amostras malformadas: lista acima do teto de ${AMOSTRAS_D_MAX}`);
+  if (fotos.length < c.minSamples)
+    failures.push(`amostras insuficientes: ${fotos.length} < ${c.minSamples}`);
+  // Domínio físico: fps/ms >= 0, calls/triângulos contagem inteira
+  // >= 0 (régua do renderInfo). Fora dele é medição impossível:
+  // reprova nomeado e não entra na mediana/teto fingindo medida.
+  const valores = (campo, valido) => {
+    const bons = [];
+    let impossiveis = 0;
+    for (const f of fotos) {
+      const v = f?.[campo];
+      if (!Number.isFinite(v)) continue;
+      if (valido(v)) bons.push(v); else impossiveis += 1;
+    }
+    if (impossiveis) failures.push(`render.${campo}: valor impossível em ${impossiveis} amostra(s)`);
+    return bons;
+  };
+  // Teto de sanidade do FPS medido (mesma régua do ALVO_FPS_MAX
+  // do qualidadeAdaptativa e do DOMINIO_TETO.fps do orçamento):
+  // fps é teto "min" aqui, então valor absurdo (1e308 de snapshot
+  // corrompido) passava verde como se fosse medição. 1000 é
+  // generoso p/ qualquer jogador/monitor — piso GTX 750 não vira
+  // teto de qualidade, só absurdo reprova nomeado.
+  const fps = valores('fps', (v) => v >= 0 && v <= DOMINIO_CFG_D.minFpsMedian);
+  const calls = valores('calls', (v) => Number.isInteger(v) && v >= 0);
+  const tris = valores('triangles', (v) => Number.isInteger(v) && v >= 0);
+  // Sem spread: Math.max(...v) estoura a pilha com amostra longa.
+  const maior = (v) => v.reduce((m, x) => Math.max(m, x));
   if (fps.length < c.minSamples) failures.push('render.fps ausente/nao finito nas amostras');
-  if (!calls.length || Math.max(...calls) <= 0) failures.push('render.calls zero/ausente: nada desenhado');
-  if (!tris.length || Math.max(...tris) <= 0) failures.push('render.triangles zero/ausente');
+  // Calls/triângulos são obrigatórios como o fps: sem a mesma
+  // régua de minSamples, 1 amostra sã + 4 sem o campo aprovavam
+  // o gate com o teto conferido numa fração da janela (campo
+  // ausente vira falha nomeada, não some da conta).
+  if (calls.length < c.minSamples) failures.push('render.calls ausente/nao finito nas amostras');
+  else if (maior(calls) <= 0) failures.push('render.calls zero/ausente: nada desenhado');
+  if (tris.length < c.minSamples) failures.push('render.triangles ausente/nao finito nas amostras');
+  else if (maior(tris) <= 0) failures.push('render.triangles zero/ausente');
   const fpsMedian = fps.length ? median(fps) : null;
   if (fpsMedian !== null && fpsMedian < c.minFpsMedian)
     failures.push(`fps mediano ${fpsMedian.toFixed(1)} < ${c.minFpsMedian}`);
-  if (calls.length && Math.max(...calls) > c.maxCalls)
-    failures.push(`draw calls ${Math.max(...calls)} > teto ${c.maxCalls}`);
-  if (tris.length && Math.max(...tris) > c.maxTriangles)
-    failures.push(`triangulos ${Math.max(...tris)} > teto ${c.maxTriangles}`);
+  if (calls.length && maior(calls) > c.maxCalls)
+    failures.push(`draw calls ${maior(calls)} > teto ${c.maxCalls}`);
+  if (tris.length && maior(tris) > c.maxTriangles)
+    failures.push(`triangulos ${maior(tris)} > teto ${c.maxTriangles}`);
   // Perf detalhada (perfSnapshot): se o runtime expor, p95 tem teto; ausente
   // nao reprova aqui (fps/calls/triangulos acima ja sao obrigatorios).
-  const p95 = (samples ?? []).map((s) => s?.render?.frameMsP95).filter(Number.isFinite);
-  if (p95.length && Math.max(...p95) > c.maxFrameMsP95)
-    failures.push(`frameMsP95 ${Math.max(...p95).toFixed(1)} > teto ${c.maxFrameMsP95}`);
-  if ((samples ?? []).some((s) => s?.contextLost !== false))
+  // Domínio de ms medido (mesma régua do DOMINIO_TETO.ms do
+  // orçamento, teto do maxFrameMsP95): cpuMsP95 não tem teto no
+  // gate D, só é reportado — sem o domínio, 1e308 aprovava
+  // ok:true com fps/frame sãos, snapshot corrompido fingindo
+  // medição. É sanidade do dado, não teto de qualidade novo:
+  // ms são de qualquer tier/hardware segue só reportado.
+  const p95 = valores('frameMsP95', (v) => v >= 0 && v <= DOMINIO_CFG_D.maxFrameMsP95);
+  if (p95.length && maior(p95) > c.maxFrameMsP95)
+    failures.push(`frameMsP95 ${maior(p95).toFixed(1)} > teto ${c.maxFrameMsP95}`);
+  if (fotos.some((f) => f?.contextLost !== false))
     failures.push('contextLost nao e false em todas as amostras');
-  if ((samples ?? []).some((s) => !s?.streaming || typeof s.streaming !== 'object'))
+  if (fotos.some((f) => !f?.streamingOk))
     failures.push('streaming ausente em alguma amostra');
-  // Erro de setor, se o controller expuser, reprova; ausencia do campo nao reprova.
-  const sectorErrors = (samples ?? []).flatMap((s) =>
-    [s?.streaming?.errors, s?.streaming?.failed, s?.streaming?.errorCount]
-      .filter((v) => Number.isFinite(v) && v > 0));
-  if (sectorErrors.length) failures.push(`streaming com erro de setor: ${Math.max(...sectorErrors)}`);
+  // Erro de setor/hook no formato do getStats reprova; ausencia
+  // dos campos nao reprova, presenca malformada reprova nomeada.
+  const errosSetor = fotos.reduce((m, f) => Math.max(m, f?.errosStreaming?.setor ?? 0), 0);
+  const errosHook = fotos.reduce((m, f) => Math.max(m, f?.errosStreaming?.hook ?? 0), 0);
+  if (errosSetor > 0) failures.push(`streaming com erro de setor: ${errosSetor}`);
+  if (errosHook > 0) failures.push(`streaming com erro de hook: ${errosHook}`);
+  if (fotos.some((f) => f?.errosStreaming?.malformado))
+    failures.push('streaming.errors/hookErrors malformado em alguma amostra');
+  const cpuP95 = valores('cpuMsP95', (v) => v >= 0 && v <= DOMINIO_CFG_D.maxFrameMsP95);
   return {
     gate: 'D', ok: failures.length === 0, failures,
-    fpsMedian, fpsMin: fps.length ? Math.min(...fps) : null,
-    callsMax: calls.length ? Math.max(...calls) : null,
-    trianglesMax: tris.length ? Math.max(...tris) : null,
-    frameMsP95Max: p95.length ? Math.max(...p95) : null,
-    cpuMsP95Max: (() => { const v = (samples ?? []).map((s) => s?.render?.cpuMsP95).filter(Number.isFinite); return v.length ? Math.max(...v) : null; })(),
-    samples: samples?.length ?? 0,
+    fpsMedian, fpsMin: fps.length ? fps.reduce((m, x) => Math.min(m, x)) : null,
+    callsMax: calls.length ? maior(calls) : null,
+    trianglesMax: tris.length ? maior(tris) : null,
+    frameMsP95Max: p95.length ? maior(p95) : null,
+    cpuMsP95Max: cpuP95.length ? maior(cpuP95) : null,
+    samples: fotos.length,
   };
+}
+
+// Override de cfg fora do domínio vale o contrato declarado —
+// mesma régua do cfgGateD: spread cru com waterLevel NaN e
+// tolerância/amplitude Infinity aprovava nível/altura 99, e
+// getter hostil lançava o erro cru. Domínios generosos em metros;
+// absurdo cai no padrão, override são segue valendo.
+const DOMINIO_CFG_E = {
+  waterLevel: [-100, 100], levelTolerance: [0, 10], maxWaveAmplitude: [0, 10],
+};
+function cfgGateE(cfg) {
+  const c = { ...GATE_E_DEFAULTS };
+  for (const [campo, [min, max]] of Object.entries(DOMINIO_CFG_E)) {
+    const valor = lerAmostra(cfg, campo);
+    if (typeof valor === 'number' && Number.isFinite(valor)
+      && valor >= min && valor <= max) c[campo] = valor;
+  }
+  return c;
 }
 
 // water: {enabled, level, heightAtPlayer, mode?, aboard?} — heightAtPlayer
@@ -65,32 +256,61 @@ export function evaluateGateD(samples, cfg = {}) {
 // heights: alturas amostradas da query de superficie (sampleWaterHeight)
 // timeAdvanced: uTime da malha avancou entre duas leituras
 export function evaluateGateE(water, heights = [], timeAdvanced = null, cfg = {}) {
-  const c = { ...GATE_E_DEFAULTS, ...cfg };
+  const c = cfgGateE(cfg);
   const failures = []; const pending = [];
-  if (water?.enabled !== true) failures.push('agua desligada: gate E exige ?water=1');
-  if (!Number.isFinite(water?.level)) failures.push('water.level ausente/nao finito');
-  else if (Math.abs(water.level - c.waterLevel) > c.levelTolerance)
-    failures.push(`water.level ${water.level} != contrato ${c.waterLevel}`);
-  if (water?.enabled === true && !Number.isFinite(water?.heightAtPlayer))
+  // Fotografia protegida, uma leitura por campo (mesma régua do
+  // gate D): getter hostil/mutante lançava ou validava um nível e
+  // publicava outro; mode/aboard crus (BigInt/circular) quebravam
+  // até o JSON do veredito. Ilegível vale ausente; mode só ecoa
+  // texto e aboard só booleano, o formato do produtor.
+  const enabled = lerAmostra(water, 'enabled');
+  const level = lerAmostra(water, 'level');
+  const heightAtPlayer = lerAmostra(water, 'heightAtPlayer');
+  const modeBruto = lerAmostra(water, 'mode');
+  const aboardBruto = lerAmostra(water, 'aboard');
+  const mode = typeof modeBruto === 'string' && modeBruto ? modeBruto : null;
+  const aboard = typeof aboardBruto === 'boolean' ? aboardBruto : null;
+  // heights não-lista lançava no spread e lista longa estourava a
+  // pilha no Math.min(...all): fotografada por índice protegido,
+  // malformada reprova nomeada e min/max saem por reduce.
+  const alturas = [];
+  let alturasMalformadas = false;
+  let ehLista = false;
+  try { ehLista = Array.isArray(heights); } catch { ehLista = false; }
+  if (!ehLista) alturasMalformadas = true;
+  else {
+    const total = lerAmostra(heights, 'length');
+    if (!Number.isSafeInteger(total) || total < 0 || total > 1_000_000)
+      alturasMalformadas = true;
+    else for (let i = 0; i < total; i += 1) alturas.push(lerAmostra(heights, i));
+  }
+  if (enabled !== true) failures.push('agua desligada: gate E exige ?water=1');
+  if (!Number.isFinite(level)) failures.push('water.level ausente/nao finito');
+  else if (Math.abs(level - c.waterLevel) > c.levelTolerance)
+    failures.push(`water.level ${level} != contrato ${c.waterLevel}`);
+  if (enabled === true && !Number.isFinite(heightAtPlayer))
     failures.push('water.heightAtPlayer ausente/nao finito: snapshot nao expoe a query de superficie no jogador');
-  const all = [...heights, ...(Number.isFinite(water?.heightAtPlayer) ? [water.heightAtPlayer] : [])];
+  if (alturasMalformadas)
+    failures.push('heights malformado: esperado lista de alturas amostradas');
+  const all = [...alturas, ...(Number.isFinite(heightAtPlayer) ? [heightAtPlayer] : [])];
   if (!all.length) failures.push('nenhuma altura de superficie amostrada');
   if (all.some((h) => !Number.isFinite(h))) failures.push('altura de superficie nao finita');
   const bound = c.waterLevel + c.maxWaveAmplitude + 1e-6;
   if (all.some((h) => Number.isFinite(h) && Math.abs(h - c.waterLevel) > c.maxWaveAmplitude + 1e-6))
     failures.push(`altura fora da faixa da onda [${(2 * c.waterLevel - bound).toFixed(3)}, ${bound.toFixed(3)}]`);
   if (timeAdvanced === false) failures.push('uTime da agua nao avancou: malha congelada');
-  if (timeAdvanced === null) pending.push('uTime nao medido');
+  else if (timeAdvanced !== true) pending.push('uTime nao medido');
   // Nado/barco: so conta se o runtime expuser mode/aboard (patch agente 6).
   // Ausente = pendente honesto, nao aprovado nem reprovado.
-  if (water?.mode === undefined && water?.aboard === undefined)
+  if (mode === null && aboard === null)
     pending.push('nado/barco nao expostos no snapshot (patch agua agente 6 nao aplicado)');
+  const finitas = all.filter((h) => Number.isFinite(h));
   return {
     gate: 'E', ok: failures.length === 0, failures, pending,
-    level: water?.level ?? null,
-    heightMin: all.length ? Math.min(...all) : null,
-    heightMax: all.length ? Math.max(...all) : null,
-    heightAtPlayer: Number.isFinite(water?.heightAtPlayer) ? water.heightAtPlayer : null,
-    mode: water?.mode ?? null, aboard: water?.aboard ?? null,
+    level: Number.isFinite(level) ? level : null,
+    heightMin: finitas.length ? finitas.reduce((m, x) => Math.min(m, x)) : null,
+    heightMax: finitas.length ? finitas.reduce((m, x) => Math.max(m, x)) : null,
+    heightAtPlayer: Number.isFinite(heightAtPlayer) ? heightAtPlayer : null,
+    mode, aboard,
   };
 }

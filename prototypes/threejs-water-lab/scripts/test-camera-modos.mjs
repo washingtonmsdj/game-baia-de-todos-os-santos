@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { createTopDownCamera, createPlayerAvatar } from '../src/cameraTopDown.js';
-import { criarCameraModos, resolverTerceiraPessoa, PARAMETROS_TP } from '../src/cameraModos.js';
+import { createTopDownCamera, createPlayerAvatar, antecipacaoTopDown } from '../src/cameraTopDown.js';
+import { criarCameraModos, resolverTerceiraPessoa, posicaoSegmentoChase,
+  resolverSegmentoCamera, passoDistanciaChase, PARAMETROS_TP } from '../src/cameraModos.js';
 import { modoPorNome, MODOS } from '../src/cameraVocabulario.js';
 let ok = 0, bad = 0; const check = (n, c) => { c ? ok++ : bad++; console.log(c ? 'ok' : 'FAIL', n); };
 const near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
@@ -325,5 +326,342 @@ let lancou = false; try { cam.set('cinema'); } catch { lancou = true; } check('m
   check('3ª pessoa: roda gigante satura nos limites da distância',
     distanciaAposRoda(1e308, 2)[1] === PARAMETROS_TP.distanciaMax
     && distanciaAposRoda(-1e308, 2)[1] === PARAMETROS_TP.distanciaMin);
+}
+{
+  // Getter hostil nas opcoes/posicao/alvo/velocidade do top-down
+  // derrubava criar/update inteiros com o erro cru (boom), apagando
+  // o campo sao ao lado; opcoes null lancava TypeError na
+  // desestruturacao. Campo ilegivel vale o padrao declarado dele,
+  // camera ausente/hostil reprova nomeado e mutante e lido 1x.
+  const boom = () => { throw new Error('boom'); };
+  const avHostil = createPlayerAvatar(new THREE.Scene(),
+    { get tipo() { boom(); } });
+  check('avatar: tipo hostil cria articulado no padrao',
+    avHostil.snapshot().fonte === 'procedural');
+  const capHostil = createPlayerAvatar(new THREE.Scene(), { tipo: 'capsula' });
+  capHostil.update([1, 0, 1], true, 1 / 60);
+  capHostil.update({ get x() { boom(); }, y: 0, z: 0 }, true, 1 / 60);
+  check('capsula: posicao hostil nao amostra nem derruba',
+    capHostil.object.position.x === 1 && capHostil.object.position.z === 1);
+  // Articulado era o elo restante: posicao/opcoes crus lancavam
+  // boom no update, apagando o campo sao ao lado.
+  avHostil.update([1, 0, 1], true, 1 / 60);
+  avHostil.update({ get x() { boom(); }, y: 0, z: 0 }, true, 1 / 60);
+  const posArtHostil = avHostil.object.position.x === 1
+    && avHostil.object.position.z === 1;
+  avHostil.update([2, 0, 1], true, 1 / 60,
+    { get velocidade() { boom(); }, get yawForcado() { boom(); },
+      get grounded() { boom(); }, get miraBlend() { boom(); } });
+  let leiturasVel = 0;
+  avHostil.update([3, 0, 1], true, 1 / 60,
+    { get velocidade() { leiturasVel++; return 2; } });
+  check('articulado: posicao/opcoes hostis degradam, mutante lido 1x',
+    posArtHostil && avHostil.object.position.x === 3
+    && leiturasVel === 1 && avHostil.snapshot().velocidade === 2);
+  const cH = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  cH.rotation.order = 'YXZ';
+  let leiturasAltura = 0;
+  const tH = createTopDownCamera({ camera: cH,
+    get domElement() { boom(); }, get canUseE() { boom(); },
+    get alturaInicial() { leiturasAltura++; return 60; },
+    get onZoom() { boom(); }, get antecipacaoTempo() { boom(); },
+    get zoomAuto() { boom(); } });
+  check('top-down: opcoes hostis degradam, altura sa preservada e lida 1x',
+    tH.snapshot().height === 60 && leiturasAltura === 1);
+  tH.toggle([0, 0, 0]);
+  check('top-down: alvo hostil nao amostra, valido seguinte retoma',
+    tH.update(1 / 60, { get x() { boom(); }, y: 0, z: 0 }) === false
+    && tH.update(1 / 60, [0, 0, 0]) === true);
+  tH.dispose();
+  for (const opcoesRuins of [null, {}, { get camera() { boom(); } }]) {
+    let erro = null;
+    try { createTopDownCamera(opcoesRuins); } catch (e) { erro = e; }
+    check('top-down: camera ausente/hostil reprova nomeado',
+      erro?.message === 'createTopDownCamera exige camera');
+  }
+  check('antecipacao: velocidade hostil vale zero, valida segue exata',
+    antecipacaoTopDown({ get x() { boom(); }, z: 5 }, 44).length() === 0
+    && near(antecipacaoTopDown([10, 0, 0], 44).x, 4));
+}
+{
+  // Getter hostil nos EVENTOS do top-down derrubava o handler com
+  // o erro cru (deltaY/preventDefault/clientX/button/pointerId/
+  // code/ctrlKey/target/tagName) e preventDefault nao-funcao idem.
+  // Campo ilegivel vale ausente/sem acao; o sao ao lado segue
+  // valendo e mutante e lido 1x.
+  const boom = () => { throw new Error('boom'); };
+  const ouvDom = {}, ouvGlobal = {};
+  const dom = { addEventListener: (t, f) => { ouvDom[t] = f; },
+    removeEventListener: () => {}, ownerDocument: null };
+  const addOriginal = globalThis.addEventListener;
+  globalThis.addEventListener = (t, f) => { ouvGlobal[t] = f; };
+  const cE = new THREE.PerspectiveCamera(68, 1.6, .08, 1100);
+  cE.rotation.order = 'YXZ';
+  const tE = createTopDownCamera({ camera: cE, domElement: dom });
+  globalThis.addEventListener = addOriginal;
+  tE.toggle([0, 0, 0]);
+  ouvDom.wheel({ get deltaY() { boom(); }, preventDefault: () => {} });
+  const hDeltaHostil = tE.snapshot().height;
+  ouvDom.wheel({ deltaY: 100, get preventDefault() { boom(); } });
+  const hPrevenirHostil = tE.snapshot().height;
+  ouvDom.wheel({ deltaY: -100, preventDefault: 1 });
+  check('top-down: wheel hostil nao zooma, preventDefault hostil nao derruba o zoom sao',
+    hDeltaHostil === 44 && hPrevenirHostil > 44
+    && near(tE.snapshot().height, 44, 0.06));
+  ouvDom.pointerdown({ get button() { boom(); }, clientX: 10 });
+  ouvDom.pointerdown({ button: 0, pointerId: 1, clientX: 100 });
+  ouvGlobal.pointermove({ pointerId: 1, buttons: 1,
+    get clientX() { boom(); } });
+  ouvGlobal.pointermove({ pointerId: 1, buttons: 1, clientX: 200 });
+  check('top-down: arrasto hostil nao comeca nem gira, move hostil encerra',
+    tE.snapshot().yaw === 0);
+  let leiturasX = 0;
+  ouvDom.pointerdown({ button: 0, pointerId: 2, clientX: 0 });
+  ouvGlobal.pointermove({ pointerId: 2, buttons: 1,
+    get clientX() { leiturasX++; return leiturasX === 1 ? 100 : 10000; } });
+  const yawMutante = tE.snapshot().yaw;
+  ouvGlobal.pointerup({ get pointerId() { boom(); } });
+  ouvGlobal.pointermove({ pointerId: 2, buttons: 1, clientX: 500 });
+  check('top-down: clientX mutante lido 1x, pointerup hostil solta o arrasto',
+    leiturasX === 1 && near(yawMutante, -0.6)
+    && near(tE.snapshot().yaw, -0.6));
+  ouvGlobal.keydown({ get code() { boom(); } });
+  ouvGlobal.keydown({ get ctrlKey() { boom(); }, code: 'KeyQ' });
+  ouvGlobal.keydown({ code: 'KeyQ', get target() { boom(); } });
+  ouvGlobal.keydown({ code: 'KeyQ',
+    target: { get tagName() { boom(); } } });
+  tE.update(0.1, [0, 0, 0]);
+  const yawSemQ = tE.snapshot().yaw;
+  ouvGlobal.keydown({ code: 'KeyQ', target: { tagName: 'BODY' } });
+  tE.update(0.1, [0, 0, 0]);
+  const yawComQ = tE.snapshot().yaw;
+  ouvGlobal.keyup({ get code() { boom(); } });
+  tE.update(0.1, [0, 0, 0]);
+  check('top-down: keydown hostil nao prende Q, keyup hostil limpa a tecla',
+    near(yawSemQ, -0.6) && yawComQ > yawSemQ
+    && tE.snapshot().yaw === yawComQ);
+  tE.dispose();
+}
+
+// Getter hostil nas opcoes/alvo/direcao/estado dos resolvers de
+// camera derrubava o update com o erro cru (boom), apagando o campo
+// sao ao lado; ilegivel vale o padrao declarado do campo e mutante
+// e lido 1x (o conferido e o usado).
+{
+  const boom = () => { throw new Error('boom'); };
+  const hostil = (obj, campo) =>
+    Object.defineProperty(obj, campo, { get: boom });
+  const rH = resolverTerceiraPessoa(hostil(
+    { alvo: [0, 10, 0], pitch: 0, distancia: 3.4 }, 'yaw'));
+  check('resolver TP: yaw hostil vale 0, sao ao lado exato',
+    near(rH.pos[0], 0.55) && near(rH.pos[2], 3.4) && !rH.colidiu);
+  const alvoH = [0, 10, 0]; hostil(alvoH, 0);
+  check('resolver TP: indice hostil do alvo vale 0 declarado',
+    near(resolverTerceiraPessoa({ alvo: alvoH, yaw: 0, pitch: 0 }).pivo[1], 11.6));
+  const segH = posicaoSegmentoChase(hostil(
+    { ancora: [0, 0, 0], direcao: [0, 0, 1] }, 'distancia'));
+  const dirH = [0, 0, 1]; hostil(dirH, 2);
+  check('segmento chase: distancia/direcao hostis nao amostram',
+    segH.pos.every((v) => v === 0)
+    && posicaoSegmentoChase({ ancora: [0, 0, 0], direcao: dirH,
+      distancia: 5 }).pos.every((v) => v === 0));
+  const segDestinoH = resolverSegmentoCamera(
+    hostil({ ancora: [1, 2, 3] }, 'destino'));
+  check('resolver segmento: destino hostil vale origem, sem colisao fingida',
+    segDestinoH.pos.every(Number.isFinite) && !segDestinoH.colidiu
+    && near(segDestinoH.distancia, Math.hypot(1, 2, 3)));
+  check('passo chase: estado hostil adota alvo, parametro hostil cai no padrao',
+    passoDistanciaChase(hostil({ espera: 0 }, 'distancia'), 5, 0.016)
+      .distancia === 5
+    && passoDistanciaChase({ distancia: 1, espera: 1 }, 5, 0.016,
+      hostil({}, 'taxaRetorno')).distancia > 1);
+  let leituras = 0;
+  const mutante = { espera: 1,
+    get distancia() { leituras++; return leituras === 1 ? 1 : 999; } };
+  const passoM = passoDistanciaChase(mutante, 5, 0.016);
+  check('passo chase: distancia mutante lida 1x, usa a conferida',
+    leituras === 1 && passoM.distancia > 1 && passoM.distancia < 2);
+  let erroCriar = '';
+  try { criarCameraModos(hostil({}, 'camera')); }
+  catch (e) { erroCriar = e.message; }
+  check('criarCameraModos: camera hostil reprova nomeado',
+    /exige camera e topDown/.test(erroCriar));
+  // Fronteira de entrada: domElement/evento hostis valem sem
+  // ouvinte/sem acao declarados, sem derrubar criacao/handler/
+  // dispose; campo sao ao lado segue valendo.
+  const criarComDom = (domElement) => {
+    const c = new THREE.PerspectiveCamera(68, 1, 0.1, 1000);
+    const t = createTopDownCamera({ camera: c, domElement: null });
+    return criarCameraModos({ camera: c, topDown: t, domElement });
+  };
+  const semOuvinte = criarComDom(hostil({}, 'addEventListener'));
+  const addQuebra = criarComDom({ addEventListener() { boom(); } });
+  check('domElement hostil/quebrado: cria sem ouvinte, modo sao',
+    semOuvinte.mode === addQuebra.mode
+    && Number.isFinite(semOuvinte.snapshot().distancia));
+  const ouvDom = {};
+  const domDocHostil = { addEventListener: (t, f) => { ouvDom[t] = f; } };
+  hostil(domDocHostil, 'ownerDocument');
+  const mDoc = criarComDom(domDocHostil);
+  mDoc.set('terceira-pessoa', [0, 0, 0]);
+  const distAntes = mDoc.snapshot().distancia;
+  ouvDom.wheel(hostil({ deltaMode: 0 }, 'deltaY'));
+  check('ownerDocument/deltaY hostis: wheel sem zoom, sem lancar',
+    mDoc.snapshot().distancia === distAntes);
+  ouvDom.wheel({ deltaY: 100, deltaMode: 0, preventDefault: 42 });
+  check('preventDefault nao-funcao: zoom sao segue',
+    mDoc.snapshot().distancia > distAntes);
+  const mDispose = criarComDom({ addEventListener() {},
+    removeEventListener() { boom(); } });
+  mDispose.dispose();
+  check('dispose: removeEventListener que lanca nao derruba',
+    Number.isFinite(mDispose.snapshot().distancia));
+  const params = criarComDom(null)
+    .setParametros(hostil({ bobCorrida: false }, 'fovKick'));
+  check('setParametros: getter hostil vale vigente, sao ao lado aplica',
+    params.fovKick === true && params.bobCorrida === false);
+  // Fronteira do update: opcoes null/hostis, alvo/posAvatar
+  // hostis e avatar quebrado derrubavam o quadro inteiro;
+  // ilegivel vale o padrao declarado, sao ao lado segue, e o
+  // alvo mutante e fotografado 1x (o conferido e o usado).
+  const criarComAvatar = (avatar) => {
+    const c = new THREE.PerspectiveCamera(68, 1, 0.1, 1000);
+    c.rotation.order = 'YXZ';
+    const t = createTopDownCamera({ camera: c, domElement: null });
+    const m = criarCameraModos({ camera: c, topDown: t, avatar });
+    m.set('terceira-pessoa', [0, 5, 0]);
+    return { c, m };
+  };
+  const u1 = criarComAvatar(null);
+  check('update: opcoes null/hostis valem padrao, quadro sao',
+    u1.m.update(1 / 60, [0, 5, 0], null) === true
+    && u1.m.update(1 / 60, [0, 5, 0],
+      hostil({ pausado: false }, 'veiculoOcupado')) === true
+    && u1.c.position.toArray().every(Number.isFinite));
+  const alvoH2 = [0, 5, 0]; hostil(alvoH2, 0);
+  check('update: alvo hostil/null e posAvatar hostil nao lancam',
+    u1.m.update(1 / 60, alvoH2) === true
+    && u1.m.update(1 / 60, null) === true
+    && u1.m.update(1 / 60, [0, 5, 0],
+      { posAvatar: hostil({ y: 5, z: 0 }, 'x') }) === true
+    && u1.c.position.toArray().every(Number.isFinite));
+  let leiturasAlvo = 0;
+  const alvoM = [0, 5, 0];
+  Object.defineProperty(alvoM, '0', {
+    get() { leiturasAlvo++; return leiturasAlvo === 1 ? 0 : 9999; } });
+  const u2 = criarComAvatar(null);
+  u2.m.update(1 / 60, alvoM);
+  check('update: alvo mutante lido 1x, camera no conferido',
+    leiturasAlvo === 1 && Math.abs(u2.c.position.x) < 1);
+  let opcoesAvatar = null;
+  const u3 = criarComAvatar({
+    update(pos, visivel, dt, opcoes) { opcoesAvatar = opcoes; } });
+  const ao = { velocidade: 2, grounded: true };
+  Object.defineProperty(ao, 'lixo', { enumerable: true, get: boom });
+  u3.m.update(1 / 60, [0, 5, 0], { avatarOpcoes: ao });
+  check('update: avatarOpcoes hostil fora, chaves sas chegam',
+    opcoesAvatar?.velocidade === 2 && opcoesAvatar?.grounded === true
+    && !('lixo' in opcoesAvatar));
+  const u4 = criarComAvatar({ update() { boom(); } });
+  const avatarHostil = {}; hostil(avatarHostil, 'update');
+  const u5 = criarComAvatar(avatarHostil);
+  check('update: avatar que lanca/hostil nao mata o quadro',
+    u4.m.update(1 / 60, [0, 5, 0]) === true
+    && u5.m.update(1 / 60, [0, 5, 0]) === true);
+  // Top-down injetado quebrado: active coagido ligava o modo,
+  // metodo hostil/que lanca derrubava troca/quadro/snapshot e
+  // yaw NaN do snapshot envenenava rotacao/posicao sem volta.
+  const criarComTopDown = (topDown) => {
+    const c = new THREE.PerspectiveCamera(68, 1, 0.1, 1000);
+    c.rotation.order = 'YXZ';
+    return { c, m: criarCameraModos({ camera: c, topDown }) };
+  };
+  check('topDown active coagido nao liga top-down',
+    criarComTopDown({ active: 'false', snapshot: () => ({ yaw: 0 }),
+      toggle() {}, update() {} }).m.mode === 'primeira-pessoa');
+  const tdSnapHostil = { active: true, toggle() {}, update() {} };
+  hostil(tdSnapHostil, 'snapshot');
+  const tdYawHostil = { active: true, toggle() {}, update() {},
+    snapshot: () => hostil({ height: 42 }, 'yaw') };
+  const tdYawNaN = criarComTopDown({ active: true, toggle() {},
+    update() {}, snapshot: () => ({ yaw: NaN }) });
+  tdYawNaN.m.set('terceira-pessoa', [0, 0, 0]);
+  tdYawNaN.m.update(1, [0, 0, 0]);
+  check('topDown snapshot hostil/null/yaw quebrado degradam declarados',
+    criarComTopDown(tdSnapHostil).m.snapshot().topDown === null
+    && criarComTopDown({ active: true, snapshot: boom,
+      toggle() {}, update() {} }).m.set('terceira-pessoa', [0, 0, 0])
+      === 'terceira-pessoa'
+    && criarComTopDown({ active: true, snapshot: () => null,
+      toggle() {}, update() {} }).m.set('terceira-pessoa', [0, 0, 0])
+      === 'terceira-pessoa'
+    && criarComTopDown(tdYawHostil).m.snapshot().topDown.yaw === 0
+    && criarComTopDown(tdYawHostil).m.snapshot().topDown.height === 42
+    && tdYawNaN.c.rotation.y === 0
+    && tdYawNaN.c.position.toArray().every(Number.isFinite));
+  check('topDown toggle/update que lancam nao derrubam troca/quadro',
+    criarComTopDown({ active: true, snapshot: () => ({ yaw: 0 }),
+      toggle: boom, update() {} }).m.set('terceira-pessoa', [0, 0, 0])
+      === 'terceira-pessoa'
+    && criarComTopDown({ active: false, snapshot: () => ({ yaw: 0 }),
+      toggle: boom, update() {} }).m.set('top-down', [0, 0, 0])
+      === 'top-down'
+    && criarComTopDown({ active: true, snapshot: () => ({ yaw: 0 }),
+      toggle() {}, update: boom }).m.update(1 / 60, [0, 0, 0]) === true);
+  let leiturasSnap = 0;
+  const tdValido = { active: true, toggle() {}, update() {},
+    get snapshot() { leiturasSnap++; return () => ({ mode: 'top-down',
+      active: true, height: 42, heightEfetiva: 42, zoomAuto: 1,
+      yaw: 0.5, transition: 1, target: [1, 2, 3],
+      antecipacao: [0, 0, 0], velocidadeAlvo: 0 }); } };
+  const snapValido = criarComTopDown(tdValido).m.snapshot().topDown;
+  check('topDown valido: snapshot exato, metodo lido 1x',
+    leiturasSnap === 1 && snapValido.mode === 'top-down'
+    && snapValido.yaw === 0.5 && snapValido.height === 42
+    && snapValido.target.join(',') === '1,2,3');
+  // Camera injetada quebrada: getter hostil em fov/quaternion/
+  // position/rotation e escrita congelada derrubavam troca/
+  // quadro/shake com o erro cru; ilegivel vale o padrao
+  // declarado e o que nao entrou nao e fingido.
+  const tdSimples = { active: false, snapshot: () => ({ yaw: 0 }),
+    toggle() {}, update() {} };
+  const criarComCameraHostil = (campo) => {
+    const c = new THREE.PerspectiveCamera(68, 1, 0.1, 1000);
+    c.rotation.order = 'YXZ';
+    c.rotation.set(-0.28, 0.3, 0);
+    const m = criarCameraModos({ camera: c, topDown: tdSimples });
+    hostil(c, campo);
+    return { c, m };
+  };
+  check('camera hostil: fov/quaternion/position/rotation nao lancam',
+    ['fov', 'quaternion', 'position', 'rotation'].every((campo) => {
+      const { m } = criarComCameraHostil(campo);
+      return m.set('terceira-pessoa', [0, 0, 0]) === 'terceira-pessoa'
+        && m.update(1, [0, 0, 0]) === true
+        && Number.isFinite(m.snapshot().distancia)
+        && (m.aplicarShakeVeiculo(), true)
+        && m.deslocamentoBobMundo().every(Number.isFinite);
+    }));
+  const rotHostil = criarComCameraHostil('rotation');
+  rotHostil.m.set('terceira-pessoa', [0, 0, 0]);
+  rotHostil.m.update(1, [0, 0, 0]);
+  const eulerRot = new THREE.Euler()
+    .setFromQuaternion(rotHostil.c.quaternion, 'YXZ');
+  check('camera rotation hostil: orientacao entra pelo quaternion',
+    near(eulerRot.x, -0.28) && near(eulerRot.y, 0.3));
+  const fovHostil = criarComCameraHostil('fov');
+  fovHostil.m.update(1 / 60, [0, 0, 0]);
+  check('camera fov hostil: snapshot declara base padrao finito',
+    fovHostil.m.snapshot().fov.atual === 68);
+  const cCongelada = new THREE.PerspectiveCamera(68, 1, 0.1, 1000);
+  const mCongelada = criarCameraModos({ camera: cCongelada,
+    topDown: tdSimples });
+  Object.freeze(cCongelada.position);
+  Object.freeze(cCongelada.rotation);
+  Object.freeze(cCongelada.quaternion);
+  check('camera congelada: quadro segue sem fingir escrita',
+    mCongelada.set('terceira-pessoa', [0, 0, 0]) === 'terceira-pessoa'
+    && mCongelada.update(1, [0, 0, 0]) === true
+    && cCongelada.position.toArray().every((v) => v === 0));
 }
 console.log(`${ok}/${ok + bad}`); process.exit(bad ? 1 : 0);

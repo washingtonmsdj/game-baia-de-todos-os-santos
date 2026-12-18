@@ -3,8 +3,10 @@
 // v2. Relogio de tempo ativo (delta>500 ms = pausa, nao conta).
 import assert from 'node:assert';
 import {criarEstadoObjetivo,avancarObjetivo,criarObjetivoTutorial,
-  proximaMissaoDe,lerRecorde,PONTOS_ETAPA,RECORDE_KEY,prazoEntregaMs,
+  proximaMissaoDe,lerRecorde,PONTOS_ETAPA,BONUS_VARIAVEIS,PENALIDADES,
+  tetoPontosRecorde,RECORDE_KEY,prazoEntregaMs,
   bonusPrazoDe,pontosRestauradosDe,extrairEtapas,textoResumoMissao,
+  distanciaBboxM,
   lerResumoMissao}
   from '../src/objetivoTutorial.js';
 import {montarSaveMissao,TETO_EVENTOS_SAVE} from '../src/saveMissao.js';
@@ -28,6 +30,22 @@ const rota={schema:'boas/missao-rota-v1',status:'candidate',approved:false,
   retorno:{de:'mercado-modelo',para:'spawn',distanciaM:200,
     waypoints:[[200,0,0],[150,0,0],[100,0,0],[50,0,0],[0,0,0]]}}};
 ok(prazoEntregaMs(675)===7*60000,'prazo calibrado: ida 675 m = 7 min');
+{ // economia da missao congelada: mutar constante exportada nao
+  // muda pagamento/teto/penalidade (recorde absurdo nao grava)
+  const mutar=fn=>{try{fn();return false;}catch(e){return e instanceof TypeError;}};
+  ok(Object.isFrozen(PONTOS_ETAPA)&&Object.isFrozen(BONUS_VARIAVEIS)
+    &&Object.isFrozen(PENALIDADES)&&Object.isFrozen(PENALIDADES.batida)
+    &&Object.isFrozen(PENALIDADES.queda)
+    &&Object.isFrozen(PENALIDADES.vermelho)
+    &&mutar(()=>{PONTOS_ETAPA.mercado=99999;})
+    &&mutar(()=>{BONUS_VARIAVEIS.prazoCheio=99999;})
+    &&mutar(()=>{PENALIDADES.batida.teto=0;})
+    &&PONTOS_ETAPA.mercado===200&&BONUS_VARIAVEIS.prazoCheio===100
+    &&PENALIDADES.batida.teto===150
+    &&tetoPontosRecorde(true)===1035&&tetoPontosRecorde(false)===310
+    &&bonusPrazoDe(0,60000).bonus===100,
+    'constantes de pontos/bonus/penalidades congeladas fundo');
+}
 const pm=proximaMissaoDe(corredor);
 ok(pm.marcoId==='palacio-rio-branco'&&pm.recompensa===100&&!pm.desbloqueada,
   'proxima missao e o Palacio (nao Cairu, nao marco ja usado)');
@@ -205,11 +223,11 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
     duracaoMs:1000,pontosEtapas:-999,bonusConclusao:-50,
     penalidades:{total:-10}})})===null,
     'resumo com componente negativo e rejeitado');
-  const resumoValido={pontos:875,duracaoMs:600000,completa:true,
+  const resumoValido={pontos:935,duracaoMs:600000,completa:true,
     pontosEtapas:560,bonusConclusao:100,
     bonusVariaveis:{prazo:100,semBatida:75,semQueda:50,sinalVerde:50,
       total:275,atrasada:false},
-    penalidades:{batida:25,queda:15,vermelho:20,total:60}};
+    penalidades:{batida:0,queda:0,vermelho:0,total:0}};
   ok(lerResumoMissao({getItem:()=>JSON.stringify(resumoValido)})!==null,
     'resumo coerente de montarResumo segue aceito');
   ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
@@ -221,6 +239,29 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
   ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
     pontos:9999})})===null,
     'resumo cuja soma nao fecha com os pontos e rejeitado');
+  // Bonus variavel e penalidade da mesma causa se excluem, mesmo
+  // com a soma fechando: "sem batida/queda/sinal verde" junto da
+  // penalidade correspondente nao e resumo de montarResumo.
+  // Penalidade fora dos multiplos da regra e curta penalizada idem.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    pontos:875,penalidades:{batida:25,queda:15,vermelho:20,total:60}})})
+    ===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      pontos:859,bonusVariaveis:{prazo:100,semBatida:0,semQueda:50,
+        sinalVerde:50,total:200,atrasada:false},
+      penalidades:{batida:1,queda:0,vermelho:0,total:1}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({pontos:285,
+      duracaoMs:120000,completa:false,pontosEtapas:210,
+      bonusConclusao:100,bonusVariaveis:null,
+      penalidades:{batida:25,queda:0,vermelho:0,total:25}})})===null,
+    'resumo com bonus e penalidade da mesma causa e rejeitado');
+  // Penalidade coerente segue aceita: batida perde o semBatida,
+  // sinal nao-avaliado nao paga sinalVerde nem penaliza vermelho.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    pontos:785,bonusVariaveis:{prazo:100,semBatida:0,semQueda:50,
+      sinalVerde:0,total:150,atrasada:false},
+    penalidades:{batida:25,queda:0,vermelho:0,total:25}})})?.pontos===785,
+    'resumo com penalidade coerente segue aceito');
   // Curta que montarResumo grava na mesma chave (210 etapas + 100
   // bonus, sem variaveis): leitor nao pode esperar completa dela.
   const resumoCurto={pontos:310,duracaoMs:120000,completa:false,
@@ -238,6 +279,126 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
   ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
     pontos:311})})===null,
     'resumo curto cuja soma nao fecha e rejeitado');
+  // pontosEtapas fora das sequencias reais do modo, mesmo com a
+  // soma fechando: completa so com 'olhar' e curta com as etapas
+  // da completa + extra nao sao resumo que montarResumo produza.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    pontosEtapas:10,pontos:385,
+    penalidades:{batida:0,queda:0,vermelho:0,total:0}})})===null,
+    'resumo completo so com olhar e rejeitado');
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+    pontosEtapas:660,pontos:760})})===null,
+    'resumo curto com etapas da completa e rejeitado');
+  // Somas legitimas das sequencias opcionais seguem aceitas:
+  // completa sem Juncao (510), com extra (660) e curta de uma
+  // etapa intermediaria so (160).
+  // Sem penalidade, semBatida/semQueda pagam sempre (sinal
+  // nao-avaliado e prazo estourado zeram os outros dois).
+  const bonusLimpo={prazo:0,semBatida:75,semQueda:50,sinalVerde:0,
+    total:125,atrasada:true};
+  const semPenalidade={batida:0,queda:0,vermelho:0,total:0};
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    pontosEtapas:510,pontos:735,bonusVariaveis:bonusLimpo,
+    penalidades:semPenalidade})})?.pontos===735,
+    'resumo completo sem Juncao segue aceito');
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    pontosEtapas:660,pontos:885,bonusVariaveis:bonusLimpo,
+    penalidades:semPenalidade,extraConcluida:true})})?.pontos===885,
+    'resumo completo com extra segue aceito');
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+    pontosEtapas:160,pontos:260})})?.pontos===260,
+    'resumo curto de 160 segue aceito');
+  // Sinal/entrega/extra presentes tem que concordar com
+  // bonus/penalidade/etapas: nao-avaliado com bonus de verde,
+  // vermelho sem penalidade, extra sem os pontos dela (e o
+  // inverso) e entrega atrasada com prazo cheio nao sao resumo
+  // de montarResumo, mesmo com a soma fechando.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    sinalAvaliacao:'nao-avaliado'})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      sinalAvaliacao:'vermelho',pontos:885,
+      bonusVariaveis:{...resumoValido.bonusVariaveis,sinalVerde:0,
+        total:225}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      extraConcluida:true})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      pontosEtapas:660,pontos:1035,extraConcluida:false})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      entregaAtrasada:true})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      bonusVariaveis:{...resumoValido.bonusVariaveis,
+        atrasada:true}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      entregaAtivaMs:999999,prazoEntregaMs:780000,
+      entregaAtrasada:false})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      extraConcluida:true})})===null
+    // Curta com Juncao+Sinal nos pontos (210) concluiu o sinal:
+    // avaliacao null presente nao e o shape de montarResumo.
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      sinalAvaliacao:null,entregaAtivaMs:null,prazoEntregaMs:null,
+      entregaAtrasada:null,extraConcluida:false})})===null,
+    'resumo com sinal/entrega/extra incoerentes e rejeitado');
+  // Shape real completo de montarResumo segue aceito, e a curta
+  // com avaliacao do sinal e entrega/prazo nulos idem.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    sinalAvaliacao:'verde',entregaAtivaMs:300000,
+    prazoEntregaMs:780000,entregaAtrasada:false,
+    extraConcluida:false})})?.pontos===935
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      sinalAvaliacao:'vermelho',entregaAtivaMs:null,
+      prazoEntregaMs:null,entregaAtrasada:null,
+      extraConcluida:false})})?.pontos===310
+    // Curta de uma intermediaria so (160, sem Sinal no dado)
+    // grava avaliacao null de verdade e segue aceita exata.
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      pontosEtapas:160,pontos:260,sinalAvaliacao:null,
+      entregaAtivaMs:null,prazoEntregaMs:null,
+      entregaAtrasada:null,extraConcluida:false})})?.pontos===260,
+    'resumo com sinal/entrega/extra coerentes segue aceito');
+  // Eventos/distancia/novoRecorde presentes tem que ser os que
+  // montarResumo/avaliarRecorde gravam: bonus limpo com 999
+  // batidas, penalidade sem evento, curta com eventos (sem
+  // conflito), distancia fora do teto/fracionaria e novoRecorde
+  // coagido nao sao resumo do produtor, com a soma fechando.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    eventos:{batidas:999,quedas:50,vermelhos:1}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      pontos:785,bonusVariaveis:{prazo:100,semBatida:0,semQueda:50,
+        sinalVerde:0,total:150,atrasada:false},
+      penalidades:{batida:25,queda:0,vermelho:0,total:25},
+      eventos:{batidas:0,quedas:0,vermelhos:0}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      eventos:{batidas:3,quedas:2,vermelhos:1}})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      distanciaPercorridaM:1e12})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      distanciaPercorridaM:1234.5})})===null
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      novoRecorde:'false'})})===null,
+    'resumo com eventos/distancia/novoRecorde incoerentes e rejeitado');
+  // Shape real completo segue aceito: eventos produzindo as
+  // penalidades (saturadas no teto inclusive), distancia inteira
+  // no teto e novoRecorde booleano; curta com eventos zerados idem.
+  ok(lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+    eventos:{batidas:0,quedas:0,vermelhos:0},
+    distanciaPercorridaM:200000,novoRecorde:true})})?.pontos===935
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoValido,
+      pontos:585,bonusVariaveis:{prazo:100,semBatida:0,semQueda:0,
+        sinalVerde:50,total:150,atrasada:false},
+      penalidades:{batida:150,queda:75,vermelho:0,total:225},
+      eventos:{batidas:1000,quedas:5,vermelhos:0}})})?.pontos===585
+    &&lerResumoMissao({getItem:()=>JSON.stringify({...resumoCurto,
+      eventos:{batidas:0,quedas:0,vermelhos:0},
+      distanciaPercorridaM:850,novoRecorde:false})})?.pontos===310,
+    'resumo com eventos/distancia/novoRecorde coerentes segue aceito');
+  // Chave duplicada nao lava o resumo (parser estrito): pontos
+  // duplicado com soma coerente anunciava resultado fabricado.
+  ok(lerResumoMissao({getItem:()=>'{"pontos":1,"pontos":310,'
+    +'"pontosEtapas":210,"bonusConclusao":100,"bonusVariaveis":null,'
+    +'"penalidades":{"batida":0,"queda":0,"vermelho":0,"total":0},'
+    +'"duracaoMs":120000,"completa":false}'})===null,
+    'resumo com pontos duplicado e rejeitado');
   ok(!textoResumoMissao({pontos:10,pontosEtapas:-5,bonusConclusao:-1})
     .includes('-'),'texto do resumo nao imprime componente negativo');
   // Booleano coagido/absurdo nao anuncia resultado: 'false' truthy
@@ -251,11 +412,55 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
   ok(textoResumoMissao({pontos:-50.5})===null
     &&textoResumoMissao({pontos:1e12})===null,
     'pontos fracionario/negativo/absurdo nao e resumo');
+  // Teto por modo (mesma regua do recorde): curta acima de 310 e
+  // completa acima de 1035 nao sao resumo que montarResumo
+  // produz; os maximos reais e o parcial sem modo seguem exatos.
+  ok(textoResumoMissao({pontos:311,completa:false})===null
+    &&textoResumoMissao({pontos:99999,completa:false})===null
+    &&textoResumoMissao({pontos:1036,completa:true})===null
+    &&textoResumoMissao({pontos:310,completa:false})
+      .startsWith('+310 pontos')
+    &&textoResumoMissao({pontos:1035,completa:true})
+      .startsWith('+1035 pontos')
+    &&textoResumoMissao({pontos:1035}).startsWith('+1035 pontos'),
+    'texto do resumo respeita o teto de pontos por modo');
   ok(textoResumoMissao({...resumoValido,entregaAtrasada:false})
     .includes('variáveis +275')&&textoResumoMissao(
       {...resumoValido,entregaAtrasada:false})
       .includes('entrega no prazo'),
     'resumo completo valido segue anunciando variaveis e prazo');
+  // Getter hostil/mutante no resumo e na bbox da chegada: texto e
+  // distancia degradam declarados, sem lancar nem anunciar o
+  // valor da segunda leitura; campo sao ao lado segue valendo.
+  const boom=()=>{throw new Error('boom');};
+  ok(textoResumoMissao({get pontos(){boom();}})===null
+    &&textoResumoMissao({pontos:310,pontosEtapas:210,completa:true,
+      get bonusVariaveis(){boom();},duracaoMs:60000})
+      .includes('tempo ativo 1:00')
+    &&textoResumoMissao({pontos:310,completa:true,
+      bonusVariaveis:{get total(){boom();},prazo:100}})
+      .includes('prazo 100')
+    &&textoResumoMissao({pontos:10,get penalidades(){boom();},
+      get duracaoMs(){boom();}}).startsWith('+10 pontos'),
+    'resumo hostil degrada sem lancar, sao ao lado preservado');
+  let leiturasPontos=0;
+  ok(textoResumoMissao({get pontos(){
+      leiturasPontos++;return leiturasPontos===1?310:99999;}})
+      .startsWith('+310 pontos')&&leiturasPontos===1,
+    'pontos mutante lido 1x, anuncia o validado');
+  const bboxHostil=[-1,1,-1,1];
+  Object.defineProperty(bboxHostil,'0',{get:boom});
+  let leiturasBbox=0;const bboxMutante=[-1,1,-1,1];
+  Object.defineProperty(bboxMutante,'0',
+    {get:()=>{leiturasBbox++;return leiturasBbox===1?-1:1e308;}});
+  ok(distanciaBboxM([0,0],[-1,1,-1,1])===0
+    &&distanciaBboxM([4,5],[-1,1,-1,1])===5
+    &&distanciaBboxM([0,0],bboxHostil)===Infinity
+    &&distanciaBboxM([0,0],bboxMutante)===0&&leiturasBbox===1
+    &&distanciaBboxM(null,null)===Infinity
+    &&distanciaBboxM([1e308,0],[-1,1,-1,1])===Infinity
+    &&distanciaBboxM([0,0],[1,-1,-1,1])===Infinity,
+    'bbox hostil/mutante/invalida nao conclui chegada nem lanca');
   ok(extrairEtapas({marcos:123,marcosDistantes:'x'}).etapas.length===0,
     'lista de marcos malformada degrada com motivo, sem lancar');
   const o=criarObjetivoTutorial(null,{corredor,rota});
@@ -263,7 +468,7 @@ function jogarCompleta({entregaMin=3,sinalVerde=true,trafego=true,extra=false}={
   const snap=o.restaurar({concluidas:['olhar','juncao','sinal'],
     eventos:{batidas:0,quedas:0,vermelhos:0},sinal:'banana',
     entregaAtivaMs:999999,duracaoMs:1000},100000);
-  ok(snap.missao.sinalAvaliacao===null,
-    'restore direto nao aceita avaliacao de sinal inventada');
+  ok(snap.missao.sinalAvaliacao==='nao-avaliado',
+    'avaliacao inventada com sinal concluido vira nao-avaliado');
 }
 console.log(`test-missao-corredor ${n}/${n}`);

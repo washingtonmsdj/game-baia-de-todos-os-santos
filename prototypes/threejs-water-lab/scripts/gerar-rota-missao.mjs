@@ -20,6 +20,8 @@ import {createHash} from 'node:crypto';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseJsonEstrito} from './gerar-notices.mjs';
+import {validarRotaMissao,TOLERANCIA_ANCORA_ROTA_M}
+  from '../src/objetivoTutorial.js';
 
 const raiz=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const FONTES={
@@ -209,6 +211,16 @@ export function montarRotaMissao(redeBruta,marcosBruto,sliceBruto,hashes={}){
     spawn:{rotulo:'spawn',ponto:config.spawn},
   };
   for(const e of Object.values(extremos))e.no=noMaisPerto(e.ponto,e.rotulo);
+  // Encaixe sem teto gravava rota que nao ancora: marco a km da
+  // navigation entrava com encaixeParaM de 9900 m e rc 0, e o
+  // runtime (extrairEtapas, tolerancia SSOT de ancora) derrubava
+  // a missao completa p/ o tutorial curto sem o gerador declarar.
+  // Extremo fora da ancora reprova nomeado, sem escrever.
+  for(const e of Object.values(extremos))
+    if(e.no.d>TOLERANCIA_ANCORA_ROTA_M)erro(
+      `encaixe de ${e.rotulo} a ${arred(e.no.d,1)} m da navigation `
+      +`(>${TOLERANCIA_ANCORA_ROTA_M} m) — rota nao ancora no marco `
+      +'(fail-closed, sem waypoint longe do destino)');
   const definicoes=[
     ['lacerda',extremos.sinal,extremos.lacerda],
     ['mercado',extremos.lacerda,extremos.mercado],
@@ -231,7 +243,7 @@ export function montarRotaMissao(redeBruta,marcosBruto,sliceBruto,hashes={}){
       waypoints,
     };
   }
-  return {
+  const doc={
     schema:'boas/missao-rota-v1',
     status:'candidate',
     approved:false,
@@ -242,6 +254,16 @@ export function montarRotaMissao(redeBruta,marcosBruto,sliceBruto,hashes={}){
     fontes:Object.entries(FONTES).map(([chave,file])=>({file,sha256:fontesHash[chave]})),
     trechos,
   };
+  // O gerador nao grava rota que o runtime rejeita (regua unica
+  // validarRotaMissao): aresta longa da navigation virava salto
+  // de waypoint de 500 m e trecho degenerado (extremos no mesmo
+  // no) gravava distancia 0 com 1 waypoint — os dois com rc 0 e
+  // --check verde, e a missao completa caia p/ o tutorial curto
+  // em silencio no carregamento. Reprova com o motivo do runtime.
+  const validacao=validarRotaMissao(doc);
+  if(!validacao.loaded)erro(
+    `rota gerada nao passa na regua do runtime: ${validacao.motivo}`);
+  return doc;
 }
 
 export function gerarRotaMissao(){

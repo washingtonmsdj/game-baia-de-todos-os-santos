@@ -29,6 +29,28 @@ const avatar=createPlayerAvatar(scene); avatar.update([1,68,2],true);
 check('avatar visivel top-down',avatar.object.visible&&avatar.snapshot().fonte==='procedural'&&avatar.snapshot().meshes<=16);
 avatar.update([1,68,2],false); check('avatar oculto primeira pessoa',!avatar.object.visible);
 avatar.update([1,68,2],'false'); check("avatar visible 'false' coagido segue oculto",!avatar.object.visible);
+// dt 0/negativo/quebrado nao anima nem gira (cameraModos entrega 0):
+// o piso de 1 ms fazia 600 quadros sem tempo virarem marcha "correr"
+// e 1 rad de virada. Posicao segue sincronizando; dt valido anima.
+{const av=createPlayerAvatar(scene);
+ av.update([0,68,0],true,0,{velocidade:5,yawForcado:0});
+ const fase0=av.snapshot().fase,rot0=av.object.rotation.y;
+ for(let i=0;i<600;i++)av.update([2,68,0],true,0,{velocidade:5,yawForcado:1});
+ check('dt 0 nao anima nem gira, posicao sincroniza',
+   av.snapshot().fase===fase0&&av.object.rotation.y===rot0
+   &&av.object.position.x===2&&av.snapshot().estado==='idle');
+ const avNeg=createPlayerAvatar(scene);
+ avNeg.update([0,68,0],true,-5);
+ for(let i=1;i<=60;i++)avNeg.update([i*0.01,68,0],true,-5);
+ const avNaN=createPlayerAvatar(scene);
+ avNaN.update([0,68,0],true,NaN,{velocidade:5});
+ for(let i=0;i<60;i++)avNaN.update([0,68,0],true,NaN,{velocidade:5});
+ check('dt negativo/NaN nao inventa velocidade nem marcha',
+   avNeg.snapshot().velocidade===0&&avNeg.snapshot().fase===0
+   &&avNaN.snapshot().fase===0&&avNaN.snapshot().estado==='idle');
+ for(let i=0;i<60;i++)av.update([2,68,0],true,1/60,{velocidade:5,yawForcado:1});
+ check('dt valido segue animando e girando',
+   av.snapshot().fase>fase0&&av.object.rotation.y!==rot0);}
 // heading suave: virada de 90 graus nao e instantanea e converge andando
 {const av=createPlayerAvatar(scene);av.update([0,68,0],true,1/60);av.update([0,68,-1],true,1/60);
  const h0=av.object.rotation.y;av.update([1,68,-1],true,1/60);const h1=av.object.rotation.y;
@@ -43,7 +65,19 @@ avatar.update([1,68,2],'false'); check("avatar visible 'false' coagido segue ocu
  check('capsula ignora posicao NaN',cap.object.position.toArray().every(Number.isFinite));
  for(let i=0;i<90;i++)cap.update([i*0.05,68,-1],true,1/60);
  check('capsula volta a girar apos NaN',Number.isFinite(cap.object.rotation.y)
-   &&Math.abs(Math.atan2(Math.sin(cap.object.rotation.y-(Math.PI/2+Math.PI)),Math.cos(cap.object.rotation.y-(Math.PI/2+Math.PI))))<0.05);}
+   &&Math.abs(Math.atan2(Math.sin(cap.object.rotation.y-(Math.PI/2+Math.PI)),Math.cos(cap.object.rotation.y-(Math.PI/2+Math.PI))))<0.05);
+ // dt 0/negativo/NaN nao gira a capsula (mesma regua do articulado):
+ // o piso de 1 ms virava os 90 graus em 600 quadros sem tempo.
+ for(const dtRuim of [0,-5,NaN]){
+  const c=createPlayerAvatar(scene,{tipo:'capsula'});
+  c.update([0,68,0],true,1/60);c.update([0,68,-1],true,1/60);
+  const rot0=c.object.rotation.y;
+  for(let i=0;i<600;i++)c.update([1,68,-1],true,dtRuim);
+  check(`capsula dt ${dtRuim} nao gira, posicao sincroniza`,
+    c.object.rotation.y===rot0&&c.object.position.x===1);
+  for(let i=0;i<90;i++)c.update([1+i*0.05,68,-1],true,1/60);
+  check(`capsula dt valido gira apos dt ${dtRuim}`,
+    Math.abs(Math.atan2(Math.sin(c.object.rotation.y-(Math.PI/2+Math.PI)),Math.cos(c.object.rotation.y-(Math.PI/2+Math.PI))))<0.05);}}
 // arrasto top-down tem dono: pointercancel/soltar fora nao deixa o
 // dragging preso girando sem botao, e segundo dedo nao sequestra o
 // lastX do primeiro (salto de yaw).

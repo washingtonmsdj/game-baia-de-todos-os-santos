@@ -9,7 +9,7 @@ import {
   CANDIDATE_SUBMERSO, validateSubmerso, anguloCriticoRad,
   fatorJanelaSnell, transmitanciaOlho, corComAbsorcao,
   gerarParticulasSubmersas, posicaoParticula, alphaParticula,
-  submersoGLSL, coresLuzesComAbsorcao,
+  submersoGLSL, coresLuzesComAbsorcao, LUZES_ABSORCAO_MAX,
 } from '../src/submerso-core.mjs';
 import { CANDIDATE_COAST_FIELD } from '../src/campo-costa-core.mjs';
 import { criarParticulasSubmersas } from '../src/particulas-submersas.mjs';
@@ -126,6 +126,57 @@ test('fronteira inválida não lança nem envenena (extinção/base/fase/luzes)'
   }
   assert.deepEqual(coresLuzesComAbsorcao(null, 3, 1), []);
   assert.deepEqual(coresLuzesComAbsorcao('x', 3, 1), []);
+  // Getter hostil/mutante na fronteira: ilegível reprova nomeado ou
+  // degrada declarado, e o conferido é o publicado (quantidade
+  // mutante validava 10 e gerava 4.000.000 furando o teto).
+  const cfgHostil = { ...CANDIDATE_SUBMERSO };
+  Object.defineProperty(cfgHostil, 'indiceRefracao', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(validateSubmerso(cfgHostil).ok, false);
+  assert.ok(validateSubmerso(cfgHostil).errors
+    .some((e) => e.includes('indiceRefracao')));
+  perto(anguloCriticoRad(cfgHostil), anguloCriticoRad(), 1e-12, 'hostil cai na candidata');
+  let leituras = 0;
+  const pMutante = { ...CANDIDATE_SUBMERSO.particulas };
+  Object.defineProperty(pMutante, 'quantidade', {
+    get() { leituras += 1; return leituras === 1 ? 10 : 4000000; },
+  });
+  const geradas = gerarParticulasSubmersas(
+    { ...CANDIDATE_SUBMERSO, particulas: pMutante });
+  assert.equal(geradas.quantidade, 10);
+  assert.equal(leituras, 1);
+  assert.equal(gerarParticulasSubmersas(CANDIDATE_SUBMERSO, Symbol('s')).quantidade,
+    CANDIDATE_SUBMERSO.particulas.quantidade);
+  const idxHostil = () => {
+    const a = [1, 2, 3];
+    Object.defineProperty(a, '1', { get() { throw new Error('boom'); } });
+    return a;
+  };
+  for (const pos of [posicaoParticula(idxHostil(), 0, [0, 0, 0], 0),
+    posicaoParticula([0, 0, 0], 0, idxHostil(), 0)]) {
+    pos.forEach((v) => assert.ok(Number.isFinite(v)));
+  }
+  assert.deepEqual(transmitanciaOlho(6, idxHostil()), transmitanciaOlho(6));
+  const cores = coresLuzesComAbsorcao(
+    (() => { const a = [0xff0000, 0x00ff00]; Object.defineProperty(a, '1', { get() { throw new Error('boom'); } }); return a; })(),
+    3, 1);
+  assert.equal(cores.length, 2);
+  assert.ok(Number.isInteger(cores[0]));
+  assert.equal(cores[1], undefined);
+  // Lista esparsa absurda travava o helper por frame fotografando
+  // buraco: acima do teto vale malformada ([]), no teto exato a
+  // luz sã no fim segue exata (blend 0 restaura a cor base).
+  const esparsa = new Array(50000000);
+  esparsa[0] = 0xff0000;
+  assert.deepEqual(coresLuzesComAbsorcao(esparsa, 3, 1), []);
+  const noTeto = new Array(LUZES_ABSORCAO_MAX);
+  noTeto[LUZES_ABSORCAO_MAX - 1] = 0x00ff00;
+  const fotoTeto = coresLuzesComAbsorcao(noTeto, 3, 0);
+  assert.equal(fotoTeto.length, LUZES_ABSORCAO_MAX);
+  assert.equal(fotoTeto[LUZES_ABSORCAO_MAX - 1], 0x00ff00);
+  assert.deepEqual(
+    coresLuzesComAbsorcao(new Array(LUZES_ABSORCAO_MAX + 1), 3, 0), []);
 });
 
 test('alpha: zero na superfície/lente/longe, cheio no meio', () => {
@@ -235,6 +286,54 @@ test('particulas: opcoes null caem no padrao declarado', () => {
   const particulas = criarParticulasSubmersas(threeFake(), null);
   assert.equal(particulas.update(null).visivel, false);
   assert.equal(particulas.update(null).drawCalls, 0);
+});
+
+test('particulas: config mutante/hostil não promove nem envenena uniformes', () => {
+  // O adaptador relia o objeto cru após validar: approved virava
+  // true no snapshot (promoção sem gate) e particulas trocava p/
+  // quantidade 4.000.000/caixa Infinity nos uniformes. Agora só a
+  // fotografia resolvida pelo núcleo é consumida.
+  let leiturasApproved = 0;
+  let leiturasP = 0;
+  const cfg = { ...CANDIDATE_SUBMERSO };
+  Object.defineProperty(cfg, 'approved', {
+    get() { leiturasApproved += 1; return leiturasApproved === 1 ? false : true; },
+  });
+  Object.defineProperty(cfg, 'particulas', {
+    get() {
+      leiturasP += 1;
+      return leiturasP === 1 ? CANDIDATE_SUBMERSO.particulas
+        : { quantidade: 4000000, caixaM: Infinity, quedaMps: 99,
+          derivaMps: 99, tamanhoPx: 99, alphaMax: 99 };
+    },
+  });
+  const particulas = criarParticulasSubmersas(threeFake(), { config: cfg });
+  const snap = particulas.snapshot();
+  assert.equal(snap.approved, false);
+  assert.equal(snap.quantidade, CANDIDATE_SUBMERSO.particulas.quantidade);
+  assert.equal(snap.caixaM, CANDIDATE_SUBMERSO.particulas.caixaM);
+  assert.equal(particulas.object.material.uniforms.uCaixaM.value,
+    CANDIDATE_SUBMERSO.particulas.caixaM);
+  assert.equal(particulas.object.material.uniforms.uAlphaMax.value,
+    CANDIDATE_SUBMERSO.particulas.alphaMax);
+  // Fronteira hostil degrada declarado, sem lançar no frame.
+  const opHostil = {};
+  Object.defineProperty(opHostil, 'config', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(criarParticulasSubmersas(threeFake(), opHostil)
+    .snapshot().approved, false);
+  const upHostil = { blend: 1 };
+  Object.defineProperty(upHostil, 'tempo', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(particulas.update(upHostil).visivel, true);
+  const camHostil = [0, -3, 0];
+  Object.defineProperty(camHostil, '1', {
+    get() { throw new Error('boom'); },
+  });
+  assert.equal(particulas.update(
+    { tempo: 1, cameraPos: camHostil, blend: 1 }).visivel, true);
 });
 
 console.log(`\n${passed} testes submerso OK`);

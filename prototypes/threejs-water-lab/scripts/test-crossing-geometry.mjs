@@ -222,4 +222,67 @@ await ok('identidade de crossing/mesh é texto único e referência existe', () 
   assert.equal(validarCrossingGeometry(solta).ok, true);
 });
 
+await ok('getter hostil/mutante reprova nomeado, grade aplicada é a validada', () => {
+  const hostil = (obj, chave) => Object.defineProperty(obj, chave,
+    {get() { throw new Error('boom'); }});
+  const quad = [[0,0,0],[1,0,0],[1,0,1],[0,0,1]];
+  const casos = [
+    hostil({meshes: [{id: 'z', role: 'zebra', quad}]}, 'schema'),
+    hostil({schema: 'boas/crossing-geometry-v1',
+      meshes: [{id: 'z', role: 'zebra', quad}]}, 'crossings'),
+    {schema: 'boas/crossing-geometry-v1', meshes: [hostil(
+      {id: 'z', role: 'zebra', quad}, 'grid')]},
+    {schema: 'boas/crossing-geometry-v1',
+     drape: hostil({}, 'verdicts'),
+     meshes: [{id: 'z', role: 'zebra', quad}]},
+  ];
+  for (const doc of casos.slice(0, 3))
+    assert.equal(validarCrossingGeometry(doc).ok, false);
+  assert.deepEqual(validarCrossingGeometry(casos[3]).vereditos, {});
+  let leituras = 0;
+  const pos = quad.map((p) => [...p]);
+  Object.defineProperty(pos[0], '1',
+    {get() { leituras++; return leituras <= 1 ? 0 : 999; }});
+  const doc = {schema: 'boas/crossing-geometry-v1',
+    meshes: [{id: 'z', role: 'zebra', support: 'draped_candidate',
+      grid: {positions: pos, indices: [0, 1, 2, 0, 2, 3]}}]};
+  const {grupo} = criarMeshesCrossing(FakeTHREE, doc);
+  assert.equal(leituras, 1);
+  assert.equal(grupo.children[0].geometry.position.array[1], 0);
+});
+
+await ok('veredito declarado diverge das meshes reprova, derivado é o publicado', () => {
+  // drape.verdicts/stats eram republicados crus no resumo:
+  // draped_candidate:999 + curb_not_found:-5 passava com 3 meshes, e
+  // support fora do vocabulário do gerador omitia rampa com motivo
+  // inventado. SSOT é a contagem das meshes.
+  const fabricado = docSintetico();
+  fabricado.drape.verdicts = {draped_candidate: 999, curb_not_found: -5};
+  const v = validarCrossingGeometry(fabricado);
+  assert.equal(v.ok, false);
+  assert.ok(v.erros.some(e => e.includes(
+    'vereditos do drape divergem das meshes: drape.verdicts')), v.erros.join(';'));
+  assert.deepEqual(v.vereditos, {draped_candidate: 2, curb_not_found: 1});
+  assert.deepEqual(resumoCrossingGeometry(fabricado).vereditos, v.vereditos);
+  const stats = docSintetico();
+  stats.stats = {drape_verdicts: {draped_candidate: 3}};
+  assert.equal(validarCrossingGeometry(stats).ok, false);
+  const texto = docSintetico();
+  texto.drape.verdicts = {draped_candidate: '2', curb_not_found: 1};
+  assert.equal(validarCrossingGeometry(texto).ok, false);
+  const banana = docSintetico();
+  banana.meshes[2].support = 'banana';
+  delete banana.drape;
+  const vb = validarCrossingGeometry(banana);
+  assert.equal(vb.ok, false);
+  assert.ok(vb.erros.some(e => e.includes('support desconhecido')), vb.erros.join(';'));
+  // São exato e sem mapa declarado seguem válidos, veredito derivado.
+  assert.equal(validarCrossingGeometry(docSintetico()).ok, true);
+  const semMapa = docSintetico();
+  delete semMapa.drape;
+  const vs = validarCrossingGeometry(semMapa);
+  assert.equal(vs.ok, true, vs.erros.join(';'));
+  assert.deepEqual(vs.vereditos, {draped_candidate: 2, curb_not_found: 1});
+});
+
 console.log(`${n} testes verdes`);

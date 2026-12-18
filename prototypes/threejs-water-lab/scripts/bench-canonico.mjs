@@ -32,7 +32,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configDoEnv, novoEstado, decidir, resumo } from './janela-adaptativa-core.mjs';
-import { urlCanonicaAutomacao, avaliarConfigEfetiva, duracoesBoot } from './smoke-canonico-core.mjs';
+import { urlCanonicaAutomacao, avaliarConfigEfetiva, duracoesBoot, validarArgsBenchCanonico, selecionarPaginaAttach, esperarHttpCanonico, buscarJsonComPrazo, conectarCdpCanonico } from './smoke-canonico-core.mjs';
 import { ORCAMENTO_V1, avaliarOrcamento, agregarAmostras, percentil } from './orcamento-runtime-core.mjs';
 import { medirChunks } from './check-chunk-budget.mjs';
 
@@ -80,15 +80,15 @@ const portaLivre = (porta) => new Promise((res) => {
   s.once('error', () => res(false));
   s.listen(porta, '127.0.0.1', () => s.close(() => res(true)));
 });
-async function esperarHttp(url, ms, rotulo) {
-  const fim = Date.now() + ms;
-  let ultimo = null;
-  while (Date.now() < fim) {
-    try { const r = await fetch(url); if (r.ok) return r; ultimo = new Error(`HTTP ${r.status}`); }
-    catch (e) { ultimo = e; }
-    await dormir(400);
+// Prazo de verdade é do núcleo (esperarHttpCanonico): fetch cru aqui
+// pendurava para sempre num Vite escutando sem responder. Aqui só
+// converte para o erro de infraestrutura deste orquestrador.
+async function esperarHttp(url, ms, rotulo, opcoes) {
+  try {
+    return await esperarHttpCanonico(url, ms, rotulo, opcoes);
+  } catch (e) {
+    throw new ErroInfra(e.message);
   }
-  throw new ErroInfra(`timeout esperando ${rotulo} em ${url} (${ultimo?.message ?? 'sem resposta'})`);
 }
 function codigoGit() {
   const commit = spawnSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
@@ -99,24 +99,13 @@ function codigoGit() {
 
 async function preVoo() {
   // Args inválidos são infra nomeada (exit 2), nunca NaN silencioso
-  // virando cena vazia/campo ausente.
-  for (const flag of ['--porta', '--cdp', '--janela-s', '--warmup-s', '--boot-n', '--saida', '--negativo']) {
-    const i = args.indexOf(flag);
-    if (i >= 0 && (args[i + 1] === undefined || args[i + 1].startsWith('--')))
-      throw new ErroInfra(`${flag} exige um valor`);
+  // virando cena vazia/campo ausente — nem flag desconhecida/duplicada
+  // ignorada: typo (--negativ=sem-ruas) rodava o bench positivo e um
+  // verde dele fingia o teste negativo (mesma régua do smoke).
+  const errosArgs = validarArgsBenchCanonico(args);
+  if (errosArgs.length > 0) {
+    throw new ErroInfra(`argumentos inválidos: ${errosArgs.join('; ')}`);
   }
-  const numericos = [
-    ['--porta', PORTA, (v) => Number.isInteger(v) && v >= 1 && v <= 65535],
-    ['--cdp', CDP, (v) => Number.isInteger(v) && v >= 1 && v <= 65535],
-    ['--janela-s', JANELA_S, (v) => v > 0],
-    ['--warmup-s', WARMUP_S, (v) => v >= 0],
-    ['--boot-n', Number(opt('--boot-n', 1)), (v) => Number.isInteger(v) && v >= 1],
-  ];
-  for (const [flag, valor, valido] of numericos)
-    if (!Number.isFinite(valor) || !valido(valor))
-      throw new ErroInfra(`${flag} inválido: ${opt(flag)}`);
-  if (NEGATIVO && NEGATIVO !== 'sem-ruas')
-    throw new ErroInfra(`variante negativa desconhecida: ${NEGATIVO} (válida: sem-ruas)`);
   if (MODO === 'aceite' && !ATTACH)
     throw new ErroInfra('--aceite exige --attach (janela real focada no PC; headless não é aceite)');
   if (ATTACH) return {};
@@ -141,48 +130,29 @@ function classificar(url) {
   return 'outros';
 }
 
+// Cliente CDP com prazo é do núcleo (conectarCdpCanonico): send cru
+// aqui pendurava para sempre com página travada ou Chrome fechado no
+// meio da cena. Aqui só os eventos desta sessão (rede/console).
 async function conectarCdp(webSocketUrl, rede, consoleErrors) {
-  const ws = new WebSocket(webSocketUrl);
-  await new Promise((ok, fail) => {
-    ws.addEventListener('open', ok, { once: true });
-    ws.addEventListener('error', fail, { once: true });
+  const sessao = await conectarCdpCanonico(webSocketUrl, {
+    aoMensagem: (message) => {
+      if (message.method === 'Network.responseReceived')
+        rede.urls.set(message.params.requestId, message.params.response?.url ?? '');
+      if (message.method === 'Network.loadingFinished' && rede.coletando) {
+        const tipo = classificar(rede.urls.get(message.params.requestId) ?? '');
+        const bytes = message.params.encodedDataLength ?? 0;
+        rede.bytesPorTipo[tipo] = (rede.bytesPorTipo[tipo] ?? 0) + bytes;
+        rede.bytesTotal += bytes;
+        rede.requisicoes++;
+      }
+      if (message.method === 'Runtime.exceptionThrown')
+        consoleErrors.push(message.params?.exceptionDetails?.exception?.description ?? 'exception');
+    },
   });
-  let nextId = 1;
-  const pending = new Map();
-  const send = (method, params = {}) => new Promise((res, rej) => {
-    const id = nextId++;
-    pending.set(id, { resolve: res, reject: rej });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.method === 'Network.responseReceived')
-      rede.urls.set(message.params.requestId, message.params.response?.url ?? '');
-    if (message.method === 'Network.loadingFinished' && rede.coletando) {
-      const tipo = classificar(rede.urls.get(message.params.requestId) ?? '');
-      const bytes = message.params.encodedDataLength ?? 0;
-      rede.bytesPorTipo[tipo] = (rede.bytesPorTipo[tipo] ?? 0) + bytes;
-      rede.bytesTotal += bytes;
-      rede.requisicoes++;
-    }
-    if (message.method === 'Runtime.exceptionThrown')
-      consoleErrors.push(message.params?.exceptionDetails?.exception?.description ?? 'exception');
-    if (!message.id || !pending.has(message.id)) return;
-    const h = pending.get(message.id);
-    pending.delete(message.id);
-    if (message.error) h.reject(new Error(JSON.stringify(message.error)));
-    else h.resolve(message.result);
-  });
-  async function evaluate(expression) {
-    const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails)
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? 'evaluate falhou');
-    return result.result.value;
-  }
-  await send('Runtime.enable');
-  await send('Page.enable');
-  await send('Network.enable');
-  return { ws, send, evaluate };
+  await sessao.send('Runtime.enable');
+  await sessao.send('Page.enable');
+  await sessao.send('Network.enable');
+  return sessao;
 }
 
 async function esperarPronto(evaluate) {
@@ -254,12 +224,10 @@ async function main() {
       const endpoint = process.env.CDP_ENDPOINT ?? 'http://127.0.0.1:9223/json';
       const targetUrl = process.env.TARGET_URL ?? null;
       let pages;
-      try { pages = await (await fetch(endpoint)).json(); }
+      try { pages = await buscarJsonComPrazo(endpoint, 10_000); }
       catch (e) { throw new ErroInfra(`CDP attach inacessível em ${endpoint} (${e.message})`); }
-      const page = targetUrl
-        ? pages.find((i) => i.type === 'page' && i.url.startsWith(targetUrl))
-        : pages.find((i) => i.type === 'page' && i.url.includes('ruas=1') && i.url.includes('costa=1'));
-      if (!page) throw new ErroInfra(`página do jogo não encontrada via attach em ${endpoint} (defina TARGET_URL)`);
+      const page = selecionarPaginaAttach(pages, targetUrl);
+      if (!page) throw new ErroInfra(`página do jogo não encontrada via attach em ${endpoint}${targetUrl ? ` para TARGET_URL=${targetUrl}` : ' (nenhuma página na URL canônica de automação em loopback; defina TARGET_URL)'}`);
       relatorio.url = page.url;
       ({ ws, send, evaluate } = await conectarCdp(page.webSocketDebuggerUrl, rede, relatorio.consoleErrors));
     } else {
@@ -277,7 +245,7 @@ async function main() {
         ...(args.includes('--sem-sandbox') ? ['--no-sandbox'] : []),
         'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });
       filhos.push(chromeProc);
-      const lista = await (await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30_000, 'CDP do Chrome')).json();
+      const lista = await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30_000, 'CDP do Chrome', { json: true });
       const pagina = lista.find((t) => t.type === 'page');
       if (!pagina?.webSocketDebuggerUrl) throw new ErroInfra('sem página CDP no Chrome headless');
       ({ ws, send, evaluate } = await conectarCdp(pagina.webSocketDebuggerUrl, rede, relatorio.consoleErrors));

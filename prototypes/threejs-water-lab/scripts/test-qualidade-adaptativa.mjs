@@ -169,6 +169,12 @@ check('tier do ceu: nome herdado do Object cai p/ alta declarado', () => {
   assert.equal(tierCeu('constructor').nivel, 'alta');
   assert.equal(tierCeu('__proto__').nivel, 'alta');
   assert.equal(tierCeu('media').nivel, 'media');
+  // Objeto não é nível: toString hostil lançava no hasOwn e objeto
+  // coagido escolhia tier sem ser nome declarado.
+  assert.equal(tierCeu({ toString() { throw new Error('hostil'); } }).nivel, 'alta');
+  assert.equal(tierCeu({ toString: () => 'media' }).nivel, 'alta');
+  assert.equal(tierCeu(Symbol('media')).nivel, 'alta');
+  assert.equal(tierCeu(2).nivel, 'media');
 });
 
 check('regua congelada e targetFps 0 do construtor = sem limite (60)', () => {
@@ -187,6 +193,62 @@ check('buraco longo descarta janela velha sem decidir na volta', () => {
   assert.match(d.motivo, /janela velha descartada/);
   assert.equal(q.snapshot().escala, 0.7);
   assert.equal(q.snapshot().fpsJanela, 0);
+});
+
+check('buraco repetido e FPS extremo sustentado: desce a escala', () => {
+  // Frame a cada 11 s: todo push caía no descarte de janela velha
+  // e a escala ficava em alta p/ sempre (a 9 s/frame descia p/
+  // 0,7). O 1º buraco descarta (volta de alt-tab); do 2º seguido
+  // em diante a amostra conta capada e a janela fecha descendo.
+  const [q, relogio] = nova();
+  alimentar(q, relogio, 30, 3.1); // passa o aquecimento
+  relogio.now += 11000;
+  assert.match(q.push(250, relogio.now).motivo, /janela velha descartada/);
+  assert.equal(q.snapshot().escala, 1, 'buraco isolado puniu a escala');
+  for (let i = 0; i < 25; i += 1) { relogio.now += 11000; q.push(250, relogio.now); }
+  assert.equal(q.snapshot().escala, 0.7, 'buraco repetido nunca desceu');
+  assert.equal(q.snapshot().nivel, 'media');
+  // Volta isolada depois de ritmo normal descarta de novo, sem
+  // punir: sequência de buracos zera no push normal.
+  const [q2, r2] = nova();
+  alimentar(q2, r2, 30, 3.1);
+  r2.now += 60000;
+  assert.match(q2.push(33, r2.now).motivo, /janela velha descartada/);
+  alimentar(q2, r2, 30, 4); // ritmo normal de volta
+  r2.now += 60000;
+  assert.match(q2.push(33, r2.now).motivo, /janela velha descartada/);
+  assert.equal(q2.snapshot().escala, 1, 'voltas isoladas de alt-tab puniram');
+});
+
+check('alt-tab curto (9 s) nao fecha janela velha na volta', () => {
+  // O descarte de janela velha só valia p/ buraco > 10 s: alt-tab
+  // de 9 s (main não chama push sem foco) escapava e o 1º push da
+  // volta fechava a janela de antes da pausa, derrubando escala
+  // 1 -> 0,7 e o tier do céu p/ media (sem PMREM) por FPS de
+  // outra era. Buraco maior que a própria janela já descarta.
+  const [q, relogio] = nova();
+  alimentar(q, relogio, 30, 3.1); // passa o aquecimento
+  alimentar(q, relogio, 15, 1.27); // 19 frames: janela quase fechando
+  relogio.now += 9000; // alt-tab curto
+  const d = q.push(250, relogio.now); // volta, dt clampado no main
+  assert.equal(d.changed, false, 'volta de alt-tab curto derrubou a escala');
+  assert.match(d.motivo, /janela velha descartada/);
+  assert.equal(q.snapshot().escala, 1);
+  assert.equal(q.snapshot().tierCeu.nivel, 'alta');
+  // FPS bom fresco depois da volta não herda a janela velha:
+  // nenhuma descida tardia pela era anterior.
+  assert.equal(alimentar(q, relogio, 30, 4).length, 0);
+  assert.equal(q.snapshot().escala, 1);
+  // Simétrico: janela boa velha não conta p/ subir na volta.
+  const [q2, r2] = nova();
+  alimentar(q2, r2, 30, 3.1);
+  alimentar(q2, r2, 15, 2.2); // desce p/ 0,7
+  alimentar(q2, r2, 30, 1.9); // janela boa quase fechando
+  r2.now += 3000; // buraco > janela (2 s), abaixo do limiar antigo
+  const d2 = q2.push(33, r2.now);
+  assert.equal(d2.changed, false);
+  assert.match(d2.motivo, /janela velha descartada/);
+  assert.equal(q2.snapshot().escala, 0.7);
 });
 
 check('perf tracker: capacity gigante limitada e media nao estoura', () => {
@@ -243,6 +305,18 @@ check('opcoes null/coagidas nao inventam alvo nem apagam histerese', () => {
   assert.equal(createAdaptiveQuality({ targetFps: 1000 }).snapshot().alvoFps, 1000);
   assert.equal(q.setTargetFps(9999).alvoFps, 60, 'setTargetFps absurdo trocou o alvo');
   assert.equal(q.setTargetFps(1000).alvoFps, 1000);
+  // Piso simétrico: alvo abaixo de 1 FPS é manifesto quebrado,
+  // não meta — 0,001 nascia mirando o trivial e, a 1 FPS
+  // sustentado, escala/tier nunca desciam do alta. Construtor
+  // cai no padrão, setTargetFps mantém o vigente; 1 exato e alvo
+  // baixo são de PC fraco (15) seguem valendo.
+  for (const minusculo of [0.999, 0.001, 1e-308]) {
+    assert.equal(createAdaptiveQuality({ targetFps: minusculo }).snapshot().alvoFps, 30,
+      `targetFps ${minusculo} virou meta trivial`);
+  }
+  assert.equal(createAdaptiveQuality({ targetFps: 1 }).snapshot().alvoFps, 1);
+  assert.equal(createAdaptiveQuality({ targetFps: 15 }).snapshot().alvoFps, 15);
+  assert.equal(q.setTargetFps(0.001).alvoFps, 1000, 'setTargetFps minusculo trocou o alvo');
   // Booleano estrito e amostra só numérica.
   const manual = createAdaptiveQuality({ targetFps: 30 });
   assert.equal(manual.setEnabled('false').ativo, false, "'false' ligou a automatica");
@@ -278,6 +352,130 @@ check('tempos absurdos caem no padrao (decisao nao trava p/ sempre)', () => {
   const [q4, r4] = nova({ warmupMs: 0, windowMs: 30000 });
   alimentar(q4, r4, 15, 10);
   assert.equal(q4.snapshot().escala, 1, 'window no teto exato foi ignorada');
+});
+
+check('getter hostil nas opcoes vale o padrao do campo, sem apagar os saos', () => {
+  // Getter que lança derrubava a criação na desestruturação: alvo
+  // ilegível vale o padrão 30 e o warmup são ao lado segue valendo;
+  // tempos ilegíveis valem os padrões (aquecimento vivo, sem tombo).
+  const q = createAdaptiveQuality({
+    get targetFps() { throw new Error('boom'); },
+    warmupMs: 0, windowMs: 0,
+  });
+  assert.equal(q.snapshot().alvoFps, 30);
+  q.setEnabled(true);
+  const relogio = { now: 0 };
+  alimentar(q, relogio, 15, 1.5); // sem aquecimento declarado: desce
+  assert.ok(q.snapshot().escala < 1, 'warmup/window saos foram apagados');
+  const q2 = createAdaptiveQuality({
+    targetFps: 60,
+    get warmupMs() { throw new Error('boom'); },
+    get windowMs() { throw new Error('boom'); },
+    get cooldownMs() { throw new Error('boom'); },
+  });
+  assert.equal(q2.snapshot().alvoFps, 60, 'alvo sao apagado por tempo ilegivel');
+  q2.setEnabled(true);
+  const r2 = { now: 0 };
+  assert.equal(alimentar(q2, r2, 20, 2).length, 0, 'aquecimento padrao nao valeu');
+  assert.equal(q2.snapshot().escala, 1);
+  assert.equal(q2.snapshot().tierCeu.nivel, 'alta');
+  // Getter mutante é lido uma vez só: vale a primeira leitura.
+  let leituras = 0;
+  const q3 = createAdaptiveQuality({
+    get targetFps() { leituras += 1; return leituras === 1 ? 60 : 30; },
+  });
+  assert.equal(q3.snapshot().alvoFps, 60);
+  assert.equal(leituras, 1);
+});
+
+check('relogio de outra era nao prende a subida no resfriamento velho', () => {
+  // Descida com relógio grande grava resfriarAteMs daquela era;
+  // relógio voltando p/ perto de 0 nunca alcançava o carimbo e a
+  // escala ficava em media (tier do céu sem PMREM) p/ sempre,
+  // mesmo com 30 s de FPS bom no relógio novo.
+  const q = createAdaptiveQuality({ targetFps: 30 });
+  q.setEnabled(true);
+  const r = { now: 1000000 };
+  alimentar(q, r, 30, 3.1);
+  alimentar(q, r, 15, 2.2); // desce p/ 0.7
+  assert.equal(q.snapshot().escala, 0.7);
+  const volta = q.push(33, 10); // fonte de tempo trocou
+  assert.match(volta.motivo, /relogio reiniciado/);
+  assert.equal(volta.fpsJanela, 0, 'snapshot declarou FPS da era antiga');
+  const r2 = { now: 10 };
+  alimentar(q, r2, 30, 14); // aquecimento + janelas boas confirmam
+  assert.ok(q.snapshot().escala > 0.7, 'resfriamento da era antiga prendeu a subida');
+  // Idem desligando/religando entre eras: inicioMs zera e a volta
+  // p/ trás não passa pela detecção do push.
+  const q2 = createAdaptiveQuality({ targetFps: 30 });
+  q2.setEnabled(true);
+  const r3 = { now: 1000000 };
+  alimentar(q2, r3, 30, 3.1);
+  alimentar(q2, r3, 15, 2.2);
+  assert.equal(q2.snapshot().escala, 0.7);
+  q2.setEnabled(false);
+  q2.setEnabled(true);
+  const r4 = { now: 0 };
+  alimentar(q2, r4, 30, 14);
+  assert.ok(q2.snapshot().escala > 0.7, 'prazo de outra era prendeu a subida apos religar');
+  // Resfriamento legítimo na mesma era segue bloqueando (teste
+  // 'FPS no alvo sustentado sobe de volta apos resfriamento').
+});
+
+check('perf tracker: opcoes null/hostis valem padrao sem apagar o sao', () => {
+  assert.equal(createPerfTracker(null).snapshot().longFrameMs, 50);
+  const p = createPerfTracker({
+    get capacity() { throw new Error('boom'); },
+    longFrameMs: 80,
+  });
+  p.push(100, 1);
+  assert.equal(p.snapshot().longFrameMs, 80); // são ao lado preservado
+  assert.equal(p.snapshot().longFrames, 1);
+  const p2 = createPerfTracker({
+    capacity: 2,
+    get longFrameMs() { throw new Error('boom'); },
+  });
+  p2.push(10, 1); p2.push(10, 1); p2.push(10, 1);
+  assert.equal(p2.snapshot().samples, 2); // capacity sã preservada
+  assert.equal(p2.snapshot().longFrameMs, 50);
+  // Limiar absurdo desligava a métrica: frame de 5 s contava 0
+  // long frames. Fora do domínio de ms (teto 10.000) vale o
+  // padrão; no teto exato o limiar declarado segue valendo.
+  const p3 = createPerfTracker({ longFrameMs: 1e308 });
+  p3.push(5000, 1);
+  assert.equal(p3.snapshot().longFrameMs, 50);
+  assert.equal(p3.snapshot().longFrames, 1);
+  const p4 = createPerfTracker({ longFrameMs: 10_000 });
+  p4.push(5000, 1); p4.push(10_001, 1);
+  assert.equal(p4.snapshot().longFrameMs, 10_000);
+  assert.equal(p4.snapshot().longFrames, 1);
+});
+
+check('frame minusculo nao finge FPS nem sobe escala', () => {
+  // dt de 1e-308 ms com o relógio avançando normal fechava janela
+  // com fpsJanela Infinity (null no JSON) e contava janela boa:
+  // a escala subia de 0.7 p/ 0.85 sem FPS medido nenhum. Abaixo
+  // de 1 ms (> teto de sanidade de 1000 FPS) é amostra inválida.
+  const [q, relogio] = nova();
+  alimentar(q, relogio, 30, 3.1);
+  alimentar(q, relogio, 15, 2.2); // desce p/ 0.7
+  assert.equal(q.snapshot().escala, 0.7);
+  for (let i = 0; i < 100; i += 1) {
+    relogio.now += 100;
+    assert.match(q.push(1e-308, relogio.now).motivo, /amostra ignorada/);
+  }
+  assert.equal(q.snapshot().escala, 0.7, 'frame minusculo subiu a escala');
+  assert.ok(Number.isFinite(q.snapshot().fpsJanela));
+  assert.equal(JSON.parse(JSON.stringify(q.snapshot())).fpsJanela,
+    q.snapshot().fpsJanela, 'fpsJanela nao sobrevive ao JSON');
+  // Frame no piso (1 ms = 1000 FPS) segue amostra válida exata.
+  const [q2, r2] = nova();
+  alimentar(q2, r2, 30, 3.1); // passa o aquecimento
+  let d;
+  // 50 pushes: a 1ª janela fecha mista com o resto do aquecimento,
+  // a 2ª é só frame no piso e fecha em 1000 FPS exatos.
+  for (let i = 0; i < 50; i += 1) { r2.now += 100; d = q2.push(1, r2.now); }
+  assert.equal(d.fpsJanela, 1000);
 });
 
 console.log(`\n${passou}/${passou} verdes`);

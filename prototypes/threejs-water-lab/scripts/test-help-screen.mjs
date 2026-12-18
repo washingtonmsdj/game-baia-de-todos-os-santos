@@ -20,14 +20,24 @@ test('secoes cobrem objetivo, a pe, botoes, carro e agua', () => {
   for (const esperado of ['Objetivo', 'A pé', 'Botões', 'Carro experimental', 'Água, nado e barco']) {
     assert.ok(titulos.includes(esperado), titulos);
   }
+  // Congelado fundo: mutar secao/linha/modo reescrevia a ajuda.
+  assert.ok(Object.isFrozen(SECOES_AJUDA) && Object.isFrozen(MODOS_AJUDA)
+    && SECOES_AJUDA.every((s) => Object.isFrozen(s)
+      && Object.isFrozen(s.linhas)
+      && s.linhas.every((l) => Object.isFrozen(l)))
+    && MODOS_AJUDA.every((m) => Object.isFrozen(m)));
+  assert.throws(() => { SECOES_AJUDA[0].titulo = 'Inventado'; }, TypeError);
+  assert.throws(() => { MODOS_AJUDA[0][0] = 'vehicle'; }, TypeError);
 });
 
-test('teclas reais do codigo estao na ajuda (sem inventar Shift direito)', () => {
+test('teclas reais do codigo estao na ajuda (Shift dos dois lados corre)', () => {
+  // urbanPlayer.js corre com ShiftLeft OU ShiftRight: a ajuda so
+  // citar o esquerdo escondia a tecla de quem corre com o direito
+  // (o painel de controles do index.html ja dizia so "Shift").
   const html = htmlAjuda({});
-  for (const tecla of ['W A S D', 'Shift esquerdo', 'Espaço', 'Setas', 'H', 'Esc', 'E', 'Q', 'F', 'freio de mão', 'leme']) {
+  for (const tecla of ['W A S D', 'Shift (esquerdo ou direito)', 'Espaço', 'Setas', 'H', 'Esc', 'E', 'Q', 'F', 'freio de mão', 'leme']) {
     assert.ok(html.includes(tecla), tecla);
   }
-  assert.ok(!html.includes('Shift direito'));
 });
 
 test('modos desligados sao declarados e terrain_review nao e aprovado', () => {
@@ -321,6 +331,41 @@ test('opcoes malformadas nao derrubam: null cai no padrao, callback so funcao', 
   const ajudaSemOuvinte = createHelpScreen(semOuvinte);
   assert.equal(ajudaSemOuvinte.open(), true);
   assert.equal(ajudaSemOuvinte.dispose().disposed, true);
+  // Render idem pausa: dataset primitivo/setAttribute nao-funcao
+  // lancavam na criacao; real segue gravando dataset/aria.
+  for (const dataset of ['false', 1, true]) {
+    const elDataset = fakeEl(); elDataset.dataset = dataset;
+    const ajudaDataset = createHelpScreen(elDataset);
+    assert.equal(ajudaDataset.open(), true, String(dataset));
+    ajudaDataset.dispose();
+  }
+  const botaoAtributo = fakeEl(); botaoAtributo.setAttribute = 'false';
+  const ajudaAtributo = createHelpScreen(fakeEl(), { button: botaoAtributo });
+  assert.equal(ajudaAtributo.open(), true);
+  ajudaAtributo.dispose();
+  const elReal = fakeEl(); const botaoReal = fakeEl();
+  const atributos = {};
+  botaoReal.setAttribute = (nome, valor) => { atributos[nome] = valor; };
+  const ajudaReal = createHelpScreen(elReal, { button: botaoReal });
+  ajudaReal.open();
+  assert.equal(elReal.dataset.open, 'true');
+  assert.equal(atributos['aria-expanded'], 'true');
+  ajudaReal.dispose();
+  // Getter hostil nas opcoes derrubava a criacao na leitura crua
+  // (modes/button/onToggle/isBlocked), em vez de valer o padrao do
+  // campo sem apagar os demais — mesma regua da pausa.
+  for (const chave of ['modes', 'button', 'onToggle', 'isBlocked']) {
+    const opcoesHostis = { modes: { vehicle: true } };
+    Object.defineProperty(opcoesHostis, chave, {
+      get() { throw new Error(`getter ${chave}`); },
+    });
+    const ajudaHostil = createHelpScreen(fakeEl(), opcoesHostis);
+    assert.equal(ajudaHostil.open(), true, chave);
+    assert.equal(ajudaHostil.snapshot().modes.vehicle,
+      chave === 'modes' ? undefined : true, `campo sao preservado: ${chave}`);
+    assert.equal(ajudaHostil.close(), false, chave);
+    ajudaHostil.dispose();
+  }
   // Callback real segue valendo: isBlocked veta, onToggle avisa.
   let toggles = 0;
   const vetada = createHelpScreen(fakeEl(),
@@ -328,6 +373,70 @@ test('opcoes malformadas nao derrubam: null cai no padrao, callback so funcao', 
   assert.equal(vetada.open(), false, 'isBlocked real segue vetando');
   assert.equal(toggles, 0);
   vetada.dispose();
+});
+
+test('evento hostil/coagido nao derruba nem engole H/Esc/clique', () => {
+  // Fronteira de evento fora da regua da pausa: getter hostil em
+  // repeat/modificador/target/tagName/code lancava no handler
+  // global, e repeat:'false' (truthy) engolia o H que abre a ajuda.
+  const addOriginal = globalThis.addEventListener;
+  let aoTecla = null;
+  globalThis.addEventListener = (tipo, fn) => { if (tipo === 'keydown') aoTecla = fn; };
+  try {
+    const el = fakeEl();
+    const help = createHelpScreen(el);
+    const hostil = (chave, base = { code: 'KeyH' }) => Object.defineProperty(
+      { ...base }, chave, { get() { throw new Error('boom'); } });
+    aoTecla({ code: 'KeyH', repeat: 'false', ctrlKey: 'false' });
+    assert.equal(help.isOpen(), true, "repeat/modificador 'false' nao engolem o H");
+    aoTecla(hostil('ctrlKey', { code: 'Escape' }));
+    assert.equal(help.isOpen(), false, 'modificador hostil vale ausente: Esc fecha');
+    aoTecla(hostil('target'));
+    assert.equal(help.isOpen(), true, 'target hostil nao derruba o H');
+    aoTecla({ code: 'Escape', target: hostil('tagName', {}) });
+    assert.equal(help.isOpen(), false, 'tagName hostil nao derruba o Esc');
+    aoTecla(hostil('code'));
+    assert.equal(help.isOpen(), false, 'code hostil vale sem acao');
+    help.open();
+    el.fire('click', hostil('target', {}));
+    assert.equal(help.isOpen(), true, 'clique com target hostil vale sem acao');
+    el.fire('click', { target: el });
+    assert.equal(help.isOpen(), false, 'clique sao no fundo segue fechando');
+    help.dispose();
+  } finally { globalThis.addEventListener = addOriginal; }
+});
+
+// Raiz congelada/setter hostil lancava no innerHTML/hidden do render
+// e derrubava a criacao; campo ilegivel vale sem DOM (escreverCampo).
+test('raiz congelada/hostil degrada sem derrubar a ajuda', () => {
+  const congelada = createHelpScreen(Object.freeze(fakeEl()), { modes: {} });
+  assert.equal(congelada.snapshot().open, false);
+  congelada.dispose();
+  const el = fakeEl();
+  Object.defineProperty(el, 'innerHTML',
+    { get() { return ''; }, set() { throw new Error('boom'); } });
+  const hostil = createHelpScreen(el, { modes: {} });
+  assert.equal(el.hidden, true, 'hidden sao ao lado segue escrito');
+  hostil.dispose();
+});
+
+
+// Proxy revogado lancava ate no Array.isArray dos modos
+// (htmlAjuda/create/setModes) e ownerDocument hostil lancava no
+// render; ilegivel vale modos desligados/sem foco capturado.
+test('proxy revogado e ownerDocument hostil degradam sem derrubar a ajuda', () => {
+  const revogado = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+  assert.ok(htmlAjuda(revogado()).includes('desligado'));
+  const el = fakeEl();
+  Object.defineProperty(el, 'ownerDocument',
+    { get() { throw new Error('boom'); } });
+  const help = createHelpScreen(el, { modes: revogado() });
+  help.open();
+  help.setModes(revogado());
+  assert.deepEqual(help.snapshot().modes, {});
+  help.setModes({ traffic: true });
+  assert.equal(help.snapshot().modes.traffic, true, 'sao ao lado segue valendo');
+  help.dispose();
 });
 
 console.log(`\n${passed}/${passed} testes verdes`);

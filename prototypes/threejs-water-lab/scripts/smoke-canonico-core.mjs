@@ -1,9 +1,10 @@
 // Smoke canônico fail-closed — núcleo puro (onda 2, tarefa 6).
 //
-// Decide "passou/reprovou" a partir de um snapshot puro, sem I/O nem CDP:
+// Decide "passou/reprovou" a partir de um snapshot puro, sem CDP:
 // constantes da URL canônica v0 (docs/BUILD_CANONICO.md), avaliação
 // fail-closed de snapshot().configEfetiva, variantes do teste negativo,
-// montagem do relatório JSON arquivável e decisão de exit code.
+// montagem do relatório JSON arquivável, decisão de exit code e o
+// transporte HTTP/CDP com prazo dos orquestradores (régua única smoke/bench).
 // O orquestrador (smoke-canonico.mjs) é só transporte: spawn, CDP, gates.
 //
 // Regra geral: campo ausente/undefined é violação nomeada, nunca omissão
@@ -73,39 +74,262 @@ export function urlNegativo(variante, porta) {
   return `http://127.0.0.1:${porta}/?${query}`;
 }
 
+// Conjunto exato de entradas da URL de automação (régua única do
+// attach e da URL bruta do snapshot): contagem + cada entrada batendo
+// não basta — duplicar ruas=1 no lugar de costa=1 mantém a contagem
+// e toda entrada confere, mas a URL não é a canônica (sonda 18/12:
+// attach selecionava a aba sem costa). Chave repetida reprova.
+const ESPERADO_AUTOMACAO = Object.freeze({ ...PARAMETROS_CANONICO_V0, autostart: '1' });
+function entradasCanonicasExatas(entradas) {
+  return entradas.length === Object.keys(ESPERADO_AUTOMACAO).length
+    && new Set(entradas.map(([k]) => k)).size === entradas.length
+    && entradas.every(([k, v]) => ESPERADO_AUTOMACAO[k] === v);
+}
+
+// Seleção da página no --attach (smoke e bench, régua única): sem
+// TARGET_URL, só a URL canônica de automação exata em loopback serve.
+// A busca antiga por substring (includes('ruas=1') && includes('costa=1'))
+// casava aba de laboratório com ruas=10&costa=10 — e até fragmento de
+// página externa — antes da canônica na lista: os gates resetavam e
+// simulavam a aba errada da sessão aberta, e a canônica era ignorada
+// (sonda 18/12). TARGET_URL segue escape explícito do operador
+// (prefixo), mas página sem webSocketDebuggerUrl não é selecionável:
+// conectar nela viraria falha de sessão, não infra nomeada.
+export function selecionarPaginaAttach(paginas, targetUrl = null) {
+  if (!Array.isArray(paginas)) return null;
+  const candidatas = paginas.filter((p) => p && typeof p === 'object'
+    && p.type === 'page' && typeof p.url === 'string'
+    && typeof p.webSocketDebuggerUrl === 'string' && p.webSocketDebuggerUrl.length > 0);
+  if (typeof targetUrl === 'string' && targetUrl.length > 0) {
+    return candidatas.find((p) => p.url.startsWith(targetUrl)) ?? null;
+  }
+  return candidatas.find((p) => {
+    let u;
+    try { u = new URL(p.url); } catch { return false; }
+    if (u.protocol !== 'http:'
+      || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)
+      || u.pathname !== '/') return false;
+    return entradasCanonicasExatas([...u.searchParams.entries()]);
+  }) ?? null;
+}
+
+// HTTP dos orquestradores com prazo de verdade (régua única smoke e
+// bench): fetch cru sem signal só conferia o prazo ENTRE tentativas —
+// servidor que aceita a conexão e nunca responde (Vite travado
+// escutando sem responder HTTP, caso real 18/12; idem endpoint CDP do
+// --attach) pendurava o smoke/bench para sempre em vez de virar infra
+// nomeada no prazo (sonda 18/12: os dois >4 s sem sair). O abort cobre
+// cabeçalho e corpo: lista CDP que manda cabeçalho e trava no JSON
+// também estoura o prazo, não só a conexão.
+async function comPrazoHttp(ms, operacao) {
+  const controle = new AbortController();
+  const timer = setTimeout(
+    () => controle.abort(new Error(`sem resposta em ${ms} ms`)), ms);
+  try {
+    return await operacao(controle.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function prazoValido(ms, rotulo = 'HTTP') {
+  if (!Number.isFinite(ms) || ms <= 0) {
+    throw new Error(`prazo ${rotulo} inválido: ${ms} (número finito > 0)`);
+  }
+}
+
+// GET JSON único com prazo (endpoint CDP do --attach): HTTP não-ok,
+// corpo ilegível ou silêncio além do prazo lançam nomeado.
+export async function buscarJsonComPrazo(url, ms) {
+  prazoValido(ms);
+  return comPrazoHttp(ms, async (signal) => {
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status} em ${url}`);
+    return r.json();
+  });
+}
+
+// Espera um serviço HTTP ficar de pé dentro do prazo total, tentando
+// de novo a cada 400 ms; cada tentativa tem teto próprio (5 s) para
+// um servidor pendurado não consumir o prazo inteiro numa conexão só.
+// Com { json: true } devolve o JSON parseado (corpo dentro do prazo);
+// sem, devolve a Response ok. Estourar o prazo lança nomeando o rótulo
+// — quem chama converte para o erro de infraestrutura dele.
+export async function esperarHttpCanonico(url, ms, rotulo, { json = false } = {}) {
+  prazoValido(ms);
+  const fim = Date.now() + ms;
+  let ultimoErro = null;
+  while (Date.now() < fim) {
+    try {
+      return await comPrazoHttp(Math.min(fim - Date.now(), 5000), async (signal) => {
+        const r = await fetch(url, { signal });
+        if (!r.ok) {
+          r.body?.cancel().catch(() => {});
+          throw new Error(`HTTP ${r.status}`);
+        }
+        return json ? r.json() : r;
+      });
+    } catch (e) {
+      ultimoErro = e;
+    }
+    const espera = Math.min(400, fim - Date.now());
+    if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+  }
+  throw new Error(
+    `timeout esperando ${rotulo} em ${url} (${ultimoErro?.message ?? 'sem resposta'})`);
+}
+
+// Cliente CDP com prazo de verdade (régua única smoke e bench, mesma
+// classe do HTTP acima): o send cru dos orquestradores não tinha
+// timer nem handler de close — página pendurada (main thread travada
+// no boot/gate) ou Chrome fechando no meio da sessão deixava o
+// comando pendente para sempre e o smoke/bench nunca saía nem
+// reprovava nomeado (sonda 18/12: send sem assentar após 400 ms de
+// silêncio e após o close do WebSocket). Abrir também tem prazo.
+// Evento (console/fetch/network) vai p/ aoMensagem(message, send);
+// mensagem não-JSON ou erro ao tratar evento encerra a sessão
+// rejeitando os pendentes nomeado, nunca crash cru no listener.
+// Prazo por comando generoso (30 s): gate determinístico e snapshot
+// em hardware fraco (GTX 750 é piso) cabem; silêncio além disso é
+// sessão morta, não medição lenta.
+export const PRAZO_CDP_PADRAO_MS = 30_000;
+
+export async function conectarCdpCanonico(webSocketUrl,
+  { prazoMs = PRAZO_CDP_PADRAO_MS, aoMensagem = null } = {}) {
+  prazoValido(prazoMs, 'CDP');
+  if (typeof webSocketUrl !== 'string' || webSocketUrl.length === 0) {
+    throw new Error(`WebSocket CDP sem URL: ${webSocketUrl}`);
+  }
+  const ws = new WebSocket(webSocketUrl);
+  await new Promise((ok, fail) => {
+    const timer = setTimeout(() => {
+      try { ws.close(); } catch { /* já fechado */ }
+      fail(new Error(`sem abrir WebSocket CDP em ${prazoMs} ms (${webSocketUrl})`));
+    }, prazoMs);
+    ws.addEventListener('open', () => { clearTimeout(timer); ok(); }, { once: true });
+    ws.addEventListener('error', () => {
+      clearTimeout(timer);
+      fail(new Error(`erro ao abrir WebSocket CDP (${webSocketUrl})`));
+    }, { once: true });
+  });
+  let nextId = 1;
+  let fechado = false;
+  const pending = new Map();
+  const falharPendentes = (erro) => {
+    fechado = true;
+    for (const h of pending.values()) {
+      clearTimeout(h.timer);
+      h.reject(erro);
+    }
+    pending.clear();
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    if (fechado) {
+      reject(new Error(`CDP ${method} não enviado: WebSocket fechado`));
+      return;
+    }
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`CDP ${method} sem resposta em ${prazoMs} ms`));
+    }, prazoMs);
+    pending.set(id, { resolve, reject, timer });
+    try {
+      ws.send(JSON.stringify({ id, method, params }));
+    } catch (e) {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(new Error(`CDP ${method} não enviado: ${e.message}`));
+    }
+  });
+  ws.addEventListener('message', (event) => {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      falharPendentes(new Error('mensagem CDP ilegível (não-JSON): sessão encerrada'));
+      try { ws.close(); } catch { /* já fechado */ }
+      return;
+    }
+    if (message?.method && aoMensagem) {
+      try {
+        aoMensagem(message, send);
+      } catch (e) {
+        falharPendentes(new Error(`erro ao tratar evento CDP ${message.method}: ${e.message}`));
+        try { ws.close(); } catch { /* já fechado */ }
+        return;
+      }
+    }
+    if (!message?.id || !pending.has(message.id)) return;
+    const h = pending.get(message.id);
+    pending.delete(message.id);
+    clearTimeout(h.timer);
+    if (message.error) h.reject(new Error(JSON.stringify(message.error)));
+    else h.resolve(message.result);
+  });
+  ws.addEventListener('close', () => {
+    if (pending.size > 0) {
+      falharPendentes(new Error('WebSocket CDP fechado com comando pendente'));
+    } else {
+      fechado = true;
+    }
+  });
+  ws.addEventListener('error', () => {
+    if (pending.size > 0) {
+      falharPendentes(new Error('erro no WebSocket CDP com comando pendente'));
+    } else {
+      fechado = true;
+    }
+  });
+  async function evaluate(expression) {
+    const result = await send('Runtime.evaluate', {
+      expression, returnByValue: true, awaitPromise: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description
+        ?? result.exceptionDetails.text ?? 'runtime evaluation failed');
+    }
+    return result.result.value;
+  }
+  return { ws, send, evaluate };
+}
+
 // Validação dos argumentos do orquestrador (smoke-canonico.mjs), pura
 // p/ ser testável sem CDP: flag desconhecida, duplicada, sem valor ou
 // com valor inválido é erro de uso nomeado — nunca ignorada em
 // silêncio. Sem isto, `--negativo` sem valor (ou typo de flag) rodava
 // o smoke POSITIVO e um verde dele fingia o teste negativo.
-const FLAGS_COM_VALOR = new Set(['--porta', '--cdp', '--saida', '--negativo']);
-const FLAGS_BOOLEANAS = new Set(['--sem-gpu', '--sem-sandbox', '--exigir-gate-d', '--attach', '--ajuda', '-h']);
-export function validarArgsSmokeCanonico(args) {
-  if (!Array.isArray(args)) return ['argumentos não são uma lista'];
+// Régua única de args dos orquestradores canônicos (smoke e bench):
+// flag desconhecida, duplicada, sem valor ou booleana com valor é
+// erro nomeado — nunca ignorada em silêncio. Sem isto, typo de flag
+// (--negativ=sem-ruas) rodava o bench POSITIVO e um verde dele fingia
+// o teste negativo, igual ao defeito já fechado no smoke.
+function validarArgsCanonico(args, comValor, booleanas) {
+  if (!Array.isArray(args)) return { erros: ['argumentos não são uma lista'], valores: {}, vistas: new Set() };
   const erros = [];
   const vistas = new Set();
   const valores = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (typeof arg !== 'string' || !arg.startsWith('-')) {
-      erros.push(`argumento inesperado: ${String(arg)}`);
+      erros.push(`argumento inesperado: ${typeof arg === 'string' ? arg : '(não-texto)'}`);
       continue;
     }
     const igual = arg.indexOf('=');
     const nome = igual >= 0 ? arg.slice(0, igual) : arg;
     if (vistas.has(nome)) { erros.push(`flag duplicada: ${nome}`); continue; }
     vistas.add(nome);
-    if (FLAGS_BOOLEANAS.has(nome)) {
+    if (booleanas.has(nome)) {
       if (igual >= 0) erros.push(`flag booleana não aceita valor: ${arg}`);
       continue;
     }
-    if (!FLAGS_COM_VALOR.has(nome)) {
+    if (!comValor.has(nome)) {
       erros.push(`flag desconhecida: ${nome}`);
       continue;
     }
-    let valor = igual >= 0 ? arg.slice(igual + 1) : args[i + 1];
+    const valor = igual >= 0 ? arg.slice(igual + 1) : args[i + 1];
     if (igual < 0) {
-      if (valor === undefined || valor.startsWith('--')) {
+      if (typeof valor !== 'string' || valor.startsWith('--')) {
         erros.push(`${nome} exige um valor`);
         continue;
       }
@@ -123,12 +347,44 @@ export function validarArgsSmokeCanonico(args) {
       erros.push(`${nome} inválida: ${valores[nome]} (inteiro 1–65535)`);
     }
   }
-  if (valores['--porta'] !== undefined && valores['--porta'] === valores['--cdp']) {
+  if (valores['--porta'] !== undefined
+    && Number(valores['--porta']) === Number(valores['--cdp'])) {
     erros.push('--porta e --cdp não podem ser a mesma porta');
   }
+  return { erros, valores, vistas };
+}
+
+export function validarArgsSmokeCanonico(args) {
+  const { erros, valores } = validarArgsCanonico(args,
+    new Set(['--porta', '--cdp', '--saida', '--negativo']),
+    new Set(['--sem-gpu', '--sem-sandbox', '--exigir-gate-d', '--attach', '--ajuda', '-h']));
   if (valores['--negativo'] !== undefined
     && !Object.hasOwn(VARIANTES_NEGATIVO, valores['--negativo'])) {
     erros.push(`variante negativa desconhecida: ${valores['--negativo']} (válidas: ${Object.keys(VARIANTES_NEGATIVO).join(', ')})`);
+  }
+  return erros;
+}
+
+export function validarArgsBenchCanonico(args) {
+  const { erros, valores, vistas } = validarArgsCanonico(args,
+    new Set(['--porta', '--cdp', '--janela-s', '--warmup-s', '--boot-n', '--saida', '--negativo']),
+    new Set(['--registro', '--aceite', '--attach', '--variantes', '--sem-gpu', '--sem-sandbox', '--ajuda', '-h']));
+  for (const [nome, valido, rotulo] of [
+    ['--janela-s', (v) => v > 0, 'número finito > 0'],
+    ['--warmup-s', (v) => v >= 0, 'número finito >= 0'],
+    ['--boot-n', (v) => Number.isInteger(v) && v >= 1, 'inteiro >= 1'],
+  ]) {
+    if (valores[nome] === undefined) continue;
+    const n = Number(valores[nome]);
+    if (!Number.isFinite(n) || !valido(n)) {
+      erros.push(`${nome} inválido: ${valores[nome]} (${rotulo})`);
+    }
+  }
+  if (valores['--negativo'] !== undefined && valores['--negativo'] !== 'sem-ruas') {
+    erros.push(`variante negativa desconhecida: ${valores['--negativo']} (válida: sem-ruas)`);
+  }
+  if (vistas.has('--registro') && vistas.has('--aceite')) {
+    erros.push('--registro e --aceite são modos exclusivos');
   }
   return erros;
 }
@@ -180,11 +436,8 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   // prova URL exata; autostart com valor != 1 idem.
   const entradasUrl = typeof cfg.urlSearch === 'string'
     ? [...new URLSearchParams(cfg.urlSearch).entries()] : null;
-  const esperadoUrl = { ...PARAMETROS_CANONICO_V0, autostart: '1' };
   afirmar('configEfetiva.urlSearch',
-    entradasUrl !== null
-      && entradasUrl.length === Object.keys(esperadoUrl).length
-      && entradasUrl.every(([k, v]) => esperadoUrl[k] === v),
+    entradasUrl !== null && entradasCanonicasExatas(entradasUrl),
     `exatamente ${QUERY_CANONICA_V0_AUTOMACAO} (ordem livre, sem duplicar)`,
     cfg.urlSearch,
     'URL bruta diverge da canônica de automação (duplicado, extra, ausente ou autostart != 1)');
@@ -209,6 +462,8 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   // Água ligada com nível finito (contrato de nível é do gate E).
   verdadeiro('resolvido.water.optIn', r.water?.optIn, 'water=1 ausente da URL');
   verdadeiro('resolvido.water.enabled', r.water?.enabled, 'água não instanciou');
+  vazio('resolvido.water.motivo', r.water?.motivo,
+    'motivo de indisponibilidade da água declarado no snapshot');
   afirmar('water.level', Number.isFinite(snapshot.water?.level),
     'número finito', snapshot.water?.level, 'nível da água ausente/não finito');
 
@@ -222,6 +477,17 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
 
   verdadeiro('resolvido.vehicle.optIn', r.vehicle?.optIn, 'vehicle=1 ausente da URL');
   verdadeiro('resolvido.vehicle.enabled', r.vehicle?.enabled, 'veículo experimental não instanciou');
+  // Asset do carro do tráfego: o snapshot expõe carAsset justamente
+  // p/ o smoke distinguir asset real de fallback declarado (ponteiro
+  // LFS não materializado vira caixa placeholder) — sem afirmar aqui,
+  // traffic=1 media carros placeholder e o canônico saía verde com
+  // fallback, contra o "zero fallback" de docs/BUILD_CANONICO.md.
+  verdadeiro('carAsset.loaded', snapshot.carAsset?.loaded,
+    'asset do carro não carregou (fallback placeholder no tráfego canônico)');
+  falso('carAsset.fallback', snapshot.carAsset?.fallback,
+    'fallback do asset do carro declarado reprova no canônico');
+  vazio('carAsset.reason', snapshot.carAsset?.reason,
+    'motivo de fallback do asset do carro declarado no snapshot');
 
   // NPC na rede de calçada; fallback para slice-urbano reprova (risco
   // assumido da v0 — ver D-6.1 da especificação).
@@ -230,6 +496,21 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   igual('resolvido.npc.fontePedonal', r.npc?.fontePedonal, 'rede-calcada',
     'fonte pedonal caiu para fallback (slice-urbano)');
   vazio('resolvido.npc.motivo', r.npc?.motivo, 'motivo de fallback pedonal declarado no snapshot');
+  // Rede de calçada carregada e candidata: o snapshot expõe
+  // pedestrianGraph (resumo de carregarRedeCalcada, sidewalkSource.js)
+  // justamente p/ distinguir a rede carregada do erro de carga — e o
+  // dado é candidato (approved=false, travessias declaradas), mas
+  // ninguém afirmava: sidewalk-network.json com approved:true (o
+  // validador não reprova approved no topo do doc) media verde no
+  // canônico como promoção sem gate, e loaded:false + error idem se
+  // a fonte declarada divergisse (mesma régua do signalNodes/marcos).
+  // Vale também para o bench (loaded entra no filtro de fallbacks).
+  verdadeiro('pedestrianGraph.loaded', snapshot.pedestrianGraph?.loaded,
+    'rede de calçada não carregou (fallback pedonal no canônico)');
+  vazio('pedestrianGraph.error', snapshot.pedestrianGraph?.error,
+    'erro de carga da rede de calçada declarado no snapshot');
+  igual('pedestrianGraph.approved', snapshot.pedestrianGraph?.approved, false,
+    'rede de calçada segue candidata');
 
   igual('resolvido.camera.parametro', r.camera?.parametro, 'tp', 'camera=tp ausente/divergente na URL');
   igual('resolvido.camera.inicial', r.camera?.inicial, 'terceira-pessoa',
@@ -255,6 +536,17 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   verdadeiro('resolvido.ceu.nuvens.ativa', r.ceu?.nuvens?.ativa,
     'nuvens fbm inativas na sessão canônica (nuvens=0/degradação mudou o visual declarado)');
   vazio('resolvido.ceu.nuvens.erro', r.ceu?.nuvens?.erro, 'erro de nuvens declarado no snapshot');
+  // Degradação de setor declarada não é build declarado: o hook de
+  // fog (ceu-three.mjs) conta errosFogSetor/erroFogSetor quando a
+  // injeção do fog direcional falha num setor que chega depois, e o
+  // tint da vida visual idem (errosTintSector/erroTintSector no
+  // main.js) — sem afirmar aqui, setor sem fog/tint media verde no
+  // canônico com céu/vida enabled, contra o "zero fallback" de
+  // docs/BUILD_CANONICO.md (mesma régua do carAsset/marcos).
+  igual('resolvido.ceu.errosFogSetor', r.ceu?.errosFogSetor, 0,
+    'fog direcional falhou em setor declarado no snapshot');
+  vazio('resolvido.ceu.erroFogSetor', r.ceu?.erroFogSetor,
+    'erro de fog de setor declarado no snapshot');
   igual('resolvido.ceu.toneMapping', r.ceu?.toneMapping, 'aces',
     'tonemap divergiu do padrão declarado (agx/neutro é A/B, fora do canônico)');
   falso('resolvido.ceu.spike.ativo', r.ceu?.spike?.ativo,
@@ -265,6 +557,40 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'god rays/lente molhada ligados na sessão canônica (raios=1 é candidato opt-in)');
   verdadeiro('resolvido.streamingAutoral.optIn', r.streamingAutoral?.optIn,
     'streaming autoral desligado na sessão canônica (streaming=0 é carga total de laboratório)');
+  // Opt-in não basta: stats() dos objetos autorais declara ativo:false
+  // (fallback p/ carga total) quando falta posicaoInicial/setores no
+  // pacote (authoredStreets.js/coastRuntime.js) — sem afirmar aqui,
+  // pacote sem setores media verde no canônico carregando ruas+costa
+  // inteiras, contra o "streaming ligado" de docs/BUILD_CANONICO.md
+  // (mesma régua do carAsset/urbanSlice). Vale também para o bench,
+  // que usa a mesma avaliação (o motivo entra no filtro de fallbacks).
+  verdadeiro('resolvido.streamingAutoral.ruas.ativo',
+    r.streamingAutoral?.ruas?.ativo,
+    'streaming de ruas inativo: fallback p/ carga total no canônico');
+  verdadeiro('resolvido.streamingAutoral.costa.ativo',
+    r.streamingAutoral?.costa?.ativo,
+    'streaming de costa inativo: fallback p/ carga total no canônico');
+  // Ativo não basta: stats() do controlador de setores
+  // (sectorStreamingCore.mjs) declara erros (setor que falhou ao
+  // carregar, com tentativas) e errosHooks (hook visual/colisão que
+  // lançou) mesmo com ativo:true — sem afirmar aqui, setor de
+  // ruas/costa ausente ou sem hook media verde no canônico, contra
+  // o "zero fallback" de docs/BUILD_CANONICO.md (mesma régua da
+  // degradação de setor do fog/tint e do gate D p/ a cidade). Vale
+  // também para o bench, que usa a mesma avaliação (o motivo entra
+  // no filtro de fallbacks do veredito).
+  for (const tema of ['ruas', 'costa']) {
+    afirmar(`resolvido.streamingAutoral.${tema}.erros`,
+      Array.isArray(r.streamingAutoral?.[tema]?.erros)
+        && r.streamingAutoral[tema].erros.length === 0,
+      '[] (nenhum erro de setor)', r.streamingAutoral?.[tema]?.erros,
+      `erro de setor de streaming de ${tema} declarado no snapshot: setor ausente é fallback parcial no canônico`);
+    afirmar(`resolvido.streamingAutoral.${tema}.errosHooks`,
+      Array.isArray(r.streamingAutoral?.[tema]?.errosHooks)
+        && r.streamingAutoral[tema].errosHooks.length === 0,
+      '[] (nenhum erro de hook)', r.streamingAutoral?.[tema]?.errosHooks,
+      `erro de hook de streaming de ${tema} declarado no snapshot: setor sem efeito do hook é fallback parcial no canônico`);
+  }
   igual('resolvido.camera.avatar.tipo', r.camera?.avatar?.tipo, 'articulado',
     'avatar divergiu do padrão declarado (avatar=capsula é A/B, fora do canônico)');
   vazio('resolvido.camera.avatar.erro', r.camera?.avatar?.erro,
@@ -272,6 +598,12 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
 
   verdadeiro('resolvido.vida.optIn', r.vida?.optIn, 'vida=1 ausente da URL');
   verdadeiro('resolvido.vida.enabled', r.vida?.enabled, 'vida visual não instanciou');
+  vazio('resolvido.vida.erro', r.vida?.erro,
+    'erro de criação da vida visual declarado no snapshot');
+  igual('resolvido.vida.errosTintSector', r.vida?.errosTintSector, 0,
+    'tint da vida visual falhou em setor declarado no snapshot');
+  vazio('resolvido.vida.erroTintSector', r.vida?.erroTintSector,
+    'erro de tint de setor declarado no snapshot');
   // Props da rede autoral (#9): com ruas=1, fallback p/ rotas do
   // corredor (props sem calçada confirmada) reprova nomeando a fonte.
   afirmar('visualLife.propsSource',
@@ -284,23 +616,27 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
   // Áudio (#11): audibilidade é playtest humano (gesto/autoplay —
   // D-6.3), mas erro declarado reprova: audio=1 mudo por erro não
   // pode ficar verde. 'aguardando-gesto' segue aceito (sem gesto na
-  // automação). Água idem: enabled e estado fora de unavailable/erro.
+  // automação). Desligado/descartado/contexto fechado é o mesmo mudo
+  // com outro nome (vocabulário de climaAudio.js/som-agua-webaudio.mjs):
+  // enabled=false + 'desligado-sem-audio-1' e 'descartado'/'closed'
+  // passavam verdes com audio=1 (sonda 18/12). Água idem.
   verdadeiro('resolvido.audio.optIn', r.audio?.optIn, 'audio=1 ausente da URL');
-  afirmar('resolvido.audio.enabled', typeof r.audio?.enabled === 'boolean',
-    'boolean registrado', r.audio?.enabled, 'estado do climaAudio precisa estar declarado');
+  verdadeiro('resolvido.audio.enabled', r.audio?.enabled,
+    'áudio da chuva não habilitado com audio=1 no canônico');
   afirmar('resolvido.audio.estado',
-    typeof r.audio?.estado === 'string' && r.audio.estado !== 'erro',
-    'estado declarado != erro', r.audio?.estado,
-    'áudio da chuva em erro declarado com audio=1 no canônico');
+    typeof r.audio?.estado === 'string'
+      && !['erro', 'descartado', 'desligado-sem-audio-1', 'contexto-fechado'].includes(r.audio.estado),
+    'estado declarado fora de erro/descartado/desligado/contexto-fechado', r.audio?.estado,
+    'áudio da chuva desligado/descartado/em erro com audio=1 no canônico');
   vazio('resolvido.audio.erro', r.audio?.erro, 'erro de áudio declarado no snapshot');
   verdadeiro('water.audio.enabled', snapshot.water?.audio?.enabled,
     'áudio da água não habilitado com audio=1&water=1');
   afirmar('water.audio.state',
     typeof snapshot.water?.audio?.state === 'string'
-      && !['unavailable', 'erro', 'disabled'].includes(snapshot.water.audio.state),
-    'estado declarado fora de unavailable/erro/disabled',
+      && !['unavailable', 'erro', 'disabled', 'descartado', 'closed'].includes(snapshot.water.audio.state),
+    'estado declarado fora de unavailable/erro/disabled/descartado/closed',
     snapshot.water?.audio?.state,
-    'áudio da água indisponível/em erro com audio=1 no canônico');
+    'áudio da água indisponível/descartado/em erro com audio=1 no canônico');
   vazio('water.audio.erro', snapshot.water?.audio?.erro,
     'erro do áudio da água declarado no snapshot');
 
@@ -327,15 +663,111 @@ export function avaliarConfigEfetiva(snapshot, opcoes = {}) {
     'sha256 presente', snapshot.source?.sha256, 'proveniência do pacote de runtime ausente');
   afirmar('release', snapshot.release !== null && snapshot.release !== undefined && snapshot.release !== '',
     'release presente', snapshot.release, 'release do pacote de runtime ausente');
+  // Urban slice da release empacotada, não do /data/ solto: o resumo
+  // (urbanSliceRelease.js) declara fonte 'fallback-data' + erro quando
+  // manifesto/asset falta ou sha/bytes divergem — sem afirmar aqui, um
+  // slice regenerado fora da release media verde no canônico, contra o
+  // "zero fallback" de docs/BUILD_CANONICO.md (mesma régua do carAsset).
+  igual('urbanSlice.fonte', snapshot.urbanSlice?.fonte, 'release',
+    'urban slice caiu para fallback (/data/urban_slice.json fora da release)');
+  vazio('urbanSlice.erro', snapshot.urbanSlice?.erro,
+    'erro de carga do urban slice da release declarado no snapshot');
+  // Pacote incompleto declarado: omittedAssets só era registrado no
+  // relatório — pacote gerado com --sem-onibus (omitted_assets:
+  // ['vehicle'], tools/runtime/package_world.py) media verde no
+  // canônico com traffic=1&vehicle=1 e o asset do ônibus fora do
+  // pacote, contra o "zero fallback" de docs/BUILD_CANONICO.md
+  // (mesma régua do carAsset/urbanSlice). Ausente/não-lista idem:
+  // sem a declaração não dá para afirmar pacote completo.
+  afirmar('omittedAssets',
+    Array.isArray(snapshot.omittedAssets) && snapshot.omittedAssets.length === 0,
+    '[] (nenhum asset omitido do pacote)', snapshot.omittedAssets,
+    'asset omitido do pacote de runtime declarado no snapshot reprova no canônico');
+  // Rota da missão candidata carregada, sem fallback p/ o tutorial
+  // curto: carregarRotaMissao (objetivoTutorial.js) declara
+  // loaded:false + motivo quando HTTP/schema/emenda dos trechos
+  // falham, e o objetivo monta a missão curta — sem afirmar aqui,
+  // rota 404 media verde no canônico sem o loop Lacerda–Mercado,
+  // contra o "zero fallback" de docs/BUILD_CANONICO.md (mesma régua
+  // do carAsset/urbanSlice). approved segue false: smoke não aprova
+  // a rota candidata.
+  verdadeiro('rotaMissao.loaded', snapshot.rotaMissao?.loaded,
+    'rota da missão não carregou (fallback p/ tutorial curto no canônico)');
+  vazio('rotaMissao.motivo', snapshot.rotaMissao?.motivo,
+    'motivo de fallback da rota da missão declarado no snapshot');
+  igual('rotaMissao.approved', snapshot.rotaMissao?.approved, false,
+    'rota da missão segue candidata');
+  // Marcos reais do corredor carregados, sem fallback p/ só os marcos
+  // do circuito: carregarMarcos (marcosReais.js) declara loaded:false
+  // + motivo quando HTTP/schema falham, e minimapa/bússola seguem sem
+  // Lacerda/Cairu/Mercado — sem afirmar aqui, marcos 404 media verde
+  // no canônico, contra o "zero fallback" de docs/BUILD_CANONICO.md
+  // (mesma régua do carAsset/urbanSlice/rotaMissao). Marco rejeitado
+  // na validação (id duplicado/coordenada inválida) idem: dado do
+  // corredor degradado declarado não é o build declarado. approved
+  // segue false: smoke não aprova os marcos candidatos.
+  verdadeiro('marcos.loaded', snapshot.marcos?.loaded,
+    'marcos reais não carregaram (fallback só com marcos do circuito no canônico)');
+  vazio('marcos.motivo', snapshot.marcos?.motivo,
+    'motivo de fallback dos marcos declarado no snapshot');
+  afirmar('marcos.rejeitados',
+    Array.isArray(snapshot.marcos?.rejeitados)
+      && snapshot.marcos.rejeitados.length === 0,
+    '[] (nenhum marco rejeitado)', snapshot.marcos?.rejeitados,
+    'marco rejeitado na validação declarado no snapshot reprova no canônico');
+  igual('marcos.approved', snapshot.marcos?.approved, false,
+    'marcos reais seguem candidatos');
+  // Rede viária do slice carregada e rotas IA pelo grafo, sem
+  // fallback p/ os loops-fixture: carregarRoadNetwork/gerarRotasIa
+  // (roadNetwork.js) declaram loaded:false + erro e fonte
+  // 'fallback-loops-slice' quando HTTP/schema/validação/caminho
+  // falham, e o main cai p/ config.routes — sem afirmar aqui, rede
+  // 404 media verde no canônico com traffic=1 rodando os loops do
+  // slice em vez do caminhoMaisCurto, contra o "zero fallback" de
+  // docs/BUILD_CANONICO.md (mesma régua do carAsset/urbanSlice/
+  // rotaMissao/marcos). Vale também para o bench, que usa a mesma
+  // avaliação (os campos entram no filtro de fallbacks do veredito).
+  verdadeiro('roadNetwork.loaded', snapshot.roadNetwork?.loaded,
+    'rede viária não carregou (fallback p/ loops do slice no canônico)');
+  vazio('roadNetwork.erro', snapshot.roadNetwork?.erro,
+    'erro de carga da rede viária declarado no snapshot');
+  igual('roadNetwork.rotasIa.fonte', snapshot.roadNetwork?.rotasIa?.fonte,
+    'caminhoMaisCurto',
+    'rotas IA caíram para fallback (loops-fixture do slice)');
+  vazio('roadNetwork.rotasIa.erro', snapshot.roadNetwork?.rotasIa?.erro,
+    'erro de fallback das rotas IA declarado no snapshot');
+  // Semáforos do dado revalidado, sem fallback p/ as fases do slice:
+  // carregarSignalNodes/prepararSignalNodes (signalNodes.js) declaram
+  // loaded:false + fonte 'fallback-slice' + motivo quando HTTP/schema/
+  // sha de proveniência falham, e o gate pedonal segue sem o dado —
+  // sem afirmar aqui, signal-nodes 404/velho media verde no canônico
+  // com traffic=1, contra o "zero fallback" de docs/BUILD_CANONICO.md
+  // (mesma régua do carAsset/urbanSlice/rotaMissao/marcos/roadNetwork).
+  // motivo não é vazio no válido ('gate ped aberto/fechado pelo
+  // dado'), então quem reprova é loaded/fonte/erros. approved segue
+  // false: smoke não aprova o dado candidato. Vale também para o
+  // bench, que usa a mesma avaliação (fonte entra no filtro de
+  // fallbacks do veredito).
+  verdadeiro('signalNodes.loaded', snapshot.signalNodes?.loaded,
+    'signal-nodes não carregou/validou (fallback p/ fases do slice no canônico)');
+  igual('signalNodes.fonte', snapshot.signalNodes?.fonte, 'signal-nodes',
+    'semáforos caíram para fallback (fases do slice)');
+  afirmar('signalNodes.erros',
+    Array.isArray(snapshot.signalNodes?.erros)
+      && snapshot.signalNodes.erros.length === 0,
+    '[] (nenhum erro de validação)', snapshot.signalNodes?.erros,
+    'erro de validação dos signal-nodes declarado no snapshot reprova no canônico');
+  igual('signalNodes.approved', snapshot.signalNodes?.approved, false,
+    'signal-nodes segue candidato');
 
-  // Boot: status pronto e sem erro. Duração por etapa é registrada no
-  // relatório; o snapshot do boot não expõe prazo total por etapa (os
-  // prazos de bootScreen.js são sem-progresso e renovam), então etapa
-  // longa não vira violação inventada aqui — ver relatório da tarefa.
-  if (snapshot.boot !== undefined) {
-    igual('boot.status', snapshot.boot?.status, 'pronto', 'boot não concluiu');
-    vazio('boot.erro', snapshot.boot?.erro, 'erro de boot declarado no snapshot');
-  }
+  // Boot: status pronto e sem erro — ausente também reprova (regra do
+  // núcleo: campo ausente é violação nomeada; snapshot sem boot saía
+  // verde com zero violações, sonda 18/12). Duração por etapa é
+  // registrada no relatório; o snapshot do boot não expõe prazo total
+  // por etapa (os prazos de bootScreen.js são sem-progresso e
+  // renovam), então etapa longa não vira violação inventada aqui.
+  igual('boot.status', snapshot.boot?.status, 'pronto', 'boot não concluiu');
+  vazio('boot.erro', snapshot.boot?.erro, 'erro de boot declarado no snapshot');
 
   // Perfil limpo: nenhuma chave persistida antes dos scripts da página
   // nem criada pelo boot (autostart somente-leitura).

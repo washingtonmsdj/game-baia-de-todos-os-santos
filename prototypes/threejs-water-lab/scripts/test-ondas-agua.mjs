@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   GRAVIDADE, FATOR_BAIA, ONDAS_VERTICE, ONDAS_FRAGMENTO,
-  AMPLITUDE_VERTICE_TOTAL, amostrarOndas, amostrarSuperficie,
+  AMPLITUDE_VERTICE_TOTAL, ONDAS_MAX_AMOSTRA, amostrarOndas, amostrarSuperficie,
   slopeOndasFragmento, ondasVerticeGLSL, ondasFragmentoGLSL, smoothstep,
 } from '../src/ondas-core.mjs';
 
@@ -171,6 +171,55 @@ test('onda nova: entrada quebrada não vira NaN (superfície plana declarada)', 
   const custom = amostrarOndas(10, 10, 1,
     [{ dirX: 1e308, dirZ: 0, amp: 1e308, chop: 1e308, k: 1e308, omega: 1e308 }]);
   assert.equal(custom.altura, 0);
+  // Regressão: onda hostil/mutante e lista revogada/índice hostil.
+  // Getter hostil lançava derrubando a onda sã ao lado; mutante
+  // validava amp 0,42 e o laço relia 1e308 (normal/Jacobiano NaN).
+  const sa = amostrarOndas(1, 2, 3, [ONDAS_VERTICE[1]]);
+  const hostil = { ...ONDAS_VERTICE[0] };
+  Object.defineProperty(hostil, 'amp', {
+    enumerable: true, get() { throw new Error('boom'); },
+  });
+  assert.deepEqual(amostrarOndas(1, 2, 3, [hostil, ONDAS_VERTICE[1]]), sa);
+  let leituras = 0;
+  const mutante = { ...ONDAS_VERTICE[0] };
+  Object.defineProperty(mutante, 'amp', {
+    enumerable: true,
+    get() { leituras += 1; return leituras === 1 ? ONDAS_VERTICE[0].amp : 1e308; },
+  });
+  assert.deepEqual(amostrarOndas(1, 2, 3, [mutante]),
+    amostrarOndas(1, 2, 3, [ONDAS_VERTICE[0]]));
+  assert.equal(leituras, 1);
+  const revogada = Proxy.revocable([], {});
+  revogada.revoke();
+  assert.deepEqual(amostrarOndas(1, 2, 3, revogada.proxy).normal, { x: 0, y: 1, z: 0 });
+  const indiceHostil = [ONDAS_VERTICE[1]];
+  Object.defineProperty(indiceHostil, '1', {
+    enumerable: true, get() { throw new Error('boom'); },
+  });
+  indiceHostil.length = 2;
+  assert.deepEqual(amostrarOndas(1, 2, 3, indiceHostil), sa);
+  // Lista sem teto travava a amostragem e somava altura absurda:
+  // length de milhões para no teto, onda sã dentro dele exata e
+  // nenhuma leitura de índice além dele.
+  let leiturasIndice = 0;
+  const gigante = new Proxy([ONDAS_VERTICE[1]], {
+    get(alvo, prop) {
+      if (prop === 'length') return 5000000;
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        leiturasIndice += 1;
+        return Number(prop) === 0 ? ONDAS_VERTICE[1] : null;
+      }
+      return alvo[prop];
+    },
+  });
+  assert.deepEqual(amostrarOndas(1, 2, 3, gigante), sa);
+  assert.equal(leiturasIndice, ONDAS_MAX_AMOSTRA);
+  // No teto exato todas entram; uma acima não entra.
+  const noTeto = Array.from({ length: ONDAS_MAX_AMOSTRA },
+    () => ONDAS_VERTICE[1]);
+  const acimaDoTeto = [...noTeto, ONDAS_VERTICE[0]];
+  assert.deepEqual(amostrarOndas(1, 2, 3, acimaDoTeto),
+    amostrarOndas(1, 2, 3, noTeto));
   // Teto exato segue amostrando (não é rejeição disfarçada).
   assert.ok(Number.isFinite(amostrarOndas(50000, -50000, 1e6).altura));
   assert.equal(smoothstep(1, 1, 0.5), 0);

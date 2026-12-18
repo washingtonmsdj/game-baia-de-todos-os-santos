@@ -11,6 +11,7 @@
       "repository_url": "https://github.com/Belluxx/Aleph",
       "pinned_commit": "d24c61507481a91a0dd6afac4f97626a4e5ea780",
       "license": "MIT",
+      "attribution_required": true,
       "usage_class": "PRODUCAO_APROVADA",
       "purpose": [
         "aquisição de referência geográfica",

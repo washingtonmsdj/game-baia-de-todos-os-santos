@@ -3,7 +3,7 @@
 // Uso: node scripts/test-clima-audio.mjs
 import assert from 'node:assert/strict';
 import { createClimaAudio } from '../src/climaAudio.js';
-import { createAudioBus, instalarUnlockPorGesto, MAX_FALHAS_AUDIO } from '../src/audioBus.js';
+import { createAudioBus, instalarUnlockPorGesto, MAX_FALHAS_AUDIO, aplicarParamAudio } from '../src/audioBus.js';
 import { createWaterAmbientAudio } from '../src/som-agua-webaudio.mjs';
 import { CLIMAS, resolverClima, climaDaUrl, escalaLuzVida } from '../src/clima.js';
 import { htmlPausa, defaultSettings } from '../src/pauseMenu.js';
@@ -195,6 +195,21 @@ ok('SSOT clima: resolver declara fallback, URL trava, luzvida tem teto', () => {
   const a = createClimaAudio({ enabled: true, clima: 'nevasca' });
   assert.equal(a.snapshot().clima, 'dia');
   assert.equal(a.snapshot().climaFallback, 'nevasca');
+  // Pedido não-texto não vaza cru p/ o snapshot: BigInt/objeto
+  // circular quebravam JSON.stringify do diagnóstico inteiro.
+  const circular = {}; circular.self = circular;
+  for (const pedido of [10n, circular, Symbol('x'), 42, true]) {
+    assert.deepEqual(resolverClima(pedido),
+      { clima: 'dia', pedido: '(nao-texto)', fallback: true });
+    assert.equal(a.setClima(pedido).climaFallback, '(nao-texto)');
+    assert.doesNotThrow(() => JSON.stringify(a.snapshot()));
+  }
+  assert.equal(resolverClima(null).pedido, null); // ausente segue null
+  // Pedido texto gigante não incha o snapshot: teto de 160.
+  const gigante = 'x'.repeat(100000);
+  assert.equal(resolverClima(gigante).pedido.length, 160);
+  assert.equal(a.setClima(gigante).climaFallback.length, 160);
+  assert.equal(a.setClima('chuva').climaFallback, null); // válido limpa
 });
 
 ok('pausa declara clima travado pela URL e sem vida visual (#5)', () => {
@@ -290,6 +305,28 @@ ok('bus dispose limpa suspensao/erro/falhas p/ reuso', () => {
   assert.equal(bus.snapshot().estado, 'running');
 });
 
+ok('origem de suspensao malformada vale o padrao e nao prende o bus', () => {
+  // suspender(null) prendia p/ sempre (retomar() libera 'bus') e
+  // suspender(circular/BigInt) quebrava JSON.stringify do snapshot.
+  const circular = {}; circular.eu = circular;
+  for (const origem of [null, '', 0, 10n, Symbol('x'), circular]) {
+    const bus = createAudioBus({ createContext: () => contextoCompleto() });
+    assert.deepEqual(bus.suspender(origem).suspensoes, ['bus']);
+    assert.doesNotThrow(() => JSON.stringify(bus.snapshot()));
+    assert.equal(bus.retomar().suspenso, false);
+  }
+  // Origem válida segue distinta: retomar uma não acorda a outra.
+  const bus = createAudioBus({ createContext: () => contextoCompleto() });
+  bus.suspender('clima'); bus.suspender('agua');
+  assert.equal(bus.retomar('clima').suspenso, true);
+  assert.equal(bus.retomar('agua').suspenso, false);
+  // Origem gigante trunca no teto de 160 dos dois lados: snapshot
+  // não incha e retomar com o mesmo texto libera.
+  const gigante = 'y'.repeat(100000);
+  assert.deepEqual(bus.suspender(gigante).suspensoes, ['y'.repeat(160)]);
+  assert.equal(bus.retomar(gigante).suspenso, false);
+});
+
 ok('gesto com aoDesbloquear lancando remove listeners mesmo assim', () => {
   const ouvintes = new Map();
   const alvo = {
@@ -369,6 +406,31 @@ ok('gesto com bus/alvo que lancam nao prende listener', () => {
     assert.equal(ouvintes.size, 0, `${metodo}: listeners removidos`);
     gesto(); // handler capturado não re-dispara
     assert.equal(desbloqueios, metodo === 'snapshot' ? 1 : 0);
+  }
+  // Getter hostil nos campos do snapshot (desistiu/enabled): a
+  // leitura crua no finally lançava antes do remover() e o gesto
+  // repetia o erro a cada tecla com os listeners presos. Snapshot
+  // ilegível encerra igual ao snapshot() que lança: propaga uma
+  // vez, já sem listener p/ repetir.
+  for (const campo of ['desistiu', 'enabled']) {
+    const ouvintesCampo = new Map();
+    const alvoCampo = {
+      addEventListener: (t, fn) => ouvintesCampo.set(t, fn),
+      removeEventListener: (t) => ouvintesCampo.delete(t),
+    };
+    const snap = { enabled: true, desistiu: false };
+    Object.defineProperty(snap, campo, {
+      get() { throw new Error(`${campo} quebrou`); },
+    });
+    const busCampo = {
+      garantir: () => false, suspender() {}, retomar() {}, setMuted() {},
+      snapshot: () => snap, dispose() {}, contexto: null, entrada: null,
+    };
+    instalarUnlockPorGesto(busCampo, { alvo: alvoCampo });
+    const gestoCampo = ouvintesCampo.get('keydown');
+    assert.throws(() => gestoCampo(), new RegExp(`${campo} quebrou`));
+    assert.equal(ouvintesCampo.size, 0, `${campo}: listeners removidos`);
+    gestoCampo(); // handler capturado não re-dispara nem relança
   }
   // remove que lança num tipo não barra o outro nem o manual, e o
   // gesto encerrado não re-dispara pelo listener que ficou.
@@ -554,6 +616,98 @@ ok('bus injetado malformado vale ausente nas duas fontes e no gesto', () => {
   assert.equal(bus.snapshot().estado, 'running'); // dispose não fecha o alheio
 });
 
+// Bus com a forma válida mas método/getter que lança derrubava
+// snapshot()/unlock()/suspender() das duas fontes (e o unlock da
+// água rejeitava); agora vira erro declarado e serializável.
+{
+  const quebrado = (campo) => {
+    const b = {
+      garantir: () => true, suspender: () => ({}), retomar: () => ({}),
+      setMuted: () => ({}), snapshot: () => ({ erro: null }),
+      dispose: () => ({}), contexto: null, entrada: null,
+    };
+    if (campo === 'contexto') {
+      Object.defineProperty(b, 'contexto', { get() { throw new Error('boom'); } });
+    } else b[campo] = () => { throw new Error('boom'); };
+    return b;
+  };
+  for (const campo of ['contexto', 'snapshot', 'garantir', 'suspender']) {
+    const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus: quebrado(campo) });
+    const sChuva = campo === 'garantir' ? chuva.unlock()
+      : campo === 'suspender' ? chuva.suspender() : chuva.snapshot();
+    assert.equal(sChuva.estado, 'erro', `chuva ${campo}`);
+    assert.match(sChuva.erro, /boom/);
+    assert.doesNotThrow(() => JSON.stringify(sChuva));
+    chuva.dispose();
+    const agua = createWaterAmbientAudio({ bus: quebrado(campo) });
+    const sAgua = campo === 'suspender' ? agua.suspender() : await agua.unlock();
+    assert.equal(sAgua.state, 'erro', `agua ${campo}`);
+    assert.match(sAgua.erro, /boom/);
+    assert.doesNotThrow(() => JSON.stringify(sAgua));
+    agua.dispose();
+  }
+  // Snapshot do bus com BigInt/circular não quebra a serialização.
+  const circular = { erro: 10n, suspensoes: [] };
+  circular.suspensoes.push(circular);
+  const busCircular = { ...quebrado('garantir'), garantir: () => true, snapshot: () => circular };
+  const chuva = createClimaAudio({ enabled: true, clima: 'chuva', bus: busCircular });
+  assert.doesNotThrow(() => JSON.stringify(chuva.snapshot()));
+  chuva.dispose();
+  // Snapshot hostil com suspensoes esparsa gigante travava o
+  // snapshot() da fonte no filter e erro sem teto inchava o
+  // diagnóstico: varredura com teto, origem sã preservada e
+  // texto saneado no mesmo teto do erro registrado.
+  const esparsa = new Array(50_000_000);
+  esparsa[0] = 'clima';
+  Object.defineProperty(esparsa, '1', { get() { throw new Error('boom'); } });
+  esparsa[2] = 'agua';
+  const busGigante = {
+    ...quebrado('garantir'), garantir: () => true,
+    snapshot: () => ({ suspensoes: esparsa, erro: 'e'.repeat(100000) }),
+  };
+  const chuvaGigante = createClimaAudio({
+    enabled: true, clima: 'chuva', bus: busGigante,
+  });
+  const snapGigante = chuvaGigante.snapshot();
+  assert.deepEqual(snapGigante.bus.suspensoes, ['clima', 'agua']);
+  assert.equal(snapGigante.bus.erro.length, 160);
+  assert.doesNotThrow(() => JSON.stringify(snapGigante));
+  chuvaGigante.dispose();
+  n++; console.log('ok bus com metodo/getter que lanca vira erro declarado nas fontes');
+}
+
+ok('fábrica não-função vale ausente e cai no próximo caminho (bus)', () => {
+  // createContext 'false' com ctor válido injetado lançava a cada
+  // gesto até desistir, sem nunca usar o ctor são; idem ctor
+  // 'false' barrando o global. Não-função vale ausente (régua do
+  // callback do gesto), sem contar falha.
+  class CtorFalso { constructor() { Object.assign(this, contextoCompleto()); } }
+  for (const fabricaQuebrada of ['false', 1, {}]) {
+    const bus = createAudioBus({
+      createContext: fabricaQuebrada, AudioContextCtor: CtorFalso,
+    });
+    assert.equal(bus.garantir(), true);
+    assert.equal(bus.snapshot().estado, 'running');
+    assert.equal(bus.snapshot().falhas, 0);
+    bus.dispose();
+  }
+  // Ctor quebrado sem global (Node): erro declarado de WebAudio
+  // indisponível, não 'Ctor is not a constructor' fingindo falha
+  // de criação do navegador.
+  const semCtor = createAudioBus({ AudioContextCtor: 'false' });
+  assert.equal(semCtor.garantir(), false);
+  assert.match(semCtor.snapshot().erro, /WebAudio indisponivel/);
+  // Fábrica sã segue mandando (caminho válido inalterado).
+  let criados = 0;
+  const busSao = createAudioBus({
+    createContext: () => { criados++; return contextoCompleto(); },
+    AudioContextCtor: CtorFalso,
+  });
+  assert.equal(busSao.garantir(), true);
+  assert.equal(criados, 1);
+  busSao.dispose();
+});
+
 ok('valor lançado ilegível vira erro declarado (bus e chuva)', () => {
   // Object.create(null) / getter de message que lança: o
   // String(e?.message ?? e) cru lançava dentro do catch de
@@ -597,5 +751,55 @@ ok('valor lançado ilegível vira erro declarado (bus e chuva)', () => {
   assert.match(bus.snapshot().erro, /erro sem mensagem/);
   n++; console.log('ok resume rejeitado ilegível declara erro sem unhandled');
 }
+
+
+ok('parametro/contexto que quebra apos unlock nao lanca no setClima/snapshot', () => {
+  // Regressão: idem água — ganho da chuva e ctx.state crus lançavam
+  // no setClima/setMuted/snapshot depois do unlock são.
+  const { ctx } = contextoFalso();
+  const nos = [];
+  const criarGain = ctx.createGain;
+  ctx.createGain = () => { const g = criarGain(); nos.push(g); return g; };
+  const a = createClimaAudio({ enabled: true, clima: 'chuva', createContext: () => ctx });
+  assert.equal(a.unlock().estado, 'tocando');
+  for (const no of nos) no.gain.setTargetAtTime = () => { throw new Error('boom-param'); };
+  Object.defineProperty(ctx, 'currentTime', { get() { throw new Error('boom-tempo'); } });
+  assert.equal(a.setClima('dia').estado, 'fora-da-chuva');
+  assert.equal(nos.at(-1).gain.value, 0); // escrita direta declarada
+  assert.doesNotThrow(() => a.setMuted(true));
+  Object.defineProperty(ctx, 'state', { get() { throw new Error('boom-state'); } });
+  const snap = a.snapshot();
+  assert.equal(snap.contexto, 'desconhecido');
+  assert.equal(snap.estado, 'suspenso'); // sem prova de running, nao finge tocando
+  assert.doesNotThrow(() => JSON.stringify(snap));
+  a.dispose();
+});
+
+ok('tau/tempo fora do dominio nao fingem fade aplicado', () => {
+  // Regressão: tau NaN/Infinity/texto e tempo 1e308 iam crus ao
+  // setTargetAtTime (automação que nunca move, retorno true) e tau
+  // negativo só era salvo pelo RangeError na escrita direta.
+  const aplicar = (tau, tempo) => {
+    const chamadas = [];
+    const param = {
+      value: 1,
+      setTargetAtTime(v, t, tc) {
+        if (tc < 0) throw new RangeError('timeConstant negativo');
+        chamadas.push([v, t, tc]);
+      },
+    };
+    assert.equal(aplicarParamAudio(param, 0, { currentTime: tempo }, tau), true);
+    return { chamadas, value: param.value };
+  };
+  for (const tau of [NaN, Infinity, -1, 0, '0.5', null]) {
+    assert.deepEqual(aplicar(tau, 10).chamadas, [[0, 10, 0.25]]);
+  }
+  assert.deepEqual(aplicar(1e308, 10).chamadas, [[0, 10, 10]]); // teto do fade
+  for (const tempo of [-5, 1e308, NaN, '10']) {
+    assert.deepEqual(aplicar(0.6, tempo).chamadas, [[0, 0, 0.6]]);
+  }
+  // Caminho são exato: tau/tempo reais passam sem clamp.
+  assert.deepEqual(aplicar(0.6, 123.5).chamadas, [[0, 123.5, 0.6]]);
+});
 
 console.log(`test-clima-audio ${n}/${n}`);

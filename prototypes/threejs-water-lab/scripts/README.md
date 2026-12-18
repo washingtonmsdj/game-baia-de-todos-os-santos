@@ -26,7 +26,7 @@ entrypoints manuais: não ter referência fora daqui não é ser órfão.
 - `npm run check:all` → `node scripts/run-tests.mjs --check-all`: sinal
   barato primeiro — `npm run check` (validate + build), testes JS rápidos,
   testes JS pesados e testes Python da raiz
-  (`python3`/`python -m unittest discover -s tests -p "test_*.py"`).
+  (`python3`/`python -P -m unittest discover -s tests -p "test_*.py"`).
   Sem `--fail-fast` roda todas as etapas e o sumário é fiel; com
   `--fail-fast` para na primeira reprovação nomeando as não rodadas.
   **Não cobre** smoke vivo/canônico nem smokes/provas vivos (Vite +

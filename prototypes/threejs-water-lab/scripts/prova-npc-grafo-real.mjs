@@ -4,9 +4,12 @@
 import {readFileSync} from 'node:fs';
 import {prepararFontePedonal} from '../src/simulation/pedestrianSource.js';
 import {UrbanSimulation} from '../src/simulation/urban.js';
+import {parseJsonEstrito} from '../src/runtime/jsonEstrito.mjs';
 
-const real=JSON.parse(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
-const config=JSON.parse(readFileSync(new URL('../public/data/urban_slice.json',import.meta.url),'utf8'));
+// Parser estrito SSOT: approved/status duplicados não lavam o dado
+// real com a última chave vencendo (asserts abaixo leem o aprovado).
+const real=parseJsonEstrito(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
+const config=parseJsonEstrito(readFileSync(new URL('../public/data/urban_slice.json',import.meta.url),'utf8'));
 const fonte=prepararFontePedonal({real,config});
 console.log('fonte',JSON.stringify(fonte.resumo,null,1));
 if(fonte.fonte!=='real-drapeado'){console.error('FALHOU: caiu para slice:',fonte.motivo);process.exit(1);}

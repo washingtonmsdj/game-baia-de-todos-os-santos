@@ -17,8 +17,24 @@ for(const ruim of [
 ]) assert.equal(fogForBlend(0.5,ruim),null,JSON.stringify(ruim));
 // Tetos exatos da régua seguem válidos:
 assert.ok(fogForBlend(0.5,{color:0xffffff,near:0,far:5000}));
+// Getter hostil na base não lança no update (null fail-closed) e
+// getter mutante é lido 1×: validava near são e entregava 1e308 no
+// lerp, escrevendo fog near astronômico na cena.
+for(const campo of ['color','near','far']) {
+  const hostil={...base,get [campo](){throw new Error('boom');}};
+  assert.equal(fogForBlend(0.5,hostil),null,campo);
+}
+let leiturasNear=0;
+const mutante={...base,get near(){leiturasNear+=1;return leiturasNear===1?220:1e308;}};
+assert.equal(fogForBlend(0,mutante).near,220);
+assert.equal(leiturasNear,1);
 const f=fogForBlend(1,base);
 assert.equal(f.color,UNDERWATER_FOG.color); assert.equal(f.far,UNDERWATER_FOG.far);
+// Constante congelada: mutar near/cor mudava o fog submerso de
+// todo consumidor em silêncio (near 1e308 direto p/ a cena).
+assert.ok(Object.isFrozen(UNDERWATER_FOG));
+assert.throws(()=>{UNDERWATER_FOG.near=1e308;},TypeError);
+assert.deepEqual(fogForBlend(1,base),{color:0x0b3d4a,near:0.5,far:38});
 const meio=fogForBlend(0.5,base); assert.ok(meio.far<900&&meio.far>38);
 // Blend inválido = superfície (base intacta), nunca near/far NaN:
 // clamp de NaN envenenava o fog escrito no runtime.

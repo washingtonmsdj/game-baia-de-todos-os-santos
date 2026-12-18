@@ -34,6 +34,8 @@ import { evaluateGateD, evaluateGateE } from './gates-de-core.mjs';
 import {
   urlCanonicaAutomacao, urlNegativo, VARIANTES_NEGATIVO,
   avaliarConfigEfetiva, montarRelatorio, validarArgsSmokeCanonico,
+  selecionarPaginaAttach, esperarHttpCanonico, buscarJsonComPrazo,
+  conectarCdpCanonico,
 } from './smoke-canonico-core.mjs';
 
 const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,18 +97,15 @@ function portaLivre(porta) {
   });
 }
 
-async function esperarHttp(url, ms, rotulo) {
-  const fim = Date.now() + ms;
-  let ultimoErro = null;
-  while (Date.now() < fim) {
-    try {
-      const r = await fetch(url);
-      if (r.ok) return r;
-      ultimoErro = new Error(`HTTP ${r.status}`);
-    } catch (e) { ultimoErro = e; }
-    await dormir(400);
+// Prazo de verdade é do núcleo (esperarHttpCanonico): fetch cru aqui
+// pendurava para sempre num Vite escutando sem responder. Aqui só
+// converte para o erro de infraestrutura deste orquestrador.
+async function esperarHttp(url, ms, rotulo, opcoes) {
+  try {
+    return await esperarHttpCanonico(url, ms, rotulo, opcoes);
+  } catch (e) {
+    throw new ErroInfra(e.message);
   }
-  throw new ErroInfra(`timeout esperando ${rotulo} em ${url} (${ultimoErro?.message ?? 'sem resposta'})`);
 }
 
 function codigoGit() {
@@ -174,61 +173,37 @@ async function teardown(ws) {
   }
 }
 
+// Cliente CDP com prazo é do núcleo (conectarCdpCanonico): send cru
+// aqui pendurava para sempre com página travada ou Chrome fechado no
+// meio do gate. Aqui só os eventos desta sessão (console/fetch).
 async function conectarCdp(webSocketUrl, consoleErrors, falharFetch) {
-  const ws = new WebSocket(webSocketUrl);
-  await new Promise((ok, fail) => {
-    ws.addEventListener('open', ok, { once: true });
-    ws.addEventListener('error', fail, { once: true });
+  const sessao = await conectarCdpCanonico(webSocketUrl, {
+    aoMensagem: (message, send) => {
+      if (message.method === 'Runtime.exceptionThrown') {
+        consoleErrors.push(message.params?.exceptionDetails?.exception?.description
+          ?? message.params?.exceptionDetails?.text ?? 'exception');
+      }
+      if (message.method === 'Log.entryAdded' && message.params?.entry?.level === 'error') {
+        consoleErrors.push(message.params.entry.text);
+      }
+      if (message.method === 'Fetch.requestPaused') {
+        // Teste negativo fallback-npc: falhar a rede de calçada p/ forçar o
+        // fallback declarado e exigir a violação nomeada.
+        send('Fetch.failRequest', {
+          requestId: message.params.requestId, errorReason: 'Failed',
+        }).catch(() => {});
+      }
+    },
   });
-  let nextId = 1;
-  const pending = new Map();
-  const send = (method, params = {}) => new Promise((resolvePromise, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve: resolvePromise, reject });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.method === 'Runtime.exceptionThrown') {
-      consoleErrors.push(message.params?.exceptionDetails?.exception?.description
-        ?? message.params?.exceptionDetails?.text ?? 'exception');
-    }
-    if (message.method === 'Log.entryAdded' && message.params?.entry?.level === 'error') {
-      consoleErrors.push(message.params.entry.text);
-    }
-    if (message.method === 'Fetch.requestPaused') {
-      // Teste negativo fallback-npc: falhar a rede de calçada p/ forçar o
-      // fallback declarado e exigir a violação nomeada.
-      send('Fetch.failRequest', {
-        requestId: message.params.requestId, errorReason: 'Failed',
-      }).catch(() => {});
-      return;
-    }
-    if (!message.id || !pending.has(message.id)) return;
-    const h = pending.get(message.id);
-    pending.delete(message.id);
-    if (message.error) h.reject(new Error(JSON.stringify(message.error)));
-    else h.resolve(message.result);
-  });
-  async function evaluate(expression) {
-    const result = await send('Runtime.evaluate', {
-      expression, returnByValue: true, awaitPromise: true,
-    });
-    if (result.exceptionDetails) {
-      throw new Error(result.exceptionDetails.exception?.description
-        ?? result.exceptionDetails.text ?? 'runtime evaluation failed');
-    }
-    return result.result.value;
-  }
-  await send('Runtime.enable');
-  await send('Log.enable');
-  await send('Page.enable');
+  await sessao.send('Runtime.enable');
+  await sessao.send('Log.enable');
+  await sessao.send('Page.enable');
   if (falharFetch) {
-    await send('Fetch.enable', {
+    await sessao.send('Fetch.enable', {
       patterns: [{ urlPattern: `*${falharFetch}*`, requestStage: 'Request' }],
     });
   }
-  return { ws, send, evaluate };
+  return sessao;
 }
 
 // Espera adaptativa de boot, mesma amostra do runtime-smoke.mjs.
@@ -401,13 +376,11 @@ async function main() {
       const endpoint = process.env.CDP_ENDPOINT ?? 'http://127.0.0.1:9223/json';
       const targetUrl = process.env.TARGET_URL ?? null;
       let pages;
-      try { pages = await (await fetch(endpoint)).json(); }
+      try { pages = await buscarJsonComPrazo(endpoint, 10_000); }
       catch (e) { throw new ErroInfra(`CDP attach inacessível em ${endpoint} (${e.message}); Chrome com --remote-debugging-port de pé?`); }
-      const page = targetUrl
-        ? pages.find((i) => i.type === 'page' && i.url.startsWith(targetUrl))
-        : pages.find((i) => i.type === 'page' && i.url.includes('ruas=1') && i.url.includes('costa=1'));
+      const page = selecionarPaginaAttach(pages, targetUrl);
       if (!page) {
-        throw new ErroInfra(`página do jogo não encontrada via attach em ${endpoint}${targetUrl ? ` para TARGET_URL=${targetUrl}` : ' (nenhuma página com ruas=1&costa=1; defina TARGET_URL)'}`);
+        throw new ErroInfra(`página do jogo não encontrada via attach em ${endpoint}${targetUrl ? ` para TARGET_URL=${targetUrl}` : ' (nenhuma página na URL canônica de automação em loopback; defina TARGET_URL)'}`);
       }
       url = page.url;
       ({ ws, send, evaluate } = await conectarCdp(page.webSocketDebuggerUrl, consoleErrors, null));
@@ -435,7 +408,7 @@ async function main() {
       filhos.push(chromeProc);
       let chromeStderr = '';
       chromeProc.stderr.on('data', (d) => { chromeStderr = (chromeStderr + d).slice(-2000); });
-      const lista = await (await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30000, 'CDP do Chrome')).json()
+      const lista = await esperarHttp(`http://127.0.0.1:${CDP}/json/list`, 30000, 'CDP do Chrome', { json: true })
         .catch((e) => {
           throw new ErroInfra(`${e.message}; Chrome saiu? exit=${chromeProc.exitCode} stderr=${chromeStderr.trim().slice(-500)} (VM sem sandbox pode pedir --sem-sandbox)`);
         });

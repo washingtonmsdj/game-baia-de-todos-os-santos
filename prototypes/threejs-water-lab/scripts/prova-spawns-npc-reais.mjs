@@ -14,9 +14,12 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {prepararFontePedonal} from '../src/simulation/pedestrianSource.js';
 import {UrbanSimulation} from '../src/simulation/urban.js';
+import {parseJsonEstrito} from '../src/runtime/jsonEstrito.mjs';
 
-const real=JSON.parse(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
-const config=JSON.parse(readFileSync(new URL('../public/data/urban_slice.json',import.meta.url),'utf8'));
+// Parser estrito SSOT: approved/status duplicados não lavam o dado
+// real com a última chave vencendo (asserts abaixo leem o aprovado).
+const real=parseJsonEstrito(readFileSync(new URL('../public/world/pedestrian-runtime.json',import.meta.url),'utf8'));
+const config=parseJsonEstrito(readFileSync(new URL('../public/data/urban_slice.json',import.meta.url),'utf8'));
 assert.equal(config.status,'terrain_review');
 assert.equal(real.approved,false);
 const fonte=prepararFontePedonal({real,config});

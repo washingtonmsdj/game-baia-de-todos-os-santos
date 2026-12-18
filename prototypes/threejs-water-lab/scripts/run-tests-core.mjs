@@ -92,10 +92,17 @@ export const BLOQUEADOS_DADO = new Map([
 export function assinaturaConfere(nome, saida) {
   const d = VERMELHOS_CONHECIDOS.get(nome);
   if (!d) return false;
-  const m = d.marcador.exec(saida ?? '');
-  if (!m) return false;
-  if (Number(m[1]) < d.msMinimo) return false;
-  return (saida ?? '').includes(d.trechoObrigatorio);
+  const texto = saida ?? '';
+  if (!texto.includes(d.trechoObrigatorio)) return false;
+  // Todas as ocorrências, não só a primeira: marcador precoce abaixo
+  // do teto (linha de progresso/ruído no formato) seguido do marcador
+  // real do assert reprovava a assinatura e o vermelho conhecido
+  // virava falha nova (sonda 18/12: ms=1 antes de ms=25000).
+  const global = new RegExp(d.marcador.source, `${d.marcador.flags.replace('g', '')}g`);
+  for (const m of texto.matchAll(global)) {
+    if (Number(m[1]) >= d.msMinimo) return true;
+  }
+  return false;
 }
 
 // ENOENT e arquivo nomeado na MESMA linha (a mensagem do fs): ENOENT
@@ -316,6 +323,55 @@ export function analisarArgsAgregador(argv, env = {}) {
   // lote inteiro recebia só a lista e exit 0.
   if (opcoes.listar && opcoes.checkAll) throw new Error('--list e --check-all são mutuamente exclusivos');
   return opcoes;
+}
+
+// Argumentos da etapa Python do check:all (fonte única p/ casca e
+// teste). O -P é obrigatório: sem ele, o cwd (raiz do repo) entra à
+// frente da stdlib e um unittest.py local não versionado sequestra
+// a etapa, saindo 0 sem rodar teste nenhum (sonda 18/12) — a CI já
+// roda `python -P -m unittest discover` pelo mesmo motivo.
+export const ARGS_ETAPA_PYTHON = Object.freeze([
+  '-P', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_*.py',
+]);
+
+// Veredito da etapa Python: exit 0 sozinho não prova teste nenhum —
+// -P não ignora PYTHONPATH (unittest.py sombra por lá sai 0 mudo,
+// sonda 18/12), discover sem teste sai 0 no Python 3.11 da CI
+// ("Ran 0 tests ... OK"; o exit 5 é do 3.12+) e suíte inteira pulada
+// idem. Mesma régua do "vazio" dos testes JS: só aprova com o sumário
+// real do unittest — último "Ran N" (sumário precoce impresso por um
+// teste não esconde o real), N >= 1, veredito OK depois dele e nem
+// todos pulados. Fail-closed nomeado; caminho são inalterado.
+export function vereditoEtapaPython(resultado) {
+  if (!resultado || typeof resultado !== 'object') {
+    return { ok: false, motivo: 'resultado da etapa Python malformado' };
+  }
+  if (resultado.timeout === true) return { ok: false, motivo: 'timeout da etapa Python' };
+  if (resultado.erroSpawn instanceof Error) {
+    return { ok: false, motivo: `erro ao iniciar o Python: ${resultado.erroSpawn.message}` };
+  }
+  if (resultado.codigo !== 0) {
+    return { ok: false, motivo: `unittest saiu ${resultado.codigo ?? 'sem código'}${resultado.sinal ? ` (sinal ${resultado.sinal})` : ''}` };
+  }
+  const saida = typeof resultado.saida === 'string' ? resultado.saida : '';
+  const sumarios = [...saida.matchAll(/^Ran (\d+) tests? in [0-9]+(?:\.[0-9]+)?s\r?$/gm)];
+  const ultimo = sumarios.at(-1);
+  if (!ultimo) {
+    return { ok: false, motivo: 'exit 0 sem sumário "Ran N tests" do unittest (mudo não prova teste nenhum)' };
+  }
+  const rodados = Number(ultimo[1]);
+  if (!Number.isSafeInteger(rodados) || rodados < 1) {
+    return { ok: false, motivo: `unittest rodou ${ultimo[1]} teste(s): nenhum assert provado` };
+  }
+  const veredito = /^OK(?: \(([^)]*)\))?\r?$/m.exec(saida.slice(ultimo.index));
+  if (!veredito) {
+    return { ok: false, motivo: 'sem veredito OK do unittest depois do sumário' };
+  }
+  const pulados = Number(/\bskipped=(\d+)\b/.exec(veredito[1] ?? '')?.[1] ?? 0);
+  if (pulados >= rodados) {
+    return { ok: false, motivo: `todos os ${rodados} teste(s) Python pulados: nenhum assert provado` };
+  }
+  return { ok: true, rodados, pulados };
 }
 
 // Ordem do check:all (C5): sinal barato primeiro — validate/build,

@@ -250,5 +250,46 @@ try {
 check('opções null = padrão', JSON.stringify(passoBob(criarEstadoBob(), null))
   === JSON.stringify(passoBob(criarEstadoBob(), {})));
 
+// Getter hostil em opções/parâmetros/estado vale o padrão do campo
+// sem derrubar o passo nem apagar os sãos ao lado; estado
+// primitivo/congelado devolve o neutro sem lançar na escrita, e
+// contador/pico envenenados não vazam no snapshot.
+{
+  const eHostil = criarEstadoBob();
+  const sHostil = reta(eHostil, 5.0, 3,
+    { bobAtivo: undefined, parametros: { get ampVertical() { throw new Error('boom'); } } });
+  check('getter hostil em parâmetros não derruba o bob',
+    sHostil.r.envelope > 0.9 && Number.isFinite(sHostil.r.bobY),
+    `envelope=${sHostil.r.envelope} bobY=${sHostil.r.bobY}`);
+  let leituras = 0;
+  const rMutante = passoBob(criarEstadoBob(), {
+    get alvo() { leituras++; return [0, 0, 0]; }, dt, contexto: 'pe' });
+  check('getter mutante de opções lido uma vez',
+    leituras === 1 && Number.isFinite(rMutante.deslocamentoY),
+    `leituras=${leituras}`);
+  const rPrim = passoBob('false', { alvo: [0, 0, 0], dt, contexto: 'pe' });
+  const rCong = passoBob(Object.freeze(criarEstadoBob()),
+    { alvo: [0, 0, 0], dt, contexto: 'pe' });
+  check('estado primitivo/congelado = neutro sem lançar',
+    rPrim.envelope === 0 && rPrim.pousos === 0
+      && rCong.envelope === 0 && rCong.pousos === 0);
+  const revogado = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
+  // alvo/ultimoAlvo revogados: Array.isArray cru lançava no passo.
+  const eRev = criarEstadoBob(); eRev.ultimoAlvo = revogado([0, 0, 0]);
+  check('alvo/ultimoAlvo revogados valem neutro sem lançar',
+    passoBob(criarEstadoBob(), { alvo: revogado([0, 0, 0]), dt }).envelope === 0
+      && passoBob(eRev, { alvo: [0, 0, 0], dt }).envelope === 0
+      && JSON.stringify(eRev.ultimoAlvo) === '[0,0,0]');
+  const eVeneno = criarEstadoBob();
+  eVeneno.pousos = 'x'; eVeneno.ultimoPicoDip = 'x';
+  const rVeneno = passoBob(eVeneno, { alvo: [0, 0, 0], dt: 0, contexto: 'pe' });
+  check('pousos/pico envenenados valem 0',
+    rVeneno.pousos === 0 && eVeneno.ultimoPicoDip === 0,
+    `pousos=${rVeneno.pousos} pico=${eVeneno.ultimoPicoDip}`);
+  check('reiniciar primitivo devolve estado novo',
+    reiniciarBob(null).envelope === 0
+      && reiniciarBob(Object.freeze(criarEstadoBob())).dip === 0);
+}
+
 console.log(`test-camera-bob ${ok}/${total}`);
 process.exit(ok === total ? 0 : 1);

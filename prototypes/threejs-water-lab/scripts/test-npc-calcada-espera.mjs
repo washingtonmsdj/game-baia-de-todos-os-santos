@@ -149,13 +149,18 @@ await ok('sinalizada: espera o verde ped, sem observação extra',()=>{
 
 await ok('loader: ok e HTTP erro viram resumo honesto',async()=>{
   const doc=redeSintetica();
-  const bom=await carregarRedeCalcada(async()=>({ok:true,json:async()=>doc}));
+  const bom=await carregarRedeCalcada(async()=>({ok:true,text:async()=>JSON.stringify(doc)}));
   assert.equal(bom.resumo.loaded,true);assert.equal(bom.resumo.crossings,2);
+  // Chave duplicada nao lava approved (parser estrito SSOT no loader).
+  const texto=JSON.stringify(doc).replace(/"approved":(true|false)/,'"approved":false,"approved":true');
+  const dup=await carregarRedeCalcada(async()=>({ok:true,text:async()=>texto}));
+  assert.equal(dup.doc,null);assert.equal(dup.resumo.loaded,false);
+  assert.match(dup.resumo.error,/duplicada.*"approved"/);
   const ruim=await carregarRedeCalcada(async()=>({ok:false,status:404}));
   assert.equal(ruim.doc,null);assert.match(ruim.resumo.error,/404/);
   // ok coagido ('false'/1/[], truthy) nao carrega rede de HTTP de erro.
   for(const okCoagido of ['false',1,[]]){
-    const r=await carregarRedeCalcada(async()=>({ok:okCoagido,status:404,json:async()=>doc}));
+    const r=await carregarRedeCalcada(async()=>({ok:okCoagido,status:404,text:async()=>JSON.stringify(doc)}));
     assert.equal(r.doc,null);assert.equal(r.resumo.loaded,false);assert.match(r.resumo.error,/404/);
   }
   // Valor lancado ilegiveis nao quebra o catch (loader nunca lanca).
@@ -251,5 +256,33 @@ await ok('validador calcada: entradas nulas/length invalido reprovam sem lancar'
 await ok('opções null = padrão: erro nomeado do slice, sem TypeError opaco',async()=>{
   assert.throws(()=>prepararFonteCalcada(null),/config\.crossing\.points inválido/);
   assert.equal(prepararFonteCalcada({doc:null,config}).fonte,'slice-urbano');
+});
+await ok('opções hostis degradam no padrão, sem apagar o campo são',()=>{
+  // doc ilegível vale ausente: fallback declarado com a quantidade sã.
+  const semDoc=prepararFonteCalcada(
+    {get doc(){throw new Error('boom');},config,quantidade:2});
+  assert.equal(semDoc.fonte,'slice-urbano');assert.equal(semDoc.pares.length,2);
+  assert.match(semDoc.motivo,/não carregada/);
+  // quantidade ilegível vale o padrão 6, doc/config sãos preservados.
+  const qtdPadrao=prepararFonteCalcada(
+    {doc:null,config,get quantidade(){throw new Error('boom');}});
+  assert.equal(qtdPadrao.fonte,'slice-urbano');assert.equal(qtdPadrao.pares.length,6);
+  // config ilegível não derruba a rede válida, que nem usa config;
+  // sem doc, vale ausente e o slice reprova nomeado, sem vazar o boom.
+  const valida=prepararFonteCalcada({doc:redeSintetica(),
+    get config(){throw new Error('boom');},quantidade:2});
+  assert.equal(valida.fonte,'rede-calcada');assert.equal(valida.pares.length,2);
+  assert.throws(()=>prepararFonteCalcada({doc:null,
+    get config(){throw new Error('boom');}}),
+    /config\.crossing\.points inválido/);
+  // Proxy revogado nas opções idem: padrão inteiro, erro nomeado.
+  const revogado=Proxy.revocable({},{});revogado.revoke();
+  assert.throws(()=>prepararFonteCalcada(revogado.proxy),
+    /config\.crossing\.points inválido/);
+  // Getter mutante de quantidade é lido 1x: o valor fotografado manda.
+  let leituras=0;
+  const mutante=prepararFonteCalcada({doc:null,config,
+    get quantidade(){leituras++;return leituras===1?2:99;}});
+  assert.equal(mutante.pares.length,2);assert.equal(leituras,1);
 });
 console.log(`${n}/${n} verdes`);

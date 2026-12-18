@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {validarRotaMissao,extrairEtapas,proximaMissaoDe,prazoEntregaMs,
-  carregarRotaMissao}
+  carregarRotaMissao,WAYPOINTS_MAX_POR_TRECHO}
   from '../src/objetivoTutorial.js';
 import {validarMarcos} from '../src/marcosReais.js';
 import {extrairCorredor} from '../src/minimapaCorredor.js';
@@ -56,6 +56,43 @@ ok('rota valida no schema e segue candidata approved=false',()=>{
     assert.equal(r.loaded,false);assert.equal(r.trechos,null);
     assert.match(r.motivo,/trecho lacerda invalido/);
   }
+  // Lista/ponto revogados e length hostil: a checagem crua
+  // lancava na propria validacao em vez de reprovar nomeado.
+  const rev=v=>{const q=Proxy.revocable(v,{});q.revoke();return q.proxy;};
+  for(const wps of [rev(trechoOk.waypoints),
+    [trechoOk.waypoints[0],rev(trechoOk.waypoints[1])],
+    new Proxy(trechoOk.waypoints,{get:(o,k)=>{
+      if(k==='length')boom();return o[k];}})]){
+    const r=validarRotaMissao({schema:rotaDoc.schema,trechos:
+      {...rotaDoc.trechos,lacerda:{...trechoOk,waypoints:wps}}});
+    assert.equal(r.loaded,false);assert.equal(r.trechos,null);
+    assert.match(r.motivo,/trecho lacerda invalido/);
+  }
+  // Sem teto de contagem, length de dezenas de milhoes com ponto
+  // valido por indice travava o validador no boot (>5 s na sonda)
+  // em vez de reprovar nomeado: acima do teto nem le os indices;
+  // no teto exato a rota sintetica segue valida.
+  let leituras=0;
+  const wpsAbsurdos=new Proxy([],{get:(o,k)=>{
+    if(k==='length')return 50000000;
+    leituras++;return [0,0,0];}});
+  const rAbsurda=validarRotaMissao({schema:rotaDoc.schema,trechos:
+    {...rotaDoc.trechos,lacerda:{...trechoOk,waypoints:wpsAbsurdos}}});
+  assert.equal(rAbsurda.loaded,false);assert.equal(rAbsurda.trechos,null);
+  assert.match(rAbsurda.motivo,/trecho lacerda invalido/);
+  assert.equal(leituras,0);
+  const noTeto=Array.from({length:WAYPOINTS_MAX_POR_TRECHO},
+    (_,i)=>[i*10,0,0]);
+  const fimTeto=noTeto.at(-1)[0];
+  const rotaTeto={schema:rotaDoc.schema,trechos:{
+    lacerda:{waypoints:noTeto,distanciaM:fimTeto},
+    mercado:{waypoints:[[fimTeto,0,0],[fimTeto+10,0,0]],distanciaM:10},
+    retorno:{waypoints:[[fimTeto+10,0,0],[fimTeto+20,0,0]],
+      distanciaM:10}}};
+  assert.equal(validarRotaMissao(rotaTeto).loaded,true);
+  rotaTeto.trechos.lacerda.waypoints=[...noTeto,[fimTeto+10,0,0]];
+  rotaTeto.trechos.lacerda.distanciaM=fimTeto+10;
+  assert.equal(validarRotaMissao(rotaTeto).loaded,false);
   const semMeta=validarRotaMissao({...rotaDoc,get status(){boom();},
     trechos:{...rotaDoc.trechos,
       lacerda:{...trechoOk,get de(){boom();}}}});
@@ -111,18 +148,20 @@ ok('gerador reprova fonte quebrada sem inventar rota',()=>{
   // JSON duplicada fazia a ultima vencer — tudo gravado com rc 0.
   const hashes={rede:'a'.repeat(64),marcos:'b'.repeat(64),slice:'c'.repeat(64)};
   const rede=()=>({navigation:{
-    nodes:[['a',0],['b',100],['c',200],['d',300]]
+    nodes:[['a',0],['b',80],['c',160],['d',240]]
       .map(([id,x])=>({id,position:[x,0,0]})),
     edges:[['a','b'],['b','c'],['c','d']].map(([from,to])=>({from,to}))}});
   const marcos=()=>({marcos:[
-    {id:'elevador-lacerda',position:[100,0,0]},
-    {id:'mercado-modelo',position:[200,0,0]}]});
-  const sliceDoc=()=>({spawn:[300,0,0],junction:[0,0,0],
+    {id:'elevador-lacerda',position:[80,0,0]},
+    {id:'mercado-modelo',position:[160,0,0]}]});
+  const sliceDoc=()=>({spawn:[240,0,0],junction:[0,0,0],
     signals:[{group:'main',position:[0,0,0]}]});
   const valida=montarRotaMissao(rede(),marcos(),sliceDoc(),hashes);
   assert.equal(valida.approved,false);
-  assert.equal(valida.trechos.mercado.distanciaM,100);
-  assert.deepEqual(valida.trechos.retorno.waypoints.at(-1),[300,0,0]);
+  assert.equal(valida.trechos.mercado.distanciaM,80);
+  assert.deepEqual(valida.trechos.retorno.waypoints.at(-1),[240,0,0]);
+  assert.equal(validarRotaMissao(valida).loaded,true,
+    'rota gerada passa na regua do runtime');
   const quebradas=[
     [/id duplicado/,()=>{const r=rede();
       r.navigation.nodes.push({id:'b',position:[10000,0,0]});
@@ -150,6 +189,34 @@ ok('gerador reprova fonte quebrada sem inventar rota',()=>{
     assert.throws(()=>montarRotaMissao(...montar(),hashes),padrao);
   assert.throws(()=>montarRotaMissao(rede(),marcos(),sliceDoc(),
     {...hashes,rede:'lixo'}),/hashes\.rede deve ser sha256/);
+  // Rota que o runtime rejeita nao sai do gerador com rc 0: aresta
+  // longa virava salto de waypoint de 500 m, marco a km da
+  // navigation gravava encaixe de 9900 m sem ancorar e trecho
+  // degenerado (extremos no mesmo no) gravava distancia 0 com
+  // 1 waypoint — --check verde e missao completa caindo p/ o
+  // tutorial curto em silencio no carregamento.
+  const redeLonga={navigation:{
+    nodes:[['a',0],['b',500],['c',1000]]
+      .map(([id,x])=>({id,position:[x,0,0]})),
+    edges:[['a','b'],['b','c']].map(([from,to])=>({from,to}))}};
+  assert.throws(()=>montarRotaMissao(redeLonga,{marcos:[
+    {id:'elevador-lacerda',position:[500,0,0]},
+    {id:'mercado-modelo',position:[1000,0,0]}]},
+    {spawn:[0,0,0],junction:[0,0,0],
+      signals:[{group:'main',position:[0,0,0]}]},hashes),
+  /salto de waypoint de 500 m/);
+  const marcosLonge=marcos();
+  marcosLonge.marcos[0].position=[10000,0,0];
+  assert.throws(()=>montarRotaMissao(rede(),marcosLonge,sliceDoc(),hashes),
+    /encaixe de elevador-lacerda a .* da navigation/);
+  assert.throws(()=>montarRotaMissao(
+    {navigation:{nodes:[{id:'a',position:[0,0,0]}],
+      edges:[{from:'a',to:'a'}]}},
+    {marcos:[{id:'elevador-lacerda',position:[0,0,0]},
+      {id:'mercado-modelo',position:[0,0,0]}]},
+    {spawn:[0,0,0],junction:[0,0,0],
+      signals:[{group:'main',position:[0,0,0]}]},hashes),
+  /rota gerada nao passa na regua do runtime: trecho lacerda invalido/);
 });
 
 ok('etapas reais completas + extra; proxima missao e o Palacio',()=>{
@@ -272,13 +339,21 @@ ok('rota absurda reprova nomeada: distancia x polilinha, salto, emenda',()=>{
 // dado declarado nao carregado (mesma regua dos marcos reais).
 for(const okResp of ['false',1,[]]){
   const r=await carregarRotaMissao(async()=>(
-    {ok:okResp,status:404,json:async()=>rotaDoc}));
+    {ok:okResp,status:404,text:async()=>JSON.stringify(rotaDoc)}));
   assert.equal(r.loaded,false,String(okResp));
   assert.match(r.motivo,/HTTP 404/);
 }
 assert.equal((await carregarRotaMissao(async()=>(
-  {ok:true,status:200,json:async()=>rotaDoc}))).loaded,true,
+  {ok:true,status:200,text:async()=>JSON.stringify(rotaDoc)}))).loaded,true,
   'ok:true de verdade segue carregando');
+// Chave duplicada nao lava a rota candidata (parser estrito SSOT).
+{
+  const rDup=await carregarRotaMissao(async()=>({ok:true,status:200,
+    text:async()=>JSON.stringify(rotaDoc).replace('"approved":false',
+      '"approved":false,"approved":true')}));
+  assert.equal(rDup.loaded,false);assert.equal(rDup.trechos,null);
+  assert.match(rDup.motivo,/chave JSON duplicada: "approved"/);
+}
 // Valor lancado ilegivel nao rejeita o loader: fallback declarado
 // (tutorial curto) com motivo generico, mesma regua do boot.
 {
@@ -298,7 +373,7 @@ for(const urlRuim of [Symbol('u'),Object.create(null),
   {toString(){throw new Error('boom');}},'', '   ',123,null]){
   let chamou=false;
   const r=await carregarRotaMissao(async()=>{chamou=true;
-    return {ok:true,status:200,json:async()=>rotaDoc};},urlRuim);
+    return {ok:true,status:200,text:async()=>JSON.stringify(rotaDoc)};},urlRuim);
   assert.equal(chamou,false);
   assert.equal(r.loaded,false);assert.equal(r.trechos,null);
   assert.equal(r.url,null);
@@ -308,7 +383,7 @@ for(const urlRuim of [Symbol('u'),Object.create(null),
 {
   let urlBuscada=null;
   const r=await carregarRotaMissao(async(url)=>{urlBuscada=url;
-    return {ok:true,status:200,json:async()=>rotaDoc};},
+    return {ok:true,status:200,text:async()=>JSON.stringify(rotaDoc)};},
     ' /data/missao-corredor-rota.json ');
   assert.equal(urlBuscada,'/data/missao-corredor-rota.json');
   assert.equal(r.loaded,true);

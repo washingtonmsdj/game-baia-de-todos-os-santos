@@ -250,4 +250,100 @@ test('opcoes null caem no padrao declarado, sem lancar', () => {
   assert.equal(fx.update(null).drawCalls, 0);
 });
 
+
+test('getter hostil/mutante degrada sem lancar, sao ao lado segue', () => {
+  const boom = () => { throw new Error('boom'); };
+  // Config hostil reprova nomeado no gate e cai no candidato nos
+  // consumidores; approved ilegivel nao e ausente (dado antigo).
+  assert.equal(validateRaiosLente({ ...LIGADO, get enabled() { boom(); } }).ok, false);
+  assert.equal(validateRaiosLente({ ...LIGADO, get approved() { boom(); } }).ok, false);
+  assert.equal(validateRaiosLente({ ...LIGADO, get raios() { boom(); } }).ok, false);
+  assert.equal(gerarAncorasRaios({ ...LIGADO, get raios() { boom(); } }).length,
+    CANDIDATE_RAIOS_LENTE.raios.quantidade);
+  // Entrada/ancora/camera/estado hostis valem ausente, vizinho sao fica.
+  assert.equal(intensidadeRaios(
+    { get blend() { boom(); }, elevacaoDeg: 55, profundidadeOlhoM: 1 }, LIGADO), 0);
+  assert.ok(intensidadeRaios(
+    { blend: 1, elevacaoDeg: 55, get profundidadeOlhoM() { boom(); } }, LIGADO) > 0);
+  assert.deepEqual(posicaoAncora({ get x() { boom(); }, z: 5 }, [0, 0, 0], LIGADO), [0, 5]);
+  const camera = [];
+  Object.defineProperty(camera, '0', { get: boom });
+  camera[2] = 0;
+  assert.deepEqual(posicaoAncora({ x: 5, z: -5 }, camera, LIGADO), [5, -5]);
+  assert.deepEqual(registrarTransicaoLente(
+    { get submerso() { boom(); }, get emergiuEmS() { boom(); } }, false, 10),
+  { submerso: false, emergiuEmS: null });
+  assert.ok(intensidadeLente(
+    { get submerso() { boom(); }, emergiuEmS: 0 }, 0.5, LIGADO) > 0);
+  assert.equal(gerarAncorasRaios(LIGADO, Symbol('s')).length,
+    LIGADO.raios.quantidade);
+  // Mutante lido 1x: o validado e o usado (alpha e emergencia).
+  let leiturasAlpha = 0;
+  const cfgMutante = {
+    ...LIGADO,
+    raios: { ...LIGADO.raios, get alphaMax() { return ++leiturasAlpha === 1 ? 0.16 : 0.6; } },
+  };
+  assert.ok(intensidadeRaios(
+    { blend: 1, elevacaoDeg: 80, profundidadeOlhoM: 0 }, cfgMutante) <= 0.16);
+  assert.equal(leiturasAlpha, 1);
+  let leiturasEmergiu = 0;
+  const estadoMutante = {
+    submerso: false,
+    get emergiuEmS() { return ++leiturasEmergiu === 1 ? 0 : 1e308; },
+  };
+  assert.ok(intensidadeLente(estadoMutante, 0.5, LIGADO) > 0);
+  assert.equal(leiturasEmergiu, 1);
+  const revogado = Proxy.revocable({}, {});
+  revogado.revoke();
+  assert.equal(validateRaiosLente(revogado.proxy).ok, false);
+  assert.equal(intensidadeRaios(revogado.proxy, LIGADO), 0);
+});
+
+test('adaptador: opcoes/config/update hostis degradam, foto validada e a usada', () => {
+  const boom = () => { throw new Error('boom'); };
+  // config hostil nas opcoes cai no candidato; waterLevel sao fica.
+  const fxHostil = criarRaiosLente(threeFake(),
+    { get config() { boom(); }, waterLevel: 2 });
+  assert.equal(fxHostil.snapshot().enabled, false);
+  assert.equal(
+    fxHostil.object.children[0].material.uniforms.uNivelAgua.value, 2);
+  // waterLevel hostil vale o padrao, config sa segue ligada.
+  const fxNivel = criarRaiosLente(threeFake(),
+    { config: LIGADO, get waterLevel() { boom(); } });
+  assert.equal(fxNivel.snapshot().enabled, true);
+  assert.equal(
+    fxNivel.object.children[0].material.uniforms.uNivelAgua.value, 0);
+  // Mutante: caixa validada e a do uniforme; approved nao promove.
+  let leiturasCaixa = 0;
+  const cfgCaixa = { ...LIGADO, raios: { ...LIGADO.raios,
+    get caixaM() { return ++leiturasCaixa === 1 ? 36 : 1e308; } } };
+  const fxCaixa = criarRaiosLente(threeFake(), { config: cfgCaixa });
+  assert.equal(
+    fxCaixa.object.children[0].material.uniforms.uCaixaM.value, 36);
+  let leiturasApproved = 0;
+  const cfgApproved = { ...LIGADO,
+    get approved() { return ++leiturasApproved === 1 ? false : true; } };
+  assert.equal(criarRaiosLente(threeFake(), { config: cfgApproved })
+    .snapshot().approved, false);
+  // gotas hostil na segunda leitura nao derruba criacao/snapshot.
+  let leiturasGotas = 0;
+  const cfgGotas = { ...LIGADO, lente: { ...LIGADO.lente,
+    get gotas() { if (++leiturasGotas > 1) boom(); return 90; } } };
+  assert.equal(criarRaiosLente(threeFake(), { config: cfgGotas })
+    .snapshot().enabled, true);
+  // Update: tempo/camera/direcao hostis nao derrubam; sao ao lado vale.
+  const fx = criarRaiosLente(threeFake(), { config: LIGADO });
+  const base = { tempo: 5, dt: 0.016, blend: 1, elevacaoDeg: 55,
+    profundidadeOlhoM: 1, submerso: true,
+    cameraPos: { x: 0, y: -2, z: 0 }, direcaoSol: [0, 1, 0] };
+  assert.equal(fx.update({ ...base, get tempo() { boom(); } })
+    .raios.visivel, true);
+  assert.equal(fx.update({ ...base,
+    cameraPos: { get x() { boom(); }, y: -2, z: 0 } }).raios.visivel, true);
+  const dirHostil = [0, 1, 0];
+  Object.defineProperty(dirHostil, '0', { get: boom });
+  assert.equal(fx.update({ ...base, direcaoSol: dirHostil })
+    .raios.visivel, true);
+});
+
 console.log(`\n${passed} testes raios-lente OK`);

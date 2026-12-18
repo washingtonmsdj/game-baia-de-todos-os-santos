@@ -49,6 +49,14 @@ for (const comando of [
   'node scripts/smoke-a.mjs || true',
   'PATH=/tmp/fake node scripts/smoke-a.mjs',
   'NODE_OPTIONS=--eval=0 node scripts/smoke-a.mjs',
+  // Injeção de biblioteca/config pela env do comando copiado: só
+  // LD_PRELOAD estava na lista; LD_AUDIT/LD_LIBRARY_PATH e
+  // GIT_CONFIG_* passavam (mesma régua já fechada nos workflows).
+  'LD_AUDIT=stub.so node scripts/smoke-a.mjs',
+  'LD_LIBRARY_PATH=. node scripts/smoke-a.mjs',
+  'DYLD_INSERT_LIBRARIES=stub.dylib node scripts/smoke-a.mjs',
+  'GIT_CONFIG_PARAMETERS=core.hooksPath=. node scripts/smoke-a.mjs',
+  'FOO=bar LD_AUDIT=stub.so node scripts/smoke-a.mjs',
 ]) {
   ok(validarManifesto(manifesto([vigente('smoke-a.mjs', { comando })]), ['smoke-a.mjs'], HOJE)
     .some((e) => e.includes('comando')), `comando que não executa a prova reprova: ${comando}`);
@@ -114,6 +122,11 @@ for (const [extra, trecho, rotulo] of [
   [{ portas: { compartilhadas: true } }, 'portas sem vite nem cdp', 'compartilhadas sem porta reprova'],
   [{ portas: null }, null, 'portas null (smoke sem porta) passa'],
   [{ precisa: ['vite', 123] }, 'precisa', 'precisa com não-texto reprova'],
+  // ci=true sem workflow executando o smoke fabricava cobertura de
+  // CI (fixture é plataforma windows; runner é ubuntu e nenhum
+  // workflow roda smoke vivo) — reprova nomeado, ci=false + motivo
+  // segue o caminho declarado.
+  [{ ci: true }, 'ci=true sem workflow', 'ci=true sem workflow que execute o smoke reprova (cobertura fabricada)'],
   [{ revisar_em: 'banana' }, 'revisar_em inválido', 'revisar_em não-data reprova'],
   [{ revisar_em: '2026-02-30' }, 'revisar_em inválido', 'revisar_em data inexistente reprova'],
   [{ revisar_em: '2020-01-01' }, 'revisar_em vencido', 'vigente com revisão vencida reprova'],
@@ -213,6 +226,71 @@ ok(c.vigente > 0 && real.entradas.length === arquivos.filter(ehVivo).length,
     const dup = rodar(registro(`"${'0'.repeat(64)}","sha256":"${sha}"`));
     ok(dup.status !== 0 && /duplicada/.test(dup.stderr + dup.stdout),
       'sha256 duplicado no registro reprova nomeado (não lava o carimbo)');
+    // Carimbo presente mas malformado (maiúsculas) ao lado de um íntegro
+    // sumia do denominador e aprovava 1/1; sha256 null segue pendência
+    // declarada (pacote de runtime do registro real), fora da contagem.
+    const pacote = 'prototypes/threejs-water-lab/package.json';
+    const malformado = rodar(JSON.stringify({ id: 'sonda', carimbos: [
+      { arquivo: pacote, sha256: sha },
+      { arquivo: 'prototypes/threejs-water-lab/src/main.js', sha256: sha.toUpperCase() },
+      { arquivo: '../fora-do-repo.txt', sha256: sha },
+    ] }));
+    ok(malformado.status !== 0 && /carimbo malformado/.test(malformado.stderr)
+      && /1\/3 íntegros/.test(malformado.stdout),
+      'carimbo malformado/fora do repo reprova nomeado e entra no denominador');
+    const pendente = rodar(JSON.stringify({ id: 'sonda', carimbos: [
+      { arquivo: pacote, sha256: sha },
+      { arquivo: 'prototypes/threejs-water-lab/public/world/runtime.json', sha256: null },
+    ] }));
+    ok(pendente.status === 0 && /1\/1 íntegros/.test(pendente.stdout),
+      'sha256 null declarado segue pendência fora da contagem, sem reprovar');
+    // Manifesto gerado omitia vendor/ (Rapier importado pelo main) e
+    // public/assets (carro/Torino servidos): congelamento aprovava
+    // troca de física/asset sem divergir. Raízes cobrem public inteiro.
+    const gerado = spawnSync(process.execPath,
+      [resolve(aqui, 'verificar-canonico.mjs'), '--gerar-manifesto'], { encoding: 'utf8' });
+    const arquivosGerados = new Set(
+      JSON.parse(gerado.stdout).map((e) => e.arquivo));
+    ok(gerado.status === 0
+      && arquivosGerados.has('prototypes/threejs-water-lab/vendor/rapier3d-compat/rapier.es.js')
+      && arquivosGerados.has('prototypes/threejs-water-lab/public/assets/vehicles/car-v14.json')
+      && arquivosGerados.has('prototypes/threejs-water-lab/public/CREDITS.txt'),
+      'manifesto gerado congela vendor do Rapier e assets/créditos servidos');
+    // Symlink dentro das raízes sumia do manifesto (isFile/isDirectory
+    // falsos) com rc 0: código servido pelo Vite através do link fora
+    // do congelamento. Argumento extra também era ignorado em silêncio.
+    const extra = spawnSync(process.execPath,
+      [resolve(aqui, 'verificar-canonico.mjs'), '--gerar-manifesto', 'extra'],
+      { encoding: 'utf8' });
+    ok(extra.status === 2 && /uso:/.test(extra.stderr),
+      'argumento extra após --gerar-manifesto reprova nomeado rc 2');
+    {
+      const { copyFileSync, mkdirSync, symlinkSync } = await import('node:fs');
+      const labTmp = join(tmp, 'lab');
+      for (const d of ['scripts', 'src', 'vendor', 'public']) {
+        mkdirSync(join(labTmp, d), { recursive: true });
+      }
+      copyFileSync(resolve(aqui, 'verificar-canonico.mjs'),
+        join(labTmp, 'scripts', 'verificar-canonico.mjs'));
+      writeFileSync(join(labTmp, 'scripts', 'gerar-notices.mjs'),
+        'export const parseJsonEstrito = (t) => JSON.parse(t);\n');
+      writeFileSync(join(labTmp, 'src', 'real.js'), 'export {};\n');
+      for (const f of ['package.json', 'package-lock.json', 'index.html']) {
+        writeFileSync(join(labTmp, f), '{}\n');
+      }
+      let linkCriado = true;
+      try {
+        symlinkSync(join(labTmp, 'src', 'real.js'), join(labTmp, 'src', 'link.js'));
+      } catch { linkCriado = false; }
+      if (linkCriado) {
+        const comLink = spawnSync(process.execPath,
+          [join(labTmp, 'scripts', 'verificar-canonico.mjs'), '--gerar-manifesto'],
+          { encoding: 'utf8' });
+        ok(comLink.status === 2 && /symlink/.test(comLink.stderr)
+          && /link\.js/.test(comLink.stderr),
+          'symlink nas raízes reprova nomeado no manifesto, sem sumir rc 0');
+      }
+    }
     const fonteValidate = readFileSync(resolve(aqui, 'validate.mjs'), 'utf8');
     ok(!fonteValidate.includes('JSON.parse(')
       && fonteValidate.includes('parseJsonEstrito'),
@@ -279,6 +357,51 @@ ok(c.vigente > 0 && real.entradas.length === arquivos.filter(ehVivo).length,
     const rOrfa = rodar(orfa, ['--walk', '1']);
     ok(rOrfa.status === 2 && /órfã/.test(rOrfa.stderr),
       'aresta órfã reprova nomeada (não some do walks em silêncio)');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// Provas vigentes contra dado real liam o arquivo com JSON.parse cru:
+// release/sha256 (runtime.json) e approved/status (grafo/slice)
+// duplicados lavavam o manifesto/dado com a última chave vencendo,
+// furando o parser estrito que o runtime já usa.
+{
+  const { readFileSync } = await import('node:fs');
+  for (const arquivo of ['prova-urban-slice-release.mjs',
+    'prova-npc-grafo-real.mjs', 'prova-spawns-npc-reais.mjs',
+    'prova-costura-real.mjs']) {
+    const fonte = readFileSync(resolve(aqui, arquivo), 'utf8');
+    // costura delega ao loader (text() + estrito no pedestrianSource);
+    // as demais parseiam direto. Nenhuma lê o dado com JSON.parse cru.
+    ok(!fonte.includes('JSON.parse(')
+      && (fonte.includes('parseJsonEstrito') || fonte.includes('text:async')),
+      arquivo + ' lê o dado real pelo parser estrito SSOT, sem JSON.parse cru');
+  }
+}
+
+// live-coast (teste real da costa) lia global/setores/superfícies com
+// JSON.parse cru — "approved" duplicado lavava a candidata e o erro
+// saía opaco rio abaixo — e ignorava argumento quebrado: typo de
+// --antes rodava o nado atual fingindo a comparação com o antigo.
+{
+  const { spawnSync } = await import('node:child_process');
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'boas-live-coast-'));
+  try {
+    mkdirSync(join(tmp, 'data/coast/setores'), { recursive: true });
+    writeFileSync(join(tmp, 'data/coast/setores/global.json'),
+      '{"approved":true,"approved":false,"setores":[]}');
+    writeFileSync(join(tmp, 'data/official_surfaces.json'), '{"meshes":[]}');
+    const rodar = (...args) => spawnSync(process.execPath,
+      [resolve(aqui, 'live-coast.mjs'), ...args], { encoding: 'utf8' });
+    const dup = rodar(tmp);
+    ok(dup.status !== 0 && /duplicada/.test(dup.stderr + dup.stdout),
+      'live-coast reprova approved duplicado na leitura estrita');
+    ok(rodar(tmp, '--ante').status === 2,
+      'live-coast com typo de --antes sai rc 2 nomeando o uso');
+    ok(rodar(tmp, '--antes', 'extra').status === 2,
+      'live-coast com argumento extra sai rc 2 nomeando o uso');
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

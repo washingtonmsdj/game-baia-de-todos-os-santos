@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { carregarJsonDeclarado, createWaterRuntime } from '../src/agua-nado-barco-runtime.js';
 import { configureGroundSurface, configureWaterQuery } from '../src/terrain.js';
-import { estadoCeu } from '../src/ceu-core.mjs';
+import { estadoCeu, HORA_VITRINE_DOURADA } from '../src/ceu-core.mjs';
 import {
-  createWaterMesh, computeShoreDistances, SHORE_DIST_CAP_M,
+  createWaterMesh, computeShoreDistances, SHORE_DIST_CAP_M, SHORE_SEGMENTS_MAX,
   DEFAULT_OCEAN_BOUNDS, WATER_LEVEL,
   setWake, setHaloFoamYield, setCoastField,
-  setCorrentesVisuais, setWaterPalette, sampleWaterNormal,
+  setCorrentesVisuais, setWaterPalette, setWaterSkyGradient, sampleWaterNormal,
+  setQualidadeEfeitosAgua,
 } from '../src/water.js';
 
 let n = 0;
@@ -67,9 +68,13 @@ await ok('C4 sem fetch cru/catch mudo, snapshot dados', async () => {
 });
 await ok('C5 guarda fail-closed + blur + dispose remove listeners', async () => {
   assert.ok(fonte.includes('podeInteragirFn?podeInteragirFn()===true:false'), 'fail-closed sem injeção');
-  assert.ok(fonte.includes("addEventListener('blur',aoBlur)"), 'blur limpa keys');
+  assert.ok(fonte.includes("ligarOuvinte(globalThis,'blur',aoBlur)"), 'blur limpa keys');
+  assert.ok(fonte.includes("ligarOuvinte(documentoOuvinte,'visibilitychange',aoBlur)"),
+    'visibilitychange limpa keys');
   for (const ev of ['keydown', 'keyup', 'blur'])
-    assert.ok(fonte.includes(`removeEventListener('${ev}'`), `dispose remove ${ev}`);
+    assert.ok(fonte.includes(`desligarOuvinte(globalThis,'${ev}'`), `dispose remove ${ev}`);
+  assert.ok(fonte.includes("desligarOuvinte(documentoOuvinte,'visibilitychange'"),
+    'dispose remove visibilitychange');
   assert.ok(fonte.includes('cancelAnimationFrame(adaptiveRafId)'), 'dispose cancela rAF');
   assert.ok(fonte.includes('definirPodeInteragir,dispose'), 'expostos no retorno');
 });
@@ -129,7 +134,26 @@ await ok('segmento de margem absurdo/não-lista cai no fallback declarado', asyn
      { ax: -1e308, az: 0, bx: 1e308, bz: 0 }],
     SHORE_DIST_CAP_M, bounds);
   assert.equal(valido.segmentCount, 1);
+  assert.equal(valido.truncado, false);
   assert.ok(valido.distances[0] < 1e-6 && valido.distances[1] < 1e-6);
+  // Lista esparsa com length absurdo travava o boot >20 s
+  // fotografando buraco: leitura para no teto, truncamento
+  // declarado e o válido dentro do teto mede exato.
+  const esparsa = new Array(50_000_000);
+  esparsa[0] = { ax: -5, az: -5, bx: -5, bz: 5 };
+  const truncada = computeShoreDistances(pos, esparsa,
+    SHORE_DIST_CAP_M, bounds);
+  assert.equal(truncada.segmentCount, 1);
+  assert.equal(truncada.truncado, true);
+  assert.deepEqual([...truncada.distances], [5, 15]);
+  // No teto exato não trunca e o último válido entra.
+  const noTeto = new Array(SHORE_SEGMENTS_MAX);
+  noTeto[SHORE_SEGMENTS_MAX - 1] = { ax: -5, az: -5, bx: -5, bz: 5 };
+  const cheia = computeShoreDistances(pos, noTeto,
+    SHORE_DIST_CAP_M, bounds);
+  assert.equal(cheia.segmentCount, 1);
+  assert.equal(cheia.truncado, false);
+  assert.deepEqual([...cheia.distances], [5, 15]);
   const m = createWaterMesh({ shoreSegments: [{ ax: -400, az: -400, bx: -400, bz: 400 }] });
   assert.equal(m.userData.shoreSource, 'segmentos-do-dado');
   assert.equal(m.material.uniforms.uShoreFromData.value, 1);
@@ -425,6 +449,20 @@ await ok('setters multi-campo da água: inválido não mexe em nada', async () =
     { fresnelCap: 0.2, reflectTint: [0.5, 0.6, 0.7] }), true);
   assert.equal(u.uFresnelCap.value, 0.2);
   assert.deepEqual(mesh.userData.reflectTint, [0.5, 0.6, 0.7]);
+  // Uniforme irmão envenenado (escrita direta NaN/'false') não
+  // barra o setter parcial são p/ sempre: vigente fora do
+  // domínio cura p/ o nascimento declarado e é regravado
+  // (mesma régua do setQualidadeEfeitosAgua).
+  u.uMareFator.value = NaN; u.uChuva.value = 'false';
+  assert.equal(setCorrentesVisuais(mesh, { chuva: 0.5 }), true);
+  assert.deepEqual([u.uMareFator.value, u.uNivelMareM.value, u.uChuva.value],
+    [1, 0.1, 0.5]);
+  assert.equal(mesh.userData.correntesVisuais.mareFator, 1);
+  u.uFresnelCap.value = NaN; u.uReflectTint.value.set(NaN, 0.6, 9);
+  assert.equal(setWaterPalette(mesh, { fresnelCap: 0.5 }), true);
+  assert.equal(u.uFresnelCap.value, 0.5);
+  assert.deepEqual(u.uReflectTint.value.toArray(), [1, 0.6, 1]);
+  assert.deepEqual(mesh.userData.reflectTint, [1, 0.6, 1]);
 });
 
 await ok('opcoes null da agua caem no padrao declarado, sem lancar', async () => {
@@ -495,6 +533,292 @@ await ok('spawn do barco: fronteira fail-closed sem validar rumo trocado', async
   const rtValido = await tentar({ x: 0, z: 0, heading: 0.5 }, () => ({ ok: true }));
   assert.equal(rtValido.boatSpawn.heading, 0.5);
   rtValido.dispose();
+});
+
+await ok('P0+P1 2026-12-18: corSol ao vivo + paleta entardecer', async () => {
+  const mesh = createWaterMesh();
+  const u = mesh.material.uniforms;
+  // P1 defaults aprovados (candidatos approved=false).
+  assert.equal(u.uDeepColor.value.getHex(), 0x042f42);
+  assert.equal(u.uShallowColor.value.getHex(), 0x0e6e7e);
+  assert.equal(u.uFresnelCap.value, 0.92);
+  // P0: nasce com o corSol do padrao jogavel 16h30, nao #fff2cf fixo.
+  assert.equal(u.uSunColor.value.getHex(), estadoCeu({ clima: 'dia' }).corSol);
+  // Vitrine dourada: mesma chave troca gradiente E sol (laranja).
+  const vitrine = estadoCeu({ clima: 'dia', hora: HORA_VITRINE_DOURADA });
+  assert.equal(setWaterSkyGradient(mesh, vitrine), true);
+  assert.equal(u.uSunColor.value.getHex(), vitrine.corSol);
+  assert.equal(mesh.userData.ceuGradiente.corSol, vitrine.corSol);
+  // Manual antiga sem corSol mantem o sol vigente.
+  assert.equal(setWaterSkyGradient(mesh,
+    { corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 }), true);
+  assert.equal(u.uSunColor.value.getHex(), vitrine.corSol);
+  // corSol presente invalida nao mexe em nada.
+  assert.equal(setWaterSkyGradient(mesh,
+    { corZenite: 0x444444, corHorizonte: 0x555555, corFogQuente: 0x666666,
+      corSol: 'laranja' }), false);
+  assert.equal(u.uSkyZenith.value.getHex(), 0x111111);
+  // Shader: F0 .03, bodyProxy raso contido, espuma tingida uSkyWarm.
+  const frag = mesh.material.fragmentShader;
+  assert.ok(frag.includes('0.03 + 0.97 * pow(1.0 - ndv, 5.0)'));
+  assert.ok(frag.includes('.05 + N.y * .22'));
+  assert.ok(frag.includes('mix(vec3(.84, .93, .95), uSkyWarm, .38)'));
+  mesh.geometry.dispose(); mesh.material.dispose();
+});
+
+await ok('fronteira da agua fotografada: hostil/mutante nao diverge', async () => {
+  // Sonda: getter hostil derrubava criacao/setters com boom e
+  // mutante validava um dado e usava outro — bounds validados
+  // saos geravam geometria NaN, wake publicava posicao nao
+  // validada e ativo mutante abria o gate declarando inativo.
+  const hostil = (obj, campo) => Object.defineProperty(obj, campo,
+    { enumerable: true, get() { throw new Error(`boom-${campo}`); } });
+  // Criacao: campo ilegivel vale ausente, sao ao lado preservado;
+  // bounds mutante lido 1x, geometria finita no retangulo validado.
+  const mHostil = createWaterMesh(hostil({ waterLevel: 0.5 }, 'oceanBounds'));
+  assert.deepEqual(mHostil.userData.oceanBounds, { ...DEFAULT_OCEAN_BOUNDS });
+  assert.equal(mHostil.userData.waterLevel, 0.5);
+  let leiturasBounds = 0;
+  const valoresBounds = [-100, -100, 1e308];
+  const boundsMutante = {
+    get minX() {
+      return valoresBounds[Math.min(leiturasBounds++, valoresBounds.length - 1)];
+    },
+    maxX: 100, minZ: -100, maxZ: 100,
+  };
+  const mMutante = createWaterMesh({ oceanBounds: boundsMutante });
+  assert.equal(leiturasBounds, 1);
+  assert.deepEqual(mMutante.userData.oceanBounds,
+    { minX: -100, maxX: 100, minZ: -100, maxZ: 100 });
+  assert.equal(mMutante.userData.boundsDoDado, true);
+  const posMutante = mMutante.geometry.attributes.position;
+  for (let i = 0; i < posMutante.count; i++)
+    assert.ok([posMutante.getX(i), posMutante.getY(i), posMutante.getZ(i)]
+      .every(Number.isFinite));
+  // Margem: segmento/vertice hostis nao derrubam os saos.
+  const margem = computeShoreDistances(
+    [0, 0, 0, undefined, 0, 0],
+    [hostil({ az: 0, bx: 10, bz: 0 }, 'ax'),
+      { ax: 0, az: 0, bx: 10, bz: 0 }]);
+  assert.equal(margem.segmentCount, 1);
+  assert.equal(margem.distances[0], 0);
+  assert.equal(margem.distances[1], SHORE_DIST_CAP_M);
+  const posHostil = { length: 6, 1: 0, 2: 0, 3: 5, 4: 0, 5: 0 };
+  hostil(posHostil, '0');
+  const margemHostil = computeShoreDistances(posHostil,
+    [{ ax: 0, az: 0, bx: 10, bz: 0 }]);
+  assert.equal(margemHostil.distances[0], SHORE_DIST_CAP_M);
+  assert.equal(margemHostil.distances[1], 0);
+  // Setters: campo ilegivel vale ausente, sao ao lado aplica;
+  // tint mutante lido 1x publica o validado.
+  const mesh = createWaterMesh({});
+  const u = mesh.material.uniforms;
+  assert.equal(setWaterPalette(mesh,
+    hostil({ reflectTint: [0.5, 0.6, 0.7] }, 'fresnelCap')), true);
+  assert.deepEqual(mesh.userData.reflectTint, [0.5, 0.6, 0.7]);
+  let leiturasTint = 0;
+  const tintMutante = [0, 0.5, 0.5];
+  Object.defineProperty(tintMutante, '0',
+    { get() { return leiturasTint++ ? 99 : 0.5; } });
+  assert.equal(setWaterPalette(mesh, { reflectTint: tintMutante }), true);
+  assert.equal(leiturasTint, 1);
+  assert.deepEqual(u.uReflectTint.value.toArray(), [0.5, 0.5, 0.5]);
+  assert.deepEqual(mesh.userData.reflectTint, [0.5, 0.5, 0.5]);
+  assert.equal(setCorrentesVisuais(mesh,
+    hostil({ chuva: 0.5 }, 'mareFator')), true);
+  assert.equal(u.uChuva.value, 0.5);
+  assert.equal(mesh.userData.correntesVisuais.chuva, 0.5);
+  // Ceu: schema/clima/corSol hostis nao derrubam nem divergem;
+  // gradiente sao aplica e o sol vigente fica.
+  const solAntes = u.uSunColor.value.getHex();
+  assert.equal(setWaterSkyGradient(mesh, hostil(
+    { corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 },
+    'schema')), true);
+  assert.equal(mesh.userData.ceuGradiente.fonte, 'manual');
+  assert.equal(setWaterSkyGradient(mesh, hostil(
+    { corZenite: 0x111111, corHorizonte: 0x222222, corFogQuente: 0x333333 },
+    'corSol')), true);
+  assert.equal(u.uSunColor.value.getHex(), solAntes);
+  // Wake: ativo/barco mutantes lidos 1x, uniforme e snapshot
+  // concordam; barco hostil reprova sem mexer.
+  let leiturasAtivo = 0; let leiturasX = 0;
+  const barcoMutante = {
+    get x() { return leiturasX++ ? 9999 : 10; },
+    z: 0, heading: 0, velocidade: 1, intensidade: 1, alcanceM: 10,
+  };
+  const snapshotMutante = {
+    get ativo() { return leiturasAtivo++ ? false : true; },
+    barco: barcoMutante, centro: { x: 0, z: 0, raioM: 1 },
+    historico: [], splash: null,
+  };
+  assert.equal(setWake(mesh, snapshotMutante), true);
+  assert.equal(leiturasAtivo, 1);
+  assert.equal(leiturasX, 1);
+  assert.equal(u.uWakeBarco.value.x, 10);
+  assert.equal(u.uWakeParams.value.w, 1);
+  assert.equal(mesh.userData.wake.ativo, true);
+  assert.equal(setWake(mesh, hostil({ centro: { x: 0, z: 0, raioM: 1 } },
+    'barco')), false);
+  assert.equal(u.uWakeBarco.value.x, 10);
+  // Mesh ilegivel/congelada: false sem tocar uniforme nem snapshot.
+  assert.equal(setCorrentesVisuais(hostil({ userData: {} }, 'material'),
+    { chuva: 0.9 }), false);
+  const meshCongelada = createWaterMesh({});
+  Object.freeze(meshCongelada.userData);
+  assert.equal(setCorrentesVisuais(meshCongelada, { chuva: 0.9 }), false);
+  assert.equal(meshCongelada.material.uniforms.uChuva.value, 0);
+  // Normal: alvo hostil/que lanca vale ausente.
+  assert.ok(sampleWaterNormal(0, 0, 0, hostil({}, 'set')).y > 0);
+  assert.ok(sampleWaterNormal(0, 0, 0,
+    { set() { throw new Error('boom-set'); } }).y > 0);
+});
+
+await ok('teclado da água segue a fronteira do jogador/veículo', async () => {
+  // Sonda: o handler lia o evento cru — Ctrl+F embarcava, Ctrl+R
+  // saía do barco, F em campo editável alternava embarque e getter
+  // hostil em code derrubava keydown/keyup. Mesma régua SSOT
+  // (dialogoFoco): modificador/campo/botão retêm, flag coagida não
+  // bloqueia, ilegível degrada sem lançar e soltura ilegível ou
+  // troca de aba limpa a tecla presa.
+  const ouvintes = {};
+  const addOriginal = globalThis.addEventListener;
+  const removeOriginal = globalThis.removeEventListener;
+  globalThis.addEventListener = (tipo, fn) => { ouvintes[tipo] = fn; };
+  globalThis.removeEventListener = () => {};
+  try {
+    configureGroundSurface({ sample: () => -5, source: 'teste' });
+    configureWaterQuery(() => true);
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x88aacc, 10, 500);
+    scene.background = new THREE.Color(0x88aacc);
+    const player = { feet: [0, -1, 0], velocityY: 0, mode: 'A PÉ',
+      supported: () => true,
+      physics: { body: {
+        setTranslation: () => {}, setNextKinematicTranslation: () => {},
+        nextTranslation: () => ({ x: 0, y: -1, z: 0 }),
+        translation: () => ({ x: 0, y: -1, z: 0 }),
+      } } };
+    const rt = await createWaterRuntime(scene, { player, world: {},
+      camera: new THREE.PerspectiveCamera(),
+      boatSpawn: { x: 0, z: 0, heading: 0 },
+      boatCollision: { hullClear: () => ({ ok: true }),
+        pointBlocked: () => false,
+        resolveBoat: (prev, next) => ({ state: next }) },
+      fetchSinal: async () => ({ ok: false, status: 404,
+        json: async () => ({}) }),
+      podeInteragir: () => true });
+    const baixo = ouvintes.keydown, cima = ouvintes.keyup;
+    assert.equal(typeof baixo, 'function');
+    assert.equal(typeof cima, 'function');
+    const corpo = { tagName: 'BODY' };
+    // Atalho do navegador não é comando; campo editável retém.
+    baixo({ code: 'KeyF', ctrlKey: true, repeat: false, target: corpo });
+    baixo({ code: 'KeyF', altKey: true, repeat: false, target: corpo });
+    baixo({ code: 'KeyF', repeat: false, target: { tagName: 'INPUT' } });
+    baixo({ code: 'KeyF', repeat: false,
+      target: { tagName: 'DIV', isContentEditable: true } });
+    assert.equal(rt.aboard, false, 'Ctrl/Alt+F e F em campo não embarcam');
+    // Flag coagida não bloqueia a tecla sã: embarca.
+    baixo({ code: 'KeyF', ctrlKey: 'false', repeat: 'false', target: corpo });
+    assert.equal(rt.aboard, true, "ctrlKey/repeat 'false' não bloqueiam o F");
+    // Ctrl+R não sai do barco; repeat de verdade não desembarca.
+    baixo({ code: 'KeyR', ctrlKey: true, target: corpo });
+    baixo({ code: 'KeyF', repeat: true, target: corpo });
+    assert.equal(rt.aboard, true, 'Ctrl+R e F repetido não alternam');
+    // Hostil não lança nem inventa comando.
+    const hostil = (campo) => Object.defineProperty(
+      { code: 'KeyF', repeat: false, target: corpo }, campo,
+      { get() { throw new Error('boom ' + campo); } });
+    for (const campo of ['code', 'ctrlKey', 'target', 'repeat'])
+      baixo(hostil(campo));
+    cima(hostil('code'));
+    assert.equal(rt.aboard, true, 'getter hostil degrada sem alternar');
+    // Ctrl+W não acelera; W são acelera e a soltura ilegível limpa
+    // (velocidade passa a cair em vez de seguir subindo).
+    baixo({ code: 'KeyW', ctrlKey: true, target: corpo });
+    assert.equal(rt.update(1 / 60).boat.speed, 0, 'Ctrl+W não acelera');
+    baixo({ code: 'KeyW', target: corpo });
+    const acelerando = rt.update(1 / 60).boat.speed;
+    assert.ok(acelerando > 0, 'W são acelera');
+    cima(hostil('code'));
+    assert.ok(rt.update(1 / 60).boat.speed < acelerando,
+      'keyup ilegível limpa o W preso');
+    rt.dispose();
+  } finally {
+    globalThis.addEventListener = addOriginal;
+    globalThis.removeEventListener = removeOriginal;
+  }
+});
+
+await ok('qualidade efeitos Reddit 1/3/4 escala por tier sem divergir', async () => {
+  const mesh = createWaterMesh({ waterLevel: 0.35 });
+  const u = mesh.material.uniforms;
+  assert.equal(u.uEspumaBandas.value, 1);
+  assert.equal(setQualidadeEfeitosAgua(mesh,
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1 }), true);
+  assert.equal(u.uEspumaBandas.value, 0.4);
+  assert.equal(u.uSssCrista.value, 0.6);
+  assert.deepEqual(mesh.userData.qualidadeEfeitos,
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, approved: false });
+  // Fora do domínio reprova tudo, uniforme e snapshot intactos.
+  assert.equal(setQualidadeEfeitosAgua(mesh, { sssCrista: 2 }), false);
+  assert.equal(u.uSssCrista.value, 0.6);
+  assert.equal(mesh.userData.qualidadeEfeitos.sssCrista, 0.6);
+  // Parcial são mantém o vigente são dos campos ausentes.
+  assert.equal(setQualidadeEfeitosAgua(mesh, { espumaBandas: 0.7 }), true);
+  assert.deepEqual(mesh.userData.qualidadeEfeitos,
+    { espumaBandas: 0.7, sssCrista: 0.6, dither: 1, approved: false });
+  // Vigente envenenado por escrita direta (NaN/'false') não barra
+  // o parcial são p/ sempre: cura p/ o nascimento cheio (1) e o
+  // campo são ao lado aplica, snapshot são de novo.
+  u.uSssCrista.value = NaN;
+  u.uDitherForca.value = 'false';
+  assert.equal(setQualidadeEfeitosAgua(mesh, { espumaBandas: 0.4 }), true);
+  assert.equal(u.uEspumaBandas.value, 0.4);
+  assert.equal(u.uSssCrista.value, 1);
+  assert.equal(u.uDitherForca.value, 1);
+  assert.deepEqual(mesh.userData.qualidadeEfeitos,
+    { espumaBandas: 0.4, sssCrista: 1, dither: 1, approved: false });
+  // Shader carrega os três efeitos (bandas, SSS, dither).
+  for (const trecho of ['bandaLavagem', 'mascaraCrista', 'uDitherForca / 255.0']) {
+    assert.ok(mesh.material.fragmentShader.includes(trecho), trecho);
+  }
+  // Snapshot não vaza por referência (mesma régua do retorno do
+  // aplicarTierCeu): mutar o objeto publicado não declara força
+  // fora da tabela nem promove a candidata com uniforme media.
+  assert.ok(Object.isFrozen(mesh.userData.qualidadeEfeitos));
+  assert.throws(() => { mesh.userData.qualidadeEfeitos.espumaBandas = 99; },
+    TypeError);
+  assert.throws(() => { mesh.userData.qualidadeEfeitos.approved = true; },
+    TypeError);
+  assert.deepEqual(mesh.userData.qualidadeEfeitos,
+    { espumaBandas: 0.4, sssCrista: 1, dither: 1, approved: false });
+  // Getter do runtime devolve fotografia: mutar o retorno não
+  // toca o snapshot interno nem o uniforme do tier aplicado.
+  globalThis.addEventListener ??= () => {};
+  globalThis.removeEventListener ??= () => {};
+  configureGroundSurface({ sample: () => -5, source: 'teste' });
+  configureWaterQuery(() => true);
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x88aacc, 10, 500);
+  scene.background = new THREE.Color(0x88aacc);
+  const rt = await createWaterRuntime(scene, { player: null, world: {},
+    camera: new THREE.PerspectiveCamera(),
+    boatSpawn: { x: 0, z: 0, heading: 0 },
+    boatCollision: { hullClear: () => ({ ok: true }),
+      pointBlocked: () => false,
+      resolveBoat: (prev, next) => ({ state: next }) },
+    fetchSinal: async () => ({ ok: false, status: 404,
+      json: async () => ({}) }) });
+  assert.equal(rt.definirQualidadeEfeitos(
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1 }), true);
+  const publicado = rt.qualidadeEfeitos;
+  publicado.espumaBandas = 99;
+  publicado.approved = true;
+  assert.deepEqual(rt.qualidadeEfeitos,
+    { espumaBandas: 0.4, sssCrista: 0.6, dither: 1, approved: false });
+  assert.equal(rt.mesh.material.uniforms.uEspumaBandas.value, 0.4);
+  rt.dispose();
 });
 
 console.log(`${n} testes C4/C5 OK`);

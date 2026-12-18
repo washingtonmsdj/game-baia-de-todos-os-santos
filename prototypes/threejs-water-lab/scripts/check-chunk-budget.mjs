@@ -27,7 +27,23 @@ const LAB = join(dirname(fileURLToPath(import.meta.url)), '..');
 export function medirChunks(distDir = join(LAB, 'dist')) {
   const assets = join(distDir, 'assets');
   if (!existsSync(assets)) return null;
-  const arquivos = readdirSync(assets).filter((f) => f.endsWith('.js')).sort()
+  // Inventário recursivo e sem caixa: .JS maiúsculo e .js em subpasta
+  // de assets/ (chunkFileNames aninhado, cópia de public/assets) são
+  // servidos igual, mas o readdir raso + endsWith('.js') os deixava
+  // fora da soma — inicial subcontado aprovando até --exigir (sonda
+  // 18/12: 2×500 kB invisíveis). Diretório chamado *.js não é chunk:
+  // só arquivo regular entra (antes readFileSync lançava EISDIR cru).
+  const nomes = [];
+  const varrer = (dir, prefixo) => {
+    for (const entrada of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefixo ? `${prefixo}/${entrada.name}` : entrada.name;
+      if (entrada.isDirectory()) varrer(join(dir, entrada.name), rel);
+      else if (/\.js$/i.test(entrada.name)
+          && statSync(join(dir, entrada.name)).isFile()) nomes.push(rel);
+    }
+  };
+  varrer(assets, '');
+  const arquivos = nomes.sort()
     .map((nome) => {
       const conteudo = readFileSync(join(assets, nome));
       return { nome, bytes: conteudo.length, gzipBytes: gzipSync(conteudo, { level: 9 }).length };
@@ -63,12 +79,16 @@ export function medirChunks(distDir = join(LAB, 'dist')) {
         const visitar = (chave) => {
           if (!completo || vistos.has(chave)) return;
           const no = manifest[chave];
-          // file tem de ser exatamente assets/<arquivo medido>: casar
+          // file tem de ser exatamente assets/<caminho medido>: casar
           // só pelo basename contava arquivo homônimo de outra pasta
-          // e arquivo ausente virava 0 em silêncio.
+          // e arquivo ausente virava 0 em silêncio. Subpasta vale (o
+          // inventário é recursivo); segmento ./../vazio ou barra
+          // invertida não é caminho que o Vite grava — incompleto.
           const nome = typeof no?.file === 'string' && no.file.startsWith('assets/')
             ? no.file.slice('assets/'.length) : null;
-          const arquivo = nome && !nome.includes('/') ? porNome.get(nome) : undefined;
+          const arquivo = nome && !nome.includes('\\')
+            && nome.split('/').every((s) => s && s !== '.' && s !== '..')
+            ? porNome.get(nome) : undefined;
           if (!arquivo || (no.imports !== undefined
               && (!Array.isArray(no.imports)
                 || no.imports.some((imp) => typeof imp !== 'string')))) {
@@ -90,15 +110,21 @@ export function medirChunks(distDir = join(LAB, 'dist')) {
     } catch { metodo = 'soma-dist-assets-manifest-incompleto'; }
   }
   if (!inicial) inicial = arquivos;
-  const rapier = arquivos.find((a) => /rapier/i.test(a.nome)) ?? null;
-  const inicialSemRapier = inicial.filter((a) => a !== rapier);
+  // Rapier pode vir partido em mais de um chunk: pegar só o primeiro
+  // /rapier/i media o teto do Rapier pelo pedaço menor e o resto
+  // escapava dos dois tetos na conta declarada (sonda 18/12:
+  // rapier-a 1 kB + rapier-b 500 kB reportava rapierGzip do a).
+  // Todos os chunks rapier somam no teto próprio e saem do inicial.
+  const rapier = arquivos.filter((a) => /rapier/i.test(a.nome));
+  const inicialSemRapier = inicial.filter((a) => !rapier.includes(a));
   return {
     metodo,
     arquivos,
     inicialGzipBytes: inicialSemRapier.reduce((s, a) => s + a.gzipBytes, 0),
     inicialBytes: inicialSemRapier.reduce((s, a) => s + a.bytes, 0),
-    rapierGzipBytes: rapier?.gzipBytes ?? null,
-    rapierChunk: rapier?.nome ?? null,
+    rapierGzipBytes: rapier.length
+      ? rapier.reduce((s, a) => s + a.gzipBytes, 0) : null,
+    rapierChunk: rapier.length ? rapier.map((a) => a.nome).join('+') : null,
   };
 }
 

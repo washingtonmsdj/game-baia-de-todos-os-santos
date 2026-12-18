@@ -247,7 +247,7 @@ deve ser sinalizado como aposta, não como caminho fechado; investimento em
 Quando `map.osm`, `terrain.tif` e o `.blend` estiverem disponíveis localmente, preferir:
 
 ```bash
-python tools/world/run_structural_pipeline.py \
+python -P tools/world/run_structural_pipeline.py \
   --osm CAMINHO/map.osm \
   --dem CAMINHO/terrain.tif \
   --hints docs/reports/blender/georef_hints.json \
@@ -274,7 +274,7 @@ Se a seleção automática incluir objetos indevidos, repetir com `--include-reg
 Então estimar a relação vertical:
 
 ```bash
-python tools/terrain/fit_dem_blender_vertical.py \
+python -P tools/terrain/fit_dem_blender_vertical.py \
   --samples docs/reports/blender/terrain_samples.json \
   --fit artifacts/structural-pipeline/mvp-centro-lacerda/georef_fit.json \
   --dem CAMINHO/terrain.tif \
@@ -288,7 +288,7 @@ Revisar escala, offset e maiores resíduos. Nunca aplicar escala/offset Z global
 Depois de importar `SOURCE_GEOREF | STRUCTURAL_REFERENCE`, gerar novamente `structural_scene_audit_before.json` com a versão atual de `tools/blender/audit_structural_scene.py` e executar:
 
 ```bash
-python tools/world/compare_scene_reference_alignment.py \
+python -P tools/world/compare_scene_reference_alignment.py \
   --scene-audit docs/reports/blender/structural_scene_audit_before.json \
   --reference artifacts/structural-pipeline/mvp-centro-lacerda/structural_reference.json \
   --output docs/reports/blender/scene_reference_alignment.json
@@ -303,9 +303,9 @@ A coleção `SOURCE_GEOREF | STRUCTURAL_REFERENCE` é somente referência. Nunca
 Referências visuais são secundárias nesta fase. Quando forem necessárias:
 
 ```bash
-python tools/references/validate_registry.py --root .
-python tools/references/reference_gaps.py --area mvp-centro-lacerda
-python tools/references/build_gallery.py --area mvp-centro-lacerda --media-root world-reference
+python -P tools/references/validate_registry.py --root .
+python -P tools/references/reference_gaps.py --area mvp-centro-lacerda
+python -P tools/references/build_gallery.py --area mvp-centro-lacerda --media-root world-reference
 ```
 
 Use apenas referências catalogadas no `media-manifest.json` da área (ex.:
@@ -349,9 +349,9 @@ quando os dois forem tocados:
 
 ```bash
 # Pipeline/documentação (raiz do repositório)
-python -m compileall -q tools tests
-python -m unittest discover -s tests -p "test_*.py" -v
-python tools/references/validate_registry.py --root .
+python -P -m compileall -q tools tests
+python -P -m unittest discover -s tests -p "test_*.py" -v
+python -P tools/references/validate_registry.py --root .
 
 # Runtime Three.js/Rapier/Vite
 cd prototypes/threejs-water-lab

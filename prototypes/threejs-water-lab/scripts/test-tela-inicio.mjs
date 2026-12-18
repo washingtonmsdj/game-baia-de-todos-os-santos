@@ -6,7 +6,7 @@ import { createStartScreen, decidirAutostart, estadoMenu, dicaPara, DICAS_MENU, 
   lerRecordeMenu, lerCameraSalvaMenu, formatarTempoMs, resumoMissaoMenu, RECORDE_KEY_MENU,
   estimarRestanteBoot,
   salvarCameraModoMenu, decidirAnunciosBoot, storageDaSessao, lerResumoMenu,
-  RESUMO_KEY_MENU, OPCOES_CAMERA_MENU } from '../src/telaInicio.js';
+  RESUMO_KEY_MENU, OPCOES_CAMERA_MENU, MARCOS_ANUNCIO_BOOT } from '../src/telaInicio.js';
 import { gravarRecorde } from '../src/objetivoTutorial.js';
 import { CAMERA_KEY, MODOS } from '../src/cameraVocabulario.js';
 import { SETTINGS_KEY, defaultSettings, loadSettings } from '../src/pauseMenu.js';
@@ -33,6 +33,28 @@ t('autostart: parametro, menu=0, webdriver, menu forcado, padrao', () => {
   assert.deepEqual(decidirAutostart(null), { autostart: false, motivo: 'menu' });
 });
 
+t('funcoes puras do menu: getter hostil vale o padrao do campo, sao ao lado vale', () => {
+  const hostil = (chave, resto = {}) => Object.defineProperty({ ...resto }, chave,
+    { get() { throw new Error('boom'); } });
+  assert.deepEqual(decidirAutostart(hostil('search', { webdriver: true })),
+    { autostart: true, motivo: 'automacao-webdriver' });
+  assert.deepEqual(decidirAutostart(hostil('webdriver', { search: '?autostart=1' })),
+    { autostart: true, motivo: 'parametro-autostart' });
+  assert.equal(estimarRestanteBoot(hostil('progresso', { decorridoMs: 10000 })).motivo, 'cedo');
+  assert.deepEqual(decidirAnunciosBoot(hostil('estado', { progresso: 0.8 })), []);
+  const cartao = resumoMissaoMenu(hostil('recorde', { missaoCompleta: true }));
+  assert.equal(cartao.missaoCompleta, true);
+  assert.equal(cartao.continuar, false);
+  // Aninhados: recorde/camera com getter hostil degradam sem lancar;
+  // mutante de pontos e lido 1x e publica o valor validado.
+  assert.equal(resumoMissaoMenu({ recorde: hostil('pontos', { completa: true }) }).continuar, false);
+  assert.equal(resumoMissaoMenu({ camera: hostil('modo') }).cameraTexto, null);
+  let leituras = 0;
+  const mutante = { get pontos() { return ++leituras === 1 ? 100 : 999999; } };
+  assert.match(resumoMissaoMenu({ recorde: mutante }).recordeTexto, /100 pts/);
+  assert.equal(leituras, 1);
+});
+
 t('estadoMenu: carregando, aguardando, pronto, erro, autostart', () => {
   assert.equal(estadoMenu('carregando', false, false), 'menu-carregando');
   assert.equal(estadoMenu('carregando', true, false), 'aguardando');
@@ -49,6 +71,12 @@ t('dicas rotacionam e markup tem titulo/tagline/botoes', () => {
   assert.equal(dicaPara(0), DICAS_MENU[0]);
   assert.equal(dicaPara(7), DICAS_MENU[1]);
   assert.equal(dicaPara(7 * DICAS_MENU.length), DICAS_MENU[0]);
+  // Congeladas: mutar dica/marco/opcao mudava o menu em silencio.
+  assert.ok(Object.isFrozen(DICAS_MENU) && Object.isFrozen(MARCOS_ANUNCIO_BOOT)
+    && Object.isFrozen(OPCOES_CAMERA_MENU));
+  assert.throws(() => { MARCOS_ANUNCIO_BOOT[0] = 0.01; }, TypeError);
+  assert.deepEqual(decidirAnunciosBoot({ estado: 'menu-carregando', progresso: 0.02 }), [],
+    'marco de 25% intacto nao anuncia a 2%');
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   for (const trecho of ['Bay of', 'Todos têm um preço. Ninguém é santo.', 'data-menu-jogar', 'data-menu-controles', 'data-menu-opcoes', 'data-menu-opcoes-painel', 'data-menu-creditos', 'data-menu-creditos-painel', 'data-menu-creditos-conteudo', 'aria-label="Créditos e licenças"', 'data-menu-opcao-qualidade', 'data-menu-opcao-camera', 'data-menu-opcao-bobCorrida', 'data-menu-opcao-shakeColisao', 'role="progressbar"',
     'aria-label="Qualidade e opções"', 'aria-label="Como jogar"', 'tabindex="-1"', 'Esc fecha este painel', 'id="menu-titulo"', 'id="menu-tagline"', 'navegam entre as ações', 'data-menu-anuncio', 'aria-atomic="true"', 'role="alert"']) {
@@ -368,6 +396,22 @@ t('recorde real: parse, invalido vira null, tempo formatado', () => {
   assert.equal(lerRecordeMenu(ruim), null);
   assert.equal(lerRecordeMenu({ getItem: () => JSON.stringify({ pontos: 0 }) }), null);
   assert.equal(lerRecordeMenu(null), null);
+  // Chave duplicada no storage nao lava recorde/camera/resumo
+  // (parser estrito SSOT): a ultima copia nao vence em silencio.
+  const dup = (texto) => ({ getItem: () => texto });
+  assert.equal(lerRecordeMenu(dup('{"pontos":10,"pontos":9999,"duracaoMs":60000}')), null);
+  assert.equal(lerCameraSalvaMenu(dup(
+    '{"modo":"top-down","modo":"terceira-pessoa","alturaTopDown":100}')), null);
+  assert.equal(lerResumoMenu(dup(
+    '{"pontos":10,"pontos":9999,"duracaoMs":60000,"completa":true}')), null);
+  // Salvar camera sobre base duplicada nao preserva a altura lavada:
+  // base corrompida vale vazia e so o modo novo entra.
+  const memDup = new Map([[CAMERA_KEY,
+    '{"modo":"top-down","alturaTopDown":50,"alturaTopDown":400}']]);
+  const storageDup = { getItem: (k) => memDup.get(k) ?? null,
+    setItem: (k, v) => memDup.set(k, v) };
+  assert.equal(salvarCameraModoMenu(storageDup, 'terceira-pessoa'), true);
+  assert.deepEqual(JSON.parse(memDup.get(CAMERA_KEY)), { modo: 'terceira-pessoa' });
 });
 
 t('resumo missao: com recorde e Continuar honesto; sem recorde declara', () => {
@@ -462,6 +506,17 @@ t('assinar ausente/quebrado: fallback polling declarado, menu segue', () => {
   });
   assert.equal(menu2.snapshot().fonteProgresso, 'polling');
   assert.equal(menu2.snapshot().estado, 'menu-carregando');
+  // Getter hostil em assinar (nem chega a chamada): mesmo fallback,
+  // sem derrubar a criacao do menu.
+  const menu3 = createStartScreen(elementoFalso(), {
+    search: '', timer: false,
+    boot: {
+      snapshot: () => ({ status: 'carregando', etapa: 'manifest', progresso: 0.2 }),
+      get assinar() { throw new Error('getter hostil'); },
+    },
+  });
+  assert.equal(menu3.snapshot().fonteProgresso, 'polling');
+  assert.equal(menu3.snapshot().estado, 'menu-carregando');
 });
 
 
@@ -553,6 +608,26 @@ t('pontos do cartao so recalculados via ligarMissao, nunca do disco (C5)', () =>
   menu.ligarMissao(null);
   assert.equal(menu.snapshot().missao.missaoCompleta, null);
   assert.ok(!cartao().includes('pts'), 'null nao promete pontos');
+  // Getter hostil num campo vale o neutro dele, sem derrubar o
+  // ligarMissao nem apagar o campo são ao lado.
+  const hostil = (chave, resto = {}) => Object.defineProperty({ ...resto }, chave,
+    { enumerable: true, get() { throw new Error('boom'); } });
+  menu.ligarMissao(hostil('completa', { pontosSave: 165 }));
+  assert.equal(menu.snapshot().missao.missaoCompleta, null,
+    'completa ilegivel vale carregando/neutro');
+  assert.ok(cartao().includes('165 pts'), 'pontos sãos ao lado seguem valendo');
+  menu.ligarMissao(hostil('pontosSave', { completa: true }));
+  assert.equal(menu.snapshot().missao.missaoCompleta, true,
+    'completa sã ao lado segue valendo');
+  assert.ok(!cartao().includes('pts'), 'pontos ilegivel nao promete numero');
+  // Proxy revogado lanca ate no Array.isArray da fronteira: vale
+  // entrada vazia declarada, como null.
+  const revogado = Proxy.revocable({ completa: true, pontosSave: 165 }, {});
+  revogado.revoke();
+  menu.ligarMissao(revogado.proxy);
+  assert.equal(menu.snapshot().missao.missaoCompleta, null,
+    'entrada revogada vale neutro');
+  assert.ok(!cartao().includes('pts'), 'entrada revogada nao promete pontos');
 });
 
 t('eta honesto (rodada 4): faixa, cedo sem base, parado sem chute', () => {
@@ -593,7 +668,7 @@ t('opcoes rodada 5: qualidade/camera/bob-shake persistem e avisam', () => {
   assert.equal(salvas.qualidade, 'baixa');
   assert.equal(salvas.bobCorrida, false);
   assert.equal(salvas.shakeColisao, false);
-  assert.equal(salvas.leanStrafe, true);
+  assert.equal('leanStrafe' in salvas, false, 'campo do menu nao mexido nao congela o default');
   assert.equal(salvas.fov, 75);
   assert.equal(salvas.clima, 'crepusculo');
   const cam = JSON.parse(mem.get('bay-camera-v1'));
@@ -640,6 +715,11 @@ t('opcoes do menu nao congelam campo que so a pausa edita', () => {
   for (const chave of ['maxFps', 'sensibilidade', 'mudo', 'mostrarHud']) {
     assert.equal(chave in salvas, false, `disco sem ${chave} inventado pelo menu`);
   }
+  // Mesma regua dentro do menu: campo dele nao mexido tambem nao
+  // congela o default vigente no disco.
+  for (const chave of ['clima', 'fov', 'bobCorrida', 'leanStrafe', 'mira']) {
+    assert.equal(chave in salvas, false, `disco sem ${chave} nao mexido`);
+  }
   assert.equal(loadSettings(storage, defaultSettings({ maxFps: 60 })).maxFps, 60,
     'default do manifesto vale p/ campo ausente');
   // Campo da pausa ja salvo sobrevive a mexida no menu.
@@ -654,6 +734,56 @@ t('opcoes do menu nao congelam campo que so a pausa edita', () => {
 });
 
 
+
+t('opcao cuja escrita falhou entra na proxima que der certo', () => {
+  // Qualidade alterada com o storage cheio nao gravava; mexer no
+  // FOV depois gravava so o FOV e a flag voltava a prometer "fica
+  // salvo" com a qualidade so na sessao.
+  const mem = new Map();
+  let falhar = true;
+  const storage = { getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => { if (falhar) throw new Error('quota'); mem.set(k, v); },
+    removeItem: (k) => mem.delete(k) };
+  const el = elementoFalso();
+  const menu = createStartScreen(el, { search: '', timer: false, storage,
+    boot: { snapshot: () => ({ status: 'carregando', progresso: 0.1 }) } });
+  el.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'baixa' } });
+  assert.equal(mem.has(SETTINGS_KEY), false);
+  assert.equal(menu.snapshot().opcoes.persistidas, false);
+  falhar = false;
+  el.filhos.get('[data-menu-opcao-fov]').listeners.input({ target: { value: '80' } });
+  const salvas = JSON.parse(mem.get(SETTINGS_KEY));
+  assert.equal(salvas.qualidade, 'baixa', 'pendente gravou junto');
+  assert.equal(salvas.fov, 80);
+  assert.equal('clima' in salvas, false, 'nao mexido segue fora');
+  assert.equal(menu.snapshot().opcoes.persistidas, true);
+  // Change sem mudanca nao escreve nem congela default.
+  mem.delete(SETTINGS_KEY);
+  el.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'baixa' } });
+  assert.equal(mem.has(SETTINGS_KEY), false, 'sem mudanca, sem escrita');
+  menu.dispose();
+  // Voltar ao valor ja salvo nao reescreve (mesma regua da camera):
+  // qualidade baixa no disco, media falha por quota, voltar p/
+  // baixa reescrevia o identico, falhava de novo e a nota declarava
+  // a opcao nao salva com ela no disco.
+  const memVolta = new Map([[SETTINGS_KEY, JSON.stringify({ qualidade: 'baixa' })]]);
+  let escritasVolta = 0;
+  const storageVolta = { getItem: (k) => memVolta.get(k) ?? null,
+    setItem: () => { escritasVolta++; throw new Error('quota'); },
+    removeItem: (k) => memVolta.delete(k) };
+  const elVolta = elementoFalso();
+  const menuVolta = createStartScreen(elVolta, { search: '', timer: false,
+    storage: storageVolta,
+    boot: { snapshot: () => ({ status: 'carregando', progresso: 0.1 }) } });
+  elVolta.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'media' } });
+  assert.equal(menuVolta.snapshot().opcoes.persistidas, false,
+    'valor diferente com storage cheio segue declarando a falha');
+  elVolta.filhos.get('[data-menu-opcao-qualidade]').listeners.change({ target: { value: 'baixa' } });
+  assert.equal(menuVolta.snapshot().opcoes.persistidas, true,
+    'valor ja no disco vale salvo sem reescrever');
+  assert.equal(escritasVolta, 1, 'so a escrita divergente foi tentada');
+  menuVolta.dispose();
+});
 
 t('C1: camera salva em terceira/primeira pessoa sobrevive ao menu', () => {
   for (const modo of ['terceira-pessoa', 'primeira-pessoa']) {
@@ -808,6 +938,19 @@ t('pre-interativo + setas (rodada 7): fila adotada, painel nao fecha, seta naveg
   assert.ok(readFileSync(new URL('../index.html', import.meta.url), 'utf8')
     .includes('if(e.ctrlKey||e.metaKey||e.altKey)return;'),
   'shim pre-interativo tem a mesma guarda de modificadores');
+  // Trap de Tab ja no shim: o menu e aria-modal desde o markup, mas
+  // quem prendia o Tab era so o modulo — no periodo pre-interativo
+  // (segundos no PC fraco) o Tab escapava do ultimo controle p/ os
+  // botoes do HUD atras do overlay, e o Esc com foco no body nem
+  // chegava ao handler (ouvia so no div, keydown do body nao passa
+  // por ele). Mesma regua do modulo: documento + focaveis visiveis.
+  const indexShim = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(indexShim.includes("document.addEventListener('keydown',function(e){"),
+    'shim ouve tecla no documento, como o modulo');
+  assert.ok(indexShim.includes("if(e.key==='Tab'||e.code==='Tab'){"),
+    'shim prende o Tab no modal antes da adocao');
+  assert.ok(indexShim.includes("el.tabIndex>=0&&!el.closest('[hidden]')"),
+    'trap do shim so circula entre focaveis visiveis do menu');
   // Arrastar o FOV antes do modulo adotar: o shim enfileira o valor
   // e o rotulo (output) acompanha na hora — sem isto ficava no 68°
   // do markup ate a adocao, mentindo o FOV escolhido.
@@ -1091,7 +1234,51 @@ t('setItem nao-funcao nao promete opcoes salvas no menu inicial', () => {
     'nota declara sem storage desde a abertura');
   assert.equal(salvarCameraModoMenu(
     { getItem: () => null, setItem: 'false' }, 'terceira-pessoa'), false);
+  // setItem que engole sem lancar idem: camera fora do disco nao
+  // declara salva (releitura confere, mesma regua do save).
+  assert.equal(salvarCameraModoMenu(
+    { getItem: () => null, setItem: () => {} }, 'terceira-pessoa'), false,
+    'setItem que engole nao declara camera salva');
   menu.dispose();
+});
+
+t('persistencia do menu e por chave: sucesso numa nao esconde falha na outra', () => {
+  // Settings e camera gravam em chaves separadas: flag unica
+  // sobrescrita a cada mudanca fazia qualidade gravada prometer
+  // "fica salvo" com a camera so na sessao (e o inverso idem).
+  for (const chaveQueFalha of [CAMERA_KEY, SETTINGS_KEY]) {
+    const mem = new Map();
+    let falhar = true;
+    const storage = { getItem: (k) => mem.get(k) ?? null,
+      removeItem: (k) => mem.delete(k),
+      setItem: (k, v) => {
+        if (falhar && k === chaveQueFalha) throw new Error('quota');
+        mem.set(k, v);
+      } };
+    const el = elementoFalso();
+    const menu = createStartScreen(el, { search: '?ruas=1', timer: false, storage });
+    const nota = () => el.filhos.get('[data-menu-opcoes-nota]').textContent;
+    el.filhos.get('[data-menu-opcao-camera]').listeners
+      .change({ target: { value: 'terceira-pessoa' } });
+    el.filhos.get('[data-menu-opcao-qualidade]').listeners
+      .change({ target: { value: 'baixa' } });
+    assert.equal(mem.has(chaveQueFalha), false, `${chaveQueFalha} nao gravou`);
+    assert.equal(menu.snapshot().opcoes.persistidas, false,
+      `falha em ${chaveQueFalha} segue declarada apos sucesso na outra chave`);
+    assert.ok(nota().includes('Parte das opções não ficou salva'), nota());
+    // Storage volta: repetir a mudanca que falhou restaura a promessa.
+    falhar = false;
+    if (chaveQueFalha === CAMERA_KEY) {
+      el.filhos.get('[data-menu-opcao-camera]').listeners
+        .change({ target: { value: 'primeira-pessoa' } });
+    } else {
+      el.filhos.get('[data-menu-opcao-qualidade]').listeners
+        .change({ target: { value: 'alta' } });
+    }
+    assert.equal(menu.snapshot().opcoes.persistidas, true);
+    assert.ok(mem.has(CAMERA_KEY) && mem.has(SETTINGS_KEY));
+    menu.dispose();
+  }
 });
 
 
@@ -1255,9 +1442,29 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
   const storage = { getItem: (k) => mem.get(k) ?? null,
     setItem: (k, v) => mem.set(k, String(v)) };
   assert.equal(lerRecordeMenu(storage), null, 'recorde acima do teto e corrupcao');
-  assert.deepEqual(lerResumoMenu(storage),
-    { pontos: 935, duracaoMs: 600000, completa: false, entregaAtrasada: null, novoRecorde: false },
-    'resumo normalizado, flag nao-booleana nao promete prazo');
+  assert.equal(lerResumoMenu(storage), null,
+    'resumo de disco com completa malformada nao vira curta impossivel');
+  // O leitor de disco segue a regua unica do escritor
+  // (lerResumoMissao): resumo fabricado que o objetivo rejeita
+  // (pontos fora da soma possivel, novoRecorde incluso) nao vira
+  // "Ultima missao" no cartao; o coerente segue projetado exato.
+  for (const resumo of [
+    { pontos: 99999, duracaoMs: 600000, completa: true,
+      entregaAtrasada: false, novoRecorde: true },
+    { pontos: 935, duracaoMs: 600000, completa: false },
+  ]) {
+    assert.equal(lerResumoMenu({ getItem: () => JSON.stringify(resumo) }), null,
+      `resumo fabricado fora do cartao: ${JSON.stringify(resumo)}`);
+  }
+  assert.deepEqual(lerResumoMenu({ getItem: () => JSON.stringify({
+    completa: true, pontos: 935, pontosEtapas: 610, bonusConclusao: 100,
+    bonusVariaveis: { prazo: 100, semBatida: 75, semQueda: 50,
+      sinalVerde: 0, total: 225 },
+    penalidades: { batida: 0, queda: 0, vermelho: 0, total: 0 },
+    entregaAtrasada: false, duracaoMs: 600000, novoRecorde: true }) }),
+  { pontos: 935, duracaoMs: 600000, completa: true,
+    entregaAtrasada: false, novoRecorde: true },
+  'resumo coerente do escritor segue no cartao');
   // Avaliacao de entrega so existe na missao completa (forma do
   // escritor): completa sem booleano nao anuncia "no prazo" e curta
   // com true nao anuncia entrega atrasada que nao houve.
@@ -1277,6 +1484,30 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
     completa: true, entregaAtrasada: true } }).recordeTexto.includes('entrega atrasada'),
   'completa avaliada atrasada segue anunciada');
   assert.deepEqual(lerCameraSalvaMenu(storage), { modo: 'top-down', alturaTopDown: null });
+  // Altura fora da faixa do produtor (clamp 24-150 m do top-down)
+  // nao e altura salva: o cartao anunciava "a 500 m" e o restore
+  // entrava clampado em 150; 0,4 m arredondava p/ altura 0. Fora
+  // da faixa vale sem altura, modo salvo intacto; pontas exatas.
+  for (const alturaTopDown of [0.4, 1, 23, 151, 500]) {
+    mem.set(CAMERA_KEY, JSON.stringify({ modo: 'top-down', alturaTopDown }));
+    assert.deepEqual(lerCameraSalvaMenu(storage),
+      { modo: 'top-down', alturaTopDown: null },
+      `altura fora da faixa do produtor fora do leitor: ${alturaTopDown}`);
+    const texto = resumoMissaoMenu({
+      camera: { modo: 'top-down', alturaTopDown } }).cameraTexto;
+    assert.ok(!/ a \d+ m/.test(texto),
+      `altura impossivel fora do cartao: ${texto}`);
+  }
+  for (const alturaTopDown of [24, 150]) {
+    mem.set(CAMERA_KEY, JSON.stringify({ modo: 'top-down', alturaTopDown }));
+    assert.deepEqual(lerCameraSalvaMenu(storage),
+      { modo: 'top-down', alturaTopDown },
+      `ponta da faixa segue exata: ${alturaTopDown}`);
+    assert.ok(resumoMissaoMenu({
+      camera: { modo: 'top-down', alturaTopDown } })
+      .cameraTexto.includes(`a ${alturaTopDown} m`),
+    `ponta da faixa segue no cartao: ${alturaTopDown}`);
+  }
   mem.set(CAMERA_KEY, JSON.stringify(['top-down', 44]));
   assert.equal(salvarCameraModoMenu(storage, 'terceira-pessoa'), true);
   assert.deepEqual(JSON.parse(mem.get(CAMERA_KEY)), { modo: 'terceira-pessoa' },
@@ -1289,6 +1520,22 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
   assert.equal(salvarCameraModoMenu(
     { getItem: () => { throw new Error('ilegivel'); }, setItem: () => { throw new Error('nao devia gravar'); } },
     'top-down'), false, 'storage ilegivel nao sobrescreve o que nao leu');
+  // Modo ja salvo nao reescreve: com o storage cheio, reescrever o
+  // mesmo modo devolvia false e a nota declarava a camera nao
+  // salva com ela ja no disco. Modo diferente segue tentando (e
+  // declarando a falha), altura salva segue preservada.
+  mem.set(CAMERA_KEY, JSON.stringify({ modo: 'primeira-pessoa', alturaTopDown: 44 }));
+  let escritasCamera = 0;
+  const storageCheio = { getItem: (k) => mem.get(k) ?? null,
+    setItem: () => { escritasCamera++; throw new Error('quota'); } };
+  assert.equal(salvarCameraModoMenu(storageCheio, 'primeira-pessoa'), true,
+    'modo ja salvo vale salvo sem reescrever');
+  assert.equal(escritasCamera, 0, 'sem mudanca nao escreve');
+  assert.deepEqual(JSON.parse(mem.get(CAMERA_KEY)),
+    { modo: 'primeira-pessoa', alturaTopDown: 44 }, 'disco intacto');
+  assert.equal(salvarCameraModoMenu(storageCheio, 'top-down'), false,
+    'modo diferente com storage cheio segue declarando a falha');
+  assert.equal(escritasCamera, 1);
   // Entrada direta malformada (sem passar pelos leitores) segue a
   // mesma regua: nao imprime NaN/absurdo nem liga Continuar.
   for (const recorde of [{ pontos: Number.NaN, duracaoMs: Infinity },
@@ -1329,9 +1576,55 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
   assert.deepEqual(lerRecordeMenu({ getItem: () => JSON.stringify(
     { pontos: 935, duracaoMs: 600000, completa: true }) }),
   { pontos: 935, duracaoMs: 600000 }, 'recorde completo declarado segue aceito');
-  assert.deepEqual(lerResumoMenu({ getItem: () => JSON.stringify(
-    { pontos: 935, duracaoMs: 600000.4, completa: true, entregaAtrasada: false }) }),
-  { pontos: 935, duracaoMs: 600000, completa: true, entregaAtrasada: false, novoRecorde: false });
+  // Teto por modo da SSOT do objetivo (maximos 1035/310), nao o
+  // generico de 100000: recorde completo de 99999/1036 e resumo
+  // curto de 935/311 anunciavam resultado que o produtor nunca
+  // produz; os maximos reais e o parcial sem modo seguem exatos.
+  for (const pontos of [1036, 99999]) {
+    assert.equal(lerRecordeMenu({ getItem: () => JSON.stringify(
+      { pontos, duracaoMs: 600000, completa: true }) }), null,
+    `recorde completo de ${pontos} acima do maximo nao vira cartao`);
+    assert.equal(resumoMissaoMenu({ recorde: { pontos, duracaoMs: 600000 } })
+      .continuar, false, 'recorde acima do maximo nao liga Continuar');
+  }
+  assert.deepEqual(lerRecordeMenu({ getItem: () => JSON.stringify(
+    { pontos: 1035, duracaoMs: 600000, completa: true }) }),
+  { pontos: 1035, duracaoMs: 600000 }, 'maximo real da completa segue aceito');
+  for (const resumo of [
+    { pontos: 935, duracaoMs: 600000, completa: false },
+    { pontos: 311, duracaoMs: 600000, completa: false },
+    { pontos: 99999, duracaoMs: 600000, completa: true },
+  ]) {
+    assert.ok(!resumoMissaoMenu({ resumo }).recordeTexto.includes('Última missão'),
+      `resumo acima do maximo do modo fora do cartao: ${JSON.stringify(resumo)}`);
+  }
+  assert.ok(resumoMissaoMenu({ resumo: { pontos: 310, duracaoMs: 600000,
+    completa: false } }).recordeTexto.includes('Última missão: 310 pts'),
+  'maximo real da curta segue anunciado');
+  assert.ok(resumoMissaoMenu({ resumo: { pontos: 1035, duracaoMs: 600000 } })
+    .recordeTexto.includes('Última missão: 1035 pts'),
+  'resumo parcial sem modo segue no teto da completa');
+  // Presente malformado nao e parcial: completa 'sim'/null/1 caia
+  // no teto da completa e saia como curta de 935 pts na entrada
+  // direta, furando a regua do leitor de disco. Ilegivel idem.
+  for (const completa of ['sim', null, 1]) {
+    assert.ok(!resumoMissaoMenu({ resumo: { pontos: 935, duracaoMs: 600000, completa } })
+      .recordeTexto.includes('Última missão'),
+    `resumo direto completa=${String(completa)} fora do cartao`);
+  }
+  const resumoHostil = { pontos: 935, duracaoMs: 600000,
+    get completa() { throw new Error('ilegivel'); } };
+  assert.ok(!resumoMissaoMenu({ resumo: resumoHostil })
+    .recordeTexto.includes('Última missão'),
+  'completa ilegivel nao prova parcial sem modo');
+  assert.deepEqual(lerResumoMenu({ getItem: () => JSON.stringify({
+    completa: true, pontos: 935, pontosEtapas: 610, bonusConclusao: 100,
+    bonusVariaveis: { prazo: 100, semBatida: 75, semQueda: 50,
+      sinalVerde: 0, total: 225 },
+    penalidades: { batida: 0, queda: 0, vermelho: 0, total: 0 },
+    entregaAtrasada: false, duracaoMs: 600000.4 }) }),
+  { pontos: 935, duracaoMs: 600000, completa: true, entregaAtrasada: false, novoRecorde: false },
+  'duracao float do tempo ativo segue arredondando no resumo coerente');
   const camRuim = resumoMissaoMenu({ camera: { modo: { nome: 'x' } } });
   assert.equal(camRuim.cameraTexto, null, 'modo nao-string nao imprime [object Object]');
   // Modo string fora do vocabulario tambem nao e camera salva: o
@@ -1373,8 +1666,13 @@ t('recorde/resumo/camera absurdos nao viram numero no cartao', () => {
   const saveFracao = montarSaveMissao({ concluidas: ['olhar'], posicao: [10, 68, -20] });
   assert.ok(!resumoMissaoMenu({ save: saveFracao, pontosSave: 10.5 })
     .recordeTexto.includes('10.5'), 'pontos fracionarios fora do cartao');
-  assert.ok(resumoMissaoMenu({ save: saveFracao, pontosSave: 165 })
-    .recordeTexto.includes('165 pts'), 'pontos inteiros seguem no cartao');
+  assert.ok(resumoMissaoMenu({ save: saveFracao, pontosSave: 10 })
+    .recordeTexto.includes('10 pts'), 'pontos inteiros seguem no cartao');
+  // Acima do progresso do save (so olhar concluido recalcula no
+  // maximo 10) tambem nao anuncia, mesmo inteiro dentro do teto
+  // do modo: a regua do progresso e do resumoSaveMissao.
+  assert.ok(!resumoMissaoMenu({ save: saveFracao, pontosSave: 165 })
+    .recordeTexto.includes('165 pts'), 'pontos acima do progresso fora do cartao');
   // Entrada null vale o cartao vazio, sem TypeError na desestruturacao.
   assert.equal(resumoMissaoMenu(null).continuar, false);
   assert.ok(resumoMissaoMenu(null).recordeTexto.includes('Sem recorde'));
@@ -1536,6 +1834,58 @@ t('pre-menu malformado nao derruba o menu nem entra sozinho', () => {
     assert.deepEqual(menu.snapshot().filaPreMenuAplicada, []);
     menu.dispose();
   }
+  // Getter hostil no registro/opcoes derrubava a criacao na leitura
+  // crua: campo ilegivel vale ausente e o são ao lado segue valendo
+  // (opcao aplicada, clique adotado, painel nenhum inventado).
+  const hostil = (chave, resto = {}) => Object.defineProperty({ ...resto }, chave,
+    { enumerable: true, get() { throw new Error('boom'); } });
+  mem.clear();
+  mem.set(SETTINGS_KEY, JSON.stringify({ qualidade: 'alta', bobCorrida: true }));
+  const menuHostil = createStartScreen(elementoFalso(),
+    { search: '', timer: false, boot, storage,
+      preMenu: hostil('painelAberto', { fila: ['jogar'],
+        opcoes: hostil('qualidade', { bobCorrida: false }) }) });
+  assert.equal(menuHostil.snapshot().acessibilidade.painelAberto, null,
+    'painel ilegivel nao inventa painel aberto');
+  assert.equal(menuHostil.snapshot().opcoes.settings.qualidade, 'alta',
+    'qualidade ilegivel nao reseta a salva');
+  assert.equal(menuHostil.snapshot().opcoes.settings.bobCorrida, false,
+    'opcao sã ao lado segue aplicada');
+  assert.deepEqual(menuHostil.snapshot().filaPreMenuAplicada,
+    ['opcao:bobCorrida', 'jogar'], 'clique são ao lado segue adotado');
+  menuHostil.dispose();
+  for (const chave of ['watchdogPrazoMs', 'watchdogDisparouEmMs', 'emMs', 'fila']) {
+    const menu = createStartScreen(elementoFalso(),
+      { search: '', timer: false, boot,
+        preMenu: hostil(chave, { fila: [], opcoes: {} }) });
+    assert.equal(menu.snapshot().estado, 'menu-carregando',
+      `${chave} ilegivel nao derruba a criacao`);
+    assert.equal(menu.snapshot().clicouJogar, false,
+      `${chave} ilegivel nao inventa clique`);
+    menu.dispose();
+  }
+  // Painel mutante lido uma vez so: a fotografia manda no estado
+  // inteiro (antes lia 5x e abria/declarava paineis divergentes).
+  let leiturasPainel = 0;
+  const menuMutante = createStartScreen(elementoFalso(),
+    { search: '', timer: false, boot,
+      preMenu: { fila: [], opcoes: {},
+        get painelAberto() { return ++leiturasPainel === 1 ? 'opcoes' : 'creditos'; } } });
+  assert.equal(leiturasPainel, 1, 'painelAberto fotografado uma vez');
+  assert.equal(menuMutante.snapshot().acessibilidade.painelAberto, 'opcoes');
+  assert.equal(menuMutante.snapshot().opcoes.painelAberto, true);
+  assert.equal(menuMutante.snapshot().creditos.painelAberto, false);
+  menuMutante.dispose();
+  // Registro revogado (proxy) lanca ate no Array.isArray: sem
+  // registro adotavel declarado, menu nasce normal sem clique.
+  const revogado = Proxy.revocable({ fila: ['jogar'], opcoes: {} }, {});
+  revogado.revoke();
+  const menuRevogado = createStartScreen(elementoFalso(),
+    { search: '', timer: false, boot, preMenu: revogado.proxy });
+  assert.equal(menuRevogado.snapshot().estado, 'menu-carregando');
+  assert.equal(menuRevogado.snapshot().clicouJogar, false);
+  assert.deepEqual(menuRevogado.snapshot().filaPreMenuAplicada, []);
+  menuRevogado.dispose();
 });
 
 t('dispose terminal e onJogar que lanca volta ao menu (sem soft-lock)', () => {
@@ -2003,6 +2353,169 @@ t('painel aberto com foco no body: pronto/erro nao roubam o foco', () => {
   assert.equal(el3.filhos.get('[data-menu-retry]').focou, true,
     'erro com foco no Jogar move p/ o retry mesmo com painel aberto');
   menu3.dispose();
+});
+
+// Getter hostil nas opcoes derrubava a criacao do menu na leitura
+// crua (storage/search/boot/onJogar/travas/...), e trava mutante
+// era lida varias vezes. Ilegivel vale o padrao do campo (travas
+// derivam da URL como omitidas), campo sao ao lado segue valendo.
+t('opcoes com getter hostil nao derrubam a criacao do menu', () => {
+  const hostil = (chave) => Object.defineProperty(
+    { timer: false, search: '' }, chave,
+    { get() { throw new Error('boom'); } });
+  for (const chave of ['storage', 'onJogar', 'onOpcoes', 'search',
+    'agora', 'boot', 'onRetry', 'timer', 'webdriver', 'climaTravado',
+    'vidaLigada', 'cameraTravada', 'preMenu', 'relogioMs', 'timerMs',
+    'agoraPerf']) {
+    const menu = createStartScreen(null, hostil(chave));
+    assert.equal(menu.snapshot().estado, 'menu-carregando', `getter de ${chave}`);
+    menu.dispose();
+  }
+  // Campo sao ao lado do hostil segue valendo: autostart da URL.
+  const mista = Object.defineProperty(
+    { timer: false, search: '?autostart=1' }, 'storage',
+    { get() { throw new Error('boom'); } });
+  const menuMisto = createStartScreen(null, mista);
+  assert.equal(menuMisto.snapshot().estado, 'jogando', 'search sao preservado');
+  menuMisto.dispose();
+  let leituras = 0;
+  const mutante = { timer: false, search: '' };
+  Object.defineProperty(mutante, 'climaTravado', {
+    get() { leituras++; return 'dia'; },
+  });
+  const menuMutante = createStartScreen(null, mutante);
+  assert.equal(leituras, 1, 'climaTravado lido uma vez so');
+  menuMutante.dispose();
+});
+
+// Fronteira de evento fora da regua da pausa/ajuda: getter hostil
+// em modificador/key/target/value/checked lancava no handler,
+// ctrlKey:'false' engolia Esc/seta, preventDefault nao-funcao
+// lancava antes de fechar o painel e checked:'false' (Boolean)
+// ligava a opcao sem marcar.
+t('evento hostil/coagido nao derruba menu nem inventa opcao', () => {
+  const el = elementoFalso();
+  const menu = createStartScreen(el, {
+    search: '', timer: false,
+    boot: { snapshot: () => ({ status: 'carregando', progresso: 0.1 }) },
+  });
+  const hostil = (chave, base = {}) => Object.defineProperty(
+    { ...base }, chave, { get() { throw new Error('boom'); } });
+  // Abre controles e fecha com Esc mesmo com modificador coagido/
+  // hostil e preventDefault/stopPropagation nao-funcao.
+  el.filhos.get('[data-menu-controles]').listeners.click();
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, 'controles');
+  el.listeners.keydown({ key: 'Escape', ctrlKey: 'false',
+    preventDefault: 'false', stopPropagation: 'false' });
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, null, "ctrlKey 'false' nao engole o Esc");
+  el.filhos.get('[data-menu-controles]').listeners.click();
+  el.listeners.keydown(hostil('ctrlKey', { key: 'Escape' }));
+  assert.equal(menu.snapshot().acessibilidade.painelAberto, null, 'modificador hostil vale ausente');
+  el.listeners.keydown(hostil('key'));
+  el.listeners.keydown(hostil('target', { key: 'ArrowDown' }));
+  // Change hostil vale sem mudanca; checked coagido nao liga.
+  const qualidade = el.filhos.get('[data-menu-opcao-qualidade]');
+  qualidade.listeners.change({ target: { value: 'baixa' } });
+  assert.equal(menu.snapshot().opcoes.settings.qualidade, 'baixa');
+  qualidade.listeners.change(hostil('target'));
+  qualidade.listeners.change({ target: hostil('value') });
+  assert.equal(menu.snapshot().opcoes.settings.qualidade, 'baixa',
+    'change hostil nao muda nem derruba');
+  const bob = el.filhos.get('[data-menu-opcao-bobCorrida]');
+  bob.listeners.change({ target: { checked: false } });
+  assert.equal(menu.snapshot().opcoes.settings.bobCorrida, false);
+  bob.listeners.change({ target: { checked: 'false' } });
+  assert.equal(menu.snapshot().opcoes.settings.bobCorrida, false,
+    "checked 'false' nao liga sem marcar");
+  bob.listeners.change({ target: hostil('checked') });
+  assert.equal(menu.snapshot().opcoes.settings.bobCorrida, false,
+    'checked hostil vale sem mudanca');
+  bob.listeners.change({ target: { checked: true } });
+  assert.equal(menu.snapshot().opcoes.settings.bobCorrida, true,
+    'checked sao segue valendo');
+  menu.dispose();
+});
+
+// Consulta de sub-elemento fora da regua: querySelector nao-funcao/
+// hostil/que lanca e Jogar primitivo lancavam TypeError/erro cru na
+// criacao, em vez do erro declarado de markup ausente; filho
+// opcional primitivo derrubava o render na escrita de hidden/value.
+t('querySelector ilegivel e filho primitivo valem ausente declarado', () => {
+  const hostil = Object.defineProperty({}, 'querySelector',
+    { get() { throw new Error('boom'); } });
+  for (const el of [{ querySelector: 'false' }, hostil,
+    { querySelector() { throw new Error('boom'); } },
+    { querySelector: (sel) => (sel === '[data-menu-jogar]' ? 'x' : null) },
+    { querySelector: (sel) => (sel === '[data-menu-jogar]' ? 42 : null) }]) {
+    assert.throws(() => createStartScreen(el, { search: '', timer: false }),
+      /markup do menu ausente/, 'Jogar ilegivel e markup ausente, nao erro cru');
+  }
+  // Filho opcional primitivo vale ausente; o sao ao lado segue exato.
+  const el = elementoFalso();
+  el.filhos.set('[data-menu-opcoes-painel]', 'x');
+  el.filhos.set('[data-menu-opcao-qualidade]', 42);
+  el.filhos.set('[data-menu-missao-objetivo]', 'false');
+  const menu = createStartScreen(el, { search: '', timer: false });
+  assert.equal(menu.snapshot().estado, 'menu-carregando');
+  assert.match(el.filhos.get('[data-menu-jogar]').textContent, /Jogar/,
+    'Jogar sao segue renderizando');
+  menu.dispose();
+});
+
+// Sub-elemento objeto com setter hostil/congelado lancava na escrita
+// crua do render (disabled/textContent/innerHTML/hidden/value/style)
+// e derrubava a criacao inteira; campo ilegivel vale sem DOM, o sao
+// ao lado segue renderizando (regua escreverCampo, SSOT das telas).
+t('setter hostil/congelado no filho degrada sem derrubar o menu', () => {
+  const hostil = (campo) => Object.defineProperty(
+    { hidden: false, disabled: false, textContent: '', listeners: {},
+      addEventListener(ev, fn) { this.listeners[ev] = fn; }, focus() {} },
+    campo, { get() { throw new Error('boom'); }, set() { throw new Error('boom'); } });
+  for (const [sel, filho] of [
+    ['[data-menu-jogar]', hostil('disabled')],
+    ['[data-menu-missao-objetivo]', hostil('textContent')],
+    ['[data-menu-creditos-conteudo]', Object.freeze({})],
+    ['[data-menu-opcoes-painel]', Object.freeze({ hidden: true })],
+    ['[data-menu-opcao-qualidade]', hostil('value')],
+    ['[data-menu-barra-fill]', hostil('style')],
+  ]) {
+    const el = elementoFalso();
+    el.filhos.set(sel, filho);
+    const menu = createStartScreen(el, { search: '', timer: false });
+    assert.equal(menu.snapshot().estado, 'menu-carregando', sel);
+    menu.dispose();
+  }
+  // Raiz com hidden hostil idem; Jogar sao segue exato.
+  const el = elementoFalso();
+  Object.defineProperty(el, 'hidden',
+    { get() { return false; }, set() { throw new Error('boom'); } });
+  const menu = createStartScreen(el, { search: '', timer: false });
+  assert.match(el.filhos.get('[data-menu-jogar]').textContent, /Jogar/);
+  menu.dispose();
+});
+
+
+// Proxy revogado lancava ate no Array.isArray das fronteiras
+// puras do menu (dicas/anuncios/descarte/bootSnap/pre-menu) e
+// ownerDocument hostil lancava no render; ilegivel vale o
+// fallback declarado, sem derrubar a tela de recuperacao.
+t('proxy revogado e ownerDocument hostil degradam sem derrubar o menu', () => {
+  const revogado = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+  assert.equal(dicaPara(0, revogado()), '');
+  assert.equal(dicaPara(0, [{}, 'dica sa']), 'dica sa', 'item nao-texto sai da rotacao');
+  assert.equal(decidirAnunciosBoot({ estado: 'erro', jaAnunciados: revogado() }).length, 1);
+  assert.equal(resumoMissaoMenu({ saveDescartado: revogado() }).saveDescartado, null);
+  const el = elementoFalso();
+  Object.defineProperty(el, 'ownerDocument',
+    { get() { throw new Error('boom'); } });
+  const menu = createStartScreen(el, { search: '', timer: false,
+    boot: { snapshot: () => revogado() },
+    preMenu: { opcoes: revogado(), fila: revogado() } });
+  assert.equal(menu.snapshot().estado, 'menu-carregando');
+  menu.atualizar(revogado());
+  menu.atualizar({ status: 'erro', erro: revogado() });
+  assert.equal(menu.snapshot().estado, 'erro', 'erro sao ao lado segue valendo');
+  menu.dispose();
 });
 
 console.log(`test-tela-inicio: ${passou}/${passou} ok`);

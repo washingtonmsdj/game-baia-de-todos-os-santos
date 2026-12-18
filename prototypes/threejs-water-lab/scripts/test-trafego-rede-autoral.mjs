@@ -289,6 +289,32 @@ ok('reserva de junction: transversal espera fora da caixa, sem overlap',()=>{
   console.log('   reserva',JSON.stringify(snap.reservaJunction));
 });
 
+ok('reserva de junction: carimbo FIFO nao sobrevive a passagem',()=>{
+  const viagens=[viagemSintetica('a',[[-60,0,0],[60,0,0]],'JX'),
+    viagemSintetica('b',[[0,0,-60],[0,0,60]],'JX')];
+  const sim=new UrbanSimulation(configTeste({viagens,quantidadeCarros:2}),{comprimento:4.8,largura:2.05},fonteTeste());
+  const [a,b]=sim.cars;
+  // Span JX: sEntrada 51,6 / sSaida 67,4 (trecho 55-65, meio carro+folga).
+  sim.time=0;a.s=45;b.s=20;sim.atualizarReservasJunction(1/60);
+  assert.equal(sim.esperaJunctionDesde.get(a.id).desde,0);
+  assert.equal(sim.reservasJunction.get('JX').carId,a.id);
+  // A dentro da caixa, B esperando na zona de registro.
+  sim.time=10;a.s=60;b.s=45;sim.atualizarReservasJunction(1/60);
+  assert.equal(sim.esperaJunctionDesde.has(a.id),false,
+    'quem entrou nao guarda carimbo da fila');
+  assert.equal(sim.esperaJunctionDesde.get(b.id).desde,10);
+  // A saiu: reserva passa para quem esperava.
+  sim.time=20;a.s=80;sim.atualizarReservasJunction(1/60);
+  assert.equal(sim.reservasJunction.get('JX').carId,b.id);
+  // A volta ao mesmo junction numa viagem seguinte: chegada nova,
+  // sem furar a fila com o desde=0 da passagem anterior.
+  sim.time=100;a.s=40;
+  const restricoes=sim.atualizarReservasJunction(1/60);
+  assert.equal(sim.esperaJunctionDesde.get(a.id).desde,100);
+  assert.equal(sim.reservasJunction.get('JX').carId,b.id);
+  assert.ok(restricoes.has(a.id),'retornante espera fora da caixa');
+});
+
 ok('população configurável: clamp declarado, sem reusar viagem inicial',()=>{
   const viagens=[viagemSintetica('a',[[-60,0,0],[60,0,0]],'JX'),
     viagemSintetica('b',[[0,0,-60],[0,0,60]],'JX')];
@@ -644,5 +670,42 @@ ok('opções null = padrão declarado nos planejadores autorais',()=>{
   assert.equal(escolherDestinoAutoral(null,null),null);
   assert.equal(planejarProximaViagemAutoral(null,null),null);
   assert.deepEqual(gerarViagensAutorais(null,null),gerarViagensAutorais(null,{}));
+});
+
+ok('opções hostis degradam no padrão, campo são ao lado segue valendo',()=>{
+  const hostil=chave=>({get [chave](){throw new Error('boom')}});
+  // Sem spread (spread leria o getter): define sem ler.
+  const comHostil=(base,chave)=>Object.defineProperty({...base},chave,
+    {get(){throw new Error('boom');}});
+  // largura ilegivel vale o padrao null: rede valida entra; largura
+  // explicita invalida segue reprovando nomeada rio abaixo.
+  assert.equal(prepararRedeAutoralTrafego(docFixture(),hostil('larguraCarroM')).erro,undefined);
+  assert.ok(prepararRedeAutoralTrafego(docFixture(),{larguraCarroM:-1}).erro);
+  const rede=prepararRedeAutoralTrafego(docFixture());
+  // de ilegivel = sem origem declarada; sinais ilegivel nao derruba
+  // a viagem sa ao lado.
+  assert.equal(planejarViagemAutoral(rede,comHostil({para:'lane:C@94'},'de')),null);
+  assert.ok(planejarViagemAutoral(rede,
+    comHostil({de:'lane:A@10',para:'lane:C@94'},'sinais')));
+  assert.deepEqual(escolherDestinoAutoral(rede,
+    comHostil({de:'lane:A@10',minLengthM:150},'seed')),
+    escolherDestinoAutoral(rede,{de:'lane:A@10',minLengthM:150,seed:0}));
+  assert.equal(planejarProximaViagemAutoral(rede,hostil('origem')),null);
+  assert.equal(planejarProximaViagemAutoral(rede,
+    comHostil({origem:'lane:A@10',minLengthM:100},'carId')).id,'viagem-autoral-0-1');
+  // quantidade ilegivel vale o padrao 8 (fallback nomeado de spawns,
+  // sem lancar); quantidade sa com sinais hostil gera a viagem.
+  assert.match(gerarViagensAutorais(rede,hostil('quantidade')).resumo.erro,
+    /spawns insuficientes/);
+  assert.equal(gerarViagensAutorais(rede,
+    comHostil({quantidade:1,minLengthM:100},'sinais')).viagens.length,1);
+  // Mutante lido 1x: o valor conferido e o usado.
+  let leituras=0;
+  const mutante={minLengthM:100,get quantidade(){leituras++;return leituras===1?1:99;}};
+  assert.equal(gerarViagensAutorais(rede,mutante).viagens.length,1);
+  assert.equal(leituras,1);
+  const {proxy,revoke}=Proxy.revocable({},{});revoke();
+  assert.deepEqual(prepararRedeAutoralTrafego(null,proxy),{erro:'doc autoral ausente'});
+  assert.deepEqual(gerarViagensAutorais(null,proxy),gerarViagensAutorais(null,{}));
 });
 console.log(`\n${n}/${n} testes de tráfego na rede autoral (unidade) verdes`);

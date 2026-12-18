@@ -5,6 +5,14 @@
 //
 //   node scripts/live-coast.mjs public [--antes]
 import fs from 'fs';
+import { parseJsonEstrito } from '../src/runtime/jsonEstrito.mjs';
+// Argumentos estritos: typo de --antes (ex.: --ante) rodava o nado
+// atual em silêncio, fingindo a comparação com o comportamento antigo.
+const args = process.argv.slice(2);
+if (args.length < 1 || args.length > 2 || (args.length === 2 && args[1] !== '--antes')) {
+  console.error('uso: node scripts/live-coast.mjs <raiz-com-data/> [--antes]');
+  process.exit(2);
+}
 globalThis.addEventListener = () => {}; globalThis.removeEventListener = () => {};
 globalThis.document = { addEventListener() {}, removeEventListener() {} };
 const THREE = await import('three');
@@ -15,10 +23,14 @@ const { sampleWaterHeight } = await import('../src/water.js');
 const { createCoast, createMeshSampler } = await import('../src/coastCore.mjs');
 const { aplicarCostaColisao } = await import('../src/coastRuntime.js');
 
-const root = process.argv[2];
-const FIX = !process.argv.includes('--antes'); // --antes: nado como era (translation())
-const coast = createCoast((()=>{const d=root+'/data/coast/setores/';const g=JSON.parse(fs.readFileSync(d+'global.json'));const meshes=[];for(const e of g.setores){const s=JSON.parse(fs.readFileSync(d+e.file));for(const m of s.meshes)meshes.push({...m,setor:s.id});}return {...g,meshes};})());
-const surf = JSON.parse(fs.readFileSync(root + '/data/official_surfaces.json'));
+const root = args[0];
+const FIX = args[1] !== '--antes'; // --antes: nado como era (translation())
+// Parser estrito SSOT: com JSON.parse cru, chave duplicada fazia a
+// última vencer (ex.: "approved":true,"approved":false lavava a
+// candidata) e overflow virava Infinity silencioso.
+const lerJson = (caminho) => parseJsonEstrito(fs.readFileSync(caminho, 'utf8'));
+const coast = createCoast((()=>{const d=root+'/data/coast/setores/';const g=lerJson(d+'global.json');const meshes=[];for(const e of g.setores){const s=lerJson(d+e.file);for(const m of s.meshes)meshes.push({...m,setor:s.id});}return {...g,meshes};})());
+const surf = lerJson(root + '/data/official_surfaces.json');
 const surfaces = surf.meshes.map((m) => { const p = Float32Array.from(m.positions); for (let i = 2; i < p.length; i += 3) p[i] = -p[i]; return { name: m.name, role: m.role, positions: Array.from(p), indices: m.indices }; });
 const base = { spawn: [-234.9, 7.3, -274.7], crossing: { points: [[-230, 7.3, -270], [-232, 7.3, -272]] }, surfaces, obstacles: [], lateralCollision: [] };
 const { config, relatorio } = aplicarCostaColisao(base, coast);
