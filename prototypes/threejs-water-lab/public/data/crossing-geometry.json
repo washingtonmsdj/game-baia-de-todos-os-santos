@@ -6,7 +6,8 @@
  "generated_by": "tools/runtime/crossing_geometry.py",
  "source_schema": "boas/sidewalk-network-v1",
  "source_status": "candidate",
- "source_sha256": "fb038f7cf5ea00ed31cfb79e9c7a98ec16522cf1e4f092eba2637f804e1cc0d4",
+ "source_file": "public/data/sidewalk-network.json",
+ "source_sha256": "0d49a70edc840f29a4ee5d709b459d16d111f0ed62d66c057e8cde15a1753c97",
  "params": {
   "curb_m": 0.15,
   "max_slope": 0.083333,
@@ -11494,7 +11495,7 @@
  "drape": {
   "method": "support-index barycentric on urban_slice surfaces",
   "surfaces_sha256": "2024ef7868246fa6b4c54b8713318274cb4d0460acc10ffce65e5d458c180212",
-  "input_sha256": "32f396eaf518ff68e3b3703b2a8f4ec635e5c341a8373d953890ea6d5e72e3b9",
+  "input_sha256": "d9a9d8840129d4f1e41c15a7a76ed56a237219fcda733c97c8e537e9dfb76746",
   "triangles": 17121,
   "verdicts": {
    "draped_candidate": 22,

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { createFacadeWindows } from './facadeWindows.js';
-import { amostradorMalhas, amostradorPista } from './authoredStreets.js';
+import { createFacadeWindows, collectBuildingBoxes,
+  boundsCaixasJanela } from './facadeWindows.js';
+import { ORCAMENTO_JANELAS, tetoJanelasPorDistancia, distanciaBoundsXZ,
+  ordenarPorDistancia, deveTrocarOrcamento } from './janelasOrcamentoCore.mjs';
+import { amostradorMalhas, amostradorPista, streamingAtivoDoc } from './authoredStreets.js';
+import { CLIMAS, climaValido, resolverClima, escalaLuzVida } from './clima.js';
+import { COORD_MAX_M } from './geometriaQuadCore.mjs';
 
 // Passe de vida visual barato (padrão ligado, ?vida=0 desliga): céu em
 // gradiente + sol + nuvens instanciadas, névoa quente, mar visível a oeste,
@@ -22,29 +27,125 @@ function seeded(seed) {
   return () => { value = (Math.imul(value, 1664525) + 1013904223) >>> 0; return value / 4294967296; };
 }
 
-export function tintFacadeMaterials(root) {
+// Identidade das fontes do mesh fundido (merge de cidade), régua
+// única do tint e do molhável: lista presente mas esparsa ou com
+// fonte não-texto é identidade quebrada (false) — every() pula
+// buraco de array esparso e o grupo aprovava por vacuidade, tingindo/
+// molhando fonte desconhecida (podia ser escada/terreno) junto.
+// Sem identidade declarada (ausente/vazia/não-lista) devolve null e
+// quem chama segue na regra antiga do nome/material.
+function fontesDoFundido(object) {
+  if (!object.userData?.boasRuntimeMerged) return null;
+  const fontes = object.userData.sourceNames;
+  if (!Array.isArray(fontes) || !fontes.length) return null;
+  for (let i = 0; i < fontes.length; i++) {
+    if (typeof fontes[i] !== 'string') return false;
+  }
+  return fontes;
+}
+
+// C4: cache por material de origem (Map<uuidOriginal, {clone, owners}>).
+// Antes `seen` devolvia o material ORIGINAL ao 2º mesh com o mesmo
+// material: só o primeiro prédio de cada reboco ganhava cor (patchwork).
+// Agora todos os meshes compartilham o mesmo clone tintado; owners
+// rastreia os setores donos p/ poda no unload (cache não vaza por ciclo
+// de streaming). Clone marcado: replay de tintSector não clona de novo
+// nem tinge duas vezes. Material não-fachada não entra no cache (nome do
+// objeto decide; outro mesh com o mesmo material pode ser fachada).
+export function tintFacadeMaterials(root, cache = new Map()) {
+  // Cache fora do contrato (null de config/save, objeto sem get/set)
+  // lançava TypeError ao ler .get em vez de cair no padrão declarado
+  // (mesma régua das opções null dos outros temas). Registro quebrado
+  // no cache (sem clone com cor ou sem owners Set) idem: derrubava
+  // no owners.add ou entrava como material inválido no mesh — vale
+  // como ausente e é substituído pelo registro são.
+  if (!cache || typeof cache.get !== 'function' ||
+      typeof cache.set !== 'function') cache = new Map();
+  const registroValido = (registro) => !!registro &&
+    typeof registro === 'object' && !!registro.clone?.color &&
+    registro.owners instanceof Set;
   let tinted = 0;
-  const seen = new Set();
   root?.traverse?.((object) => {
     if (!object.isMesh) return;
     const wasArray = Array.isArray(object.material);
     const materials = wasArray ? object.material : [object.material];
     const mapped = materials.map((material) => {
-      if (!material?.color || seen.has(material.uuid)) return material;
-      seen.add(material.uuid);
+      if (!material?.color) return material;
+      const origem = material.userData?.boasTintOrigem;
+      if (origem) {
+        // Replay depois da poda do unload: o clone segue no mesh mas
+        // saiu do cache — sem re-registrar, o próximo mesh com o
+        // material original criava um segundo clone (patchwork de
+        // volta) e este clone escapava do dispose.
+        const registro = cache.get(origem);
+        if (registroValido(registro)) registro.owners.add(root);
+        else cache.set(origem, { clone: material, owners: new Set([root]) });
+        return material;
+      }
       const name = `${material.name || ''} ${object.name || ''}`;
-      if (!FACADE_NAME.test(name) || PROTECTED_NAME.test(material.name || '')) return material;
+      // Elegibilidade antes do cache: material neutro compartilhado
+      // (concreto do prédio e da escada/terreno) tingia o mesh não-
+      // fachada se o prédio viesse primeiro na travessia — resultado
+      // dependia da ordem dos filhos no GLB.
+      // Fundido do merge de cidade tem nome sintético ("merged
+      // runtime ... <material>"): quem decide fachada é o nome de
+      // cada fonte (sourceNames), senão prédio em material neutro
+      // (concreto) perdia o tint que teria solto. Só tinge se TODAS
+      // as fontes forem fachada: grupo misto prédio+escada no mesmo
+      // material/balde segue sem tint em vez de tingir a escada.
+      const fontes = fontesDoFundido(object);
+      if (fontes === false) return material; // identidade quebrada: não tinge
+      const elegivel = Array.isArray(fontes) && fontes.length
+        ? fontes.every((fonte) =>
+            FACADE_NAME.test(`${material.name || ''} ${fonte || ''}`))
+        : FACADE_NAME.test(name);
+      // Protegido vence o material de fachada: escada/terreno em
+      // reboco ganhava cor de prédio (a proteção só olhava o nome do
+      // material) e o grupo fundido prédio+escada em reboco tingia a
+      // escada junto — a proteção do grupo misto só valia em material
+      // neutro. Nome do objeto/fonte protegido não tinge, como o
+      // SKIP das janelas; fonte genérica em reboco segue tingindo
+      // pelo material.
+      const protegido = PROTECTED_NAME.test(material.name || '') ||
+        (Array.isArray(fontes) && fontes.length
+          ? fontes.some((fonte) => PROTECTED_NAME.test(fonte || ''))
+          : PROTECTED_NAME.test(object.name || ''));
+      if (!elegivel || protegido) return material;
+      const cached = cache.get(material.uuid);
+      if (registroValido(cached)) { cached.owners.add(root); return cached.clone; }
       const clone = material.clone();
       const palette = new THREE.Color(FACADE_PALETTE[Math.floor(hashText(name) * FACADE_PALETTE.length)]);
       // Mistura com a cor autoral: ganha vida sem apagar o material do Blender.
       clone.color.lerp(palette, 0.55);
       clone.roughness = Math.min(0.92, (clone.roughness ?? 0.85));
+      clone.userData = { ...clone.userData, boasTintOrigem: material.uuid };
+      cache.set(material.uuid, { clone, owners: new Set([root]) });
       tinted++;
       return clone;
     });
     object.material = wasArray ? mapped : mapped[0];
   });
   return tinted;
+}
+
+// Poda registros cujo dono saiu da cena (unload do setor remove o root
+// do pai) ou dono nomeado; registro com outro dono vivo permanece.
+// `permanente` (cena inicial) nunca poda. Devolve quantos saíram.
+export function podarRegistrosPorDono(registros, opcoes = {}) {
+  // Opções não-objeto (null de save/URL/config) lançavam TypeError
+  // opaco na desestruturação; fora do contrato vale o padrão
+  // inteiro declarado (mesma régua de planoCsm2/configSombra).
+  if (!opcoes || typeof opcoes !== 'object') opcoes = {};
+  const { dono = null, permanente = null } = opcoes;
+  let removidos = 0;
+  for (const [chave, registro] of registros) {
+    for (const owner of [...registro.owners]) {
+      if (owner === permanente) continue;
+      if (dono ? owner === dono : !owner?.parent) registro.owners.delete(owner);
+    }
+    if (!registro.owners.size) { registros.delete(chave); removidos++; }
+  }
+  return removidos;
 }
 
 function routePoints(config, roadNetwork) {
@@ -117,25 +218,73 @@ function propPlacements(config, roadNetwork, sampleGround) {
 // amostrador de calcada confirmar chao ali, longe da pista (>=1,1 m),
 // fora de rampa de travessia, fora de pegada de predio candidata e sem
 // degrau forte ao redor. Sem calcada no dado = sem prop (nada inventado).
-export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = null } = {}) {
-  const meshes = doc?.meshes || [];
+export function authoredSidewalkPlacements(doc, opcoes = {}) {
+  if (!opcoes || typeof opcoes !== 'object') opcoes = {};
+  const { spacing: spacingBruto = 15, focoPontos = null } = opcoes;
+  // Fronteira do doc candidato (mesma régua já aplicada a
+  // building_collision/streaming): meshes/decals/navigation fora
+  // do formato lançavam TypeError e derrubavam a vida visual
+  // inteira, em vez de a fonte quebrada simplesmente não gerar
+  // prop/travessia. Só lista de verdade e item objeto entram;
+  // malha sem positions/indices não é calcada utilizável, e
+  // spacing fora do domínio volta ao padrão declarado (NaN
+  // colapsava todos os candidatos numa célula só).
+  const spacing = Number.isFinite(spacingBruto) && spacingBruto > 0
+    ? spacingBruto : 15;
+  const lista = (v) => (Array.isArray(v) ? v : []);
+  const ehListaNumerica = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
+  const meshes = lista(doc?.meshes).filter((m) => m
+    && typeof m === 'object'
+    && ehListaNumerica(m.positions) && ehListaNumerica(m.indices));
   const calcadas = meshes.filter((m) => m.layer === 'visual' && m.role === 'sidewalk');
   if (!calcadas.length) return null;
   const rampas = meshes.filter((m) => m.layer === 'visual' && m.role === 'ramp');
   const amostraCalcada = amostradorMalhas(calcadas);
   const amostraRampa = rampas.length ? amostradorMalhas(rampas) : () => null;
-  const amostraPista = amostradorPista(doc);
+  const amostraPista = amostradorPista({ ...doc, meshes });
+  // Triângulo só vale com índice inteiro dentro da malha e
+  // coordenada no teto SSOT (mesma régua do amostrador): índice
+  // quebrado/absurdo gerava centroide NaN e borda inventada.
+  const trianguloValido = (p, idx, i) => [idx[i], idx[i + 1], idx[i + 2]]
+    .every((k) => Number.isInteger(k) && k >= 0 && k * 3 + 2 < p.length
+      && [0, 1, 2].every((d) => Number.isFinite(p[k * 3 + d])
+        && Math.abs(p[k * 3 + d]) <= COORD_MAX_M));
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const m of calcadas) { const p = m.positions;
     for (let i = 0; i + 2 < p.length; i += 3) {
+      if (!Number.isFinite(p[i]) || Math.abs(p[i]) > COORD_MAX_M
+        || !Number.isFinite(p[i + 2]) || Math.abs(p[i + 2]) > COORD_MAX_M) continue;
       if (p[i] < minX) minX = p[i]; if (p[i] > maxX) maxX = p[i];
       if (p[i + 2] < minZ) minZ = p[i + 2]; if (p[i + 2] > maxZ) maxZ = p[i + 2]; } }
   // Pegadas candidatas de predio (building_collision) indexadas em grade.
-  const obstaculos = doc.building_collision?.obstacles || [];
+  // Fronteira do dado candidato: obstacles nao-lista lancava no
+  // forEach e bounds string/esparso/invertido entrava cru na grade.
+  // Bounds finito gigante (ex.: +-10.000 km) fazia a indexacao
+  // iterar bilhoes de celulas e travava a criacao da vida visual
+  // sem excecao p/ o catch do chamador. So bounds numerico ordenado
+  // entra, e a grade indexa apenas a intersecao com a area das
+  // calcadas (+ margem das sondas de borda): o teste ponto-dentro
+  // segue usando os bounds inteiros, entao pegada enorme legitima
+  // continua rejeitando prop sem custar a area dela em celulas.
+  const boundsObstaculoValidos = (b) => Array.isArray(b)
+    && Array.isArray(b[0]) && Array.isArray(b[1])
+    && [0, 1, 2].every((i) => Number.isFinite(b[0][i])
+      && Number.isFinite(b[1][i]) && b[0][i] <= b[1][i]);
+  const obstaculos = (Array.isArray(doc.building_collision?.obstacles)
+    ? doc.building_collision.obstacles : [])
+    .filter((o) => boundsObstaculoValidos(o?.bounds));
   const gradeObs = new Map(); const csObs = 32;
-  obstaculos.forEach((o, idx) => { const b = o.bounds; if (!b) return;
-    for (let gx = Math.floor(b[0][0] / csObs); gx <= Math.floor(b[1][0] / csObs); gx++)
-      for (let gz = Math.floor(b[0][2] / csObs); gz <= Math.floor(b[1][2] / csObs); gz++) {
+  const gxMinArea = Math.floor((minX - 2) / csObs);
+  const gxMaxArea = Math.floor((maxX + 2) / csObs);
+  const gzMinArea = Math.floor((minZ - 2) / csObs);
+  const gzMaxArea = Math.floor((maxZ + 2) / csObs);
+  obstaculos.forEach((o, idx) => { const b = o.bounds;
+    const gx0 = Math.max(Math.floor(b[0][0] / csObs), gxMinArea);
+    const gx1 = Math.min(Math.floor(b[1][0] / csObs), gxMaxArea);
+    const gz0 = Math.max(Math.floor(b[0][2] / csObs), gzMinArea);
+    const gz1 = Math.min(Math.floor(b[1][2] / csObs), gzMaxArea);
+    for (let gx = gx0; gx <= gx1; gx++)
+      for (let gz = gz0; gz <= gz1; gz++) {
         const k = gx + ',' + gz; if (!gradeObs.has(k)) gradeObs.set(k, []); gradeObs.get(k).push(idx); } });
   const dentroDePredio = (x, y, z) => {
     for (const idx of gradeObs.get(Math.floor(x / csObs) + ',' + Math.floor(z / csObs)) || []) {
@@ -164,14 +313,32 @@ export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = nul
     return false; };
   const random = seeded(20261215);
   const placements = { trees: [], lamps: [], planters: [], bollards: [] };
+  // Sob streaming (onda 2 nº 9) placements nascem só dos setores
+  // residentes do boot: parcial declarado no snapshot, não fingido
+  // rede inteira. Sombras de prédio vêm do building_collision global
+  // residente e não são parciais. Quem decide é a régua única do
+  // authoredStreets: ativo cru ('false' truthy, true declarado no
+  // dado sem controlador) declarava parcial e stats() ausente/que
+  // lança derrubava a vida visual inteira na criação.
+  const parcialStreaming = streamingAtivoDoc(doc);
+  let setoresResidentes = null;
+  if (parcialStreaming) {
+    try {
+      const residentes = doc.streaming.stats()?.residentes;
+      setoresResidentes = Number.isInteger(residentes) && residentes >= 0
+        ? residentes : null;
+    } catch { setoresResidentes = null; }
+  }
   const stats = { candidatos: 0, aceitos: 0, semCalcada: 0, pertoDaPista: 0,
-    emRampa: 0, emPredio: 0, degrau: 0, respiro: 0, bounds: { minX, maxX, minZ, maxZ } };
+    emRampa: 0, emPredio: 0, degrau: 0, respiro: 0, bounds: { minX, maxX, minZ, maxZ },
+    parcialStreaming, setoresResidentes };
   // Candidatos = centroides dos triangulos da calcada (dentro dela por
   // construcao), deduplicados em grade de `spacing` m e embaralhados com
   // semente fixa p/ nao enviesar p/ os primeiros setores do pacote.
   const celulas = new Map();
   for (const m of calcadas) { const p = m.positions, idx = m.indices;
     for (let i = 0; i + 2 < idx.length; i += 3) {
+      if (!trianguloValido(p, idx, i)) continue;
       const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
       const x = (p[a] + p[b] + p[c]) / 3, z = (p[a + 2] + p[b + 2] + p[c + 2]) / 3;
       const k = Math.round(x / spacing) + ',' + Math.round(z / spacing);
@@ -212,6 +379,7 @@ export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = nul
   const chaveVertice = (x, z) => Math.round(x * 20) + ',' + Math.round(z * 20);
   for (const m of calcadas) { const p = m.positions, idx = m.indices;
     for (let i = 0; i + 2 < idx.length; i += 3) {
+      if (!trianguloValido(p, idx, i)) continue;
       const vs = [idx[i], idx[i + 1], idx[i + 2]].map((v) => [p[v * 3], p[v * 3 + 2]]);
       for (let e = 0; e < 3; e++) {
         const a = vs[e], b = vs[(e + 1) % 3];
@@ -292,18 +460,29 @@ export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = nul
     const k=Math.round(x/14)+','+Math.round(z/14);
     if(celTravessia.has(k))return;
     celTravessia.add(k);pontosTravessia.push([x,z]);fontesTravessia[fonte]++;};
-  for(const item of doc.decals?.items??[]){
-    if(item.kind!=='zebra'||!item.quad?.length)continue;
-    addTravessia(item.quad.reduce((a,p)=>a+p[0],0)/item.quad.length,
-      item.quad.reduce((a,p)=>a+p[2],0)/item.quad.length,'zebra');}
-  for(const m of rampas){const p=m.positions,idx=m.indices??[];
+  const itensDecal=lista(doc.decals?.items)
+    .filter((item)=>item&&typeof item==='object');
+  const pontosQuad=(item)=>lista(item.quad)
+    .filter((p)=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[2]));
+  for(const item of itensDecal){
+    if(item.kind!=='zebra')continue;
+    const pts=pontosQuad(item);
+    if(!pts.length)continue;
+    addTravessia(pts.reduce((a,p)=>a+p[0],0)/pts.length,
+      pts.reduce((a,p)=>a+p[2],0)/pts.length,'zebra');}
+  for(const m of rampas){const p=m.positions,idx=m.indices;
     for(let i=0;i+2<idx.length;i+=3){
+      if(!trianguloValido(p,idx,i))continue;
       const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
       addTravessia((p[a]+p[b]+p[c])/3,(p[a+2]+p[b+2]+p[c+2])/3,'rampas');}}
-  const nosNav=new Map((doc.navigation?.nodes??[])
-    .map(n=>[n.id,n.position]).filter(([,p])=>Array.isArray(p)));
-  for(const e of doc.navigation?.edges??[]){
-    if(!/cross|travess/i.test(e.kind??''))continue;
+  const nosNav=new Map(lista(doc.navigation?.nodes)
+    .filter((n)=>n&&typeof n==='object'&&Array.isArray(n.position)
+      &&Number.isFinite(n.position[0])&&Number.isFinite(n.position[2]))
+    .map(n=>[n.id,n.position]));
+  const arestasNav=lista(doc.navigation?.edges)
+    .filter((e)=>e&&typeof e==='object'&&typeof e.kind==='string');
+  for(const e of arestasNav){
+    if(!/cross|travess/i.test(e.kind))continue;
     const a=nosNav.get(e.from),b=nosNav.get(e.to);
     if(a&&b)addTravessia((a[0]+b[0])/2,(a[2]+b[2])/2,'navegacao');}
   stats.travessiasDetectadas=pontosTravessia.length;
@@ -339,21 +518,20 @@ export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = nul
   stats.balizadoresBocaZebra=0;
   stats.bocasZebraMotivos={semCalcada:0,emRampa:0,pista:0,predio:0};
   const zebrasPorCrossing=new Map();
-  for(const item of doc.decals?.items??[]){
-    if(item.kind!=='zebra'||!item.quad?.length)continue;
+  for(const item of itensDecal){
+    if(item.kind!=='zebra'||!pontosQuad(item).length)continue;
     const id=item.crossing??'sem-crossing';
     if(!zebrasPorCrossing.has(id))zebrasPorCrossing.set(id,[]);
     zebrasPorCrossing.get(id).push(item);
   }
   for(const [crossingId,itens] of zebrasPorCrossing){
-    const pts=itens.flatMap(i=>i.quad)
-      .filter(p=>Number.isFinite(p?.[0])&&Number.isFinite(p?.[2]));
+    const pts=itens.flatMap(i=>pontosQuad(i));
     if(pts.length<4)continue;
     const cx=pts.reduce((a,p)=>a+p[0],0)/pts.length;
     const cz=pts.reduce((a,p)=>a+p[2],0)/pts.length;
     let eixo=null;
-    for(const e of doc.navigation?.edges??[]){
-      if(!/cross|travess/i.test(e.kind??''))continue;
+    for(const e of arestasNav){
+      if(!/cross|travess/i.test(e.kind))continue;
       const a=nosNav.get(e.from),b=nosNav.get(e.to);
       if(!a||!b)continue;
       const d=Math.hypot((a[0]+b[0])/2-cx,(a[2]+b[2])/2-cz);
@@ -426,14 +604,13 @@ export function authoredSidewalkPlacements(doc, { spacing = 15, focoPontos = nul
   stats.balizadoresBocaSemZebra=0;stats.tetoBocasSemZebra=TETO_BOCAS_SEM_ZEBRA;
   stats.bocasSemZebraMotivos={semCalcada:0,emRampa:0,pista:0,predio:0};
   const centrosZebra=[...zebrasPorCrossing.values()].map(itens=>{
-    const pts=itens.flatMap(i=>i.quad)
-      .filter(p=>Number.isFinite(p?.[0])&&Number.isFinite(p?.[2]));
+    const pts=itens.flatMap(i=>pontosQuad(i));
     return pts.length?[pts.reduce((a,p)=>a+p[0],0)/pts.length,
       pts.reduce((a,p)=>a+p[2],0)/pts.length]:null;}).filter(Boolean);
   const paresSemZebra=[];const bocasSemZebraVistas=[];
   const existentesReivindicados=new Set();
-  for(const e of doc.navigation?.edges??[]){
-    if(!/cross/i.test(e.kind??'')||!/unmarked|sem.?zebra/i.test(e.kind??''))continue;
+  for(const e of arestasNav){
+    if(!/cross/i.test(e.kind)||!/unmarked|sem.?zebra/i.test(e.kind))continue;
     const a=nosNav.get(e.from),b=nosNav.get(e.to);
     if(!a||!b)continue;
     stats.arestasSemZebra++;
@@ -586,16 +763,43 @@ export function corCopaArvore(item) {
 // lado oposto ao sol da cena (-520,-620 -> sombra p/ +x/+z), raio
 // pela altura/tipo. 1 InstancedMesh p/ todos os props.
 const SOMBRA_DIR = (() => { const m = Math.hypot(520, 620); return [520 / m, 620 / m]; })();
+// Régua única dos placements que sombra/poça/reflexo consomem: lista
+// não-array, item nulo ou coordenada/escala fora do domínio não vira
+// matriz instanciada NaN nem derruba a vida visual — o prop sai, os
+// sãos ficam. Produtores geram escala 0,85–1,3; teto generoso 10.
+const ALTURA_PROP_MAX_M = 5000;
+const ESCALA_PROP_MAX = 10;
+const listaProps = (placements, chave) =>
+  (Array.isArray(placements?.[chave]) ? placements[chave] : []);
+const propValido = (item) => item != null
+  && Number.isFinite(item.x) && Math.abs(item.x) <= COORD_MAX_M
+  && Number.isFinite(item.y) && Math.abs(item.y) <= ALTURA_PROP_MAX_M
+  && Number.isFinite(item.z) && Math.abs(item.z) <= COORD_MAX_M;
+const escalaProp = (item) => {
+  const escala = item.scale ?? 1;
+  return Number.isFinite(escala) && escala > 0 && escala <= ESCALA_PROP_MAX
+    ? escala : null;
+};
 export function sombrasContatoProps(placements) {
   const lista = [];
   const add = (item, tipo, raio, altura) => lista.push({
     x: item.x + SOMBRA_DIR[0] * altura * 0.22, y: item.y + 0.03,
     z: item.z + SOMBRA_DIR[1] * altura * 0.22,
     raio, alongamento: 1.35, rotacao: Math.atan2(SOMBRA_DIR[1], SOMBRA_DIR[0]), tipo });
-  for (const t of placements?.trees ?? []) add(t, 'arvore', 1.85 * (t.scale ?? 1), 3.55 * (t.scale ?? 1));
-  for (const l of placements?.lamps ?? []) add(l, 'poste', 0.55, 4.6);
-  for (const f of placements?.planters ?? []) add(f, 'floreira', 1.0 * (f.scale ?? 1), 0.55);
-  for (const b of placements?.bollards ?? []) add(b, 'balizador', 0.34, b.travessia ? 1.05 : 0.75);
+  for (const t of listaProps(placements, 'trees')) {
+    const escala = propValido(t) ? escalaProp(t) : null;
+    if (escala != null) add(t, 'arvore', 1.85 * escala, 3.55 * escala);
+  }
+  for (const l of listaProps(placements, 'lamps')) {
+    if (propValido(l)) add(l, 'poste', 0.55, 4.6);
+  }
+  for (const f of listaProps(placements, 'planters')) {
+    const escala = propValido(f) ? escalaProp(f) : null;
+    if (escala != null) add(f, 'floreira', 1.0 * escala, 0.55);
+  }
+  for (const b of listaProps(placements, 'bollards')) {
+    if (propValido(b)) add(b, 'balizador', 0.34, b.travessia === true ? 1.05 : 0.75);
+  }
   return lista;
 }
 // Pocas da chuva (rodada 11): so sobre calcada confirmada — derivam
@@ -603,9 +807,11 @@ export function sombrasContatoProps(placements) {
 // deterministico, teto 140. So visiveis no clima chuva (+1 draw
 // call declarado so ai, alem do Points da chuva).
 export function pocasChuvaProps(placements) {
-  const base = [...(placements?.planters ?? []), ...(placements?.bollards ?? [])];
+  const base = [...listaProps(placements, 'planters'),
+    ...listaProps(placements, 'bollards')];
   const lista = [];
   for (const item of base) {
+    if (!propValido(item)) continue;
     const h = hashText(`poca:${Math.round(item.x * 10)},${Math.round(item.z * 10)}`);
     if (h > 0.38) continue;
     lista.push({ x: item.x + (h - 0.19) * 3, y: item.y + 0.035,
@@ -633,21 +839,28 @@ export const REFLEXO_MOLHADO_OPACIDADE = {
   dia: 0, crepusculo: 0.12, nevoa: 0.06, chuva: 0.24,
 };
 export function reflexoMolhadoOpacidade(clima) {
-  return REFLEXO_MOLHADO_OPACIDADE[clima] ?? 0;
+  // climaValido (SSOT clima.js), nao acesso cru a tabela: chave
+  // herdada do prototipo ('constructor'/'__proto__'/'toString')
+  // devolvia funcao/objeto como "opacidade" em vez do 0 declarado.
+  return climaValido(clima) ? REFLEXO_MOLHADO_OPACIDADE[clima] : 0;
 }
 export function reflexosMolhadosProps(placements) {
   const lista = [];
-  for (const l of placements?.lamps ?? []) {
-    if (!l.braco) continue;
+  for (const l of listaProps(placements, 'lamps')) {
+    // braco/travessia só valem booleanos: 'false' coagido desenhava
+    // faixa onde a pista não foi confirmada.
+    if (!propValido(l) || l.braco !== true || !Number.isFinite(l.rotation)) continue;
     const dx = Math.cos(l.rotation), dz = -Math.sin(l.rotation);
     lista.push({ x: l.x + dx * 2.35, y: l.y + 0.045, z: l.z + dz * 2.35,
       raio: 0.22, alongamento: 6, rotacao: Math.atan2(dz, dx),
       tipo: 'poste', cor: 0xffc95c });
   }
-  for (const b of placements?.bollards ?? []) {
-    if (!b.travessia) continue;
+  for (const b of listaProps(placements, 'bollards')) {
+    if (!propValido(b) || b.travessia !== true) continue;
+    const rotacao = b.rotation ?? 0;
+    if (!Number.isFinite(rotacao)) continue;
     lista.push({ x: b.x, y: b.y + 0.045, z: b.z,
-      raio: 0.16, alongamento: 4, rotacao: b.rotation ?? 0,
+      raio: 0.16, alongamento: 4, rotacao,
       tipo: 'balizador-travessia', cor: 0xff8c1a });
   }
   return lista;
@@ -668,25 +881,72 @@ export const MOLHADO_CLIMA = {
   chuva: { roughness: 0.42, escurecer: 0.2 },
 };
 export function molhadoPorClima(clima) {
-  return MOLHADO_CLIMA[clima] ?? MOLHADO_CLIMA.dia;
+  // Idem reflexoMolhadoOpacidade: 'constructor' herdado nao tem
+  // roughness/escurecer e aplicarMolhadoMaterial gravava NaN nos
+  // dois (material preto/quebrado p/ sempre, sem fallback).
+  return climaValido(clima) ? MOLHADO_CLIMA[clima] : MOLHADO_CLIMA.dia;
 }
 const ROLE_MOLHAVEL = new Set(['pista', 'sarjeta', 'calcada', 'meio_fio', 'decal']);
+function nomeMolhavel(nomeObjeto, nomesMateriais) {
+  const nome = `${nomeObjeto || ''} ${nomesMateriais}`;
+  if (/(terreno|ground|chao|chão|water|agua|água|mar-baia|fachada|reboco|vidro|telha)/i.test(nome)) return false;
+  return /(asfalto|paralelep|pista|calcada|calçada)/i.test(nome);
+}
 export function superficieMolhavel(object) {
   if (!object?.isMesh) return false;
   if (ROLE_MOLHAVEL.has(object.userData?.role)) return true;
   const mats = Array.isArray(object.material) ? object.material : [object.material];
-  const nome = `${object.name || ''} ${mats.map((m) => m?.name || '').join(' ')}`;
-  if (/(terreno|ground|chao|chão|water|agua|água|mar-baia|fachada|reboco|vidro|telha)/i.test(nome)) return false;
-  return /(asfalto|paralelep|pista|calcada|calçada)/i.test(nome);
+  const nomesMateriais = mats.map((m) => m?.name || '').join(' ');
+  // Fundido do merge de cidade tem nome sintético ("merged runtime
+  // ... <material>"): quem decide é o nome de cada fonte
+  // (sourceNames), como no tint/janelas — calçada em material neutro
+  // ("percurso pedonal") perdia o molhável que o mesh solto tinha.
+  // Só molha se TODAS as fontes forem molháveis: grupo misto segue
+  // seco em vez de molhar a fonte protegida junto.
+  const fontes = fontesDoFundido(object);
+  if (fontes === false) return false; // identidade quebrada: não molha
+  if (Array.isArray(fontes) && fontes.length) {
+    return fontes.every((fonte) => nomeMolhavel(fonte, nomesMateriais));
+  }
+  return nomeMolhavel(object.name, nomesMateriais);
 }
 export function aplicarMolhadoMaterial(material, clima, original = null) {
-  if (!material) return original;
-  const orig = original ?? { roughness: material.roughness ?? 0.9,
-    color: material.color?.clone?.() ?? null };
+  if (!material || typeof material !== 'object') return original;
+  // Original só vale no domínio do material: roughness NaN/string
+  // era capturado cru, a chuva gravava NaN e voltar ao dia nunca
+  // restaurava (comparação/clamp com NaN segue NaN); cor original
+  // não-cor ('red' de userData/registro velho) ia ao copy() e a cor
+  // do material virava NaN p/ sempre. Finito satura em [0,1] (o
+  // domínio do roughness), ilegível cai no padrão declarado 0,9 e
+  // cor sem componentes finitos vale ausente (não escurece, em vez
+  // de envenenar). Válido segue exato: dia restaura o original.
+  const ler = (objeto, campo) => {
+    try { return objeto?.[campo]; } catch { return undefined; }
+  };
+  const bruto = original ?? { roughness: ler(material, 'roughness'),
+    color: ler(material, 'color') };
+  const roughnessBruta = ler(bruto, 'roughness');
+  const corBruta = ler(bruto, 'color');
+  const componentes = [ler(corBruta, 'r'), ler(corBruta, 'g'), ler(corBruta, 'b')];
+  const orig = {
+    roughness: Number.isFinite(roughnessBruta)
+      ? Math.min(1, Math.max(0, roughnessBruta)) : 0.9,
+    color: componentes.every((v) => Number.isFinite(v))
+      ? new THREE.Color(componentes[0], componentes[1], componentes[2]) : null,
+  };
   const m = molhadoPorClima(clima);
-  material.roughness = Math.min(1, Math.max(0.16, orig.roughness * m.roughness));
-  if (material.color && orig.color) {
-    material.color.copy(orig.color).lerp(new THREE.Color(0x2c3840), m.escurecer);
+  // Material congelado/setter que lança não derruba o setClima
+  // inteiro (os demais registros seguem molhando): este fica como
+  // está e o original normalizado volta declarado p/ o registro.
+  try {
+    material.roughness = Math.min(1, Math.max(0.16, orig.roughness * m.roughness));
+  } catch { /* material ilegível p/ escrita */ }
+  const corMaterial = ler(material, 'color');
+  if (orig.color && typeof corMaterial?.copy === 'function'
+      && typeof corMaterial?.lerp === 'function') {
+    try {
+      corMaterial.copy(orig.color).lerp(new THREE.Color(0x2c3840), m.escurecer);
+    } catch { /* idem */ }
   }
   return orig;
 }
@@ -695,23 +955,64 @@ export function aplicarMolhadoMaterial(material, clima, original = null) {
 // oposto ao sol, deslocamento pela altura (teto 6 m), escala 1,03
 // sobre o centro. Sem pegada no dado = sem sombra inventada; teto
 // de 400 maiores pegadas, resto declarado no snapshot.
-export function sombrasPredioContato(doc, { teto = 400 } = {}) {
-  const obstaculos = doc?.building_collision?.obstacles ?? [];
+// Tetos generosos da pegada candidata (prédio do corredor tem
+// dezenas de metros): só barram o absurdo que inventava sombra de
+// quilômetros e roubava o teto das pegadas reais na ordenação.
+const LADO_PREDIO_MAX_M = 2000;
+const ALTURA_PREDIO_MAX_M = 1000;
+export function sombrasPredioContato(doc, opcoes = {}) {
+  // Teto só vale inteiro >= 0: Infinity furava o teto declarado,
+  // negativo cortava do fim e NaN/string iam crus ao slice.
+  const tetoPedido = opcoes?.teto ?? 400;
+  const teto = Number.isInteger(tetoPedido) && tetoPedido >= 0 ? tetoPedido : 400;
+  // obstacles não-lista lançava no for-of e derrubava a vida visual
+  // inteira por um dado candidato quebrado (mesma régua do
+  // authoredStreets: só Array.isArray entra).
+  const obstaculos = Array.isArray(doc?.building_collision?.obstacles)
+    ? doc.building_collision.obstacles : [];
   const lista = [];
   for (const o of obstaculos) {
     const b = o?.bounds;
     if (!Array.isArray(b) || !Array.isArray(b[0]) || !Array.isArray(b[1])) continue;
+    // Coordenada só vale número no domínio (COORD_MAX_M/altura do
+    // prop, réguas do arquivo): string coagida inventava pegada
+    // deslocada e baseY/altura absurdos iam crus ao snapshot/malha.
+    const coordOk = (valor, tetoCoord) =>
+      Number.isFinite(valor) && Math.abs(valor) <= tetoCoord;
+    if (!coordOk(b[0][0], COORD_MAX_M) || !coordOk(b[1][0], COORD_MAX_M)
+      || !coordOk(b[0][2], COORD_MAX_M) || !coordOk(b[1][2], COORD_MAX_M)
+      || !coordOk(b[0][1], ALTURA_PROP_MAX_M)
+      || !coordOk(b[1][1], ALTURA_PROP_MAX_M)) continue;
     const altura = b[1][1] - b[0][1];
-    if (!Number.isFinite(altura) || altura < 2.5) continue;
+    const largura = b[1][0] - b[0][0];
+    const profundidade = b[1][2] - b[0][2];
+    // Bounds é [min, max]: invertido ou lado absurdo é dado quebrado,
+    // não pegada — sombra gigante ordenava na frente das reais.
+    if (altura < 2.5 || altura > ALTURA_PREDIO_MAX_M
+      || largura < 0 || largura > LADO_PREDIO_MAX_M
+      || profundidade < 0 || profundidade > LADO_PREDIO_MAX_M) continue;
     let pontos = [];
     const v = o.vertices;
     if (Array.isArray(v) && v.length >= 9) {
-      for (let i = 0; i + 2 < v.length; i += 3) {
-        const x = v[i], z = v[i + 2];
-        if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      // Vértice malformado/esparso ou fora dos bounds invalida a
+      // pegada exata inteira e cai no retângulo dos bounds (fallback
+      // já declarado p/ <3 pontos): pular o ponto ligava os vizinhos
+      // com segmento inventado e vértice absurdo esticava a sombra
+      // p/ fora do prédio que os bounds declaram.
+      let verticesOk = v.length % 3 === 0;
+      for (let i = 0; verticesOk && i + 2 < v.length; i += 3) {
+        const x = v[i], y = v[i + 1], z = v[i + 2];
+        if (!coordOk(x, COORD_MAX_M) || !coordOk(z, COORD_MAX_M)
+          || !coordOk(y, ALTURA_PROP_MAX_M)
+          || x < b[0][0] - 0.01 || x > b[1][0] + 0.01
+          || z < b[0][2] - 0.01 || z > b[1][2] + 0.01) {
+          verticesOk = false;
+          break;
+        }
         const ult = pontos[pontos.length - 1];
         if (!ult || Math.hypot(x - ult[0], z - ult[1]) > 0.01) pontos.push([x, z]);
       }
+      if (!verticesOk) pontos = [];
       if (pontos.length > 1) {
         const [fx, fz] = pontos[0], [lx, lz] = pontos[pontos.length - 1];
         if (Math.hypot(fx - lx, fz - lz) <= 0.01) pontos.pop();
@@ -740,7 +1041,7 @@ export function sombrasPredioContato(doc, { teto = 400 } = {}) {
   return { lista: lista.slice(0, teto), total: lista.length, teto };
 }
 
-export const CLIMAS_VIDA = ['dia', 'crepusculo', 'nevoa', 'chuva'];
+export const CLIMAS_VIDA = CLIMAS; // reexport do SSOT (clima.js)
 const PALETAS_CLIMA = {
   dia: { bg: 0x9fd3e8, fog: 0xc7e3ee, fogNear: 220, fogFar: 900, top: 0x3f8fd2, horizon: 0xd9f0f7, warm: 0xffd9a0,
     sun: 0xffe9a8, sunY: 330, sunScale: 1, sunOpacity: 0.95, cloud: 0xffffff, cloudOpacity: 0.82,
@@ -756,19 +1057,31 @@ const PALETAS_CLIMA = {
     sea: 0x2c5f73, seaEmissive: 0x173c47, seaEmissiveI: 0.35, lampI: 2.4, bollardI: 1.0, sombraI: 0.12, sombraPredioI: 0.09 },
 };
 
-export function createVisualLife(scene, { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, crepusculo = false, clima = null } = {}) {
-  // Crepusculo e passe visual OPT-IN declarado (?crepusculo=1 no main):
-  // nao ha sistema de hora no dado, entao o padrao segue o dia das
-  // rodadas anteriores e nada aqui finge horario real de Salvador.
-  let climaAtual = CLIMAS_VIDA.includes(clima) ? clima : (crepusculo === true ? 'crepusculo' : 'dia');
+export function createVisualLife(scene, opcoes = {}) {
+  if (!opcoes || typeof opcoes !== 'object') opcoes = {};
+  let { config = null, roadNetwork = null, cityObject = null, sampleGround = null, authoredDoc = null, authoredFonte = null, lightScale = 0, clima = null } = opcoes;
+  // Clima e passe visual OPT-IN declarado (?clima=/?crepusculo=1 no
+  // main, via clima.js): nao ha sistema de hora no dado, entao o
+  // padrao segue o dia e nada aqui finge horario real de Salvador.
+  // Invalido declara fallback no snapshot, nao cai em dia calado.
+  const climaResolvido = resolverClima(clima);
+  let climaAtual = climaResolvido.clima;
+  let climaFallback = climaResolvido.fallback && clima != null ? climaResolvido.pedido : null;
   const paleta = () => PALETAS_CLIMA[climaAtual];
   const group = new THREE.Group();
   group.name = 'vida-visual';
   const random = seeded(731);
-  let tintedMaterials = tintFacadeMaterials(cityObject);
+  const tintCache = new Map();
+  let tintedMaterials = tintFacadeMaterials(cityObject, tintCache);
 
+  // Fundo/fog anteriores guardados p/ dispose restaurar só se ainda
+  // forem os nossos (céu pode ter assumido depois — não atropela).
+  const fundoAnterior = scene.background ?? null;
+  const fogAnterior = scene.fog ?? null;
   scene.background = new THREE.Color(paleta().bg);
   scene.fog = new THREE.Fog(paleta().fog, paleta().fogNear, paleta().fogFar);
+  const fundoNosso = scene.background;
+  const fogNosso = scene.fog;
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(980, 24, 12),
     new THREE.ShaderMaterial({
@@ -793,6 +1106,10 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
 
   const sun = new THREE.Mesh(new THREE.CircleGeometry(34, 28),
     new THREE.MeshBasicMaterial({ color: paleta().sun, fog: false, transparent: true, opacity: paleta().sunOpacity }));
+  // Nome do contrato de ocultarCeuLegado (ceu-three): sem ele o
+  // disco legado seguia visível ao lado do Sky Preetham (dois sóis)
+  // — só o gradiente, nomeado, era escondido.
+  sun.name = 'sol-disco';
   sun.position.set(-520, paleta().sunY, -620);
   sun.scale.setScalar(paleta().sunScale);
   sun.lookAt(0, 70, 0);
@@ -800,7 +1117,7 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   // Luz: o main ja tem hemi 2.5 + sol 2.8; somar hemi 0.55 + sol 1.15 aqui
   // lavava a cena (A/B rodada 2). Padrao sem luz duplicada; ?luzvida=1
   // religa na intensidade antiga, ?luzvida=0.5 metade (escala declarada).
-  const escalaLuz = Number.isFinite(lightScale) ? Math.max(0, lightScale) : 0;
+  const escalaLuz = escalaLuzVida(lightScale); // teto [0,2] do SSOT (#6)
   if (escalaLuz > 0) {
     const sunLight = new THREE.DirectionalLight(0xffe3b3, 1.15 * escalaLuz);
     sunLight.position.set(-180, 260, -140);
@@ -981,25 +1298,96 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   }
   // Superficies molhaveis registradas (clone por material p/ nao
   // vazar o molhado p/ material compartilhado de fachada/terreno).
-  const superficiesMolhaveis = new Map();
-  const registrarMolhaveis = (root) => {
-    root?.traverse?.((object) => {
+  // C4: chave é o uuid de ORIGEM (antes gravava clone.uuid e a guarda
+  // consultava o original: cada mesh gerava clone+registro novos) e
+  // owners rastreia o setor dono p/ poda no unload — ciclo
+  // load/unload/load não acumula registro morto nem itera no setClima.
+  const superficiesMolhaveis = new Map(); // uuidOriginal -> registro
+  const molhavelPorClone = new Map(); // uuidClone -> uuidOriginal
+  const registrarMolhaveis = (root, excluir = null) => {
+    const visitar = (object) => {
+      if (!object || object === excluir) return;
       if (!superficieMolhavel(object)) return;
       const eraArray = Array.isArray(object.material);
       const mats = eraArray ? object.material : [object.material];
       const mapeados = mats.map((material) => {
-        if (!material || superficiesMolhaveis.has(material.uuid)) return material;
+        if (!material) return material;
+        const origem = molhavelPorClone.get(material.uuid);
+        if (origem) {
+          superficiesMolhaveis.get(origem)?.owners.add(root);
+          return material;
+        }
+        // Replay depois da poda do unload: o clone molhado segue no
+        // mesh mas saiu do registro — clonar de novo capturava o
+        // valor já molhado como "original" (chuva 0,378 -> 0,16 no
+        // replay e o dia restaurava p/ o molhado, nunca p/ o seco).
+        // Origem+original vão guardados no clone (JSON-safe: o
+        // clone de material serializa userData) e o replay só
+        // re-registra o mesmo clone reaplicando o clima do original.
+        const guardado = material.userData?.boasMolhavelOriginal;
+        const origemGuardada = material.userData?.boasMolhavelOrigem;
+        if (typeof origemGuardada === 'string' && origemGuardada &&
+            Number.isFinite(guardado?.roughness)) {
+          const existente = superficiesMolhaveis.get(origemGuardada);
+          if (existente) { existente.owners.add(root); return existente.material; }
+          const cor = guardado.color;
+          const original = { roughness: guardado.roughness,
+            color: cor && [cor.r, cor.g, cor.b].every(Number.isFinite)
+              ? new THREE.Color(cor.r, cor.g, cor.b) : null };
+          aplicarMolhadoMaterial(material, climaAtual, original);
+          superficiesMolhaveis.set(origemGuardada,
+            { material, role: object.userData?.role ?? null, object,
+              owners: new Set([root]), original });
+          molhavelPorClone.set(material.uuid, origemGuardada);
+          return material;
+        }
+        const existente = superficiesMolhaveis.get(material.uuid);
+        if (existente) { existente.owners.add(root); return existente.material; }
         const clone = material.clone ? material.clone() : material;
-        if (clone.userData) clone.userData.boasMolhavel = true;
+        const original = aplicarMolhadoMaterial(clone, climaAtual);
+        if (clone.userData) {
+          clone.userData.boasMolhavel = true;
+          clone.userData.boasMolhavelOrigem = material.uuid;
+          clone.userData.boasMolhavelOriginal = { roughness: original.roughness,
+            color: original.color
+              ? { r: original.color.r, g: original.color.g, b: original.color.b }
+              : null };
+        }
         const registro = { material: clone, role: object.userData?.role ?? null,
-          original: aplicarMolhadoMaterial(clone, climaAtual) };
-        superficiesMolhaveis.set(clone.uuid, registro);
+          object, owners: new Set([root]), original };
+        superficiesMolhaveis.set(material.uuid, registro);
+        molhavelPorClone.set(clone.uuid, material.uuid);
         return clone;
       });
       object.material = eraArray ? mapeados : mapeados[0];
-    });
+    };
+    const andar = (object) => {
+      if (!object || object === excluir) return;
+      visitar(object);
+      for (const filho of object.children || []) andar(filho);
+    };
+    andar(root);
   };
-  registrarMolhaveis(scene);
+  // Boot: cena sem a cidade — setor entra pelo replay de tintSector com
+  // o setor como dono (podável no unload), não como registro permanente.
+  registrarMolhaveis(scene, cityObject);
+  // Poda (#7/C4): setor descarregado sai da cena; sem poda o registro
+  // (e os clones) crescia sem teto e setClima iterava material morto.
+  // Clone compartilhado entre setores só sai quando o último dono sai
+  // (owners), nunca pelo primeiro objeto registrado.
+  const pruneMolhaveis = (dono = null) => {
+    const antes = new Set(superficiesMolhaveis.keys());
+    const removidos = podarRegistrosPorDono(superficiesMolhaveis,
+      { dono, permanente: scene });
+    for (const chave of antes) {
+      if (!superficiesMolhaveis.has(chave)) {
+        for (const [cloneUuid, origem] of molhavelPorClone) {
+          if (origem === chave) molhavelPorClone.delete(cloneUuid);
+        }
+      }
+    }
+    return removidos;
+  };
 
   const birdPositions = new Float32Array(36 * 3);
   const birdGeometry = new THREE.BufferGeometry();
@@ -1029,71 +1417,246 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
   group.add(chuva);
   scene.add(group);
 
-  // Janelas de fachada (agente3): vidro+moldura instanciados, orcamento total
-  // compartilhado entre cidade inicial e setores que entram no streaming.
+  // Foco do clima (#8): chuva/passaros/ceu/sol/nuvens seguem o
+  // jogador (update recebe a posicao); sem foco, origem declarada.
+  // Declarado antes das janelas: o orcamento delas rateia pela
+  // distancia deste foco (posicao do jogador) a cada setor.
+  const focoClima = { x: 0, z: 0 };
+
+  // Janelas de fachada (agente3): vidro+moldura instanciados, orcamento
+  // total compartilhado entre os setores e rateado por distancia ao
+  // jogador (janelasOrcamentoCore): setor perto recebe o teto cheio,
+  // longe so a fracao minima; pendente entra do mais perto e, com o
+  // orcamento cheio, toma o lugar do janelado mais longe (histerese).
+  // Um unico dono por setor (C1): o grupo nasce filho do setor via
+  // tintSector — o replay de setSectorHooks cobre os setores do boot —
+  // e morre com ele no unload. Sem grupo permanente sobre a cidade:
+  // duplicava as janelas dos setores iniciais e ficava flutuando apos
+  // o unload, queimando o orcamento.
   let windowCount = 0, litWindows = 0, windowGroups = 0;
-  const windowedRoots = new Map(); // uuid -> {root,count,lit,permanent}
-  const pendingWindowRoots = new Set(); // setores sem orcamento, retry ao liberar
+  const windowedRoots = new Map(); // uuid -> {root,count,lit,object,bounds,teto}
+  const pendingWindowRoots = new Map(); // uuid -> {root,bounds}, sem orcamento
+  // Bounds do rateio = caixas de prédio elegíveis a janela, não a
+  // geometria inteira do setor: mesh absurdo solto (terreno gigante,
+  // prédio rejeitado) esticava o setFromObject até o jogador e o
+  // setor longe recebia o teto cheio de perto.
+  const boundsDoSetor = (boxes) => boundsCaixasJanela(boxes);
+  const distanciaDoSetor = (bounds) => distanciaBoundsXZ(focoClima, bounds);
+  const liberarJanelas = (uuid, rec) => {
+    windowCount -= rec.count; litWindows -= rec.lit;
+    if (rec.count > 0) windowGroups--;
+    // Destaca do setor: se o mesmo objeto voltar a cena, nao ressuscita
+    // grupo velho nem duplica com o novo addWindows. Dispose sempre:
+    // no unload o disposeScene do setor ja descartou (dispose duplo e
+    // seguro), mas root destacado sem disposeScene vazava GPU.
+    rec.object?.removeFromParent();
+    rec.object?.traverse((o) => {
+      o.geometry?.dispose?.();
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) m?.dispose?.();
+    });
+    windowedRoots.delete(uuid);
+    return rec.count;
+  };
+  // Pendentes do mais perto para o mais longe enquanto houver saldo.
+  const tentarPendentes = () => {
+    const fila = ordenarPorDistancia([...pendingWindowRoots.values()]
+      .map((rec) => ({ ...rec, distanciaM: distanciaDoSetor(rec.bounds) })));
+    for (const { root, bounds } of fila) {
+      if (ORCAMENTO_JANELAS.total - windowCount <= 0) break;
+      if (!root.parent) { pendingWindowRoots.delete(root.uuid); continue; }
+      pendingWindowRoots.delete(root.uuid);
+      addWindows(root, bounds);
+    }
+  };
   // Setor descarregado sai da cena (disposeScene removeFromParent):
   // devolve o orcamento para os proximos setores nao ficarem sem janela.
   const pruneWindows = () => {
     let freed = 0;
-    for (const [uuid, rec] of windowedRoots) {
-      if (rec.permanent || rec.root.parent) continue;
-      windowCount -= rec.count; litWindows -= rec.lit; windowGroups--;
-      freed += rec.count; windowedRoots.delete(uuid);
+    for (const [uuid, rec] of [...windowedRoots]) {
+      if (rec.root.parent) continue;
+      freed += liberarJanelas(uuid, rec);
     }
-    for (const root of pendingWindowRoots) if (!root.parent) pendingWindowRoots.delete(root);
-    if (freed > 0) for (const root of [...pendingWindowRoots]) {
-      pendingWindowRoots.delete(root); addWindows(root, root);
+    for (const [uuid, rec] of [...pendingWindowRoots]) {
+      if (!rec.root.parent) pendingWindowRoots.delete(uuid);
     }
+    if (freed > 0) tentarPendentes();
     return freed;
   };
-  const addWindows = (root, parent, permanent = false) => {
+  // Rebalanceio no tick de poda (1 s): jogador andou, o rateio segue.
+  // Pendente perto toma o orcamento do janelado mais longe; setor que
+  // ficou perto e nasceu com teto de longe reconstrói com teto maior
+  // se houver saldo (salto minimo p/ nao reconstruir a cada passo).
+  const rebalancearJanelas = () => {
+    pruneWindows();
+    if (pendingWindowRoots.size && ORCAMENTO_JANELAS.total - windowCount <= 0) {
+      const pendente = ordenarPorDistancia([...pendingWindowRoots.values()]
+        .map((rec) => ({ ...rec, distanciaM: distanciaDoSetor(rec.bounds) })))[0];
+      let longe = null;
+      for (const [uuid, rec] of windowedRoots) {
+        if (!(rec.count > 0)) continue;
+        const distanciaM = distanciaDoSetor(rec.bounds);
+        if (!longe || (distanciaM ?? -1) > (longe.distanciaM ?? -1)) {
+          longe = { uuid, rec, distanciaM };
+        }
+      }
+      if (pendente && longe &&
+          deveTrocarOrcamento(pendente.distanciaM, longe.distanciaM)) {
+        liberarJanelas(longe.uuid, longe.rec);
+        pendingWindowRoots.set(longe.rec.root.uuid,
+          { root: longe.rec.root, bounds: longe.rec.bounds });
+        tentarPendentes();
+      }
+    }
+    for (const [uuid, rec] of [...windowedRoots]) {
+      // Registro despejado por um upgrade anterior deste mesmo tick
+      // não reconstrói: ele virou pendente e volta pela fila.
+      if (windowedRoots.get(uuid) !== rec) continue;
+      const distanciaM = distanciaDoSetor(rec.bounds);
+      const teto = tetoJanelasPorDistancia(distanciaM);
+      if (teto < rec.teto + 150 || rec.count >= teto) continue;
+      // Sem saldo, o upgrade não pode esperar um unload: a troca do
+      // pendente libera um único setor longe (que pode ter só a
+      // fração mínima, ou menos) e o setor do jogador nascia com
+      // esse resto e ficava nele para sempre — 30/900 na sonda, com
+      // 22 setores longe segurando 135 cada. Setor saturado no teto
+      // atual (count >= teto: pode haver candidato além dele) despeja os
+      // janelados mais longe, com a mesma histerese da troca, até
+      // caber o teto novo; despejado vira pendente e o resto do
+      // saldo volta para a fila no fim do tick.
+      if (rec.count >= rec.teto) {
+        while (ORCAMENTO_JANELAS.total - windowCount < teto - rec.count) {
+          let longe = null;
+          for (const [outroUuid, outro] of windowedRoots) {
+            if (outroUuid === uuid || !(outro.count > 0)) continue;
+            const distanciaOutro = distanciaDoSetor(outro.bounds);
+            if (!longe || (distanciaOutro ?? -1) > (longe.distanciaM ?? -1)) {
+              longe = { uuid: outroUuid, rec: outro, distanciaM: distanciaOutro };
+            }
+          }
+          if (!longe || !deveTrocarOrcamento(distanciaM, longe.distanciaM)) break;
+          liberarJanelas(longe.uuid, longe.rec);
+          pendingWindowRoots.set(longe.rec.root.uuid,
+            { root: longe.rec.root, bounds: longe.rec.bounds });
+        }
+      }
+      if (ORCAMENTO_JANELAS.total - windowCount <= 0) continue;
+      const bounds = rec.bounds;
+      liberarJanelas(uuid, rec);
+      addWindows(rec.root, bounds);
+    }
+    // Saldo que sobrou do despejo volta para os pendentes mais
+    // perto (inclusive despejados) em vez de ficar ocioso até o
+    // próximo unload.
+    if (pendingWindowRoots.size && ORCAMENTO_JANELAS.total - windowCount > 0) {
+      tentarPendentes();
+    }
+  };
+  const addWindows = (root, boundsConhecido = undefined) => {
     if (!root || windowedRoots.has(root.uuid)) return;
     pruneWindows();
-    const remaining = 3000 - windowCount;
-    if (remaining <= 0) { if (!permanent) pendingWindowRoots.add(root); return; }
-    const made = createFacadeWindows(root, { maxTotal: Math.min(900, remaining) });
-    windowedRoots.set(root.uuid, { root, count: made.count, lit: made.lit, permanent });
+    // Reentrância: pruneWindows -> tentarPendentes pode ter janelado
+    // ESTE root (replay de tintSector no setor pendente com unload
+    // ainda não podado). Sem reconferir, o passe externo criava um
+    // segundo grupo no mesmo setor: duplicata visível, orçamento
+    // contado em dobro e grupo órfão após o unload (liberar só
+    // remove o registro mais novo).
+    if (windowedRoots.has(root.uuid)) return;
+    // Coleta uma vez: bounds do rateio e placements saem das mesmas
+    // caixas (sem segundo traverse/amostragem do setor).
+    const boxes = boundsConhecido === undefined ? collectBuildingBoxes(root) : undefined;
+    const bounds = boundsConhecido === undefined ? boundsDoSetor(boxes) : boundsConhecido;
+    const remaining = ORCAMENTO_JANELAS.total - windowCount;
+    if (remaining <= 0) { pendingWindowRoots.set(root.uuid, { root, bounds }); return; }
+    const teto = Math.min(tetoJanelasPorDistancia(distanciaDoSetor(bounds)), remaining);
+    const made = createFacadeWindows(root, { maxTotal: teto, boxes });
+    pendingWindowRoots.delete(root.uuid);
+    windowedRoots.set(root.uuid,
+      { root, count: made.count, lit: made.lit, object: made.object, bounds, teto });
     if (!made.object) return;
-    if (parent && parent !== group) {
-      const origin = new THREE.Vector3();
-      parent.getWorldPosition?.(origin);
-      made.object.position.copy(origin).multiplyScalar(-1);
-    }
-    (parent || group).add(made.object);
+    // Placements em coordenadas de mundo e grupo filho do setor (morre
+    // no unload): compensa a matriz de mundo inteira do setor, não só
+    // a origem — setor rotacionado/escalado deslocava a janela da
+    // fachada. Setor de streaming é estático; se o root mover depois,
+    // o grupo acompanha o setor a partir desta pose.
+    root.updateWorldMatrix?.(true, false);
+    made.object.matrixAutoUpdate = false;
+    made.object.matrix.copy(root.matrixWorld).invert();
+    root.add(made.object);
     windowCount += made.count; litWindows += made.lit; windowGroups++;
   };
-  addWindows(cityObject, group, true);
 
-  let elapsed = 0, pruneTimer = 0;
+  // Poda tint+molhável de setor descarregado (dono nomeado via
+  // releaseSector no onUnloaded, ou dono sem pai na varredura do
+  // update). Cena inicial é dona permanente do molhável; cidade é
+  // dona do tint do boot enquanto estiver na cena.
+  const podarMateriais = (dono = null) => {
+    podarRegistrosPorDono(tintCache, { dono });
+    pruneMolhaveis(dono);
+  };
+  let elapsed = 0, pruneTimer = 0, disposed = false;
+  const CHUVA_LARGURA = 560, CHUVA_PROFUNDIDADE = 660;
+  const envolver = (valor, centro, tamanho) =>
+    centro + ((((valor - centro + tamanho / 2) % tamanho) + tamanho) % tamanho) - tamanho / 2;
   return {
     object: group,
     tintSector(sectorScene) {
-      tintedMaterials += tintFacadeMaterials(sectorScene);
+      if (disposed) return tintedMaterials;
+      tintedMaterials += tintFacadeMaterials(sectorScene, tintCache);
       registrarMolhaveis(sectorScene);
-      addWindows(sectorScene, sectorScene);
+      addWindows(sectorScene);
       return tintedMaterials;
     },
-    update(dt) {
+    // onUnloaded do streaming (main): devolve registros do setor já,
+    // sem esperar a varredura de 1 s do update.
+    releaseSector(sectorScene) {
+      podarMateriais(sectorScene);
+      pruneWindows();
+    },
+    update(dtBruto, foco = null) {
+      if (disposed) return;
+      // dt inválido/negativo/enorme não envenena elapsed/chuva/poda
+      // com NaN p/ sempre (onda 12): não-finito = 0, piso 0, teto
+      // 1 s (main já clampa o frame em 0,25; 1 s preserva o tick de
+      // poda de quem chama update(1) em teste/simulação).
+      const dt = Number.isFinite(dtBruto) ? Math.min(1, Math.max(0, dtBruto)) : 0;
+      // Foco do jogador (#8): sem posicao valida mantem o ultimo
+      // foco declarado (origem no boot), nunca NaN na caixa. Finito
+      // nao basta: foco absurdo (1e308) punha domo/sol/passarinhos
+      // em Float32 Infinity e o wrap da chuva transbordava p/
+      // Infinity — mesmo teto de coordenada SSOT das redes/cidade.
+      if (foco && Number.isFinite(foco.x) && Number.isFinite(foco.z)
+        && Math.abs(foco.x) <= COORD_MAX_M && Math.abs(foco.z) <= COORD_MAX_M) {
+        focoClima.x = foco.x; focoClima.z = foco.z;
+      }
       elapsed += dt;
-      pruneTimer += dt; if (pruneTimer >= 1) { pruneTimer = 0; pruneWindows(); }
-      if (cloudMesh) cloudMesh.position.x = Math.sin(elapsed * 0.008) * 18;
+      pruneTimer += dt; if (pruneTimer >= 1) { pruneTimer = 0; rebalancearJanelas(); podarMateriais(); }
+      if (cloudMesh) {
+        cloudMesh.position.x = focoClima.x + Math.sin(elapsed * 0.008) * 18;
+        cloudMesh.position.z = focoClima.z;
+      }
+      // Domo do céu centrado no foco como sol/nuvens: jogador além do
+      // raio de 980 da origem saía da esfera (onda 12).
+      sky.position.x = focoClima.x;
+      sky.position.z = focoClima.z;
+      sun.position.x = focoClima.x - 520;
+      sun.position.z = focoClima.z - 620;
       sea.position.y = 0.3 + Math.sin(elapsed * 0.55) * 0.035;
       for (let i = 0; i < 36; i++) {
         const phase = elapsed * 0.16 + i * 0.55;
-        birdPositions[i * 3] = -190 + Math.cos(phase) * (70 + (i % 5) * 9);
+        birdPositions[i * 3] = focoClima.x - 190 + Math.cos(phase) * (70 + (i % 5) * 9);
         birdPositions[i * 3 + 1] = 96 + Math.sin(elapsed * 0.9 + i) * 4 + (i % 4) * 2;
-        birdPositions[i * 3 + 2] = -130 + Math.sin(phase) * 85;
+        birdPositions[i * 3 + 2] = focoClima.z - 130 + Math.sin(phase) * 85;
       }
       birdGeometry.attributes.position.needsUpdate = true;
       if (chuva.visible) {
+        // Caixa de chuva recentra no foco com wrap (custo O(900) ja
+        // pago): teleportar p/ fora do corredor mantem chuva ao redor.
         for (let i = 0; i < CHUVA_PONTOS; i++) {
           chuvaPositions[i * 3 + 1] -= dt * 26;
           chuvaPositions[i * 3] += dt * 3;
           if (chuvaPositions[i * 3 + 1] < 0) chuvaPositions[i * 3 + 1] += 70;
-          if (chuvaPositions[i * 3] > 180) chuvaPositions[i * 3] -= 560;
+          chuvaPositions[i * 3] = envolver(chuvaPositions[i * 3], focoClima.x, CHUVA_LARGURA);
+          chuvaPositions[i * 3 + 2] = envolver(chuvaPositions[i * 3 + 2], focoClima.z, CHUVA_PROFUNDIDADE);
         }
         chuvaGeometry.attributes.position.needsUpdate = true;
       }
@@ -1102,16 +1665,27 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
     // settings): so paleta/fog/chuva, nenhum objeto novo alem da
     // chuva ja criada; valor invalido nao inventa, mantem o atual.
     setClima(novo) {
-      if (!CLIMAS_VIDA.includes(novo) || novo === climaAtual) return climaAtual;
+      if (disposed) return climaAtual;
+      if (!climaValido(novo)) { climaFallback = novo ?? null; return climaAtual; }
+      climaFallback = null;
+      if (novo === climaAtual) return climaAtual;
       climaAtual = novo;
       const p = paleta();
-      scene.background?.set?.(p.bg);
-      if (scene.fog) { scene.fog.color.set(p.fog); scene.fog.near = p.fogNear; scene.fog.far = p.fogFar; }
+      // Só muta fundo/fog que ainda são os nossos (mesma régua do
+      // dispose): outro dono (céu) pode ter substituído os objetos
+      // depois da criação, e a paleta da vida visual reescrevia
+      // cor/near/far dele em silêncio a cada troca de clima.
+      if (scene.background === fundoNosso) scene.background.set(p.bg);
+      if (scene.fog === fogNosso) { scene.fog.color.set(p.fog); scene.fog.near = p.fogNear; scene.fog.far = p.fogFar; }
       sky.material.uniforms.top.value.set(p.top);
       sky.material.uniforms.horizon.value.set(p.horizon);
       sky.material.uniforms.warm.value.set(p.warm);
       sun.material.color.set(p.sun); sun.material.opacity = p.sunOpacity;
       sun.position.y = p.sunY; sun.scale.setScalar(p.sunScale);
+      // Disco do sol atravessava a nevoa (fog:false): na nevoa ele
+      // entra no fog e some como o resto da cena distante (#8).
+      const solNoFog = climaAtual === 'nevoa';
+      if (sun.material.fog !== solNoFog) { sun.material.fog = solNoFog; sun.material.needsUpdate = true; }
       if (cloudMesh) { cloudMesh.material.color.set(p.cloud); cloudMesh.material.opacity = p.cloudOpacity; }
       sea.material.color.set(p.sea); sea.material.emissive.set(p.seaEmissive);
       sea.material.emissiveIntensity = p.seaEmissiveI;
@@ -1129,7 +1703,30 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
         aplicarMolhadoMaterial(registro.material, climaAtual, registro.original);
       return climaAtual;
     },
-    snapshot: () => ({ enabled: true, clima: climaAtual, crepusculo: climaAtual === 'crepusculo', chuvaPontos: chuva.visible ? CHUVA_PONTOS : 0,
+    // Dispose (onda 12): antes não existia — recriar a vida visual
+    // vazava grupo/geometrias/materiais/clones e deixava fundo/fog
+    // órfãos na cena. Idempotente; update/setClima/tintSector viram
+    // no-op declarado e snapshot enabled=false. Clones tint/molhável
+    // ainda referenciados por meshes da cidade só perdem o programa
+    // GPU (dispose de material recompila se voltar a renderizar).
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const [uuid, rec] of [...windowedRoots]) liberarJanelas(uuid, rec);
+      pendingWindowRoots.clear();
+      group.traverse((o) => {
+        o.geometry?.dispose?.();
+        for (const m of (Array.isArray(o.material) ? o.material : [o.material])) m?.dispose?.();
+      });
+      for (const rec of tintCache.values()) rec.clone?.dispose?.();
+      tintCache.clear();
+      for (const rec of superficiesMolhaveis.values()) rec.material?.dispose?.();
+      superficiesMolhaveis.clear(); molhavelPorClone.clear();
+      group.removeFromParent();
+      if (scene.background === fundoNosso) scene.background = fundoAnterior;
+      if (scene.fog === fogNosso) scene.fog = fogAnterior;
+    },
+    snapshot: () => ({ enabled: !disposed, disposed, clima: climaAtual, climaFallback, focoClima: { ...focoClima }, crepusculo: climaAtual === 'crepusculo', chuvaPontos: !disposed && chuva.visible ? CHUVA_PONTOS : 0,
       sombrasContato: sombrasLista.length, sombraOpacidade: paleta().sombraI,
       copasFamilias, pocasChuva: pocasLista.length,
       sombrasPredio: sombrasPredioInfo.lista.length,
@@ -1170,8 +1767,14 @@ export function createVisualLife(scene, { config = null, roadNetwork = null, cit
       focoCorredorPontos: usaAutoral ? (autoral.stats.focoCorredorPontos ?? 0) : 0,
       travessiasDetectadas: usaAutoral ? (autoral.stats.travessiasDetectadas ?? 0) : 0,
       clouds: clouds.length, sea: true, sky: true, skyPipeline: 'tonemapping+colorspace',
-      windows: windowCount, litWindows, windowsBudget: 3000,
-      windowsRemaining: 3000 - windowCount, windowsPendingSectors: pendingWindowRoots.size,
+      windows: windowCount, litWindows, windowsBudget: ORCAMENTO_JANELAS.total,
+      windowsCapPerSector: ORCAMENTO_JANELAS.porSetor,
+      windowsRemaining: ORCAMENTO_JANELAS.total - windowCount,
+      windowsPendingSectors: pendingWindowRoots.size,
+      windowsPendingNearestM: pendingWindowRoots.size
+        ? ordenarPorDistancia([...pendingWindowRoots.values()]
+          .map((rec) => ({ distanciaM: distanciaDoSetor(rec.bounds) })))[0].distanciaM
+        : null,
       drawCallsEstimate: group.children.filter((child) => (child.isMesh || child.isPoints) && child.visible !== false).length
         + windowGroups * 2 }),
   };

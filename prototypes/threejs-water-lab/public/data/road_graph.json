@@ -24504,8 +24504,21 @@
     "Direção usa oneway/junction=roundabout; ausência de tag não inventa mão única.",
     "A posição Blender usa o robust_fit atual, cuja qualidade permanece candidate."
   ],
-  "sources": {
-    "structure": "C:\\Users\\TONECOS\\Documents\\github\\game-baia-de-todos-os-santos\\artifacts\\structural-pipeline\\mvp-centro-lacerda\\osm_structure.json",
-    "fit": "C:\\Users\\TONECOS\\Documents\\github\\game-baia-de-todos-os-santos\\artifacts\\structural-pipeline\\mvp-centro-lacerda\\georef_fit.json"
+  "provenance": {
+    "generator": "tools/world/build_road_graph.py",
+    "receita": "python tools/world/build_road_graph.py --root . --structure artifacts/structural-pipeline/mvp-centro-lacerda/osm_structure.json --fit artifacts/structural-pipeline/mvp-centro-lacerda/georef_fit.json --output prototypes/threejs-water-lab/public/data/road_graph.json",
+    "inputs": [
+      {
+        "file": "artifacts/structural-pipeline/mvp-centro-lacerda/osm_structure.json",
+        "bytes": null,
+        "sha256": null
+      },
+      {
+        "file": "artifacts/structural-pipeline/mvp-centro-lacerda/georef_fit.json",
+        "bytes": null,
+        "sha256": null
+      }
+    ],
+    "nota": "D7 onda 5: caminhos absolutos removidos; entradas vivem em artifacts/ (fora do Git) e o sha256 real é carimbado na próxima regeneração na máquina que as tem — null declarado, nunca inventado. Conteúdo do grafo inalterado."
   }
 }

@@ -12,6 +12,11 @@
 // Nada aqui aprova terrain_review.
 import * as THREE from 'three';
 import {createSupportIndex} from './supportIndex.js';
+import {criarControladorSetores, STREAMING_PADRAO, SETOR_COORD_MAX_M, idSetorValido} from './runtime/sectorStreamingCore.mjs';
+import {arquivoRelativoPacoteValido} from './runtime/assetsCore.mjs';
+import {malhaPlanaDegenerada, pontosValidos3, quadDegenerado} from './geometriaQuadCore.mjs';
+import {mensagemDeErro} from './erroCore.mjs';
+import {parseJsonEstrito} from './runtime/jsonEstrito.mjs';
 
 export const AUTHORED_STREETS_URL = '/data/authored-streets/chile-ajuda-vassouras.json';
 // Rede inteira empacotada por setores (tools/world/package_authored_network.py)
@@ -28,6 +33,56 @@ export const MATERIAL_GROUPS = {
   transition: 'concordancia',
   retaining: 'contencao',
 };
+// Vocabulário/cor dos decalques do gerador (zebra, retenção, tracejado):
+// fonte única p/ validador e montagem — kind fora daqui renderizava
+// branco inventado e quad quebrado lançava/inventava vértice na origem.
+const DECAL_CORES = {
+  zebra: [0.93, 0.93, 0.9], stop_line: [0.93, 0.93, 0.9],
+  lane_dash: [0.95, 0.86, 0.35],
+};
+// Contrato layer/role/collision do gerador (tools/world/
+// authored_streets.py): visual tem role do vocabulário acima e
+// collision 'none'; colisão tem collision ground/lateral/terrain e
+// role igual quando presente. Sem esta régua, typo passava no
+// validador e a malha sumia em silêncio — visual sem grupo (role
+// 'constructor' ainda herdava do Object e virava grupo fantasma) ou
+// chão/parede sem colisão nenhuma. Fonte única p/ validador do
+// documento e descritores do manifesto setorizado (setor distante
+// não passa pelo validador do boot).
+const COLLISION_KINDS = new Set(['ground', 'lateral', 'terrain']);
+const contratoMalhaOk = (m) => {
+  if (!m || typeof m !== 'object') return false;
+  if (m.layer === 'visual')
+    return typeof m.role === 'string' && Object.hasOwn(MATERIAL_GROUPS, m.role) &&
+      (m.collision === undefined || m.collision === 'none');
+  if (m.layer === 'collision')
+    return COLLISION_KINDS.has(m.collision) &&
+      (m.role === undefined || m.role === m.collision);
+  return false;
+};
+// Streaming só está ativo com booleano de verdade E a API do runtime
+// anexada por carregarRedeAutoral: 'false' (família URL/save/manifesto)
+// é truthy e omitia chão/lateral do boot declarando colisão dinâmica
+// que nunca ligava; ativo:true declarado no dado (sem controlador/
+// stats/update) fazia o mesmo e ainda lançava TypeError em
+// aplicar/ligar/criarObjeto. Sem API completa é carga total declarada.
+// Régua única p/ todos os consumidores.
+export const streamingAtivoDoc = (doc) => {
+  const s = doc?.streaming;
+  return s?.ativo === true &&
+    typeof s.controlador?.registrarHooks === 'function' &&
+    typeof s.stats === 'function' && typeof s.update === 'function' &&
+    typeof s.ensureReadyAt === 'function' && typeof s.prontoEm === 'function';
+};
+// Fronteira de opções dos loaders: booleano coagido não decide gate.
+// aceitarParcial:'false'/1/[] (truthy) aceitava candidata parcial com
+// gates reprovados, rede:'false' tentava a rede declarada desligada e
+// streaming:'false' omitia setores do boot. Opt-in/padrão-ligado só
+// vale omitido (default da desestruturação) ou true de verdade; o
+// hash é o inverso fail-closed — só false de verdade desliga a
+// conferência. Opções não-objeto caem no padrão, sem lançar.
+const opcoesObjeto = (opcoes) =>
+  opcoes && typeof opcoes === 'object' && !Array.isArray(opcoes) ? opcoes : {};
 const GROUP_STYLE = {
   pista: {color: 0x5b5752, roughness: 0.92},          // paralelepípedo/asfalto
   sarjeta: {color: 0x8a8378, roughness: 0.9},
@@ -40,21 +95,79 @@ const GROUP_STYLE = {
 // Papéis antigos do slice que a malha autoral substitui.
 export const REPLACED_SLICE_ROLES = new Set(['road', 'curb', 'walkable']);
 
-export function validarAuthoredStreets(doc, {aceitarParcial = false} = {}) {
+export function validarAuthoredStreets(doc, opcoes = {}) {
   // aceitarParcial: só laboratório/teste — aceita candidata parcial cujo único
   // problema são bloqueios declarados (nenhum erro duro). O jogo (?ruas=1)
-  // continua fail-closed (padrão false).
+  // continua fail-closed (padrão false; só true de verdade aceita).
+  const aceitarParcial = opcoesObjeto(opcoes).aceitarParcial === true;
   const erros = [];
   if (doc?.schema !== SCHEMA) erros.push('schema esperado ' + SCHEMA);
   if (doc?.approved !== false) erros.push('approved deve ser false (candidata)');
   const parcialOk = aceitarParcial && doc?.status === 'candidate_partial' &&
     Array.isArray(doc?.gates?.hard_errors) && doc.gates.hard_errors.length === 0;
-  if (!doc?.gates?.passed && !parcialOk) erros.push('gates do gerador reprovados');
+  // passed tem de ser boolean true: 'false' (string) é truthy e aprovava
+  // candidata com gates reprovados; hard_errors presente e não-vazio
+  // contradiz passed=true e também reprova.
+  if ((doc?.gates?.passed !== true && !parcialOk) ||
+      (doc?.gates?.hard_errors !== undefined &&
+       (!Array.isArray(doc.gates.hard_errors) || doc.gates.hard_errors.length > 0)))
+    erros.push('gates do gerador reprovados');
   if (!Array.isArray(doc?.meshes) || !doc.meshes.length) erros.push('sem malhas');
   const lista = v => Array.isArray(v) || ArrayBuffer.isView(v);
-  for (const m of doc?.meshes || []) {
-    if (!lista(m.positions) || m.positions.length % 3) erros.push('positions inválido: ' + m.role);
-    if (!lista(m.indices) || m.indices.length % 3) erros.push('indices inválido: ' + m.role);
+  for (const m of Array.isArray(doc?.meshes) ? doc.meshes : []) {
+    if (!m || typeof m !== 'object') { erros.push('mesh inválida: não-objeto'); continue; }
+    if (!contratoMalhaOk(m))
+      erros.push(`layer/role/collision inválido: ${m.layer ?? '?'} / ` +
+        `${typeof m.role === 'string' ? m.role : '?'} / ${m.collision ?? '?'}`);
+    // NaN/índice fora do intervalo passavam e viravam chão sumido ou
+    // geometria quebrada rio abaixo, sem reprovação nomeada na carga.
+    // Coordenada finita absurda (1e308) idem: vira Infinity no
+    // Float32 do visual e envenena suporte/colisão — mesmo teto de
+    // 50 km dos bounds de setor (SSOT sectorStreamingCore).
+    let posOk = lista(m.positions) && m.positions.length > 0 && m.positions.length % 3 === 0;
+    if (posOk) for (let i = 0; i < m.positions.length; i++)
+      if (!Number.isFinite(m.positions[i]) ||
+          Math.abs(m.positions[i]) > SETOR_COORD_MAX_M) { posOk = false; break; }
+    if (!posOk) erros.push('positions inválido: ' + m.role);
+    let idxOk = lista(m.indices) && m.indices.length > 0 && m.indices.length % 3 === 0;
+    if (idxOk) {
+      // positions ausente/null já reprovou acima; sem esta guarda o
+      // validador lançava TypeError em vez de reprovar nomeado.
+      const vertices = lista(m.positions) ? m.positions.length / 3 : 0;
+      for (let i = 0; i < m.indices.length; i++)
+        if (!Number.isInteger(m.indices[i]) || m.indices[i] < 0 || m.indices[i] >= vertices) { idxOk = false; break; }
+    }
+    if (!idxOk) erros.push('indices inválido: ' + m.role);
+    // Malha inteiramente degenerada (vértices iguais/colineares)
+    // aprovava: visual invisível e chão/parede que a física rejeita,
+    // com o documento declarado carregado. Mesma régua do meio-fio/
+    // travessia/lateral (geometriaQuadCore); triângulo degenerado ao
+    // lado de triângulo real segue válido.
+    else if (posOk && malhaPlanaDegenerada(m.positions, m.indices))
+      erros.push('geometria degenerada: ' + (m.role ?? m.collision));
+  }
+  // Decalques (marcação viária) fora da validação: quad com 3 pontos
+  // ganhava 4º vértice inventado na origem (triângulo atravessando o
+  // mapa), sem quad lançava TypeError na montagem do visual, vértice
+  // absurdo virava Infinity/NaN no Float32 e offset_m string ia cru
+  // p/ position.y. Ausente (ou lista vazia dos pacotes sintéticos) é
+  // sem marcação declarada; presente tem de ser o contrato do gerador.
+  const decals = doc?.decals;
+  if (decals !== undefined && !(Array.isArray(decals) && !decals.length)) {
+    if (!decals || typeof decals !== 'object' || Array.isArray(decals) ||
+        (decals.items !== undefined && !Array.isArray(decals.items)) ||
+        (decals.offset_m !== undefined &&
+          !(Number.isFinite(decals.offset_m) &&
+            decals.offset_m > 0 && decals.offset_m <= 1)))
+      erros.push('decals inválido (items/offset_m)');
+    else for (let i = 0; i < (decals.items?.length ?? 0); i++) {
+      const d = decals.items[i];
+      if (!d || typeof d !== 'object' ||
+          typeof d.kind !== 'string' || !Object.hasOwn(DECAL_CORES, d.kind) ||
+          !Array.isArray(d.quad) || d.quad.length !== 4 ||
+          !pontosValidos3(d.quad) || quadDegenerado(d.quad))
+        erros.push(`decal inválido: ${i} ${typeof d?.kind === 'string' ? d.kind : '?'}`);
+    }
   }
   return {ok: erros.length === 0, erros};
 }
@@ -62,13 +175,16 @@ export function validarAuthoredStreets(doc, {aceitarParcial = false} = {}) {
 export async function carregarAuthoredStreets(fetchFn, url = AUTHORED_STREETS_URL, opcoes = {}) {
   try {
     const r = await fetchFn(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' em ' + url);
-    const doc = await r.json();
+    if (r?.ok !== true) throw new Error('HTTP ' + r?.status + ' em ' + url);
+    // Parser estrito SSOT (como o manifesto setorizado): r.json() cru
+    // fazia a última chave duplicada vencer — "gates":{"passed":false,
+    // "passed":true} lavava o gate do gerador e approved idem.
+    const doc = parseJsonEstrito(await r.text());
     const v = validarAuthoredStreets(doc, opcoes);
     if (!v.ok) throw new Error(v.erros.join('; '));
     return {doc, resumo: {loaded: true, url, approved: false, status: doc.status, stats: doc.stats}};
   } catch (e) {
-    return {doc: null, resumo: {loaded: false, url, erro: String(e?.message || e)}};
+    return {doc: null, resumo: {loaded: false, url, erro: mensagemDeErro(e)}};
   }
 }
 
@@ -77,20 +193,85 @@ export async function carregarAuthoredStreets(fetchFn, url = AUTHORED_STREETS_UR
 // sumia, jogador caía). A física recebe arrays comuns; o visual segue tipado.
 const comoArray = v => (ArrayBuffer.isView(v) ? Array.from(v) : v);
 
-export function camadasFisicas(doc) {
-  const ground = doc.meshes.filter(m => m.layer === 'collision' && m.collision === 'ground')
-    .map(m => ({id: 'authored-streets:ground', role: 'authored_ground', positions: comoArray(m.positions),
-      indices: comoArray(m.indices), approved: false, source: doc.generated_by}));
-  const lateral = doc.meshes.filter(m => m.layer === 'collision' && m.collision === 'lateral')
-    .map(m => ({id: 'authored-streets:lateral', role: 'lateral_collision',
-      sourceObject: 'authored-streets:' + doc.id, sourceRevision: doc.provenance?.slice_source?.revision ?? null,
+// Camadas físicas de um conjunto de malhas (um setor, no streaming).
+// IDs estáveis por setor: authored-streets:<setor>:ground|lateral|terrain
+// (mudança observável vs. IDs únicos antigos, registrada na prep-9 §3.3;
+// documento sem setor — corredor — mantém os IDs históricos).
+export function camadasFisicasDoSetor(meshes, setorId = null, doc = null) {
+  const prefixo = setorId ? 'authored-streets:' + setorId : 'authored-streets';
+  const ground = meshes.filter(m => m.layer === 'collision' && m.collision === 'ground')
+    .map(m => ({id: prefixo + ':ground', role: 'authored_ground', positions: comoArray(m.positions),
+      indices: comoArray(m.indices), approved: false, source: doc?.generated_by ?? null}));
+  const lateral = meshes.filter(m => m.layer === 'collision' && m.collision === 'lateral')
+    .map(m => ({id: prefixo + ':lateral', role: 'lateral_collision',
+      sourceObject: 'authored-streets:' + (doc?.id ?? 'rede'), sourceRevision: doc?.provenance?.slice_source?.revision ?? null,
       positions: comoArray(m.positions), indices: comoArray(m.indices), approved: false}));
   // terreno inteiro da área (perfil network): colisão contínua fora das
   // ruas; NÃO entra na cobertura (não recorta a cidade visual)
-  const terrain = doc.meshes.filter(m => m.layer === 'collision' && m.collision === 'terrain')
-    .map(m => ({id: 'authored-streets:terrain', role: 'terrain', name: 'AUTHORED_STREETS | terreno inteiro',
+  const terrain = meshes.filter(m => m.layer === 'collision' && m.collision === 'terrain')
+    .map(m => ({id: prefixo + ':terrain', role: 'terrain', name: 'AUTHORED_STREETS | terreno inteiro',
       positions: comoArray(m.positions), indices: comoArray(m.indices), approved: false, source: m.source ?? null}));
   return {ground, lateral, terrain};
+}
+
+export function camadasFisicas(doc) {
+  const porSetor = new Map();
+  for (const m of doc.meshes) {
+    const chave = m.sector ?? null;
+    if (!porSetor.has(chave)) porSetor.set(chave, []);
+    porSetor.get(chave).push(m);
+  }
+  const out = {ground: [], lateral: [], terrain: []};
+  for (const [setorId, meshes] of porSetor) {
+    const cam = camadasFisicasDoSetor(meshes, setorId, doc);
+    out.ground.push(...cam.ground); out.lateral.push(...cam.lateral); out.terrain.push(...cam.terrain);
+  }
+  return out;
+}
+
+// Liga a colisão dinâmica do streaming (onda 2 nº 9, D-9.1 ⭐): setor que
+// entra ganha colliders Rapier + suporte do jogador; setor que sai perde
+// os dois juntos. Chamar depois de criar física/jogador (fiação no
+// main.js); replay imediato dos setores já residentes do boot.
+export function ligarColisaoStreaming(doc, alvos = {}) {
+  // Alvos não-objeto (null) = sem physics/player declarado, sem lançar
+  // na desestruturação antes do motivo nomeado.
+  const {physics = null, player = null} = opcoesObjeto(alvos);
+  const streaming = doc?.streaming;
+  if (!streamingAtivoDoc(doc)) return {ligado: false, motivo: 'streaming inativo (carga total)'};
+  if (streaming.colisaoLigada === true) return {ligado: true, motivo: 'já ligada', setoresResidentes: streaming.stats().residentes};
+  // Sem alvo nenhum não marca ligada: chamada posterior com física/
+  // jogador reais tem de conseguir ligar (antes devolvia 'já ligada'
+  // sem hook nenhum e a colisão do streaming nunca entrava).
+  if (!physics && !player)
+    return {ligado: false, motivo: 'sem physics/player: colisão não ligada'};
+  // Alvo presente sem o par adicionar/remover era aceito pelo optional
+  // chaining: marcava colisaoLigada sem collider/suporte nenhum (ou sem
+  // remoção na descarga, vazando o setor) e a chamada posterior com o
+  // alvo real devolvia 'já ligada'. Fail-closed antes de registrar hook;
+  // um alvo só continua válido, desde que completo.
+  const alvoCompleto = (alvo, adicionar, remover) => !alvo ||
+    (typeof alvo[adicionar] === 'function' && typeof alvo[remover] === 'function');
+  if (!alvoCompleto(physics, 'adicionarColisores', 'removerColisores') ||
+      !alvoCompleto(player, 'adicionarSuperficiesSuporte', 'removerSuperficiesSuporte'))
+    return {ligado: false, motivo: 'physics/player sem métodos adicionar/remover: colisão não ligada'};
+  const chave = setor => 'authored-streets:setor:' + setor.id;
+  // Marca só DEPOIS do registro+replay: se o replay lançar (Rapier),
+  // registrarHooks faz rollback e a próxima tentativa pode religar.
+  streaming.controlador.registrarHooks({
+    onCarregado: (setor, recurso) => {
+      const cam = camadasFisicasDoSetor(recurso.meshes, setor.id, doc);
+      physics?.adicionarColisores?.(chave(setor), [...cam.ground, ...cam.terrain], cam.lateral);
+      player?.adicionarSuperficiesSuporte?.(chave(setor), [...cam.ground, ...cam.terrain]);
+    },
+    onDescarregado: (setor) => {
+      physics?.removerColisores?.(chave(setor));
+      player?.removerSuperficiesSuporte?.(chave(setor));
+    },
+  });
+  streaming.colisaoLigada = true;
+  return {ligado: true, physics: Boolean(physics), player: Boolean(player),
+    setoresResidentes: streaming.stats().residentes};
 }
 
 // Índice de cobertura autoral (planta XZ) a partir do chão de colisão.
@@ -138,21 +319,72 @@ async function sha256Hex(buf) {
 // Carrega o pacote setorizado e monta um documento equivalente ao JSON único
 // (malhas com arrays tipados direto do binário, sem parse). Fail-closed:
 // schema, approved=false, gates do gerador e sha256 de cada arquivo.
+//
+// Streaming (onda 2 nº 9): com posicaoInicial e streaming!==false, o boot
+// baixa manifesto + global (residente: navigation/road_network/
+// building_collision/decals) + só os setores do raio de carga do spawn;
+// doc.meshes é array vivo (setores entram/saem) e doc.streaming expõe
+// update/ensureReadyAt/stats/ligarColisao. Falha de setor do spawn/raio
+// no boot = falha da rede (fallback corredor declarado); falha de setor
+// distante depois do boot não derruba o jogo (erro+retry no controlador).
+// Sem posicaoInicial ou com streaming:false (?streaming=0), carga total
+// exatamente como antes — escape hatch e compatibilidade de laboratório.
 export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, opcoes = {}) {
-  const {aceitarParcial = false, verificarHash = true} = opcoes;
+  const {aceitarParcial: aceitarParcialCru = false, verificarHash: verificarHashCru = true,
+    streaming: streamingCru = true,
+    posicaoInicial = null, raioCargaM, raioDescargaM, concorrencia,
+    permanenciaMinimaMs} = opcoesObjeto(opcoes);
+  const aceitarParcial = aceitarParcialCru === true;
+  const verificarHash = verificarHashCru !== false;
+  const streaming = streamingCru === true;
   const t0 = (globalThis.performance?.now?.() ?? Date.now());
+  let controlador = null;
   try {
     const r = await fetchFn(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' em ' + url);
-    const man = await r.json();
+    if (r?.ok !== true) throw new Error('HTTP ' + r?.status + ' em ' + url);
+    const textoManifesto = await r.text();
+    const manifestoBytes = new TextEncoder().encode(textoManifesto).length;
+    const man = parseJsonEstrito(textoManifesto); // duplicada lava approved/gates: parser estrito SSOT
     if (man?.schema !== NETWORK_PACKAGE_SCHEMA) throw new Error('schema do pacote esperado ' + NETWORK_PACKAGE_SCHEMA);
     if (man.approved !== false) throw new Error('approved deve ser false (candidata)');
-    if (!man.gates?.passed && !(aceitarParcial && (man.gates?.hard_errors?.length ?? 1) === 0))
-      throw new Error('gates do gerador reprovados: ' + (man.gates?.hard_errors || []).join('; '));
+    if ((man.gates?.passed !== true &&
+         !(aceitarParcial && Array.isArray(man.gates?.hard_errors) &&
+           man.gates.hard_errors.length === 0)) ||
+        (man.gates?.hard_errors !== undefined &&
+         (!Array.isArray(man.gates.hard_errors) || man.gates.hard_errors.length > 0)))
+      throw new Error('gates do gerador reprovados: ' +
+        (Array.isArray(man.gates?.hard_errors) ? man.gates.hard_errors : []).join('; '));
+    // Manifesto estrutural antes de baixar qualquer binário: setor
+    // duplicado colidia no controlador/doc e arquivo/bytes malformados
+    // só apareciam como erro de fetch sem nome do setor.
+    const arquivoOk = e => e && arquivoRelativoPacoteValido(e.file) &&
+      Number.isInteger(e.bytes) && e.bytes >= 0;
+    if (!arquivoOk(man.global)) throw new Error('manifesto sem global válido (file/bytes)');
+    if (!Array.isArray(man.sectors) || !man.sectors.length)
+      throw new Error('manifesto sem sectors');
+    const idsSetores = new Set();
+    // Um binário por setor (contrato do empacotador): o mesmo file em
+    // dois setores com bounds distintos carregava as mesmas malhas
+    // duas vezes — chão/visual duplicados no setor dono e prontoEm
+    // declarando pronto no outro, onde o chão dele não está. File
+    // igual ao do global idem: global e setor são arquivos distintos.
+    const arquivosSetores = new Set([man.global.file]);
+    for (const s of man.sectors) {
+      // meshes vazio também reprova: o gerador só emite setor com
+      // triângulo, e setor vazio residente declarava prontoEm no ponto
+      // sem chão/visual nenhum (outro setor supria o doc.meshes).
+      if (!idSetorValido(s?.id) || idsSetores.has(s.id) || !arquivoOk(s) ||
+          arquivosSetores.has(s.file) ||
+          !Array.isArray(s.meshes) || !s.meshes.length ||
+          s.meshes.some(m => !contratoMalhaOk(m)))
+        throw new Error('setor inválido/duplicado no manifesto: ' + (s?.id ?? null));
+      idsSetores.add(s.id);
+      arquivosSetores.add(s.file);
+    }
     const base = url.slice(0, url.lastIndexOf('/') + 1);
     const baixar = async (file, bytes, sha) => {
       const rr = await fetchFn(base + file);
-      if (!rr.ok) throw new Error('HTTP ' + rr.status + ' em ' + file);
+      if (rr?.ok !== true) throw new Error('HTTP ' + rr?.status + ' em ' + file);
       const buf = await rr.arrayBuffer();
       if (buf.byteLength !== bytes) throw new Error('tamanho divergente em ' + file);
       if (verificarHash) {
@@ -161,44 +393,148 @@ export async function carregarRedeAutoral(fetchFn, url = AUTHORED_NETWORK_URL, o
       }
       return buf;
     };
-    const [gbuf, ...sbufs] = await Promise.all([
-      baixar(man.global.file, man.global.bytes, man.global.sha256),
-      ...man.sectors.map(s => baixar(s.file, s.bytes, s.sha256)),
-    ]);
-    const glob = JSON.parse(new TextDecoder().decode(gbuf));
-    const meshes = [];
-    man.sectors.forEach((s, i) => {
-      const buf = sbufs[i];
-      for (const e of s.meshes) {
-        const positions = new Float32Array(buf, e.positions[0], e.positions[1]);
-        const indices = new Uint32Array(buf, e.indices[0], e.indices[1]);
-        const {positions: _p, indices: _i, ...meta} = e;
-        meshes.push({...meta, sector: s.id, positions, indices});
-      }
+    const malhasDoSetor = (s, buf) => s.meshes.map(e => {
+      // Descritor binário validado na carga do setor (inclusive setor
+      // distante, fora do boot): offset/comprimento fora do buffer,
+      // positions não-múltiplo de 3 ou índice fora dos vértices viravam
+      // residente quebrado (visual/colisão) sem reprovação nomeada —
+      // o hash confere o arquivo, não a coerência interna do descritor.
+      const trecho = (t, rotulo) => {
+        if (!Array.isArray(t) || t.length !== 2 ||
+            !Number.isInteger(t[0]) || !Number.isInteger(t[1]) ||
+            t[0] < 0 || t[1] <= 0 || t[0] % 4 !== 0 ||
+            t[0] + t[1] * 4 > buf.byteLength)
+          throw new Error(`setor ${s.id}: descritor ${rotulo} inválido (${e?.role ?? '?'})`);
+        return t;
+      };
+      const [po, pl] = trecho(e?.positions, 'positions');
+      const [io, il] = trecho(e?.indices, 'indices');
+      if (pl % 3 || il % 3)
+        throw new Error(`setor ${s.id}: positions/indices não-múltiplos de 3 (${e.role ?? '?'})`);
+      const positions = new Float32Array(buf, po, pl);
+      const indices = new Uint32Array(buf, io, il);
+      // Setor distante não passa pelo validarAuthoredStreets do boot
+      // (só residentes): a mesma régua vale aqui, senão coordenada
+      // absurda do binário (Float32 1e30) vira residente quebrado
+      // quando o jogador chega lá.
+      for (let i = 0; i < pl; i++)
+        if (!Number.isFinite(positions[i]) ||
+            Math.abs(positions[i]) > SETOR_COORD_MAX_M)
+          throw new Error(`setor ${s.id}: positions inválido (não-finito/fora de ±${SETOR_COORD_MAX_M} m) (${e.role ?? '?'})`);
+      const vertices = pl / 3;
+      for (let i = 0; i < il; i++)
+        if (indices[i] >= vertices)
+          throw new Error(`setor ${s.id}: índice fora dos vértices (${e.role ?? '?'})`);
+      // Idem geometria degenerada: setor distante só com área zero
+      // virava residente sem visual/chão quando o jogador chegava.
+      if (malhaPlanaDegenerada(positions, indices))
+        throw new Error(`setor ${s.id}: geometria degenerada (${e.role ?? e.collision ?? '?'})`);
+      const {positions: _p, indices: _i, ...meta} = e;
+      return {...meta, sector: s.id, positions, indices};
     });
-    const doc = {schema: SCHEMA, id: man.id, status: man.status, approved: false,
-      generated_by: glob.generated_by, gates: {passed: man.gates.passed, hard_errors: man.gates.hard_errors},
-      provenance: {package: url, doc_sha256: man.source.doc_sha256}, meshes,
-      decals: glob.decals, navigation: glob.navigation, road_network: glob.road_network,
-      building_collision: glob.building_collision, sectors: man.sectors.map(s => ({id: s.id, bounds_xz: s.bounds_xz}))};
+    const bytesTotal = man.global.bytes + man.sectors.reduce((a, s) => a + s.bytes, 0);
+    const streamingAtivo = streaming && posicaoInicial != null;
+    const motivoInativo = !streaming
+      ? 'streaming desligado/inválido (?streaming=0): carga total declarada'
+      : 'sem posicaoInicial: carga total (comportamento atual)';
+
+    if (!streamingAtivo) {
+      const [gbuf, ...sbufs] = await Promise.all([
+        baixar(man.global.file, man.global.bytes, man.global.sha256),
+        ...man.sectors.map(s => baixar(s.file, s.bytes, s.sha256)),
+      ]);
+      const glob = parseJsonEstrito(new TextDecoder().decode(gbuf));
+      const meshes = [];
+      man.sectors.forEach((s, i) => meshes.push(...malhasDoSetor(s, sbufs[i])));
+      const doc = montarDocRede(man, glob, url, meshes);
+      const v = validarAuthoredStreets(doc, {aceitarParcial});
+      if (!v.ok) throw new Error(v.erros.join('; '));
+      const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
+      return {doc, resumo: {loaded: true, url, approved: false, status: man.status, setores: man.sectors.length,
+        bytes: bytesTotal, manifestoBytes, bytesBoot: manifestoBytes + bytesTotal,
+        hashVerificado: verificarHash && !!globalThis.crypto?.subtle, ms: Math.round(ms),
+        streaming: {ativo: false, motivo: motivoInativo, bytesBoot: manifestoBytes + bytesTotal}}};
+    }
+
+    const gbuf = await baixar(man.global.file, man.global.bytes, man.global.sha256);
+    const glob = parseJsonEstrito(new TextDecoder().decode(gbuf));
+    const doc = montarDocRede(man, glob, url, []);
+    doc._versaoMalhas = 0;
+    controlador = criarControladorSetores({
+      setores: man.sectors,
+      raioCargaM: raioCargaM ?? STREAMING_PADRAO.raioCargaM,
+      raioDescargaM: raioDescargaM ?? STREAMING_PADRAO.raioDescargaM,
+      concorrencia: concorrencia ?? STREAMING_PADRAO.concorrencia,
+      permanenciaMinimaMs: permanenciaMinimaMs ?? STREAMING_PADRAO.permanenciaMinimaMs,
+      carregar: async (s) => ({meshes: malhasDoSetor(s, await baixar(s.file, s.bytes, s.sha256))}),
+      descarregar: () => {}, // arrays tipados morrem com o recurso
+      onCarregado: (s, recurso) => { doc.meshes.push(...recurso.meshes); doc._versaoMalhas++; },
+      onDescarregado: (s, recurso) => {
+        // Array vivo de verdade: muta no lugar, referência não quebra.
+        const fora = new Set(recurso.meshes);
+        for (let i = doc.meshes.length - 1; i >= 0; i--)
+          if (fora.has(doc.meshes[i])) doc.meshes.splice(i, 1);
+        doc._versaoMalhas++;
+      },
+    });
+    const temTerrenoInteiro = man.sectors.some(s =>
+      s.meshes.some(m => m.layer === 'collision' && m.collision === 'terrain'));
+    let bytesBootCongelado = null;
+    doc.streaming = {
+      ativo: true, controlador, temTerrenoInteiro, colisaoLigada: false,
+      update: pos => controlador.update(pos),
+      ensureReadyAt: (pos, opts) => controlador.ensureReadyAt(pos, opts),
+      prontoEm: pos => controlador.prontoEm(pos),
+      // bytesBoot é o valor congelado no fim do boot (R5), não fórmula
+      // viva; o residente atual vai em bytesResidentes do controlador.
+      stats: () => ({ativo: true, ...controlador.stats(),
+        bytesBoot: bytesBootCongelado,
+        setoresTotal: man.sectors.length, approved: false}),
+      ligarColisao: alvos => ligarColisaoStreaming(doc, alvos),
+    };
+    // Boot só libera com spawn + raio de carga residentes; qualquer falha
+    // aqui reprova a rede e o fallback corredor assume (declarado).
+    await controlador.ensureReadyAt(posicaoInicial, {incluirRaioCarga: true});
+    const bootRuas = controlador.marcarBoot();
+    bytesBootCongelado = bootRuas.bytesBaixadosTotal === null ? null
+      : manifestoBytes + man.global.bytes + bootRuas.bytesBaixadosTotal;
     const v = validarAuthoredStreets(doc, {aceitarParcial});
     if (!v.ok) throw new Error(v.erros.join('; '));
+    const statsBoot = doc.streaming.stats();
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     return {doc, resumo: {loaded: true, url, approved: false, status: man.status, setores: man.sectors.length,
-      bytes: man.global.bytes + man.sectors.reduce((a, s) => a + s.bytes, 0), hashVerificado: verificarHash && !!globalThis.crypto?.subtle,
-      ms: Math.round(ms)}};
+      bytes: bytesTotal, manifestoBytes, bytesBoot: statsBoot.bytesBoot,
+      hashVerificado: verificarHash && !!globalThis.crypto?.subtle, ms: Math.round(ms),
+      streaming: statsBoot}};
   } catch (e) {
-    return {doc: null, resumo: {loaded: false, url, erro: String(e?.message || e)}};
+    controlador?.dispose();
+    return {doc: null, resumo: {loaded: false, url, erro: mensagemDeErro(e)}};
   }
+}
+
+function montarDocRede(man, glob, url, meshes) {
+  return {schema: SCHEMA, id: man.id, status: man.status, approved: false,
+    generated_by: glob.generated_by, gates: {passed: man.gates.passed, hard_errors: man.gates.hard_errors},
+    provenance: {package: url, doc_sha256: man.source.doc_sha256}, meshes,
+    decals: glob.decals, navigation: glob.navigation, road_network: glob.road_network,
+    building_collision: glob.building_collision,
+    sectors: man.sectors.map(s => ({id: s.id, bounds_xz: s.bounds_xz, bytes: s.bytes}))};
 }
 
 // Ruas autorais com fallback declarado: rede inteira (pacote) -> corredor
 // gated (JSON único) -> sem ruas. O motivo de cada queda fica no resumo.
-export async function carregarRuasAutorais(fetchFn, {rede = true, redeUrl = AUTHORED_NETWORK_URL,
-  corredorUrl = AUTHORED_STREETS_URL, aceitarParcial = false} = {}) {
+export async function carregarRuasAutorais(fetchFn, opcoes = {}) {
+  const {rede: redeCru = true, redeUrl = AUTHORED_NETWORK_URL,
+    corredorUrl = AUTHORED_STREETS_URL, aceitarParcial: aceitarParcialCru = false,
+    streaming: streamingCru = true, posicaoInicial = null, raioCargaM,
+    raioDescargaM, concorrencia, permanenciaMinimaMs} = opcoesObjeto(opcoes);
+  const rede = redeCru === true;
+  const aceitarParcial = aceitarParcialCru === true;
+  const streaming = streamingCru === true;
   const tentativas = [];
   if (rede) {
-    const r = await carregarRedeAutoral(fetchFn, redeUrl, {aceitarParcial});
+    const r = await carregarRedeAutoral(fetchFn, redeUrl,
+      {aceitarParcial, streaming, posicaoInicial, raioCargaM, raioDescargaM, concorrencia, permanenciaMinimaMs});
     tentativas.push({fonte: 'rede', ...r.resumo});
     if (r.doc) return {doc: r.doc, resumo: {...r.resumo, fonte: 'rede', tentativas}};
   }
@@ -236,7 +572,11 @@ function remontarMalha(o, ent) {
 // do recorte no carregamento). Malha sem entrada ou com assinatura diferente
 // (GLB/documento mudou) cai no recorte ao vivo, contada no relatório.
 export function aplicarRecortePreparado(root, doc, pacote, filtroNome = FILTRO_RECORTE_CENA) {
-  const rel = {preparadas: 0, aoVivo: 0, motivoAoVivo: [], malhas: []};
+  // Pacote preparado continua válido sob streaming (confere sha do
+  // documento, não as malhas). O recorte AO VIVO, porém, só enxerga a
+  // cobertura dos setores residentes — declarado, nunca fingido completo.
+  const rel = {preparadas: 0, aoVivo: 0, motivoAoVivo: [], malhas: [],
+    coberturaParcialStreaming: streamingAtivoDoc(doc)};
   const valido = pacote && pacote.doc_sha256 && pacote.doc_sha256 === doc?.provenance?.doc_sha256;
   if (!valido) {
     rel.motivoAoVivo.push(pacote ? 'pacote de outro documento' : 'sem pacote');
@@ -244,24 +584,57 @@ export function aplicarRecortePreparado(root, doc, pacote, filtroNome = FILTRO_R
     rel.aoVivo = r.length; rel.malhas = r; return rel;
   }
   const porChave = new Map(pacote.entradas.map(e => [e.chave + '#' + e.triangulos, e]));
-  const vivas = [];
+  // Identidade do pacote é chave+triângulos+assinatura (intocadas:
+  // chave+assinatura), sem transform de mundo: cópias da mesma malha
+  // local em lugares distintos da cena têm a mesma identidade e
+  // recortes diferentes — a entrada/intocada de uma era aplicada/
+  // pulada nas duas, contada como preparada, com o terreno sob a rua
+  // permanecendo (ou buraco) na cópia errada. Identidade repetida na
+  // cena é ambígua: cai no recorte ao vivo declarado, como a entrada
+  // duplicada já reprova no loader.
+  const alvos = [];
   root.traverse(o => {
     if (!o.isMesh || !(filtroNome.test(o.name || '') || filtroNome.test(o.parent?.name || ''))) return;
     const g = o.geometry; if (!g?.attributes?.position) return;
-    const n = g.index ? g.index.count / 3 : g.attributes.position.count / 3;
-    const ent = porChave.get(chaveMalha(o) + '#' + n);
-    if (ent && ent.assinatura === assinaturaGeometria(g)) { remontarMalha(o, ent); rel.preparadas++; return; }
-    if (ent) rel.motivoAoVivo.push('assinatura divergente: ' + chaveMalha(o));
-    vivas.push(o);
+    alvos.push({o, chave: chaveMalha(o),
+      n: g.index ? g.index.count / 3 : g.attributes.position.count / 3,
+      assinatura: assinaturaGeometria(g)});
   });
+  const contagem = (chaveDe) => {
+    const mapa = new Map();
+    for (const a of alvos) mapa.set(chaveDe(a), (mapa.get(chaveDe(a)) ?? 0) + 1);
+    return mapa;
+  };
+  const repetidasPreparada = contagem(a => a.chave + '#' + a.n + '#' + a.assinatura);
+  const repetidasIntocada = contagem(a => a.chave + '#' + a.assinatura);
+  const vivas = [];
+  const motivosAmbiguos = new Set();
+  const motivoAmbiguo = (chave) => {
+    if (!motivosAmbiguos.has(chave)) {
+      motivosAmbiguos.add(chave);
+      rel.motivoAoVivo.push('malha duplicada ambígua no recorte preparado: ' + chave);
+    }
+  };
+  for (const a of alvos) {
+    const ent = porChave.get(a.chave + '#' + a.n);
+    if (ent && ent.assinatura === a.assinatura) {
+      if (repetidasPreparada.get(a.chave + '#' + a.n + '#' + a.assinatura) > 1) {
+        motivoAmbiguo(a.chave);
+      } else { remontarMalha(a.o, ent); rel.preparadas++; continue; }
+    } else if (ent) rel.motivoAoVivo.push('assinatura divergente: ' + a.chave);
+    vivas.push(a);
+  }
   // só as malhas não cobertas pelo pacote passam pelo recorte ao vivo; as que
   // o pacote diz intocadas (sem entrada e assinatura conhecida) ficam como estão
   const conhecidas = new Set(pacote.intocadas || []);
   let cob = null;
-  for (const o of vivas) {
-    if (conhecidas.has(chaveMalha(o) + '#' + assinaturaGeometria(o.geometry))) continue;
+  for (const a of vivas) {
+    if (conhecidas.has(a.chave + '#' + a.assinatura)) {
+      if (repetidasIntocada.get(a.chave + '#' + a.assinatura) <= 1) continue;
+      motivoAmbiguo(a.chave);
+    }
     cob = cob || criarCoberturaExata(doc);
-    const r = recortarMalhaCena(o, cob, null);
+    const r = recortarMalhaCena(a.o, cob, null);
     if (r) { rel.aoVivo++; rel.malhas.push(r); }
   }
   return rel;
@@ -288,16 +661,86 @@ export function serializarRecortePreparado(entradas, intocadas, docSha256, orige
 
 export async function carregarRecortePreparado(fetchFn, url) {
   try {
-    const r = await fetchFn(url); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const cab = await r.json();
-    const rb = await fetchFn(url.replace(/\.json$/, '.bin')); if (!rb.ok) throw new Error('HTTP ' + rb.status + ' (bin)');
+    const r = await fetchFn(url); if (r?.ok !== true) throw new Error('HTTP ' + r?.status);
+    // Parser estrito SSOT: chave duplicada no cabeçalho ("schema"
+    // trocado seguido do certo) lavava o contrato do pacote.
+    const cab = parseJsonEstrito(await r.text());
+    const rb = await fetchFn(url.replace(/\.json$/, '.bin')); if (rb?.ok !== true) throw new Error('HTTP ' + rb?.status + ' (bin)');
     const buf = await rb.arrayBuffer();
-    if (buf.byteLength !== cab.bin_bytes) throw new Error('binário com tamanho divergente');
-    const entradas = cab.entradas.map(e => ({...e, tocados: new Uint8Array(buf, e.tocados[0], e.tocados[1]),
-      extra: new Float32Array(buf, e.extra[0], e.extra[1])}));
-    return {pacote: {doc_sha256: cab.doc_sha256, entradas, intocadas: cab.intocadas || []}, erro: null};
+    if (buf.byteLength !== cab?.bin_bytes) throw new Error('binário com tamanho divergente');
+    // Descritor interno fora do contrato do serializador (schema
+    // trocado, bitmap curto/vazio, extra não-múltiplo de triângulo,
+    // com NaN ou coordenada absurda) passava só com bin_bytes
+    // conferindo: aplicar contava "preparada" sem remover triângulo
+    // nenhum e/ou remontava a malha com vértice NaN/fora do teto de
+    // coordenada SSOT (50 km, o mesmo das malhas autorais). Pacote
+    // quebrado reprova aqui e o chamador cai no recorte ao vivo
+    // declarado (pacote null), nunca geometria quebrada fingindo
+    // recorte preparado.
+    const trecho = (t, unidade) => Array.isArray(t) && t.length === 2 &&
+      Number.isInteger(t[0]) && Number.isInteger(t[1]) &&
+      t[0] >= 0 && t[1] >= 0 && t[0] % 4 === 0 &&
+      t[0] + t[1] * unidade <= buf.byteLength;
+    if (!cab || typeof cab !== 'object' || Array.isArray(cab) ||
+        cab.schema !== 'authored-streets-glb-clip/v1' ||
+        typeof cab.doc_sha256 !== 'string' || !cab.doc_sha256 ||
+        !Array.isArray(cab.entradas) || !Array.isArray(cab.intocadas))
+      throw new Error('recorte preparado: cabeçalho inválido');
+    for (let i = 0; i < cab.intocadas.length; i++)
+      if (typeof cab.intocadas[i] !== 'string')
+        throw new Error('recorte preparado: intocadas inválida');
+    const entradas = [], faixas = [], identidades = new Set();
+    // Laço por índice: map() pula buraco esparso e a entrada faltante
+    // lançava opaca no aplicar, em vez de reprovar o pacote nomeado.
+    for (let i = 0; i < cab.entradas.length; i++) {
+      const e = cab.entradas[i];
+      if (!e || typeof e !== 'object' || Array.isArray(e) ||
+          typeof e.chave !== 'string' || !e.chave ||
+          !Number.isInteger(e.triangulos) || e.triangulos <= 0 ||
+          !Number.isInteger(e.assinatura) || e.assinatura < 0 ||
+          e.assinatura > 0xffffffff ||
+          !trecho(e.tocados, 1) ||
+          e.tocados[1] !== Math.ceil(e.triangulos / 8) ||
+          !trecho(e.extra, 4) || e.extra[1] % 9 !== 0)
+        throw new Error('recorte preparado: entrada inválida ' +
+          (typeof e?.chave === 'string' && e.chave ? e.chave : i));
+      // Identidade do aplicar é chave#triangulos (Map): duplicada —
+      // cópias da mesma malha local com transform de mundo distinto
+      // têm a mesma chave/assinatura e recortes diferentes — fazia a
+      // última vencer e as duas recebiam o bitmap/extra dela,
+      // contado como preparada. Ambígua reprova e cai no ao vivo.
+      const identidade = e.chave + '#' + e.triangulos;
+      if (identidades.has(identidade))
+        throw new Error('recorte preparado: entrada duplicada ' + identidade);
+      identidades.add(identidade);
+      const tocados = new Uint8Array(buf, e.tocados[0], e.tocados[1]);
+      const extra = new Float32Array(buf, e.extra[0], e.extra[1]);
+      // Entrada do serializador sempre tocou >= 1 triângulo: bitmap
+      // zerado (ou só com bit além da malha) é no-op contado como
+      // preparada, com o terreno sob a rua permanecendo.
+      let algumTocado = false;
+      for (let t = 0; t < e.triangulos && !algumTocado; t++)
+        algumTocado = (tocados[t >> 3] & (1 << (t & 7))) !== 0;
+      if (!algumTocado)
+        throw new Error('recorte preparado: entrada sem triângulo tocado ' + e.chave);
+      for (let k = 0; k < extra.length; k++)
+        if (!Number.isFinite(extra[k]) ||
+            Math.abs(extra[k]) > SETOR_COORD_MAX_M)
+          throw new Error('recorte preparado: extra não-finito/fora de ±' +
+            SETOR_COORD_MAX_M + ' m ' + e.chave);
+      faixas.push([e.tocados[0], e.tocados[0] + e.tocados[1]],
+        [e.extra[0], e.extra[0] + e.extra[1] * 4]);
+      entradas.push({...e, tocados, extra});
+    }
+    // Layout do serializador é sequencial: faixa sobreposta é alias
+    // de outra entrada, não o binário que o cabeçalho descreve.
+    faixas.sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < faixas.length; i++)
+      if (faixas[i][0] < faixas[i - 1][1])
+        throw new Error('recorte preparado: faixas do binário sobrepostas');
+    return {pacote: {doc_sha256: cab.doc_sha256, entradas, intocadas: cab.intocadas}, erro: null};
   } catch (e) {
-    return {pacote: null, erro: String(e?.message || e)};
+    return {pacote: null, erro: mensagemDeErro(e)};
   }
 }
 
@@ -307,22 +750,37 @@ export function aplicarAuthoredStreets(config, doc) {
   const cobertura = criarIndiceCobertura(doc);
   const {ground, lateral, terrain} = camadasFisicas(doc);
   const surfaces = [];
-  const relatorio = {removidas: [], recortadas: [], terrenoInteiro: terrain.length > 0};
+  // Streaming: a composição (o que sai do slice) é decidida pelo pacote,
+  // mas chão/terreno/lateral autorais NÃO entram no config de boot —
+  // entram/saem por setor via ligarColisaoStreaming depois da física.
+  const streamingAtivo = streamingAtivoDoc(doc);
+  // temTerrenoInteiro declarado só vale sob streaming real (terreno
+  // pode não estar residente); em carga total a verdade é a malha no
+  // documento — dado declarando sem malha removia o terreno do slice
+  // e pulava o recorte exato, deixando buraco no chão.
+  const temTerrenoInteiro = terrain.length > 0 ||
+    (streamingAtivo && doc.streaming.temTerrenoInteiro === true);
+  const relatorio = {removidas: [], recortadas: [], terrenoInteiro: temTerrenoInteiro,
+    ...(streamingAtivo ? {colisaoDinamicaStreaming: true,
+      setoresResidentes: doc.streaming.stats().residentes,
+      coberturaParcialStreaming: true} : {})};
   // com terreno inteiro no documento, o terreno do recorte urbano sai (o
   // documento já traz o terreno da área toda recortado de forma exata
   // offline); sem ele (corredor), o terreno do recorte é recortado aqui
-  const cobExata = terrain.length ? null : criarCoberturaExata(doc);
+  const cobExata = temTerrenoInteiro ? null : criarCoberturaExata(doc);
   for (const s of config.surfaces || []) {
     if (REPLACED_SLICE_ROLES.has(s.role)) { relatorio.removidas.push(s.name || s.role); continue; }
-    if (s.role === 'terrain' && terrain.length) { relatorio.removidas.push(s.name || s.role); continue; }
+    if (s.role === 'terrain' && temTerrenoInteiro) { relatorio.removidas.push(s.name || s.role); continue; }
     if (s.role === 'terrain') {
       const r = recortarMalhaExata(s, cobExata);
       relatorio.recortadas.push({name: s.name, triangulos_recortados: r.tocados, pedacos_gerados: r.gerados});
       surfaces.push(r.mesh);
     } else surfaces.push(s);
   }
-  for (const g of ground) surfaces.push(g);
-  for (const t of terrain) surfaces.push(t);
+  if (!streamingAtivo) {
+    for (const g of ground) surfaces.push(g);
+    for (const t of terrain) surfaces.push(t);
+  }
   // colisão de prédio: pegada candidata recortada pela rua autoral (offline,
   // tools/world/authored_streets.py building_collision); sem ela, a pegada
   // OSM do recorte avança sobre pista/calçada como parede invisível
@@ -333,7 +791,8 @@ export function aplicarAuthoredStreets(config, doc) {
     relatorio.predios = {fonte: bc.source, pecas: bc.obstacles.length, area_removida_m2: bc.removed_m2};
   }
   return {
-    config: {...config, surfaces, obstacles, lateralCollision: [...(config.lateralCollision || []), ...lateral],
+    config: {...config, surfaces, obstacles,
+      lateralCollision: [...(config.lateralCollision || []), ...(streamingAtivo ? [] : lateral)],
       authoredStreets: {id: doc.id, approved: false, status: doc.status}},
     relatorio, cobertura,
   };
@@ -514,9 +973,18 @@ function bucketCelula(cob, gx, gz) {
     return cob.cellsNum.get((gx + 32768) * 65536 + (gz + 32768));
   return cob.cells.get(gx + ',' + gz);
 }
+// Triângulo de cobertura cujo AABB cobriria células demais fica em
+// `grandes`, sempre candidato (mesma régua do supportIndex/amostrador
+// de pista): sem isto, um triângulo válido de 20 km iterava ~100
+// milhões de células de 2 m na criação da cobertura e travava o boot.
+function candidatosCelula(cob, gx, gz) {
+  const bucket = bucketCelula(cob, gx, gz);
+  if (!cob.grandes?.length) return bucket;
+  return bucket ? [...bucket, ...cob.grandes] : cob.grandes;
+}
 // Ponto XZ coberto por superfície autoral na faixa de altura de y (terreno).
 function pontoCobertoFaixa(cob, x, z, y) {
-  const bucket = bucketCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
+  const bucket = candidatosCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
   if (!bucket) return false;
   for (const k of bucket) {
     const t = cob.tris[k];
@@ -591,6 +1059,8 @@ function subtractTriT(poly, t) {   // t = arestasNormalizadas(tri), cacheado por
 // terreno passava de minutos. Ver recortarTrianguloExato.
 export function criarCoberturaExata(doc) {
   const tris = []; const cells = new Map(); const cellsNum = new Map(); const cs = 2;
+  const grandes = [];
+  const MAX_CELULAS_POR_TRIANGULO = 1024;
   let bounds = null;
   for (const m of camadasFisicas(doc).ground) {
     const p = m.positions, idx = m.indices;
@@ -605,8 +1075,14 @@ export function criarCoberturaExata(doc) {
         bounds.minX = Math.min(bounds.minX, minX); bounds.maxX = Math.max(bounds.maxX, maxX);
         bounds.minZ = Math.min(bounds.minZ, minZ); bounds.maxZ = Math.max(bounds.maxZ, maxZ);
       }
-      for (let gx = Math.floor(minX / cs); gx <= Math.floor(maxX / cs); gx++)
-        for (let gz = Math.floor(minZ / cs); gz <= Math.floor(maxZ / cs); gz++) {
+      const gx0 = Math.floor(minX / cs), gx1 = Math.floor(maxX / cs);
+      const gz0 = Math.floor(minZ / cs), gz1 = Math.floor(maxZ / cs);
+      if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > MAX_CELULAS_POR_TRIANGULO) {
+        grandes.push(k);
+        continue;
+      }
+      for (let gx = gx0; gx <= gx1; gx++)
+        for (let gz = gz0; gz <= gz1; gz++) {
           const key = gx + ',' + gz; let bucket = cells.get(key);
           if (!bucket) {
             cells.set(key, bucket = []);
@@ -632,12 +1108,12 @@ export function criarCoberturaExata(doc) {
     flat[o + 4] = t[2][0]; flat[o + 5] = t[2][2];
     flat[o + 6] = (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]);
   });
-  return {tris, cells, cellsNum, cs, bounds, aabbs, flat, _stamp: new Int32Array(tris.length), _q: 0,
+  return {tris, cells, cellsNum, grandes, cs, bounds, aabbs, flat, _stamp: new Int32Array(tris.length), _q: 0,
     _candCache: [], _candStamp: new Int32Array(tris.length), _candQ: 0};
 }
 // Ponto XZ dentro de algum triângulo de cobertura da célula de 2 m?
 function pontoCoberto(cob, x, z) {
-  const bucket = bucketCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
+  const bucket = candidatosCelula(cob, Math.floor(x / cob.cs), Math.floor(z / cob.cs));
   if (!bucket) return false;
   if (cob.flat) {
     const f = cob.flat;
@@ -723,7 +1199,7 @@ function recortarPorCelulas(tri, cob, yAt) {
       let local = [pc], localAabb = [pcAabb], tocou = false;
       // bucket ja nasce ordenado (k crescente em criarCoberturaExata):
       // slice().sort() por celula/triangulo era o custo dominante do recorte (pente fino r10)
-      const bucket = bucketCelula(cob, gx, gz);
+      const bucket = candidatosCelula(cob, gx, gz);
       // margem do pre-filtro (r17): gap > eps do aabbLonge mesmo com o
       // arredondamento Float32 de cob.aabbs
       const margem = 2e-3 + Math.max(Math.abs(pcAabb[0]), Math.abs(pcAabb[1]),
@@ -803,10 +1279,33 @@ export function recortarTrianguloExato(tri, cob) {
   if (declivePlano(tri) < COS_DECLIVE_MAX) return null;   // face de escarpa: fica
   // Denso? Soma dos buckets das células do AABB (sem dedupe): reunir os
   // candidatos de cada triângulo de terreno custava mais que o recorte.
-  let approx = 0;
-  for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
-    for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-      approx += bucketCelula(cob, gx, gz)?.length || 0;
+  // Faixa de células limitada aos bounds da cobertura: triângulo de
+  // terreno gigante encostando num canto da cobertura iterava o AABB
+  // inteiro (milhões de células vazias) antes de achar candidato.
+  const gx0 = Math.max(Math.floor(minX / cob.cs), b ? Math.floor(b.minX / cob.cs) : -Infinity);
+  const gx1 = Math.min(Math.floor(maxX / cob.cs), b ? Math.floor(b.maxX / cob.cs) : Infinity);
+  const gz0 = Math.max(Math.floor(minZ / cob.cs), b ? Math.floor(b.minZ / cob.cs) : -Infinity);
+  const gz1 = Math.min(Math.floor(maxZ / cob.cs), b ? Math.floor(b.maxZ / cob.cs) : Infinity);
+  // Buckets da faixa sem varrer célula vazia: faixa gigante (terreno
+  // de 20 km sobre cobertura grande) iterava ~100 milhões de células
+  // vazias só p/ contar candidatos — varre o lado menor (faixa ou
+  // células existentes da cobertura).
+  const bucketsFaixa = [];
+  if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) <= cob.cells.size) {
+    for (let gx = gx0; gx <= gx1; gx++)
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const bucket = bucketCelula(cob, gx, gz);
+        if (bucket) bucketsFaixa.push(bucket);
+      }
+  } else {
+    for (const [key, bucket] of cob.cells) {
+      const virgula = key.indexOf(',');
+      const gx = Number(key.slice(0, virgula)), gz = Number(key.slice(virgula + 1));
+      if (gx >= gx0 && gx <= gx1 && gz >= gz0 && gz <= gz1) bucketsFaixa.push(bucket);
+    }
+  }
+  let approx = cob.grandes?.length || 0;
+  for (const bucket of bucketsFaixa) approx += bucket.length;
   const [A, B, C] = tri;
   const d = (B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0]);
   const yAt = (x, z) => { if (Math.abs(d) < 1e-12) return A[1];
@@ -820,19 +1319,19 @@ export function recortarTrianguloExato(tri, cob) {
   const cand = [];
   if (cob.aabbs && cob._stamp) {
     cob._q++;
-    for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
-      for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-        for (const k of bucketCelula(cob, gx, gz) || []) {
-          if (cob._stamp[k] === cob._q) continue;
-          cob._stamp[k] = cob._q;
-          if (cob.aabbs[k * 4] <= maxX && cob.aabbs[k * 4 + 1] >= minX &&
-              cob.aabbs[k * 4 + 2] <= maxZ && cob.aabbs[k * 4 + 3] >= minZ) cand.push(k);
-        }
+    const considerar = (k) => {
+      if (cob._stamp[k] === cob._q) return;
+      cob._stamp[k] = cob._q;
+      if (cob.aabbs[k * 4] <= maxX && cob.aabbs[k * 4 + 1] >= minX &&
+          cob.aabbs[k * 4 + 2] <= maxZ && cob.aabbs[k * 4 + 3] >= minZ) cand.push(k);
+    };
+    for (const bucket of bucketsFaixa) for (const k of bucket) considerar(k);
+    for (const k of cob.grandes || []) considerar(k);
   } else {
     const seen = new Set();
-    for (let gx = Math.floor(minX / cob.cs); gx <= Math.floor(maxX / cob.cs); gx++)
-      for (let gz = Math.floor(minZ / cob.cs); gz <= Math.floor(maxZ / cob.cs); gz++)
-        for (const k of bucketCelula(cob, gx, gz) || []) if (!seen.has(k)) { seen.add(k); cand.push(k); }
+    for (const bucket of bucketsFaixa)
+      for (const k of bucket) if (!seen.has(k)) { seen.add(k); cand.push(k); }
+    for (const k of cob.grandes || []) if (!seen.has(k)) { seen.add(k); cand.push(k); }
   }
   if (!cand.length) return null;                       // intocado
   cand.sort((x, y) => x - y);
@@ -943,8 +1442,10 @@ function recortarMalhaCena(o, cob, gravar) {
 }
 
 // gravar = {entradas: [], intocadas: []} registra o recorte p/ o pacote offline.
-export function recortarCenaSobAutoral(root, doc, filtroNome = FILTRO_RECORTE_CENA, {gravar = null, cob = null} = {}) {
-  cob = cob || criarCoberturaExata(doc);
+export function recortarCenaSobAutoral(root, doc, filtroNome = FILTRO_RECORTE_CENA, opcoes = {}) {
+  // Opções não-objeto (null) caem no padrão, sem lançar.
+  const {gravar = null, cob: cobInjetada = null} = opcoesObjeto(opcoes);
+  const cob = cobInjetada || criarCoberturaExata(doc);
   const relatorio = [];
   const alvos = [];
   root.traverse(o => {
@@ -955,65 +1456,155 @@ export function recortarCenaSobAutoral(root, doc, filtroNome = FILTRO_RECORTE_CE
   return relatorio;
 }
 
+// Visual das ruas autorais. Sem streaming: merge global por grupo de
+// material (7 draws, comportamento atual). Com streaming (onda 2 nº 9):
+// um subgrupo por setor residente, mesclado pelos mesmos 6 grupos +
+// decalques fatiados do global por centróide; materiais compartilhados
+// (criados uma vez, nunca descartados na descarga), geometria por
+// setor×grupo com boundingSphere => frustum culling real. Orçamento:
+// +35 draws no passe principal vs. hoje (medir no PC; prep-9 §3.2).
 export function criarObjetoAuthoredStreets(doc) {
   const group = new THREE.Group(); group.name = 'AUTHORED_STREETS | ' + doc.id;
-  const porGrupo = new Map();
-  for (const m of doc.meshes) {
-    if (m.layer !== 'visual') continue;
-    const g = MATERIAL_GROUPS[m.role]; if (!g) continue;
-    if (!porGrupo.has(g)) porGrupo.set(g, []);
-    porGrupo.get(g).push(m);
-  }
-  const stats = {drawGroups: 0, triangles: 0};
-  for (const [g, meshes] of [...porGrupo.entries()].sort()) {
-    // Pré-alocado: pos.push(...m.positions) com a rede inteira (calçada com
-    // ~264 mil números) estoura a pilha (RangeError) — medido no mvp-network.
-    let totalPos = 0, totalIdx = 0;
-    for (const m of meshes) { totalPos += m.positions.length; totalIdx += m.indices.length; }
-    const pos = new Float32Array(totalPos), idx = new Uint32Array(totalIdx);
-    let base = 0, po = 0, io = 0;
-    for (const m of meshes) {
-      pos.set(m.positions, po); po += m.positions.length;
-      for (const i of m.indices) idx[io++] = i + base;
-      base += m.positions.length / 3;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({...GROUP_STYLE[g], side: g === 'contencao' || g === 'meio_fio' ? THREE.DoubleSide : THREE.FrontSide});
-    const mesh = new THREE.Mesh(geo, mat); mesh.name = 'AUTHORED_STREETS | ' + g;
-    mesh.userData = {role: g, approved: false, layer: 'visual'};
-    group.add(mesh); stats.drawGroups++; stats.triangles += idx.length / 3;
-  }
-  // decalques (zebra, retenção, tracejado) — dado, não textura
-  const decalItems = doc.decals?.items || [];
-  const dpos = new Float32Array(decalItems.length * 12);
-  const dcol = new Float32Array(decalItems.length * 12);
-  const didx = new Uint32Array(decalItems.length * 6);
-  const cores = {zebra: [0.93, 0.93, 0.9], stop_line: [0.93, 0.93, 0.9], lane_dash: [0.95, 0.86, 0.35]};
-  decalItems.forEach((d, di) => {
-    const c = cores[d.kind] || [1, 1, 1];
-    d.quad.forEach((v, vi) => {
-      const o = di * 12 + vi * 3;
-      dpos[o] = v[0]; dpos[o + 1] = v[1]; dpos[o + 2] = v[2];
-      dcol[o] = c[0]; dcol[o + 1] = c[1]; dcol[o + 2] = c[2];
-    });
-    const b = di * 4, io = di * 6;
-    didx[io] = b; didx[io + 1] = b + 1; didx[io + 2] = b + 2;
-    didx[io + 3] = b; didx[io + 4] = b + 2; didx[io + 5] = b + 3;
-  });
-  if (didx.length) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(dcol, 3));
-    geo.setIndex(new THREE.BufferAttribute(didx, 1)); geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.7, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
-    const mesh = new THREE.Mesh(geo, mat); mesh.name = 'AUTHORED_STREETS | marcacao (decal)';
-    mesh.position.y = doc.decals.offset_m || 0.01; mesh.userData = {role: 'decal', approved: false};
-    group.add(mesh); stats.drawGroups++; stats.triangles += didx.length / 3;
-  }
+  const materiais = new Map();
+  const materialDoGrupo = (g) => {
+    if (!materiais.has(g)) materiais.set(g, new THREE.MeshStandardMaterial(
+      {...GROUP_STYLE[g], side: g === 'contencao' || g === 'meio_fio' ? THREE.DoubleSide : THREE.FrontSide}));
+    return materiais.get(g);
+  };
+  let materialDecal = null;
+  const stats = {drawGroups: 0, triangles: 0, setoresResidentes: [], decalquesSemSetor: 0};
   group.userData.stats = stats;
+  group.userData.approved = false;
+
+  function montarSubgrupo(setorId, meshes, decalItems) {
+    const sub = new THREE.Group();
+    sub.name = 'AUTHORED_STREETS | ' + (setorId ? 'setor ' + setorId : 'rede inteira');
+    sub.userData = {setor: setorId, approved: false, triangles: 0};
+    const porGrupo = new Map();
+    for (const m of meshes) {
+      if (m.layer !== 'visual') continue;
+      // hasOwn: role 'constructor'/'__proto__' herdaria do Object e
+      // viraria grupo fantasma em documento não validado.
+      const g = typeof m.role === 'string' && Object.hasOwn(MATERIAL_GROUPS, m.role)
+        ? MATERIAL_GROUPS[m.role] : null;
+      if (!g) continue;
+      if (!porGrupo.has(g)) porGrupo.set(g, []);
+      porGrupo.get(g).push(m);
+    }
+    for (const [g, lista] of [...porGrupo.entries()].sort()) {
+      // Pré-alocado: pos.push(...m.positions) com a rede inteira estoura a
+      // pilha (RangeError) — medido no mvp-network.
+      let totalPos = 0, totalIdx = 0;
+      for (const m of lista) { totalPos += m.positions.length; totalIdx += m.indices.length; }
+      const pos = new Float32Array(totalPos), idx = new Uint32Array(totalIdx);
+      let base = 0, po = 0, io = 0;
+      for (const m of lista) {
+        pos.set(m.positions, po); po += m.positions.length;
+        for (const i of m.indices) idx[io++] = i + base;
+        base += m.positions.length / 3;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, materialDoGrupo(g));
+      mesh.name = 'AUTHORED_STREETS | ' + (setorId ? 'setor ' + setorId + ' | ' : '') + g;
+      mesh.userData = {role: g, setor: setorId, approved: false, layer: 'visual'};
+      sub.add(mesh); sub.userData.triangles += idx.length / 3;
+    }
+    // decalques (zebra, retenção, tracejado) — dado, não textura
+    if (decalItems.length) {
+      const dpos = new Float32Array(decalItems.length * 12);
+      const dcol = new Float32Array(decalItems.length * 12);
+      const didx = new Uint32Array(decalItems.length * 6);
+      decalItems.forEach((d, di) => {
+        const c = DECAL_CORES[d.kind] || [1, 1, 1];
+        d.quad.forEach((v, vi) => {
+          const o = di * 12 + vi * 3;
+          dpos[o] = v[0]; dpos[o + 1] = v[1]; dpos[o + 2] = v[2];
+          dcol[o] = c[0]; dcol[o + 1] = c[1]; dcol[o + 2] = c[2];
+        });
+        const b = di * 4, io = di * 6;
+        didx[io] = b; didx[io + 1] = b + 1; didx[io + 2] = b + 2;
+        didx[io + 3] = b; didx[io + 4] = b + 2; didx[io + 5] = b + 3;
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(dcol, 3));
+      geo.setIndex(new THREE.BufferAttribute(didx, 1)); geo.computeVertexNormals();
+      geo.computeBoundingSphere();
+      if (!materialDecal) materialDecal = new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.7,
+        side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+      const mesh = new THREE.Mesh(geo, materialDecal);
+      mesh.name = 'AUTHORED_STREETS | ' + (setorId ? 'setor ' + setorId + ' | ' : '') + 'marcacao (decal)';
+      mesh.position.y = doc.decals?.offset_m || 0.01;
+      mesh.userData = {role: 'decal', setor: setorId, approved: false};
+      sub.add(mesh); sub.userData.triangles += didx.length / 3;
+    }
+    return sub;
+  }
+
+  function atualizarStats() {
+    stats.drawGroups = 0; stats.triangles = 0; stats.setoresResidentes = [];
+    for (const sub of group.children) {
+      stats.drawGroups += sub.children.length;
+      stats.triangles += sub.userData.triangles || 0;
+      if (sub.userData.setor) stats.setoresResidentes.push(sub.userData.setor);
+    }
+  }
+
+  if (!streamingAtivoDoc(doc)) {
+    group.add(montarSubgrupo(null, doc.meshes, doc.decals?.items || []));
+    atualizarStats();
+    group.userData.streaming = {ativo: false,
+      motivo: 'carga total (?streaming=0 ou sem posicaoInicial)', stats: () => ({ativo: false})};
+    return group;
+  }
+
+  // Decalques fatiados por centróide do quad nos bounds do setor (sem
+  // mudar o pacote nesta onda); fora de qualquer setor = subgrupo próprio
+  // sempre montado, contado no stats — não some em silêncio.
+  const decalquesPorSetor = new Map();
+  const decalquesSemSetor = [];
+  for (const d of doc.decals?.items || []) {
+    const cx = d.quad.reduce((a, v) => a + v[0], 0) / d.quad.length;
+    const cz = d.quad.reduce((a, v) => a + v[2], 0) / d.quad.length;
+    const setor = (doc.sectors || []).find(s => s.bounds_xz &&
+      cx >= s.bounds_xz[0] && cx <= s.bounds_xz[2] && cz >= s.bounds_xz[1] && cz <= s.bounds_xz[3]);
+    if (!setor) { decalquesSemSetor.push(d); continue; }
+    if (!decalquesPorSetor.has(setor.id)) decalquesPorSetor.set(setor.id, []);
+    decalquesPorSetor.get(setor.id).push(d);
+  }
+  stats.decalquesSemSetor = decalquesSemSetor.length;
+  if (decalquesSemSetor.length) group.add(montarSubgrupo('sem-setor', [], decalquesSemSetor));
+
+  const subgrupos = new Map();
+  doc.streaming.controlador.registrarHooks({
+    onCarregado: (setor, recurso) => {
+      const sub = montarSubgrupo(setor.id, recurso.meshes, decalquesPorSetor.get(setor.id) || []);
+      subgrupos.set(setor.id, sub);
+      group.add(sub);
+      atualizarStats();
+    },
+    onDescarregado: (setor) => {
+      const sub = subgrupos.get(setor.id);
+      if (!sub) return;
+      subgrupos.delete(setor.id);
+      group.remove(sub);
+      // Geometria do setor morre; material compartilhado fica.
+      for (const mesh of sub.children) mesh.geometry.dispose();
+      atualizarStats();
+    },
+  });
+  atualizarStats();
+  group.userData.streaming = {
+    ativo: true,
+    stats: () => ({...doc.streaming.stats(), drawGroups: stats.drawGroups,
+      triangulosResidentes: stats.triangles, decalquesSemSetor: stats.decalquesSemSetor}),
+    update: pos => doc.streaming.update(pos),
+    ensureReadyAt: (pos, opts) => doc.streaming.ensureReadyAt(pos, opts),
+    prontoEm: pos => doc.streaming.prontoEm(pos),
+  };
   return group;
 }
 
@@ -1022,10 +1613,19 @@ export function criarObjetoAuthoredStreets(doc) {
 // Tolerância de contato: o veículo amostra um ponto só; uma fresta capilar
 // (mm) numa emenda de pista não pode pará-lo "sem chão". Vazio real (> 5 cm
 // em todas as direções) continua sem chão.
+// Sob streaming o índice é vivo: reconstrói quando o conjunto residente
+// muda (versão das malhas); ponto em setor não residente retorna null,
+// como hoje fora da pista — o gate de prontidão impede dirigir p/ o vazio.
 const TOLERANCIA_PISTA_M = [0.03, 0.05];
 export function amostradorPista(doc) {
-  const f = amostradorMalhas(doc.meshes.filter(m => m.layer === 'visual' && ['carriageway', 'gutter', 'intersection'].includes(m.role)));
+  let versao = null, f = null;
+  const reconstruir = () => {
+    versao = doc._versaoMalhas ?? doc.meshes.length;
+    f = amostradorMalhas(doc.meshes.filter(m => m.layer === 'visual' && ['carriageway', 'gutter', 'intersection'].includes(m.role)));
+  };
+  reconstruir();
   return (x, z) => {
+    if ((doc._versaoMalhas ?? doc.meshes.length) !== versao) reconstruir();
     const y = f(x, z);
     if (y !== null) return y;
     for (const r of TOLERANCIA_PISTA_M)
@@ -1041,24 +1641,41 @@ export function amostradorPista(doc) {
 export function amostradorMalhas(meshes) {
   const tris = [];
   const cells = new Map(); const cs = 2;
-  for (const m of meshes) {
-    const p = m.positions, idx = m.indices;
+  // Triângulo cujo AABB cobriria células demais vai para `grandes`,
+  // sempre testado — mesma régua do chão oficial/supportIndex. Sem
+  // isto, um triângulo válido no teto de 50 km (pista longa do dado
+  // candidato) iterava bilhões de células de 2 m e travava a criação
+  // do amostrador do veículo/spawn. Coordenada/índice inválido idem:
+  // NaN/absurdo gerava laço sem avanço ou altura NaN, não "sem chão".
+  const grandes = [];
+  const MAX_CELULAS_POR_TRIANGULO = 1024;
+  const lista = v => Array.isArray(v) || ArrayBuffer.isView(v);
+  for (let mi = 0; mi < (Array.isArray(meshes) ? meshes.length : 0); mi++) {
+    const m = meshes[mi];
+    const p = m?.positions, idx = m?.indices;
+    if (!lista(p) || !lista(idx)) continue;
     for (let i = 0; i + 2 < idx.length; i += 3) {
-      const A = idx[i] * 3, B = idx[i + 1] * 3, C = idx[i + 2] * 3;
+      const ids = [idx[i], idx[i + 1], idx[i + 2]];
+      if (!ids.every(k => Number.isInteger(k) && k >= 0 && k * 3 + 2 < p.length)) continue;
+      const [A, B, C] = ids.map(k => k * 3);
       const t = [p[A], p[A + 1], p[A + 2], p[B], p[B + 1], p[B + 2], p[C], p[C + 1], p[C + 2]];
+      if (!t.every(v => Number.isFinite(v) && Math.abs(v) <= SETOR_COORD_MAX_M)) continue;
       const d = (t[5] - t[8]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[2] - t[8]);
       if (Math.abs(d) < 1e-9) continue;
       const k = tris.push({t, d}) - 1;
       const x0 = Math.floor(Math.min(t[0], t[3], t[6]) / cs), x1 = Math.floor(Math.max(t[0], t[3], t[6]) / cs);
       const z0 = Math.floor(Math.min(t[2], t[5], t[8]) / cs), z1 = Math.floor(Math.max(t[2], t[5], t[8]) / cs);
+      if ((x1 - x0 + 1) * (z1 - z0 + 1) > MAX_CELULAS_POR_TRIANGULO) { grandes.push(k); continue; }
       for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
         const key = gx + ',' + gz; if (!cells.has(key)) cells.set(key, []); cells.get(key).push(k);
       }
     }
   }
   return (x, z) => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     let best = null;
-    for (const k of cells.get(Math.floor(x / cs) + ',' + Math.floor(z / cs)) || []) {
+    const candidatos = [...(cells.get(Math.floor(x / cs) + ',' + Math.floor(z / cs)) || []), ...grandes];
+    for (const k of candidatos) {
       const {t, d} = tris[k];
       const u = ((t[5] - t[8]) * (x - t[6]) + (t[6] - t[3]) * (z - t[8])) / d;
       const v = ((t[8] - t[2]) * (x - t[6]) + (t[0] - t[6]) * (z - t[8])) / d;

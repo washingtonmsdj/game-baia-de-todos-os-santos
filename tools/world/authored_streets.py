@@ -45,6 +45,13 @@ import os
 import re
 import sys
 
+try:
+    from tools.runtime.json_estrito import carregar_json_estrito
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.json_estrito import carregar_json_estrito  # noqa: E402
+
 SCHEMA = "boas/authored-streets-v1"
 GENERATOR = "tools/world/authored_streets.py"
 DEFAULT_OUTPUT = ("world/areas/mvp-centro-lacerda/authored-streets/"
@@ -483,11 +490,25 @@ class Polyline:
 
 # ------------------------------------------------------------ construção
 def load_json(root, rel):
+    """Entrada pelo parser estrito SSOT, raiz objeto exigida.
+
+    Com json.load cru, chave duplicada fazia a última vencer (ex.:
+    "approved":true depois false, ou o inverso num gate da fonte),
+    NaN/1e999 em coordenada atravessava como float não-finito e raiz
+    não-objeto lançava AttributeError opaco rio abaixo — contra o
+    fail-closed declarado deste gerador (sonda 18/12)."""
     path = os.path.join(root, rel)
     if not os.path.isfile(path):
         raise StreetError("entrada ausente: " + rel)
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f), sha256_file(path)
+        raw = f.read()
+    try:
+        doc = carregar_json_estrito(raw)
+    except ValueError as e:
+        raise StreetError("entrada inválida %s: %s" % (rel, e)) from None
+    if not isinstance(doc, dict):
+        raise StreetError("entrada com raiz não-objeto: " + rel)
+    return doc, sha256_file(path)
 
 
 def fillet_polyline(pts, radius, min_turn_deg=30.0, frac=0.45, step=1.0):
@@ -1319,6 +1340,11 @@ def place_crossings(topo, jgeo, slice_doc, sidewalk_doc):
         ang = math.degrees(math.acos(min(1.0, abs(dot(unit(sub(p1, p0)), r)))))
         out.append({"id": c["id"], "chain": ch["id"], "s": s,
                     "source": "urban_slice.crossing",
+                    # travessia controlada do slice sem classificação
+                    # declarada = adaptação de gameplay, nunca verificada
+                    "classification": c.get("classification") or "ADAPT_LOCAL",
+                    "timing_length_m": _r(math.hypot(p1[0] - p0[0],
+                                                    p1[1] - p0[1]), 3),
                     "source_pedestrian_way_id": c.get("source_pedestrian_way_id"),
                     "signal_group": "ped", "control_offset_m": _r(d),
                     "control_angle_deg": _r(ang, 1)})
@@ -1347,6 +1373,10 @@ def place_crossings(topo, jgeo, slice_doc, sidewalk_doc):
         s_ctrl = ch["polyline"].project(ctrl)[1] if ctrl else None
         out.append({"id": cid, "chain": ch["id"], "s": s,
                     "source": "sidewalk-network.crossings",
+                    "classification": sc.get("classification")
+                    or "CANDIDATE_JUNCTION_ARM",
+                    "timing_length_m": sc.get("timing_length_m")
+                    or sc.get("length_m"),
                     "signal_group": sc.get("signal_group"),
                     "junction": node,
                     "control_s_m": _r(s_ctrl) if s_ctrl is not None else None,
@@ -1427,6 +1457,309 @@ def ramp_breaks(chain_id, crossings):
             out += [c["s"] - half - ramp, c["s"] - half, c["s"],
                     c["s"] + half, c["s"] + half + ramp]
     return out
+
+# ------------------------------------------------- contrato de travessias
+# Onda 2, tarefa 8: toda travessia do navigation autoral carrega regra
+# declarada (boas/crossing-control-decision-v1) ou exclusão justificada
+# (do_not_cross com motivo) — zero travessia roteável sem regra. Antes,
+# as ~509 crossing_unmarked eram roteáveis sem regra nenhuma
+# (regraControleTravessia só age em kind=crossing). O formato normaliza
+# kind=crossing + marking=marked|unmarked, que é o que npcGrafo.js e
+# urban.js já consomem; quem desenha zebra distingue por marking.
+# Consumidores do kind antigo: visualLife.js (balizadores em boca sem
+# zebra, regex sobre kind) — follow-up registrado, não editado aqui.
+try:
+    from tools.runtime.crossing_control import (
+        SIGNALIZED_TYPES, decide_crossing_control, timing_travessia,
+        validate_crossing_collection)
+except ImportError:  # script rodado de dentro de tools/world
+    sys.path.insert(0, os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))))
+    from tools.runtime.crossing_control import (  # noqa: E402
+        SIGNALIZED_TYPES, decide_crossing_control, timing_travessia,
+        validate_crossing_collection)
+
+CROSSING_DEGENERATE_MAX_M = 1.0   # abaixo: artefato de esquina, não travessia
+CROSSING_LONG_MIN_M = 15.0        # acima sem refúgio: candidata a exclusão
+CROSSING_MIN_LARGEST_SHARE = 0.99  # exclusão nunca derruba a rede abaixo disto
+CONFLICT_MAX_DY_M = 3.0           # mesmo limiar de ocupantesCedencia (urban.js)
+
+
+def _seg_intersect_xz(a, b, c, d):
+    """Interseção de segmentos XZ; retorna (t, u) ou None."""
+    r = (b[0] - a[0], b[2] - a[2])
+    s = (d[0] - c[0], d[2] - c[2])
+    den = r[0] * s[1] - r[1] * s[0]
+    if abs(den) < 1e-12:
+        return None
+    t = ((c[0] - a[0]) * s[1] - (c[2] - a[2]) * s[0]) / den
+    u = ((c[0] - a[0]) * r[1] - (c[2] - a[2]) * r[0]) / den
+    if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
+        return t, u
+    return None
+
+
+def _largest_share(node_ids, edges, excluded_ids):
+    parent = {k: k for k in node_ids}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for e in edges:
+        if e.get("id") in excluded_ids:
+            continue
+        if e["from"] in parent and e["to"] in parent:
+            parent[find(e["from"])] = find(e["to"])
+    sizes = {}
+    for k in node_ids:
+        sizes[find(k)] = sizes.get(find(k), 0) + 1
+    if not sizes:
+        return 0, 0.0
+    return len(sizes), max(sizes.values()) / len(node_ids)
+
+
+def _crossing_id(edge, marking):
+    """Id determinístico de origem+endpoints (não de índice)."""
+    declared = edge.get("crossing_id") or edge.get("crossing")
+    if declared:
+        return "crossing:autoral:declarada:" + declared
+    a, b = sorted((edge["from"], edge["to"]))
+    note = edge.get("note") or ""
+    if "pista contínua" in note:
+        return f"crossing:autoral:repair:{a}>{b}"
+    # boca de braço/stub: endpoints sw:<chain>|<lado>|<s> dos dois lados
+    pa, pb = a.split("|"), b.split("|")
+    if len(pa) == 3 and len(pb) == 3 and pa[0] == pb[0] and pa[2] == pb[2]:
+        return f"crossing:autoral:arm:{pa[0][3:]}:{pa[2]}"
+    return f"crossing:autoral:arm:{a}>{b}"
+
+
+def aplicar_contrato_travessias(nav_nodes, nav_edges, road_network,
+                               declaradas=None, stub_chain_ids=()):
+    """Aplica o contrato de travessias ao navigation + dívida viária.
+
+    Muta ``nav_edges`` (arestas de travessia normalizadas in place) e
+    ``road_network`` (campo ``debt``). ``declaradas`` mapeia
+    crossing_id -> {classification, signal_group, timing_length_m}
+    das travessias com zebra (slice/calçada). Retorna o relatório de
+    gates do contrato. Erro de contrato = StreetError (fail-closed:
+    nada é publicado com travessia sem regra ou id duplicado).
+
+    Exclusões (do_not_cross com motivo, nunca em massa): degenerada
+    (<1 m) ou longa demais sem refúgio (>15 m), somente se a maior
+    componente roteável ficar >=99% dos nós após a exclusão
+    acumulada; ponte longa/degenerada fica roteável com flag
+    (long_crossing/degenerate) para o gate humano. Bloquear tudo por
+    omissão derrubaria a rede para 2,9% (prep da tarefa 8).
+    """
+    declaradas = declaradas or {}
+    pos = {nid: n["position"] for nid, n in nav_nodes.items()} \
+        if isinstance(nav_nodes, dict) else \
+        {n["id"]: n["position"] for n in nav_nodes}
+    crossings = [e for e in nav_edges
+                 if e.get("kind") in ("crossing", "crossing_unmarked")]
+    if not crossings:
+        raise StreetError("contrato de travessias: navigation sem travessia")
+
+    # conflitos faixa/conector × travessia, com grade espacial XZ e
+    # tolerância de altura (escarpa/viaduto não é conflito em planta)
+    cell = 16.0
+    grid = {}
+    vias = [(v["id"], v.get("points") or [])
+            for v in (road_network.get("lanes") or [])
+            + (road_network.get("connectors") or [])]
+    for vid, pts in vias:
+        for i in range(len(pts) - 1):
+            a, b = pts[i], pts[i + 1]
+            for gx in range(int(math.floor(min(a[0], b[0]) / cell)),
+                            int(math.floor(max(a[0], b[0]) / cell)) + 1):
+                for gz in range(int(math.floor(min(a[2], b[2]) / cell)),
+                                int(math.floor(max(a[2], b[2]) / cell)) + 1):
+                    grid.setdefault((gx, gz), []).append((vid, a, b))
+
+    def conflitos(a, b):
+        achados, descartados_altura = set(), set()
+        vistos = set()
+        for gx in range(int(math.floor(min(a[0], b[0]) / cell)),
+                        int(math.floor(max(a[0], b[0]) / cell)) + 1):
+            for gz in range(int(math.floor(min(a[2], b[2]) / cell)),
+                            int(math.floor(max(a[2], b[2]) / cell)) + 1):
+                for vid, c, d in grid.get((gx, gz), ()):
+                    if (vid, id(c)) in vistos:
+                        continue
+                    vistos.add((vid, id(c)))
+                    hit = _seg_intersect_xz(a, b, c, d)
+                    if not hit:
+                        continue
+                    t, u = hit
+                    y_cross = a[1] + (b[1] - a[1]) * t
+                    y_via = c[1] + (d[1] - c[1]) * u
+                    if abs(y_cross - y_via) <= CONFLICT_MAX_DY_M:
+                        achados.add(vid)
+                    else:
+                        descartados_altura.add(vid)
+        return sorted(achados), sorted(descartados_altura - achados)
+
+    # 1) normaliza cada travessia (sem decidir exclusão ainda)
+    for e in crossings:
+        if e["from"] not in pos or e["to"] not in pos:
+            raise StreetError(
+                f"contrato de travessias: endpoint ausente {e['from']} > {e['to']}")
+        a, b = pos[e["from"]], pos[e["to"]]
+        length = math.hypot(b[0] - a[0], b[2] - a[2])
+        declared_id = e.get("crossing_id") or e.get("crossing")
+        decl = declaradas.get(declared_id) or {}
+        marking = e.get("marking") or (
+            "marked" if (declared_id or e.get("kind") == "crossing")
+            else "unmarked")
+        classification = decl.get("classification") or e.get("classification") \
+            or ("CANDIDATE_JUNCTION_ARM" if marking == "marked"
+                else "AUTHORED_ARM_MOUTH")
+        signal_group = decl.get("signal_group", e.get("signal_group"))
+        e["id"] = _crossing_id(e, marking)
+        e["kind"] = "crossing"
+        e["marking"] = marking
+        if declared_id:
+            e["crossing_id"] = declared_id
+        e.pop("crossing", None)
+        e["classification"] = classification
+        e["signal_group"] = signal_group
+        e["length_m"] = _r(length, 2)
+        timing_length = decl.get("timing_length_m") or e.get("timing_length_m") \
+            or length
+        e["timing_length_m"] = _r(timing_length, 3)
+        if marking == "marked":
+            e["width_m"] = PARAMS["crossing_width_m"]
+            e["width_status"] = "design_candidate"
+            e.setdefault("curb_step_m", 0.0)
+        else:
+            # mesmo default que travessiasDeCedencia assumia, agora
+            # declarado no dado em vez de presumido no runtime
+            e["width_m"] = 1.7
+            e["width_status"] = "unverified"
+            e.setdefault("curb_step_m", PARAMS["curb_height_m"])
+        e["approved"] = False
+        e.setdefault("note", "travessia declarada (zebra candidata)"
+                     if marking == "marked" else
+                     "boca do braço sem travessia no dado de controle")
+        conflict_ids, height_dropped = conflitos(a, b)
+        e["conflict_lane_ids"] = conflict_ids
+        if height_dropped:
+            e["conflict_height_dropped_ids"] = height_dropped
+
+    ids = [e["id"] for e in crossings]
+    if len(set(ids)) != len(ids):
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        raise StreetError(f"contrato de travessias: id duplicado {dup}")
+
+    # 2) exclusões pontuais com impacto de conectividade medido
+    node_ids = list(pos)
+    _, share_before = _largest_share(node_ids, nav_edges, set())
+    excluded = {}  # id -> motivo
+    candidates = sorted(
+        (e for e in crossings
+         if e["length_m"] < CROSSING_DEGENERATE_MAX_M
+         or e["length_m"] > CROSSING_LONG_MIN_M),
+        key=lambda e: (-e["length_m"], e["id"]))
+    for e in candidates:
+        _, share = _largest_share(node_ids, nav_edges,
+                                  set(excluded) | {e["id"]})
+        if share >= CROSSING_MIN_LARGEST_SHARE:
+            excluded[e["id"]] = (
+                f"travessia degenerada de {e['length_m']} m (<1 m): "
+                "artefato de esquina, não travessia"
+                if e["length_m"] < CROSSING_DEGENERATE_MAX_M else
+                f"travessia longa demais sem refúgio ({e['length_m']} m "
+                ">15 m) e não é ponte de conectividade")
+        elif e["length_m"] > CROSSING_LONG_MIN_M:
+            e["long_crossing"] = True
+        else:
+            e["degenerate"] = True
+    _, share_after = _largest_share(node_ids, nav_edges, set(excluded))
+
+    # 3) controle + timing só via crossing_control (dono único)
+    for e in crossings:
+        if e["id"] in excluded:
+            control = decide_crossing_control(None, None)
+            control = {**control, "reason": excluded[e["id"]]}
+            e["control"] = control
+            e["signal_group"] = None
+            e["crossing_time_min_s"] = None
+            e["ped_phase_min_s"] = None
+            e["espera_observacao_s"] = None
+            continue
+        control = decide_crossing_control(e["classification"],
+                                          e["signal_group"])
+        e["control"] = control
+        if control["control_type"] == "unknown_fail_closed":
+            e["signal_group"] = None
+            e["crossing_time_min_s"] = None
+            e["ped_phase_min_s"] = None
+            e["espera_observacao_s"] = None
+            excluded[e["id"]] = control["reason"]
+            continue
+        timing = timing_travessia(
+            e["timing_length_m"],
+            sinalizada=control["control_type"] in SIGNALIZED_TYPES)
+        e["crossing_time_min_s"] = timing["crossing_time_min_s"]
+        e["ped_phase_min_s"] = timing["ped_phase_min_s"]
+        e["espera_observacao_s"] = timing["espera_observacao_s"]
+
+    erros = validate_crossing_collection(crossings)
+    if erros:
+        raise StreetError("contrato de travessias inválido: "
+                          + "; ".join(erros[:10]))
+
+    # 4) dívida de tráfego estruturada (substitui nota em texto livre)
+    lanes = road_network.get("lanes") or []
+    connectors = road_network.get("connectors") or []
+    pending = [c for c in connectors
+               if c.get("turn_restrictions") == "nao_aplicadas_pendente"]
+    road_network["debt"] = {
+        "turn_restrictions": {
+            "status": "nao_aplicadas_pendente" if pending else "aplicadas",
+            "connectors_affected": len(pending),
+            "connectors_total": len(connectors)},
+        "stubs_without_lanes": {
+            "count": len(stub_chain_ids),
+            "chain_ids": sorted(stub_chain_ids)},
+        "lane_width": {
+            "status": "candidate_unverified",
+            "lanes": len(lanes),
+            "distinct_widths_m": sorted({l["width_m"] for l in lanes})},
+    }
+    road_network["note"] = (
+        f"restrições de conversão pendentes em {len(pending)} conectores; "
+        f"{len(stub_chain_ids)} stubs sem faixas; ver road_network.debt")
+
+    by_type = {}
+    for e in crossings:
+        t = e["control"]["control_type"]
+        by_type[t] = by_type.get(t, 0) + 1
+    return {
+        "crossings_total": len(crossings),
+        "crossings_marked": sum(1 for e in crossings
+                                if e["marking"] == "marked"),
+        "crossings_unmarked": sum(1 for e in crossings
+                                  if e["marking"] == "unmarked"),
+        "crossings_without_control": sum(
+            1 for e in crossings if not e.get("control")),
+        "crossings_by_control_type": dict(sorted(by_type.items())),
+        "crossings_excluded": len(excluded),
+        "crossings_excluded_detail": [
+            {"id": i, "reason": excluded[i]} for i in sorted(excluded)],
+        "crossings_long_kept": sum(1 for e in crossings
+                                   if e.get("long_crossing")),
+        "crossings_without_conflict": sum(
+            1 for e in crossings if not e["conflict_lane_ids"]),
+        "crossings_conflict_height_dropped": sum(
+            1 for e in crossings if e.get("conflict_height_dropped_ids")),
+        "nav_largest_share_before_exclusions": _r(share_before, 4),
+        "nav_largest_share_after_exclusions": _r(share_after, 4),
+    }
 
 
 # ----------------------------------------------------------------- mesh
@@ -4280,6 +4613,9 @@ def validate(doc):
             errs.append("travessia fora da boca do braço de controle (%.2f m): %s"
                         % (c["control_delta_s_m"], c["id"]))
     g = doc["gates"]
+    if g.get("crossings_without_control", 1) > 0:
+        errs.append("travessia sem regra de controle: %d"
+                    % g.get("crossings_without_control", -1))
     if g["overlap_cells"] > 0:
         errs.append("sobreposição de superfícies de chão: %d células" % g["overlap_cells"])
     if g["support_missing"] > 0:
@@ -5625,6 +5961,32 @@ def generate(root, profile="corridor"):
 
     _t("gates_finais")
     tri_count = {m["role"] + ":" + m["layer"]: len(m["indices"]) // 3 for m in meshes_json}
+    # contrato de travessias (onda 2, tarefa 8): regra declarada em toda
+    # travessia do navigation + dívida viária estruturada, com as
+    # faixas/conectores já finais (conflitos medidos sobre eles)
+    road_network_doc = {"role": "traffic", "lanes": lanes_out,
+                        "connectors": connectors}
+    crossing_gates = aplicar_contrato_travessias(
+        nav_nodes, nav_edges, road_network_doc,
+        declaradas={x["id"]: x for x in cross_rep},
+        stub_chain_ids=[c["id"] for c in topo["chains"] if c["is_stub"]])
+    _excluded = {d["id"] for d in crossing_gates["crossings_excluded_detail"]}
+    _parent = {k: k for k in nav_nodes}
+
+    def _find(a):
+        while _parent[a] != a:
+            _parent[a] = _parent[_parent[a]]
+            a = _parent[a]
+        return a
+
+    for _e in nav_edges:
+        if _e.get("id") not in _excluded:
+            _parent[_find(_e["from"])] = _find(_e["to"])
+    comp_sizes = {}
+    for _k in nav_nodes:
+        comp_sizes[_find(_k)] = comp_sizes.get(_find(_k), 0) + 1
+    comps = len(comp_sizes)
+    largest_share = max(comp_sizes.values()) / max(1, len(nav_nodes))
     doc = {
         "schema": SCHEMA,
         "id": "chile-ajuda-vassouras" if profile == "corridor" else "mvp-network",
@@ -5686,8 +6048,7 @@ def generate(root, profile="corridor"):
         "building_collision": building_col,
         "navigation": {"role": "pedestrian_nav", "nodes": sorted(nav_nodes.values(), key=lambda n: n["id"]),
                        "edges": nav_edges},
-        "road_network": {"role": "traffic", "lanes": lanes_out, "connectors": connectors,
-                         "note": "stubs fora do corredor sem faixas; restrições de conversão pendentes"},
+        "road_network": road_network_doc,
         "stats": {"triangles": tri_count,
                   "triangles_visual_total": sum(len(m["indices"]) // 3 for m in meshes_json if m["layer"] == "visual"),
                   "triangles_collision_total": sum(len(m["indices"]) // 3 for m in meshes_json if m["layer"] == "collision"),
@@ -5698,6 +6059,7 @@ def generate(root, profile="corridor"):
                   "covered_cells": cov, "support_missing": missing,
                   "support_max_dy_m": _r(maxdy, 4), "nav_components": comps,
                   "support_within_skin": edge_skin,
+                  **crossing_gates,
                   **({"nav_largest_component_share": _r(largest_share, 4),
                       "nav_component_sizes": sorted(comp_sizes.values(), reverse=True)[:12]}
                      if profile == "network" else {}),
@@ -5732,7 +6094,9 @@ def generate(root, profile="corridor"):
 
 
 def serialize(doc):
-    return json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    # allow_nan=False: geometria NaN não vira JSON inválido gravado
+    return json.dumps(doc, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False) + "\n"
 
 
 def main(argv=None):

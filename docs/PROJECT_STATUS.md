@@ -1,5 +1,105 @@
 # Estado Atual do Projeto — Bay of All Saints
 
+## 17/12/2026 — Ondas 2–5: integração, críticos e água/céu em Three.js; candidatas ainda não aprovadas
+
+Esta seção registra o estado após as ondas 2–5 de 17/12/2026 e substitui,
+para leitura do estado atual, a consolidação até 16/12 da seção seguinte,
+sem apagar o histórico. O trabalho das ondas está acumulado como patch
+local na branch `vm/onda-2`, sobre o commit `9ccb01a` da onda 1, ainda sem
+commit nem publicação: mais de 250 arquivos no `git status` na observação
+desta edição. Zero escrita externa durante as ondas; publicar o lote
+depende de janela combinada com Ordax (decisão D8).
+
+Nenhuma candidata foi promovida pelas ondas:
+
+- ruas autorais rev. 10 continuam **candidatas**, `approved=false`, até
+  gate humano (roteiro em `docs/GATE_HUMANO_RUAS_COSTA.md`);
+- costa autoral continua **candidata**, `approved: false`, opt-in
+  `?costa=1`;
+- relatório de performance de 16/12 continua `candidate`,
+  `approved: false`; o orçamento de runtime v1
+  (`docs/PERFORMANCE_BUDGET.md`) é régua de medição, não aprovação;
+- build canônico v0 continua **candidato declarado, pendente de aprovação
+  formal** (`docs/BUILD_CANONICO.md`, JSON `approved=false`); as ondas
+  trabalharam em volta dele sem alterar sua configuração congelada;
+- Blender sem promoção nova registrada: produção/runtime em B30, autoria
+  em B41, validação em B56, candidata local B57.
+
+### O que cada onda entregou
+
+- **Onda 2** (5/5, `npm run check` verde ao fechar): smoke canônico
+  fail-closed com pré-voo que reprova nomeando o pacote de runtime
+  ausente; missão Lacerda → Mercado com conflito e recompensa; contrato
+  de travessias da rede autoral; streaming de ruas e costa; colisão da
+  câmera do veículo. Em paralelo, varredura de defeitos críticos novos
+  por sistema e especificações de correção.
+- **Onda 3** (13/13 + 2 de água/céu): integração no `main.js` (streaming,
+  timeout de boot, autostart somente-leitura), minimapa/save/objetivo em
+  fonte única, vocabulário único de câmera, correções de veículo e de
+  água/barco/nado, pipeline reproduzível na VM, licenças/créditos com
+  gate fail-closed, CI de JS com manifesto de smokes, roteiro do gate
+  humano e passe de documentação de segunda camada. Alerta honesto da
+  onda: a integração ficou inicialmente pela metade entre agentes
+  (`main.js` referenciando patches ainda não aplicados), o que virou
+  prioridade 1 da onda seguinte.
+- **Onda 4** (13/13 + 2 de água/céu): fechamento da integração pendente
+  (etapas orla/costa/curbs/crossings e aborto de prefetch no boot,
+  `storageDaSessao`, watchdog e estados do menu, save semântico) e
+  correções restantes de jogador, dados/proveniência, áudio/vida visual,
+  janelas da cidade, HUD e veículo. Tráfego e pedestres ganharam núcleos
+  sobre a rede autoral provados headless; núcleo provado não é fiação no
+  canônico provada.
+- **Onda 5 e rodadas paralelas:** segundo integrador do `main.js` (céu,
+  áudio, veículo, save), lote provado com `npm run check` verde registrado
+  em 17/12 às 16:53 (build com 96 módulos — prova validate+build, não que
+  o jogo abre sem o pacote de runtime), críticos novos N1–N5 corrigidos
+  nos módulos (sol da água lendo o estado do céu, contrato de restore com
+  `ensureReadyAt`, módulo morto removido, orçamento de streaming com
+  medição declarada e avaliação fail-closed) e frentes de envelope do
+  carro, bench canônico, avatar/ombro/mira e restantes de
+  cidade/áudio/dados/testes/segurança em execução ou prontidão conforme
+  remanejamento. Um agente estourou o timeout de 20 min no caminho,
+  declarado sem perda do lote provado.
+
+### Água e céu (decisão D3 parcial)
+
+Ordax decidiu em 17/12 que o jogo é inicialmente para Three.js, usando o
+máximo do motor, com água e céu como pauta principal de qualidade;
+engine melhor é futuro, com núcleos puros agnósticos de engine
+(`*-core.mjs`) para não travar a migração. Pesquisa e aplicação seguiram
+essa fila, sempre com testes leves e sem passe/draw call novo onde
+declarado:
+
+- **Água:** dispersão física com normais exatas e Jacobiano para espuma
+  de crista, slope map assado com glitter GGX, campo de profundidade com
+  Beer-Lambert/soft edge/espuma de interseção, cais molhado e caústica
+  por normal/sol, reflexo planar com mips e distorção, wake analítico
+  Kelvin com colar de casco e splash de nado. FFT, refração planar e
+  clipmap foram rejeitados no piso GTX 750 com evidência registrada.
+- **Céu:** núcleo puro como fonte única do sol, Sky Preetham, IBL via
+  PMREM, fog direcional vivo, nuvens fbm por clima, sombra real de uma
+  cascata desligada por padrão até medição, ciclo do dia opt-in
+  desligado até decisão de design e tiers de qualidade no adaptativo.
+
+Aceite visual de água/céu, FPS em janela focada e smoke vivo do canônico
+continuam pendentes do pacote de runtime e do PC de Ordax (GPU real);
+nenhum número novo de performance é afirmado aqui sem essa medição.
+
+### Blockers e decisões pendentes
+
+O blocker-mãe segue sendo **reprodutibilidade**: clone sem pacote de
+runtime, objetos LFS não materializados e ruas rev. 8–10 fora do GitHub
+impedem abrir o jogo a partir de clone limpo, e `npm run check` verde não
+prova o contrário. Publicação segue bloqueada por licenças (sem `LICENSE`
+do projeto e ortoimagem com uso comercial proibido derivando geometria
+rev. 9/10). Decisões de Ordax pendentes, com a recomendada marcada: D1
+infra de dados/LFS (⭐ artefato publicado com hash + LFS seletivo), D2
+aprovar a v0 após smoke vivo, D4 ortoimagem/licenças (⭐ revalidar com
+fonte licenciada + autorização à Prefeitura em paralelo), D5 alvo de
+FPS/hardware piso, D6 gate humano no PC, D7 desenho do loop e D8
+sincronizar rev. 8–10 e abrir a janela de publicação dos patches
+acumulados. D3 está parcialmente decidida (Three.js inicialmente, acima).
+
 ## 17/12/2026 — Consolidação até 16/12: vertical slice urbano em Three.js; candidatas ainda não aprovadas
 
 Esta seção consolida, em 17/12/2026, o estado registrado nos arquivos do repositório até 16/12/2026. Ela substitui, para leitura do estado atual, a fotografia de 30/11/2026 da seção seguinte, sem apagar o histórico. A consolidação foi documental e estática: nenhum jogo, teste, gerador ou arquivo `.blend` foi executado ou alterado nesta atualização, e nenhuma candidata foi promovida por ela.
